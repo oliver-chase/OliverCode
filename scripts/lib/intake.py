@@ -96,6 +96,13 @@ def is_rewrite(body: str) -> bool:
     return bool(re.search(r"^Rewrite:", body or "", re.M))
 
 
+def shrinks(title: str, body: str) -> bool:
+    """True when the story has a `Rewrite:` line, or its title or ask says it shrinks or removes code (#2861)."""
+    import check_story_format as form  # noqa: PLC0415 -- it imports this module
+    ask = form.ASK_TEXT.search((body or "").replace("*", ""))
+    return is_rewrite(body) or any(form.SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else ""))
+
+
 def read_entry(word: str) -> str:
     """One Files area entry as written: marks stripped from both ends, a period only from the end, so .env.example keeps its dot."""
     return word.lstrip("`,;*()[]").rstrip("`,;*()[].")

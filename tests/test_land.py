@@ -60,6 +60,8 @@ class Plain(unittest.TestCase):
         p = mock.patch.object(cmd_land, "OC_ROOT", self.main); p.start(); self.addCleanup(p.stop)
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
         p = mock.patch.object(cmd_land, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
+        self.title = ""
+        p = mock.patch.object(cmd_land, "story_title", side_effect=lambda wt, story: self.title); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land, "_story_comment"); self.comment = p.start(); self.addCleanup(p.stop)
 
 
@@ -950,6 +952,19 @@ class TestLandKeepsItsCheck(Base):
         self.assertIn("RESULT weakened-test", out)
         check.assert_called_once_with(self.wt, "origin/main", self.body)
         self.assertIn("Refused: weak.", (self.root / "home" / "land" / "land-main-9.log").read_text())
+
+    def test_a_shrink_story_lands_only_when_its_commits_remove_more_lines_than_they_add(self):  # #2861
+        self.put("a.py", "x\ny\nz\n"); self.push()
+        self.put("a.py", "x\ny\nw\n"); self.put("docs/a.md", "guide\n"); git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Swap (#9)")
+        for title, body, refused in (("Remove the dead helpers", "", True), ("Tidy", "Rewrite: the lane", True),
+                                     ("Tidy", "As the owner, I want to cut the unused code, so that it is small.", True),
+                                     ("Fix the lane", "", False)):
+            with self.subTest(title, body=body):
+                self.assertEqual(refused, "add 1 code and test lines and remove 1" in cmd_land.grew(self.wt, "main", title, body))
+        self.title = "Remove the dead helpers"
+        self.assertIn("RESULT grew", self.blocked())
+        self.put("a.py", "x\n"); git(self.wt, "commit", "-qam", "Cut (#9)")
+        self.assertEqual("", cmd_land.grew(self.wt, "main", self.title, ""))
 
 
 class TestAfterLandingStep(Base):

@@ -319,6 +319,12 @@ def story_body(wt: Path, story: str) -> str | None:
     return _gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
+def story_title(wt: Path, story: str) -> str:
+    """The story's title, or "" when it cannot be read."""
+    slug = _story_slug(wt)
+    return (_gh(f"repos/{slug}/issues/{story}", "--jq", ".title") or "").strip() if slug else ""
+
+
 def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
     """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment. A failed post changes nothing about
     the landing, whose log already says it. Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
@@ -417,7 +423,18 @@ def unplanned(wt: Path, since: str, body: str) -> str:
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 
 
-def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
+def grew(wt: Path, base: str, title: str, body: str) -> str:
+    """The refusal of a shrink story whose commits leave code and test lines the same or higher, or "" (#2861). Guides count in neither."""
+    if not intake.shrinks(title, body):
+        return ""
+    from check_story_format import GUIDE_PATH  # noqa: PLC0415 -- intake puts it on the path
+    rows = [r.split("\t") for r in gitfiles.run(wt, "diff", "--numstat", "--no-renames", f"origin/{base}...HEAD").stdout.splitlines()]
+    added, removed = (sum(int(r[i]) for r in rows if r[0] != "-" and not GUIDE_PATH.search(r[2])) for i in (0, 1))
+    return "" if removed > added else (f"Refused: this story is meant to shrink the code, and its commits add {added} code and test lines "
+                                       f"and remove {removed}, so nothing landed.")
+
+
+def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[str, str]:
     """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
     body is the story's body, None when it could not be read."""
     for kept in gitfiles.run(wt, "branch", "--list", f"stash/story-{story}-*",
@@ -435,6 +452,9 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
         log.write(f"Refused: story #{story} could not be read over REST, so its Files area is "
                   "unknown and nothing landed.\n")
         return "scope-unchecked", ""
+    if text := grew(wt, base, title, body):
+        log.write(text + "\n")
+        return "grew", ""
     # the branch's own commits, put back when nothing is pushed
     head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
     rebased = functools.partial(_rebased, wt, story, body, head, base, set(), log)
@@ -690,7 +710,7 @@ def command_land(argv: list[str]) -> int:
             return 1
         with path.open("w") as log:
             body = story_body(wt, story)
-            result, sha = land(wt, story, log, body)
+            result, sha = land(wt, story, log, body, story_title(wt, story))
             line = f"RESULT {result} {sha}".strip()
             log.write(line + "\n")
     print(f"{line} (log: {path})")

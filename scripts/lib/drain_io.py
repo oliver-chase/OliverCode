@@ -74,6 +74,10 @@ class NotTheStorys(RuntimeError):
     key = cause = ""
 
 
+class Grew(RuntimeError):
+    """A shrink story's round did not shrink the code, so its build ends there (#2861)."""
+
+
 class CommandGone(NotTheStorys):
     """A failed validation called a command that no longer exists. The fault is in the code that ran it."""
 
@@ -631,6 +635,8 @@ class Io:
         base, conflicts = f"origin/{self.branch()}", []  # the files the latest check found in conflict
 
         def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model
+            if gitfiles.out(cwd, "rev-list", f"{base}..HEAD").strip() and (why := cmd_land.grew(cwd, self.branch(), issue["title"], issue.get("body") or "")):
+                raise Grew(why)
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
@@ -653,7 +659,10 @@ class Io:
                     return f"{word}\n\n{text}"
             return ""
 
-        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite)
+        try:
+            out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite)
+        except Grew as exc:
+            return {"done": False, "grew": str(exc)}
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
@@ -783,7 +792,7 @@ class Io:
                     pass
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
-            parked = ("weakened-test", "rebase-conflict", "unplanned-file")
+            parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
             if word in parked:  # a rebuild meets these again, so after one fix round: Backlog
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if line.startswith("Refused:")]
@@ -927,6 +936,16 @@ class Io:
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
         status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
         self.set_card(n, {"status": status})
+
+    def drop(self, worktree: Path, n: int, why: str) -> bool:
+        """Discard story n's worktree and local branch, and close it as not planned with `why`. Returns True when GitHub closed it."""
+        gitfiles.run(self.repo, "worktree", "remove", "--force", str(worktree))
+        gitfiles.run(self.repo, "branch", "-D", f"story/{n}")
+        self.comment(n, f"Closed as not planned, and the work was discarded. Finding: {why}")
+        if self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"]).returncode:
+            return False
+        self.set_card(n, {"status": "Complete"})
+        return True
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree

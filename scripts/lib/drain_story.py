@@ -345,6 +345,8 @@ def _outcome(io, issue: dict, worktree: Path, state: dict, queue, out: dict, onc
         out = ({**verdict, "done": False,
                 "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"}
                if verdict.get("usage_limit") else {"done": False, "reader_failed": verdict["text"]})
+    if out.get("grew"):
+        return io.drop(worktree, n, out["grew"])
     if out.get("held"):  # a second findings verdict holds the story, so no restart
         return _held(io, n, worktree, state, out)
     if out.get("reader_failed"):  # no finding, so the comment never starts with HELD
