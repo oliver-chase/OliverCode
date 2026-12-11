@@ -237,26 +237,19 @@ def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_
                      json.dumps({"title": ERROR_EPIC_TITLE, "body": ERROR_EPIC_BODY}))
         number = made["number"]
         changes.append(f"created the error epic #{number}, '{ERROR_EPIC_TITLE}', in {slug}")
-        _queue_epic_card(api, config, number, out)
+        # The card is queued and sent now. A held or refused send stays queued for the next board write, so setup still succeeds.
+        job = {"cfg": config, "issues": [{"number": number, "fields": {"status": "Backlog", "workType": "Epic"}}]}
+        import batch_project  # noqa: PLC0415 -- on the path from this module's skills import above
+        batch_project.with_queue(lambda queue: (None, queue + [job]))
+        outcome, dropped = batch_project.send(config, _process(api))
+        for line in dropped:
+            out(line)
+        if isinstance(outcome, RuntimeError):
+            out(f"The card for error epic #{number} is queued and the next board write sends it: {outcome}")
         return number
     except (SetupError, OSError) as exc:
         out(f"backlog-setup did not set up the error epic: {exc}. Run backlog-setup again to set errorEpic.")
         return None
-
-
-def _queue_epic_card(api: Api, config: dict | None, number: int, out) -> None:
-    """Queue the Backlog card for a new error epic and send it now. A held or refused send stays
-    queued for the next board write, so setup still succeeds."""
-    job = {"cfg": config, "issues": [{"number": number, "fields": {"status": "Backlog",
-                                                                   "workType": "Epic"}}]}
-    import batch_project  # noqa: PLC0415 -- on the path from this module's skills import above
-    batch_project.with_queue(lambda queue: (None, queue + [job]))
-    outcome, dropped = batch_project.send(config, _process(api))
-    for line in dropped:
-        out(line)
-    if isinstance(outcome, RuntimeError):
-        out(f"The card for error epic #{number} is queued and the next board write sends it: "
-            f"{outcome}")
 
 
 def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out) -> None:
@@ -279,10 +272,32 @@ def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=
         return 1
 
 
-def _project_step(api, owner: str, repo: str, config: dict | None, cfg_path: Path, rel_cfg: str,
-                  apply: bool, changes: list[str], out) -> tuple[dict | None, dict | None]:
-    """Step 1: the Project the config names, the one already called this repo, or a new one when
-    applied. Returns its board (None until one exists) and the config."""
+def _run_setup(target, apply, api, oc_root, out) -> int:
+    target = Path(target).resolve()
+    if not (target / ".git").exists():
+        raise SetupError(f"{target} is not a git repository. Run git init and add an origin remote first.")
+    slug = origin_owner_name(target)
+    if not slug:
+        raise SetupError(f"{target} has no origin remote, so the repo and its owner are unknown. "
+                         "Add one with git remote add origin <url>.")
+    owner, repo = slug
+    baseline = kanban.load_baseline()
+    cfg_path = config_path(target)
+    rel_cfg = str(cfg_path.relative_to(target)) if cfg_path.is_relative_to(target) else str(cfg_path)
+    config = load_config(cfg_path)
+    inherited = ""
+    if config and f"{config['repoOwner']}/{config['repoName']}".lower() != f"{owner}/{repo}".lower():
+        inherited = f"{config['repoOwner']}/{config['repoName']}"
+        config = None
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    changes: list[str] = []
+    out(f"backlog-setup {'--apply' if apply else '(dry run)'} for {owner}/{repo}")
+    if inherited:
+        out(f"{rel_cfg} is {inherited}'s config, inherited from the repo this checkout came from. It is never read, "
+            f"and {'it is replaced with' if apply else '--apply replaces it with'} {owner}/{repo}'s own.")
+        changes.append(f"replace {inherited}'s inherited {rel_cfg} with {owner}/{repo}'s own")
+
+    # 1. The Project
     board = None
     if config:
         board = read_board(api, config["projectId"])
@@ -300,47 +315,60 @@ def _project_step(api, owner: str, repo: str, config: dict | None, cfg_path: Pat
     if apply and board is None:
         board = _create_project(api, owner, repo, cfg_path, out)
         config = load_config(cfg_path)
-    return board, config
 
-
-def _fields_step(api, board: dict, baseline, target: Path, stamp: str, apply: bool,
-                 changes: list[str], out) -> dict:
-    """Step 2: the fields to the baseline. Applied, the items are snapshotted, changed and checked
-    against the snapshot. Returns the board as it now reads."""
+    # 2. Fields
     plans = plan_board(board, baseline)
+    field_lines = describe_plans(plans)
     needs_write = [p for p in plans if p["action"] != "ok"]
-    changes += describe_plans(plans)
-    if not (apply and needs_write):
-        return board
-    snapshot = snapshot_board(board, {"id": board["id"], "number": board["number"],
-                                      "title": board["title"]},
-                              stamp)
-    backup = write_snapshot(snapshot, target, stamp)
-    out(f"Snapshot of {snapshot['itemCount']} item(s) saved to {backup}")
+    changes += field_lines
     remap: dict[str, dict[str, str]] = {}
-    for p in needs_write:
-        if p["action"] == "update":
-            update_field(api, p["field"]["id"], p["plan"]["final"])
-            if p["plan"]["remap"]:
-                remap[p["key"]] = p["plan"]["remap"]
-        else:
-            create_field(api, board["id"], p["name"], p["plan"]["final"])
-    after = read_board(api, board["id"])
-    restored = restore_values(api, after, snapshot, remap)
-    after = read_board(api, board["id"]) if restored else after
-    mismatches = count_problems(after, snapshot, remap)
-    if mismatches:
-        restore_values(api, after, snapshot, remap)
-        raise SetupError("item values do not match the snapshot after the change: "
-                         + "; ".join(mismatches)
-                         + f". A restore was attempted. The snapshot is {backup}")
-    out(f"Item values verified against the snapshot: {restored} restored, "
-        "counts per option equal.")
-    return after
+    if apply and needs_write:
+        snapshot = snapshot_board(board, {"id": board["id"], "number": board["number"], "title": board["title"]},
+                                  stamp)
+        backup = write_snapshot(snapshot, target, stamp)
+        out(f"Snapshot of {snapshot['itemCount']} item(s) saved to {backup}")
+        for p in needs_write:
+            if p["action"] == "update":
+                update_field(api, p["field"]["id"], p["plan"]["final"])
+                if p["plan"]["remap"]:
+                    remap[p["key"]] = p["plan"]["remap"]
+            else:
+                create_field(api, board["id"], p["name"], p["plan"]["final"])
+        after = read_board(api, board["id"])
+        restored = restore_values(api, after, snapshot, remap)
+        after = read_board(api, board["id"]) if restored else after
+        mismatches = count_problems(after, snapshot, remap)
+        if mismatches:
+            restore_values(api, after, snapshot, remap)
+            raise SetupError("item values do not match the snapshot after the change: " + "; ".join(mismatches)
+                             + f". A restore was attempted. The snapshot is {backup}")
+        out(f"Item values verified against the snapshot: {restored} restored, counts per option equal.")
+        board = after
 
+    # 3. Config
+    if apply and board:
+        wanted = config_from_board(board, owner, repo, config)
+        if config != wanted:
+            write_config(cfg_path, wanted)
+            changes.append(f"write {rel_cfg} with the board's field and option IDs")
+        config = wanted
+    elif not board:
+        changes.append(f"write {rel_cfg} with the new Project's field and option IDs")
 
-def _hook_step(target: Path, oc_root: Path, apply: bool, changes: list[str]) -> Path:
-    """Step 4: the commit-msg hook and core.hooksPath. Returns the hooks directory."""
+    # 3b. Labels
+    absent = board_api.missing_labels(api, f"{owner}/{repo}")
+    if absent:
+        changes.append("create the label" + ("s " if len(absent) > 1 else " ") + ", ".join(n for n, _, _ in absent))
+        if apply:
+            board_api.create_labels(api, f"{owner}/{repo}", absent)
+
+    # 3c. Error epic
+    number = error_epic_step(api, target, f"{owner}/{repo}", config, rel_cfg, apply, changes, out)
+    if apply and number and config is not None:
+        config = {**config, "errorEpic": number}
+        write_config(cfg_path, config)
+
+    # 4. Hook
     hooks, unset = hooks_dir_for(target)
     templates = repo_gates.hook_templates(oc_root)
     if commit_msg_problem(target, templates):
@@ -353,13 +381,8 @@ def _hook_step(target: Path, oc_root: Path, apply: bool, changes: list[str]) -> 
             done = subprocess.run(["git", "-C", str(target), "config", "core.hooksPath", ".githooks"], capture_output=True, text=True)
             if done.returncode != 0:
                 raise SetupError(f"git could not set core.hooksPath: {done.stderr.strip()}. Run git -C {target} config core.hooksPath .githooks yourself.")
-    return hooks
-
-
-def _report_step(owner: str, board: dict | None, baseline, target: Path, cfg_path: Path,
-                 hooks: Path, apply: bool, changes: list[str], out) -> int:
-    """Step 6: the board against the baseline, the changes and the next steps.
-    Returns the exit status."""
+    _merge_step(api, owner, repo, apply, changes, out)
+    # 6. Report
     verdict = 0
     if apply and board:
         problems = kanban.check_baseline(gh_field_list(board), baseline)
@@ -388,69 +411,6 @@ def _report_step(owner: str, board: dict | None, baseline, target: Path, cfg_pat
     if not apply and changes:
         out(f"Next: run `olivercode backlog-setup {target} --apply` to make these changes.")
     return verdict
-
-
-def _config_step(api, target: Path, owner: str, repo: str, board: dict | None, config: dict | None,
-                 cfg_path: Path, rel_cfg: str, apply: bool, changes: list[str],
-                 out) -> dict | None:
-    """Steps 3, 3b and 3c: the config from the board, the labels and the error epic.
-    Returns the config."""
-    if apply and board:
-        wanted = config_from_board(board, owner, repo, config)
-        if config != wanted:
-            write_config(cfg_path, wanted)
-            changes.append(f"write {rel_cfg} with the board's field and option IDs")
-        config = wanted
-    elif not board:
-        changes.append(f"write {rel_cfg} with the new Project's field and option IDs")
-    absent = board_api.missing_labels(api, f"{owner}/{repo}")
-    if absent:
-        plural = "s " if len(absent) > 1 else " "
-        changes.append("create the label" + plural + ", ".join(n for n, _, _ in absent))
-        if apply:
-            board_api.create_labels(api, f"{owner}/{repo}", absent)
-    number = error_epic_step(api, target, f"{owner}/{repo}", config, rel_cfg, apply, changes, out)
-    if apply and number and config is not None:
-        config = {**config, "errorEpic": number}
-        write_config(cfg_path, config)
-    return config
-
-
-def _run_setup(target, apply, api, oc_root, out) -> int:
-    target = Path(target).resolve()
-    if not (target / ".git").exists():
-        raise SetupError(f"{target} is not a git repository. "
-                         "Run git init and add an origin remote first.")
-    slug = origin_owner_name(target)
-    if not slug:
-        raise SetupError(f"{target} has no origin remote, so the repo and its owner are unknown. "
-                         "Add one with git remote add origin <url>.")
-    owner, repo = slug
-    baseline = kanban.load_baseline()
-    cfg_path = config_path(target)
-    rel_cfg = str(cfg_path.relative_to(target)) if cfg_path.is_relative_to(target) \
-        else str(cfg_path)
-    config = load_config(cfg_path)
-    inherited = ""
-    configured = f"{config['repoOwner']}/{config['repoName']}".lower() if config else ""
-    if config and configured != f"{owner}/{repo}".lower():
-        inherited = f"{config['repoOwner']}/{config['repoName']}"
-        config = None
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    changes: list[str] = []
-    out(f"backlog-setup {'--apply' if apply else '(dry run)'} for {owner}/{repo}")
-    if inherited:
-        replace = "it is replaced with" if apply else "--apply replaces it with"
-        out(f"{rel_cfg} is {inherited}'s config, inherited from the repo this checkout came from. "
-            f"It is never read, and {replace} {owner}/{repo}'s own.")
-        changes.append(f"replace {inherited}'s inherited {rel_cfg} with {owner}/{repo}'s own")
-    board, config = _project_step(api, owner, repo, config, cfg_path, rel_cfg, apply, changes, out)
-    board = _fields_step(api, board, baseline, target, stamp, apply, changes, out)
-    config = _config_step(api, target, owner, repo, board, config, cfg_path, rel_cfg, apply,
-                          changes, out)
-    hooks = _hook_step(target, oc_root, apply, changes)
-    _merge_step(api, owner, repo, apply, changes, out)
-    return _report_step(owner, board, baseline, target, cfg_path, hooks, apply, changes, out)
 
 
 def find_project(api: Api, owner: str, repo: str) -> dict | None:

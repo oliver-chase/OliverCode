@@ -427,75 +427,44 @@ def layout_rows(text, files, trees):
     return rows
 
 
-def _py_def_rows(rel, text, files, words):
-    """unused-def and test-only rows for one .py file."""
-    rows = []
-    for m in DEF.finditer(text[rel]):
-        name = m.group(1)
-        if name in RUNTIME or name.startswith("__"):
-            continue
-        users = [o for o in files if o != rel and Path(o).suffix in CODE | {""}
-                 and name in words[o]]
-        own = words[rel][name] > 1
-        line = _line(text[rel], m.start())
-        if not users and not own:
-            rows.append(("unused-def", f"{rel}:{line}", name))
-        elif users and all(is_test(o) for o in users) and not own:
-            rows.append(("test-only", f"{rel}:{line}", name))
-    return rows
-
-
-def _orphan_rows(rel, text, files):
-    """orphan rows: .py/.sh/.md files in scripts/docs/core that nothing names."""
-    if not rel.endswith((".py", ".sh", ".md")) or is_test(rel):
-        return []
-    base = Path(rel).name
-    parent = (rel.startswith(("scripts/", "docs/", "core/")) or
-              "/scripts/" in rel or "/references/" in rel)
-    if not parent or base in ("SKILL.md", "README.md", "CLAUDE.md", "__init__.py"):
-        return []
-    named = re.compile(r"(?<![\w.-])%s(?!\w)" % re.escape(base))
-    stem = re.escape(Path(base).stem)
-    imported = re.compile(
-        r"^[ \t]*(?:(?:import|from)[ \t]+(?:[\w.]+\.)?%s\b|"
-        r"from[ \t]+[\w.]+[ \t]+import[ \t]+[^\n]*\b%s\b)" %
-        (stem, stem), re.M)
-    refs = [o for o in files if o != rel and not is_test(o) and
-            Path(base).stem in text[o] and
-            (named.search(text[o]) or
-             (Path(o).suffix in (".py", ".sh", "") and
-              imported.search(text[o])))]
-    folder = Path(rel).parent.name
-    built = [o for o in files if o != rel and Path(o).suffix in CODE
-             and not is_test(o) and
-             all(re.search(r"""["']%s["']""" % re.escape(w), text[o])
-                 for w in (folder, Path(base).stem))]
-    if not refs and rel not in READS and not built:
-        return [("orphan", rel, "nothing outside its own tests names it")]
-    return []
-
-
-def _file_rows(rel, text, files, words):
-    """unused-def, test-only, orphan and debt rows for one file."""
-    rows = []
-    if Path(rel).suffix == ".py" and not is_test(rel):
-        rows.extend(_py_def_rows(rel, text, files, words))
-    rows.extend(_orphan_rows(rel, text, files))
-    if Path(rel).suffix in CODE and not is_test(rel):
-        rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
-    if rel == "docs/LIMITS.json":
-        rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, "
-                     f"because {row['because']}")
-                    for name, row in json.loads(text[rel]).get("longFunctions", {}).items())
-    return rows
-
-
 def sweep(repo):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
     trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
-    rows = [r for rel in files for r in _file_rows(rel, text, files, words)]
+    rows = []
+    for rel in files:
+        if Path(rel).suffix == ".py" and not is_test(rel):
+            for m in DEF.finditer(text[rel]):
+                name = m.group(1)
+                if name in RUNTIME or name.startswith("__"):
+                    continue
+                users = [o for o in files if o != rel and Path(o).suffix in CODE | {""} and name in words[o]]
+                own = words[rel][name] > 1
+                line = _line(text[rel], m.start())
+                if not users and not own:
+                    rows.append(("unused-def", f"{rel}:{line}", name))
+                elif users and all(is_test(o) for o in users) and not own:
+                    rows.append(("test-only", f"{rel}:{line}", name))
+        if rel.endswith((".py", ".sh", ".md")) and not is_test(rel):
+            base = Path(rel).name
+            parent = rel.startswith(("scripts/", "docs/", "core/")) or "/scripts/" in rel or "/references/" in rel
+            if parent and base not in ("SKILL.md", "README.md", "CLAUDE.md", "__init__.py"):
+                named = re.compile(r"(?<![\w.-])%s(?!\w)" % re.escape(base))
+                stem = re.escape(Path(base).stem)
+                imported = re.compile(r"^[ \t]*(?:(?:import|from)[ \t]+(?:[\w.]+\.)?%s\b|from[ \t]+[\w.]+[ \t]+import[ \t]+[^\n]*\b%s\b)" % (stem, stem), re.M)
+                refs = [o for o in files if o != rel and not is_test(o) and Path(base).stem in text[o]
+                        and (named.search(text[o]) or (Path(o).suffix in (".py", ".sh", "") and imported.search(text[o])))]
+                folder = Path(rel).parent.name
+                built = [o for o in files if o != rel and Path(o).suffix in CODE and not is_test(o)
+                         and all(re.search(r"""["']%s["']""" % re.escape(w), text[o]) for w in (folder, Path(base).stem))]
+                if not refs and rel not in READS and not built:
+                    rows.append(("orphan", rel, "nothing outside its own tests names it"))
+        if Path(rel).suffix in CODE and not is_test(rel):
+            rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
+        if rel == "docs/LIMITS.json":
+            rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, because {row['because']}")
+                        for name, row in json.loads(text[rel]).get("longFunctions", {}).items())
     return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
             stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
             call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text))

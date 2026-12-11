@@ -6,7 +6,6 @@ import json
 import os
 import shlex
 import subprocess
-from collections import Counter
 from pathlib import Path
 
 from lib.cli import require_dir
@@ -14,8 +13,15 @@ from lib import gitfiles, repo_gates, repo_state
 from lib.local_config import claude_dir as _claude_dir
 
 
-def _report_rules(claude_dir: Path, oc_root: Path) -> None:
-    """The CLAUDE.md line: a link into this checkout, a link elsewhere, a real file, or absent."""
+def _report_claude_dir(oc_root: Path) -> None:
+    """Print an inventory of ~/.claude: links into this checkout, links elsewhere, real directories holding untracked content and broken links."""
+    claude_dir = _claude_dir()
+    print("\n~/.claude inventory")
+    print("-" * 40)
+    if not claude_dir.is_dir():
+        print("  ~/.claude is not present, and `olivercode install` creates it.")
+        return
+
     rules = claude_dir / "CLAUDE.md"
     if rules.is_symlink():
         target = rules.resolve()
@@ -26,9 +32,11 @@ def _report_rules(claude_dir: Path, oc_root: Path) -> None:
     else:
         print("  CLAUDE.md   absent")
 
+    skills_dir = claude_dir / "skills"
+    if not skills_dir.is_dir():
+        print("  skills/     absent")
+        return
 
-def _sort_skills(skills_dir: Path, oc_root: Path) -> tuple[list, list, list, list]:
-    """Sort each skill: linked into this checkout, linked elsewhere, a real directory or broken."""
     ours, foreign, real, broken = [], [], [], []
     for entry in sorted(skills_dir.iterdir()):
         if entry.name.startswith("."):
@@ -42,26 +50,7 @@ def _sort_skills(skills_dir: Path, oc_root: Path) -> tuple[list, list, list, lis
                 foreign.append((entry.name, entry.resolve()))
         elif entry.is_dir():
             real.append(entry.name)
-    return ours, foreign, real, broken
 
-
-def _report_claude_dir(oc_root: Path) -> None:
-    """Print an inventory of ~/.claude: links into this checkout, links elsewhere, real
-    directories holding untracked content and broken links."""
-    claude_dir = _claude_dir()
-    print("\n~/.claude inventory")
-    print("-" * 40)
-    if not claude_dir.is_dir():
-        print("  ~/.claude is not present, and `olivercode install` creates it.")
-        return
-
-    _report_rules(claude_dir, oc_root)
-    skills_dir = claude_dir / "skills"
-    if not skills_dir.is_dir():
-        print("  skills/     absent")
-        return
-
-    ours, foreign, real, broken = _sort_skills(skills_dir, oc_root)
     print(f"  skills/     {len(ours)} linked to this checkout, {len(foreign)} linked elsewhere, "
           f"{len(real)} real dirs, {len(broken)} broken")
     if foreign:
@@ -208,8 +197,36 @@ def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
     return line
 
 
-def _make_dirs(target: Path, manifest: dict, dry_run: bool) -> None:
-    """Make each required directory the repo lacks, unless a link would take it outside the repo."""
+def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
+    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
+
+    The manifest lists the templated files and the required directories, so a new repo starts
+    compliant on day one.
+
+    Honours the manifest's modes: `strict` files are overwritten (their contract is
+    byte-identity with the template) unless hand_changes names them or they match no
+    shipped version. `presence` files are only created when missing so
+    repo-specific content is never clobbered, and scripts/validate.sh is not created
+    where an npm script already validates the repo. An entry whose `requires` paths the repo
+    lacks is not written, and a copy already there is removed unless hand_changes names it.
+    A missing permission policy gets the default one, and a run that writes ends by naming the steps left.
+    Nothing is written through a link that leaves the repo.
+    """
+    manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
+    if not manifest_path.is_file():
+        print(f"  [FAIL] manifest not found: {manifest_path}")
+        return 1
+    manifest = json.loads(manifest_path.read_text())
+    templates_dir = repo_gates.hook_templates(oc_root)  # the manifest copies the built hooks
+
+    if not (target / ".git").exists():
+        print(f"  [FAIL] {target} is not a git repository.")
+        print("         Run `git init` there first, because the hooks need a real .git.")
+        return 1
+
+    print("OliverCode bootstrap is a dry run and writes nothing." if dry_run else f"OliverCode bootstrap is stamping into {target}.")
+    print("=" * 40)
+
     made_dirs = []
     for rel in manifest.get("requiredDirectories", []):
         d = target / rel
@@ -220,11 +237,11 @@ def _make_dirs(target: Path, manifest: dict, dry_run: bool) -> None:
     if made_dirs:
         print(f"  directories: {', '.join(made_dirs)}")
 
+    from lib.backlog_setup import origin_owner_name
+    target_origin = origin_owner_name(target)
+    visibility, why = repo_visibility(target_origin)
+    if why: print(f"  The public pre-commit variant applies, because {why}.")
 
-def _hook_losses(target: Path, oc_root: Path, templates_dir: Path, manifest: dict,
-                 visibility: str) -> list[str]:
-    """Print and return each reason no hook file is written, including a strict hook a hand
-    change keeps."""
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
     losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
@@ -239,163 +256,87 @@ def _hook_losses(target: Path, oc_root: Path, templates_dir: Path, manifest: dic
         print(f"  [KEPT] {loss}")
     if losses:
         print("  [KEPT] no hook file is written. docs/GATES.md (\"Kept hooks\") says how to keep a check.")
-    return losses
 
-
-def _drop_unwanted(target: Path, entry: dict, dry_run: bool) -> str:
-    """Remove the copy of an entry whose `requires` paths the repo lacks, unless a hand change
-    keeps it. Returns "removed" or ""."""
-    dst_rel = entry["target"]
-    dst = target / dst_rel
-    if not (dst.is_file() or dst.is_symlink()):
-        return ""
-    if kept_line := hand_changes(target, {dst_rel: b""}):
-        print(f"  [KEPT] {kept_line[0]}")
-        return ""
-    print(f"  [REMOVED  ] {dst_rel}   (the repo holds none of: {', '.join(entry['requires'])})")
-    if not dry_run:
-        dst.unlink()
-    return "removed"
-
-
-def _stamp_entry(target: Path, oc_root: Path, entry: dict, visibility: str, losses: list[str],
-                 command: list[str], dry_run: bool) -> str:
-    """Write one manifest entry and print its line. Returns its outcome, or "" when not counted."""
-    if not wanted(target, entry):
-        return _drop_unwanted(target, entry, dry_run)
-    src, dst_rel, mode = oc_root / entry["source"], entry["target"], entry.get("mode", "presence")
-    if dst_rel == ".githooks/pre-commit" and visibility != "public":
-        src = src.with_name("pre-commit-private")
-    if losses and dst_rel.startswith(".githooks/"):
-        return ""
-    if not src.is_file():
-        return "missing"
-    if command[:1] == ["npm"] and dst_rel == "scripts/validate.sh":
-        print(f"  [SKIP] {dst_rel} is not written, because `{' '.join(command)}` already "
-              "validates this repo")
-        return ""
-    # the one placeholder the template ships
-    data = src.read_bytes().replace(b"<Repo>", target.name.encode())
-    if command[:1] == ["npm"] and dst_rel == "CLAUDE.md":
-        data = data.replace(b"bash scripts/validate.sh", " ".join(command).encode())
-    left = _outside(target, dst_rel)
-    # the hooks were compared above
-    if not left and mode == "strict" and not dst_rel.startswith(".githooks/"):
-        left = _hand_made(target, dst_rel, data,
-                          lambda copy: gitfiles.shipped(oc_root, entry["source"], copy))
-    if left:
-        print(f"  [KEPT] {left}")
-        return ""
-    dst = target / dst_rel
-    exists = dst.exists()
-    if exists and mode == "presence":
-        return "kept"
-    action = "OVERWRITE" if exists else "NEW"
-    print(f"  [{action:<9}] {dst_rel}" + (f"   ({mode})" if exists else ""))
-    if not dry_run:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(data)
-        if src.suffix == ".sh" or dst_rel.startswith(".githooks/"):
-            dst.chmod(0o755)
-    return "overwritten" if exists else "new"
-
-
-def _stamp_templates(target: Path, oc_root: Path, manifest: dict, visibility: str,
-                     losses: list[str], command: list[str], dry_run: bool
-                     ) -> tuple[Counter, list[str]]:
-    """Stamp each templated entry. Returns the count per outcome and the missing sources."""
-    outcomes, missing_src = Counter(), []
+    from lib import agent_loop
+    command = agent_loop.validation_command(target) or []  # read before any write, since a new validate.sh would replace an npm command
+    new = overwritten = kept = removed = 0
+    missing_src = []
     for entry in manifest.get("templatedFiles", []):
-        outcome = _stamp_entry(target, oc_root, entry, visibility, losses, command, dry_run)
-        if outcome == "missing":
+        src, dst_rel, mode = oc_root / entry["source"], entry["target"], entry.get("mode", "presence")
+        if dst_rel == ".githooks/pre-commit" and visibility != "public":
+            src = src.with_name("pre-commit-private")
+        dst = target / dst_rel
+        if not wanted(target, entry):
+            if dst.is_file() or dst.is_symlink():
+                if kept_line := hand_changes(target, {dst_rel: b""}):
+                    print(f"  [KEPT] {kept_line[0]}")
+                else:
+                    removed += 1
+                    print(f"  [REMOVED  ] {dst_rel}   (the repo holds none of: {', '.join(entry['requires'])})")
+                    if not dry_run:
+                        dst.unlink()
+            continue
+        if losses and dst_rel.startswith(".githooks/"):
+            continue
+        if not src.is_file():
             missing_src.append(entry["source"])
-        outcomes[outcome] += 1
-    return outcomes, missing_src
+            continue
+        if command[:1] == ["npm"] and dst_rel == "scripts/validate.sh":
+            print(f"  [SKIP] {dst_rel} is not written, because `{' '.join(command)}` already validates this repo")
+            continue
+        data = src.read_bytes().replace(b"<Repo>", target.name.encode())  # the one placeholder the template ships
+        if command[:1] == ["npm"] and dst_rel == "CLAUDE.md":
+            data = data.replace(b"bash scripts/validate.sh", " ".join(command).encode())
+        left = _outside(target, dst_rel)
+        if not left and mode == "strict" and not dst_rel.startswith(".githooks/"):  # the hooks were compared above
+            left = _hand_made(target, dst_rel, data, lambda copy: gitfiles.shipped(oc_root, entry["source"], copy))
+        if left:
+            print(f"  [KEPT] {left}")
+            continue
+        exists = dst.exists()
+        if exists and mode == "presence":
+            kept += 1
+            continue
+        action = "OVERWRITE" if exists else "NEW"
+        if exists:
+            overwritten += 1
+        else:
+            new += 1
+        print(f"  [{action:<9}] {dst_rel}" + (f"   ({mode})" if exists else ""))
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+            if src.suffix == ".sh" or dst_rel.startswith(".githooks/"):
+                dst.chmod(0o755)
 
-
-def _stamp_policy(target: Path, dry_run: bool) -> str:
-    """Write the default permission policy when the repo has none. Returns "new" when it is
-    written or would be."""
     from lib import policy
-    if (target / policy.POLICY_FILE).exists():
-        return ""
-    if left := _outside(target, policy.POLICY_FILE):
-        print(f"  [KEPT] {left}")
-        return ""
-    print(f"  [NEW      ] {policy.POLICY_FILE}")
-    if not dry_run:
-        policy.write_default(target)
-    return "new"
+    if not (target / policy.POLICY_FILE).exists():
+        if left := _outside(target, policy.POLICY_FILE):
+            print(f"  [KEPT] {left}")
+        else:
+            new += 1
+            print(f"  [NEW      ] {policy.POLICY_FILE}")
+            if not dry_run:
+                policy.write_default(target)
 
-
-def _summary(target: Path, command: list[str], outcomes: Counter, missing_src: list[str],
-             dry_run: bool, losses: list[str], target_origin) -> None:
-    """Print the counts, the missing sources and the steps a run that writes leaves to the owner."""
-    print(f"\n  {outcomes['new']} new, {outcomes['overwritten']} overwritten (strict), "
-          f"{outcomes['kept']} kept (presence, already present), {outcomes['removed']} removed")
+    print(f"\n  {new} new, {overwritten} overwritten (strict), {kept} kept (presence, already present), {removed} removed")
     for rel in missing_src:
         print(f"  [FAIL] template source missing from this checkout: {rel}")
+
     if dry_run:
         print("\nRe-run without --dry-run to apply.")
-        return
-    print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
-    run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
-    # as health reads it
-    text = claude.read_text(encoding="utf-8", errors="ignore") if claude.is_file() else None
-    if text is not None and run.removeprefix("bash ") not in text:
-        print(f"Add this line to {claude}: Run `{run}` before every commit.")
-    # the commit line names the copied files' story and the test gate's "No test:" reason
-    if outcomes["new"] or outcomes["overwritten"]:
-        print("Commit the files above: git add <those files> && git commit -m "
-              "\"Adopt OliverCode's templates (#N)\" "
-              "-m \"No test: files copied by olivercode bootstrap\", with N the story you cite.")
-    print("Set up the repo's board with "
-          f"`olivercode backlog-setup {shlex.quote(str(target))} --apply`.")
-    if not target_origin and not losses:
-        print("The hooks written now are the public set, because the repo has no origin remote. "
-              "For a private repo, add its origin, "
-              f"delete {target / '.githooks' / 'pre-commit'}, then run "
-              f"`olivercode bootstrap {shlex.quote(str(target))}` again.")
-
-
-def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
-    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
-
-    The manifest lists the templated files and the required directories, so a new repo starts
-    compliant on day one. `strict` files are overwritten unless hand_changes names them or they
-    match no shipped version; `presence` files are only created when missing. scripts/validate.sh
-    is skipped where an npm script already validates the repo. An entry whose `requires` paths the
-    repo lacks is not written, and its copy is removed unless hand_changes names it. Nothing is
-    written through a link that leaves the repo.
-    """
-    manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
-    if not manifest_path.is_file():
-        print(f"  [FAIL] manifest not found: {manifest_path}")
-        return 1
-    manifest = json.loads(manifest_path.read_text())
-    templates_dir = repo_gates.hook_templates(oc_root)  # the manifest copies the built hooks
-    if not (target / ".git").exists():
-        print(f"  [FAIL] {target} is not a git repository.")
-        print("         Run `git init` there first, because the hooks need a real .git.")
-        return 1
-
-    print("OliverCode bootstrap is a dry run and writes nothing." if dry_run
-          else f"OliverCode bootstrap is stamping into {target}.")
-    print("=" * 40)
-    _make_dirs(target, manifest, dry_run)
-
-    from lib.backlog_setup import origin_owner_name
-    target_origin = origin_owner_name(target)
-    visibility, why = repo_visibility(target_origin)
-    if why: print(f"  The public pre-commit variant applies, because {why}.")
-
-    losses = _hook_losses(target, oc_root, templates_dir, manifest, visibility)
-    from lib import agent_loop
-    command = agent_loop.validation_command(target) or []  # read before any write
-    outcomes, missing_src = _stamp_templates(target, oc_root, manifest, visibility, losses,
-                                             command, dry_run)
-    outcomes[_stamp_policy(target, dry_run)] += 1
-    _summary(target, command, outcomes, missing_src, dry_run, losses, target_origin)
+    else:
+        print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
+        run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
+        if claude.is_file() and run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):  # as health reads it
+            print(f"Add this line to {claude}: Run `{run}` before every commit.")
+        if new or overwritten:  # the commit line names the copied files' story and the test gate's "No test:" reason
+            print("Commit the files above: git add <those files> && git commit -m \"Adopt OliverCode's templates (#N)\" "
+                  "-m \"No test: files copied by olivercode bootstrap\", with N the story you cite.")
+        print(f"Set up the repo's board with `olivercode backlog-setup {shlex.quote(str(target))} --apply`.")
+        if not target_origin and not losses:
+            print("The hooks written now are the public set, because the repo has no origin remote. For a private repo, add its origin, "
+                  f"delete {target / '.githooks' / 'pre-commit'}, then run `olivercode bootstrap {shlex.quote(str(target))}` again.")
     _report_protections(target_origin, visibility, why)
     return 1 if missing_src else 0
 
