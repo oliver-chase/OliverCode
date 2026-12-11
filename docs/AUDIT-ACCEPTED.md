@@ -114,3 +114,4 @@ Accepted: one-caller scripts/lib/bug_speed.py - run_pace keeps command_drain ins
 ## Land leftovers (#2777)
 
 Accepted: one-caller scripts/lib/storage.py - _old_land_log is the sweep rule for land logs, passed to sweep by name, and the leftover rule reuses it with its own name form
+Accepted: one-caller scripts/lib/maintain_state.py - _summarize_backups is one named step of check_state, which is already long

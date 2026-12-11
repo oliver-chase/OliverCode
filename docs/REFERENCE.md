@@ -74,7 +74,7 @@ Every `claude -p` call that OliverCode starts runs with an empty strict MCP conf
 
 Its `kind` is `build`, `read`, or `overhead` for any other call a run logs: bug intake, the second reviewer's judgement, and the call that adds a Files area, logged as `story-N-files`. Its `session` is the Claude Code session id, and a row without one, such as an older row, is of an unknown session. A resumed session reports its total cost, so its row records that total minus the cost the stopped row logged for the session. It records the reported figure when the stopped row has no cost or the report is lower. Sum that file by story to see what a story cost.
 
-Every row names the commit of the OliverCode checkout that wrote it. At 256 KB the file rolls to `run-log.jsonl.1`, and the backup it replaces moves to `backups/` in the same folder, where nothing deletes it.
+Every row names the commit of the OliverCode checkout that wrote it. At 8 MB the file rolls to `run-log.jsonl.1`, and the backup it replaces is first summed into `run-summary.jsonl`, one row per repo per 2-hour window. `maintain --fix` does the same to run-log backups in `backups/` older than 30 days and then removes them.
 
 Each daily `maintain --fix` also adds one row with each health failure and warning. On a maintainer's install it adds the tested commit and the suite's exit code and test count to that row. A user's install runs no test, and its row holds no suite result.
 

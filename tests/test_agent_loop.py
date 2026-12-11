@@ -704,7 +704,7 @@ class TestTimedOutUsage(unittest.TestCase):
 
 
 class TestRunLogHistory(unittest.TestCase):
-    """#1607: a roll keeps the older backup, and each new row names the commit that wrote it."""
+    """A roll keeps one backup, and each new row names the commit that wrote it."""
 
     def setUp(self):
         self.home = temp_dir(self)
@@ -712,35 +712,22 @@ class TestRunLogHistory(unittest.TestCase):
         self.log, self.backup = self.home / "run-log.jsonl", self.home / "run-log.jsonl.1"
 
     def full(self, name):
-        return json.dumps({"story": name, "pad": "x" * agent_loop.LOG_CAP}) + "\n"
-
-    def kept(self):
-        return sorted((self.home / "backups").glob("run-log.jsonl.*"))
-
-    def test_each_roll_keeps_the_older_backup_under_its_own_name_and_the_readers_see_the_two_live_files(self):
-        self.backup.write_text(self.full("first"))
-        self.log.write_text(self.full("second"))
-        agent_loop.append_run_log({"story": "third"})
-        self.assertEqual([self.full("first")], [p.read_text() for p in self.kept()])
-        self.assertEqual(["second", "third"], [json.loads(line)["story"] for line in agent_loop.run_log_lines()])
-        self.log.write_text(self.full("fourth"))
-        agent_loop.append_run_log({"story": "fifth"})
-        self.assertEqual([self.full("first"), self.full("second")], [p.read_text() for p in self.kept()])
-        self.assertEqual(["fourth", "fifth"], [json.loads(line)["story"] for line in agent_loop.run_log_lines()])
+        return json.dumps({"story": name, "pad": "x" * agent_loop.RUN_LOG_CAP}) + "\n"
 
     def test_the_first_roll_has_no_older_backup_to_keep(self):
         self.log.write_text(self.full("first"))
         agent_loop.append_run_log({"story": "second"})
-        self.assertEqual([], self.kept())
         self.assertEqual(self.full("first"), self.backup.read_text())
 
-    def test_a_backup_that_cannot_be_kept_is_not_overwritten_and_the_row_is_still_written(self):
-        self.backup.write_text(self.full("first"))
+    def test_a_replaced_backup_is_summed_by_repo_and_window_and_no_copy_is_kept(self):
+        row = {"story": "story-1", "slug": "o/App", "stage": "landed", "at": "2026-12-01T01:00:00Z"}
+        self.backup.write_text(json.dumps(row) + "\n")
         self.log.write_text(self.full("second"))
-        (self.home / "backups").write_text("a file where the folder goes")
         agent_loop.append_run_log({"story": "third"})
-        self.assertEqual(self.full("first"), self.backup.read_text())
-        self.assertEqual("third", json.loads(self.log.read_text().splitlines()[-1])["story"])
+        [summed] = (self.home / "run-summary.jsonl").read_text().splitlines()
+        want = ("app", "2026-12-01T00:00:00Z", 1)
+        self.assertEqual(want, tuple(json.loads(summed)[k] for k in ("repo", "window", "landed")))
+        self.assertFalse((self.home / "backups").exists())
 
     def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
         log = self.home / "drain-x.log"

@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from lib import cmd_owner, failure_log, placement, run_scope, storage
+from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, storage
 from lib.storage import Problem, names, remove_temp, sweep, unchanged_since
 
 
@@ -30,6 +30,7 @@ OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 UNREAD_STATE = ("owner-shown-*", "status-digest.md")  # root-level files no code reads: old markers from before status_hint moved them to marks/, and the digest a retired status command wrote
 MARK_DAYS = 30
 PREFIX = "com.olivercode."
+SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old is summed up and removed
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 
 
@@ -64,6 +65,34 @@ def cut_log(path: Path, cap: int) -> None:
         newline = data.find(b"\n", start)
         start = len(data) if newline < 0 else newline + 1
     path.write_bytes(data[start:])
+
+
+def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
+    """The run-log backups older than 30 days. With `fix` their rows go into run-summary.jsonl, and
+    each file is removed only once that is written and read back."""
+    every = sorted((home / "backups").glob("run-log.jsonl.*"))
+    cutoff = time.time() - SUMMARY_AFTER_SECONDS
+    old = [p for p in every if p.stat().st_mtime < cutoff]
+    if not old:
+        return []
+    what = f"{len(old)} run-log backup(s) older than 30 days"
+    if not fix:
+        return [Problem(STATE_STEP, f"{what}: {names(old)}", fixable=True)]
+    rest = [p for p in (*every, home / "run-log.jsonl.1", home / "run-log.jsonl")
+            if p not in old and p.is_file()]
+
+    def lines(paths):
+        return [line for p in paths for line in p.read_text(errors="replace").splitlines()]
+
+    try:
+        windows = agent_loop.summarize_runs(lines(old), lines(rest))
+        for path in old:
+            path.unlink()
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return [Problem(STATE_STEP, f"{what} could not be summarized: {exc}", fixable=True)]
+    removed = ", ".join(p.name for p in old)
+    text = f"summarized {len(windows)} window(s) ({', '.join(windows)}) and removed {removed}"
+    return [Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text)]
 
 
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
@@ -106,6 +135,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         cut = [p for p in big if _size_mtime(p)[0] <= cap]
         found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {names(cut)}" if cut else ""))
+    found += _summarize_backups(fix, home)
     if real:
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()

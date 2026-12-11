@@ -7,6 +7,7 @@ the caller's gate refuses the commit ahead of the reader, and a stopped loop lea
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import contextvars
 import functools
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import statistics
 import subprocess
 import sys
 import time
@@ -742,25 +744,125 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
 LOG_CAP = 262144  # bytes a log grows to before it rolls
 
 
-def roll(path: Path, keep: Path | None = None) -> None:
-    """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live log. With `keep`, the backup it replaces first moves into
-    that folder under a name no later roll overwrites. A log that cannot be moved, or whose backup cannot be kept, is left as it is."""
+# the run log keeps more raw rows, since what it replaces is summed up and not kept
+RUN_LOG_CAP = LOG_CAP * 32
+
+
+def roll(path: Path, summary: bool = False) -> None:
+    """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live
+    log. With `summary`, for the run log, the cap is RUN_LOG_CAP and the backup it replaces is first
+    summed into run-summary.jsonl. A log that cannot be moved or summed is left as it is."""
+    cap = RUN_LOG_CAP if summary else LOG_CAP
     try:
-        if path.stat().st_size <= LOG_CAP:
+        if path.stat().st_size <= cap:
             return
         backup = path.with_name(path.name + ".1")
-        if keep is None:
+        if not summary:
             os.replace(path, backup)
             return
-        with failure_log.locked(path):  # two writers that roll at once would push a new backup over the one just made
-            if path.stat().st_size <= LOG_CAP:
+        with failure_log.locked(path):  # two writers that roll at once would lose a backup
+            if path.stat().st_size <= cap:
                 return
             if backup.exists():
-                keep.mkdir(mode=0o700, exist_ok=True)
-                os.link(backup, keep / f"{path.name}.{time.time_ns()}")  # a link fails on a taken name, where a rename would overwrite it
+                summarize_runs(_lines_of(backup), _lines_of(path))
             os.replace(path, backup)
-    except OSError:
+    except (OSError, ValueError, TypeError, KeyError):
         pass
+
+
+def _lines_of(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+SUMMARY_SECONDS = 2 * 3600  # the window one summary row covers
+
+
+def summarize_runs(old: list[str], more: list[str]) -> list[str]:
+    """Adds to run-summary.jsonl one row per repo and 2-hour window that the run-log lines `old`
+    hold, with the lines of `more` completing those windows. A line in both counts once, and a
+    window already there is not written again. Returns the windows written, and raises OSError when
+    the file does not read them back."""
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    names: dict = {}  # story -> repo name, since a reader's row names no repo
+    placed: dict = {}  # (repo, window) -> its rows
+    claimed: dict = {}  # (repo, story) -> its first claim
+    wanted = set(old)
+    keys = set()
+    for line in dict.fromkeys([*old, *more]):
+        for row in json_objects([line]):
+            story = str(row.get("story", "")).removesuffix("-review")
+            name = str(row.get("slug") or "").rsplit("/", 1)[-1] or row.get("repo") or ""
+            name = (name or names.get(story, "")).lower()
+            if not name or not row.get("at"):
+                continue
+            names[story] = name
+            at = datetime.strptime(row["at"], stamp).replace(tzinfo=timezone.utc).timestamp()
+            start = datetime.fromtimestamp(at - at % SUMMARY_SECONDS, timezone.utc)
+            key = (name, start.strftime(stamp))
+            placed.setdefault(key, []).append((at, row))
+            if row.get("stage") == "claimed":
+                claimed[name, story] = min(at, claimed.get((name, story), at))
+            if line in wanted:
+                keys.add(key)
+    path = failure_log.home() / "run-summary.jsonl"
+    with failure_log.locked(path):
+        have = _windows(path)
+        new = sorted(keys - have)
+        text = "".join(json.dumps(_window_row(key, placed[key], claimed)) + "\n" for key in new)
+        failure_log.append_private(path, text)
+        if not set(new) <= _windows(path):
+            raise OSError(f"{path} does not read back the windows written")
+    return [f"{name} {window}" for name, window in new]
+
+
+def _windows(path: Path) -> set:
+    if not path.exists():
+        return set()
+    return {(row.get("repo"), row.get("window")) for row in json_objects(_lines_of(path))}
+
+
+def _window_row(key: tuple, rows: list, claimed: dict) -> dict:
+    """The summary row of one repo's 2-hour window, from its (time, run-log row) pairs."""
+    from lib.cmd_status import stop_kind  # lazy: cmd_status imports this module
+
+    def stage(name):
+        return [(at, r) for at, r in rows if r.get("stage") == name]
+
+    def median(values):
+        return round(statistics.median(values), 1) if values else None
+
+    landed, stopped = stage("landed"), stage("stopped")
+    took = [(at - claimed[key[0], r["story"]]) / 60 for at, r in landed
+            if (key[0], r.get("story")) in claimed]
+    reasons = collections.Counter(stop_kind(r.get("reason", "")) for _, r in stopped)
+    sizes = collections.Counter(r.get("size") for _, r in landed)
+    reviews = collections.Counter(r.get("review") for _, r in rows)
+    stops = [str(r.get("stop", "")) for _, r in rows]
+    models: dict = {}
+    for _, row in rows:
+        if not row.get("model"):
+            continue
+        zero = {"build": 0, "read": 0, "overhead": 0, "output": 0, "cost": 0.0, "unknown_cost": 0}
+        spent = models.setdefault(row["model"], zero)
+        kind = row.get("kind") if row.get("kind") in ("read", "overhead") else "build"
+        spent[kind] += 1
+        spent["output"] += int(row.get("output") or 0)
+        if row.get("cost_usd") is None:
+            spent["unknown_cost"] += 1
+        else:
+            spent["cost"] = round(spent["cost"] + float(row["cost_usd"]), 6)
+    return {"repo": key[0], "window": key[1], "landed": len(landed), "stopped": len(stopped),
+            "stop_reasons": dict(reasons.most_common(5)), "already_met": len(stage("closed")),
+            "claim_to_land_minutes": median(took),
+            "sizes": {size: sizes[size] for size in ("XS", "S", "M")},
+            "test_added": sum(int(r.get("test_added") or 0) for _, r in landed),
+            "other_added": sum(int(r.get("other_added") or 0) for _, r in landed),
+            "with_lines": sum("test_added" in r for _, r in landed),
+            "reader_passes": reviews["pass"], "reader_findings": reviews["findings"],
+            "validation_seconds": median([float(r.get("seconds") or 0) for _, r in rows
+                                          if r.get("check") == "validation"]),
+            "max_turns": sum("max_turns" in s for s in stops),
+            "timeouts": sum("timeout" in s for s in stops), "models": models}
 
 
 def run_log_lines() -> list[str]:
@@ -807,11 +909,11 @@ def engine_commit() -> str:
 
 
 def append_run_log(row: dict) -> None:
-    """Append one JSON row to the run log with the commit that wrote it, unless the row names its own, rolling the log first and keeping the older backup in
-    the backups folder. A log that cannot be written never stops a loop."""
+    """Append one JSON row to the run log with the commit that wrote it, unless the row names its
+    own, rolling the log first. A log that cannot be written never stops a loop."""
     try:
         path = failure_log.home() / "run-log.jsonl"
-        roll(path, path.parent / "backups")
+        roll(path, summary=True)
         line = json.dumps({"commit": engine_commit(), **row})
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
