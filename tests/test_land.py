@@ -19,7 +19,7 @@ from _support import REPO_ROOT, access, git, git_env, load_script, quiet, record
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake  # noqa: E402
-from lib import land_gate, limits  # noqa: E402
+from lib import land_gate, limits, run_scope  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
@@ -55,6 +55,7 @@ class Plain(unittest.TestCase):
     """The landing's patches and paths, with no repository, for decision tests."""
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
+        p = mock.patch.object(run_scope, "BASE", str(self.root)); p.start(); self.addCleanup(p.stop)  # keeps a validation's run folder under this test's own root
         p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
         self.main, self.wt = self.root / "main", self.root / "wt"
         p = mock.patch.object(cmd_land, "OC_ROOT", self.main); p.start(); self.addCleanup(p.stop)
@@ -284,16 +285,21 @@ class TestLand(Base):
         return repo
 
     def test_a_linked_venv_or_node_modules_is_ignored_by_git_under_each_gitignore(self):
-        rows = ((".venv", None), (".venv", ".venv/\n"), ("node_modules", "node_modules/\n"), ("node_modules", "node_modules\n"), ("node_modules", "\n"))  # None reads the repo's own .gitignore
-        for i, (folder, pattern) in enumerate(rows):
-            with self.subTest(folder=folder, pattern=pattern):
+        # None reads the repo's own .gitignore; True is a worktree that already has the folder, so nothing is linked.
+        rows = ((".venv", None, False), (".venv", ".venv/\n", False), ("node_modules", "node_modules/\n", False),
+                ("node_modules", "node_modules\n", False), ("node_modules", "\n", False), ("node_modules", "node_modules\n", True))
+        for i, (folder, pattern, already) in enumerate(rows):
+            with self.subTest(folder=folder, pattern=pattern, already=already):
                 main, wt = self.root / f"lmain{i}", self._repo_with_gitignore(f"lwt{i}", pattern)
                 (main / folder).mkdir(parents=True)
-                self.assertTrue(cmd_land.link_venv(main, wt))
-                self.assertTrue((wt / folder).is_symlink())
-                self.assertNotIn(folder, git(wt, "status", "--porcelain").stdout)
-                git(wt, "add", "-A")
-                self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
+                if already:
+                    (wt / folder).mkdir(parents=True)
+                self.assertEqual(not already, cmd_land.link_venv(main, wt))
+                self.assertEqual(not already, (wt / folder).is_symlink())
+                if not already:
+                    self.assertNotIn(folder, git(wt, "status", "--porcelain").stdout)
+                    git(wt, "add", "-A")
+                    self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
 
     def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
         main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
@@ -962,6 +968,9 @@ class TestAfterLandingStep(Base):
     def lines(self):
         return [i for i in cmd_owner.open_items() if str(i.get("key", "")).startswith("after-landing:")]
 
+    def assertNoneQueued(self):
+        self.assertEqual([], cmd_owner.items())
+
     def test_a_drain_landing_names_the_step_in_the_owner_queue_one_notification_and_one_log_line(self):
         self.body = self.BODY
 
@@ -990,20 +999,14 @@ class TestAfterLandingStep(Base):
         self.assertIn(item["step"], out.splitlines())
         self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
-    def test_a_section_that_says_there_is_nothing_to_run_queues_no_line(self):  # #1796
-        for body in ("**After landing**\n- Nothing to run on an install\n\nEpic: #1\nBlocked by: none.\n\nPriority: P1. Size: XS.",
-                     "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.",
-                     "**After landing**: Nothing",
-                     "Scenario: After landing, the page is level.\nThe machine step is automatic."):
-            with self.subTest(body=body), open(os.devnull, "w") as log:
-                _, out = quiet(cmd_land.pending_step, self.wt, "9", body, log)
-                self.assertEqual([], cmd_owner.items())
-                self.assertEqual("", out)
-
-    def test_the_step_holds_only_its_own_sections_text(self):  # #1796
+    def test_a_section_decides_whether_a_machine_step_is_queued_and_what_it_holds(self):  # #1796: None means no line is queued
         ends = ("## Notes\nmore", "**Check before landing**\nmore", "**Notes:**\r\nmore", "Epic: #1", "Blocked by: none.", "**Priority:** P1.",
                 "Existing coverage checked: none.", "Fit: more", "Files area: a.py", "Removes tests: a.py::t")
-        rows = [(f"## After landing\r\n\r\nRun x.\r\n{end}", "Run x.") for end in ends]
+        rows = [(body, None) for body in (
+                "**After landing**\n- Nothing to run on an install\n\nEpic: #1\nBlocked by: none.\n\nPriority: P1. Size: XS.",
+                "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.", "**After landing**: Nothing",
+                "Scenario: After landing, the page is level.\nThe machine step is automatic.")]
+        rows += [(f"## After landing\r\n\r\nRun x.\r\n{end}", "Run x.") for end in ends]
         rows += [("**After landing, on each install**\nRun x.", "Run x."), ("### Machine step (each server)\nRun x.", "Run x."),
                  ("## After landing\nRun x.\n**Machine step:** run y.", "Run x. run y."),
                  ("## After landing\nNothing.\n## Machine step\nRun x.", "Run x."),
@@ -1011,14 +1014,18 @@ class TestAfterLandingStep(Base):
         with open(os.devnull, "w") as log:
             for number, (body, step) in enumerate(rows):
                 with self.subTest(body=body):
-                    quiet(cmd_land.pending_step, self.wt, str(number), body, log)
-                    self.assertEqual(f"{cmd_land.PENDING} for story #{number}: {step}", self.lines()[-1]["step"])
+                    _, out = quiet(cmd_land.pending_step, self.wt, str(number), body, log)
+                    if step is None:
+                        self.assertNoneQueued()
+                        self.assertEqual("", out)
+                    else:
+                        self.assertEqual(f"{cmd_land.PENDING} for story #{number}: {step}", self.lines()[-1]["step"])
 
     def test_a_refused_landing_adds_no_owner_line(self):
         self.body = self.BODY
         (self.wt / "dirty.txt").write_text("d")
         self.assertEqual(1, self.land()[0])
-        self.assertEqual([], cmd_owner.items())
+        self.assertNoneQueued()
 
     def test_an_open_line_is_not_added_twice_and_leaves_the_stop_line_alone(self):
         cmd_owner.add("drain", "Story #9 waits on you", extra={"key": "policy-stop:#9", "story": 9})
@@ -1697,14 +1704,6 @@ class TestLandDecisions(Plain):
         for p in procs:
             p.communicate()
         self.assertEqual(1, results.count("won"), results)
-
-    def test_an_existing_node_modules_is_left_alone(self):  # the table test above asserts the link
-        main = self.root / "nmain"
-        (main / "node_modules").mkdir(parents=True)
-        own = self.root / "nwt2"
-        (own / "node_modules").mkdir(parents=True)
-        self.assertFalse(cmd_land.link_venv(main, own))
-        self.assertFalse((own / "node_modules").is_symlink())
 
     def test_the_body_is_read_over_rest_with_a_null_body_read_as_empty(self):
         with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), \
