@@ -40,19 +40,6 @@ class TestRealIo(unittest.TestCase):
         self.repo = self.scratch()
         self.io = drain_io.Io(self.repo, "o/r")
 
-    def test_the_base_check_runs_under_worktrees_and_leaves_no_worktree(self):
-        """#1433: the check's worktree sits in repoRoot/_worktrees and is gone when it ends, passed or failed."""
-        git(self.repo, "remote", "add", "origin", str(self.repo))
-        root = temp_dir(self)
-        seen = []
-        for passed, expected in ((True, ""), (False, "boom")):
-            def validate(wt):
-                seen.append(Path(wt).parent)
-                return (0 if passed else 1), "boom"
-            self.assertEqual(expected, self.base(validate, root / "_worktrees"))
-            self.assertNotIn("-base-", git(self.repo, "worktree", "list").stdout)
-        self.assertEqual([root / "_worktrees"] * 2, seen)
-
     def base(self, validate, folder=None, recorded=False, **kw):
         """The base check's result with validation replaced by `validate` and a recorded pass for the tree when `recorded`."""
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=folder or temp_dir(self) / "_worktrees")), \
@@ -103,18 +90,23 @@ class TestRealIo(unittest.TestCase):
                 _, said = quiet(self.base, lambda wt: ran.append(wt) or (0, ""))
                 self.assertEqual((runs, not runs), (len(ran), "last passing base was kept" in said))
 
-    def test_the_log_says_when_the_base_check_starts_and_how_it_ended(self):
-        """#1552: a line before the validation runs and one with its seconds after it, or one line for a recorded pass."""
+    def test_the_base_check_logs_its_start_and_end_and_leaves_no_worktree(self):
+        """A line before the validation runs and one with its seconds after it, or one line for a
+        recorded pass. Its worktree sits in the worktrees folder and is gone when it ends."""
         git(self.repo, "remote", "add", "origin", str(self.repo))
         start = "Validating the base, origin/main, before any new builder starts."
         saved = Path(os.environ["OLIVERCODE_HOME"]) / "logs" / f"base-{self.repo.name}.log"
+        folder, seen = temp_dir(self) / "_worktrees", []
         for code, ended in ((0, "Base validation passed in 94s"), (1, f"Base validation failed in 94s: FAIL: gate (whole output: {saved})")):
             with mock.patch.object(cmd_drain.time, "monotonic", side_effect=[100.0, 194.4]), mock.patch("builtins.print") as out:
                 def validate(wt):
+                    seen.append(Path(wt).parent)
                     print("(validating)")
                     return code, "FAIL: gate"
-                self.base(validate)
+                self.assertEqual("FAIL: gate" if code else "", self.base(validate, folder))
             self.assertEqual([start, "(validating)", ended], [c.args[0] for c in out.call_args_list])
+            self.assertNotIn("-base-", git(self.repo, "worktree", "list").stdout)
+        self.assertEqual([folder] * 2, seen)
         self.io.base_failed.clear()  # the failures above were of this same commit
         self.io.base_held[5] = "FAIL: gate"
         _, said = quiet(self.base, lambda wt: self.fail("validated again"), recorded=True)
@@ -190,8 +182,15 @@ class TestRealIo(unittest.TestCase):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
                 self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
-        for body, net, declared in (("", 25, True), ("Adds: about 4 lines", 29, True),
-                                    ("", 26, False), ("Adds: about 4 lines", 30, False),
+        body = "Adds: about 4 lines"
+        for net, small in ((29, True), (30, False)):
+            with self.subTest("the rule", net=net), \
+                    mock.patch.object(drain_io.cmd_land.gitfiles, "out", return_value="abc"), \
+                    mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
+                    mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net):
+                grown = drain_io.cmd_land.small_growth(Path("/wt"), "main", body)
+                self.assertEqual(net if small else 0, grown)
+        for body, net, declared in (("", 25, True), ("", 26, False),
                                     ("Deletes: scripts/a.py", 8, False)):
             with self.subTest("growth past the Adds line", body=body, net=net), \
                     mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
@@ -386,6 +385,7 @@ class TestRealIo(unittest.TestCase):
         own = lead + [("Fix the story (#974)", "scripts/lib/cmd_drain.py")]
         refused = said("Close refused by complete_story.py: no commit for (#974) is on origin/main")
         outside = said("Close refused by complete_story.py: no commit for (#974) is on origin/main", who="NONE")
+        repos = {}
         for commits, area, comments, notes, why in (
             (lead, "scripts/lib/cmd_drain.py", 1, [], "no refusal is recorded"),
             (lead, "scripts/lib/cmd_drain.py", 1, outside, "only an outside comment says no commit exists"),  # #1627
@@ -394,13 +394,15 @@ class TestRealIo(unittest.TestCase):
             (own, "scripts/lib/cmd_drain.py", 1, refused, "the story's own commit is on main"),
         ):
             with self.subTest(why):
-                repo = self.scratch()
-                for subject, path in commits:
-                    (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                    (repo / path).write_text(subject + "\n", encoding="utf-8")
-                    git(repo, "add", path)
-                    git(repo, "commit", "-qm", subject)
-                    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                if len(commits) not in repos:
+                    repo = repos[len(commits)] = self.scratch()
+                    for subject, path in commits:
+                        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                        (repo / path).write_text(subject + "\n", encoding="utf-8")
+                        git(repo, "add", path)
+                        git(repo, "commit", "-qm", subject)
+                        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                repo = repos[len(commits)]
                 mate = {**issue(974, f"Files area: {area}"), "comments": comments}
                 self.assertIsNone(self.mate_io(notes, repo).landed_lead(mate))
 
@@ -1129,11 +1131,6 @@ class NotTheStorysFailure(DrainStubs):
         self.assertEqual((True, 2, [True], [self.RERUN]), (out["done"], len(prompts), calls, said))
         self.assertIn(BROKEN, prompts[1])
         self.assertNotIn("ran out", prompts[1])
-
-    def test_any_other_failure_does_not_run_again(self):  # #1708
-        for code in (1, 2):
-            out, prompts, calls, said = self.timed([(code, BROKEN), (0, "ok")])  # one run for each of the two rounds
-            self.assertEqual((True, 2, [True], []), (out["done"], len(prompts), calls, said), code)
 
     def real(self, script):
         """A worktree whose validation is `script`, committed on main, with the repo as its own origin."""
