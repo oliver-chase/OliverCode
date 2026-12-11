@@ -197,7 +197,7 @@ def record_change(repo: dict, story: int, field: str, old, new) -> None:
 def unsafe(text: str, repo: dict) -> str:
     """Why text may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
     leaves out the story's own repo. A reviewer's reply is scrubbed first, so the name check reads what an owner's answer or a report names."""
-    if cmd_owner.holds_secret(text) or any(shape.search(text) for shape in cmd_status.secret_shapes()):
+    if cmd_owner.holds_secret(text):
         return "it holds a secret"
     if repo_name_guard.refusal(text, repo_name_guard.others(repo["slug"])):
         return "it names a private repo"

@@ -151,7 +151,13 @@ class TestPreparedOwnerSteps(unittest.TestCase):
                      ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--decision"],
                      ["--step", "Pick a price", "--decision", "--check", "the price page"],
                      ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"],
-                     ["--step", " ".join(["word"] * 41), "--decision"]):  # a question of more than 40 words (#2358)
+                     ["--step", " ".join(["word"] * 41), "--decision"],  # a question of more than 40 words (#2358)
+                     ["--step", "ghp_" + "a" * 36, "--decision"],  # a bare vendor token, with no label, is refused as a labelled one is
+                     ["--step", "sk-ant-api03-" + "b" * 20, "--decision"],
+                     ["--step", "AKIA" + "Q" * 16, "--decision"],
+                     ["--step", "xoxb-" + "1" * 12 + "-abcdef", "--decision"],
+                     ["--step", "AIza" + "c" * 35, "--decision"],
+                     ["--step", "github_pat_" + "d" * 22, "--decision"]):
             code, out = self.run_cmd("add", "--session", "s1", *argv)
             self.assertEqual(1, code, argv)
             self.assertIn("Refused", out)

@@ -94,9 +94,11 @@ def _luhn(number: str) -> bool:
 
 
 def holds_secret(text: str) -> bool:
-    """True when `add` refuses the text as a password, card number, key or code: a keyword value, or a digit run
-    that passes the Luhn check."""
-    return bool(_KEYWORD.search(text) or any(_luhn(m.group()) for m in _DIGITS.finditer(text)))
+    """True when `add` refuses the text as a password, card number, key or code: a keyword value, a digit run
+    that passes the Luhn check, or a vendor token the commit gate's secret patterns match."""
+    from lib import cmd_status  # local: cmd_status imports this module
+    return bool(_KEYWORD.search(text) or any(_luhn(m.group()) for m in _DIGITS.finditer(text))
+                or any(shape.search(text) for shape in cmd_status.secret_shapes()))
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",

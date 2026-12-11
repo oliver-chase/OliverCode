@@ -873,10 +873,10 @@ def _safe(value, limit: int | None = 160) -> str:
     before the cut, so no part of one slips through."""
     flat = " ".join(str(value or "").split())
     try:
-        shapes = secret_shapes()
+        held = cmd_owner.holds_secret(flat)
     except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes
         return "(left out, since the secret patterns could not be read)"
-    if cmd_owner.holds_secret(flat) or any(shape.search(flat) for shape in shapes):
+    if held:
         return "(left out, since it looks like it holds a secret)"
     return text(EMAIL.sub("(email left out)", flat), limit)
 
