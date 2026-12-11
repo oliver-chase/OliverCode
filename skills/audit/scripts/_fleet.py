@@ -8,6 +8,9 @@ from pathlib import Path
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
+# sweep.py's kinds that are listed and never candidates: a recorded shortcut, and a cutoff or refusal with no test,
+# since a test is owed only where a failure does harm.
+LISTED = ("debt", "edge", "untested-refusal")
 
 
 def fleet_root():
@@ -47,7 +50,7 @@ def validation_command(repo):
     """The repo's own validation as a shell command, or None when it has none: scripts/validate.sh, then the `npm run NAME`
     that its CLAUDE.md names and package.json defines, then its validate or check script. A copy of scripts/lib/agent_loop.py's
     validation_command, kept because this skill runs alone in any fleet, where OliverCode's lib may be absent, and because
-    fleet_check and done_check run it through a shell as a string."""
+    fleet_check and done_check run it through a shell as a string. test_fleet holds the two equal."""
     repo = Path(repo)
     if (repo / "scripts/validate.sh").is_file():
         return "bash scripts/validate.sh"

@@ -24,8 +24,8 @@ Kinds:
     absent-text  an assertNotIn literal that no tracked file outside tests holds
     untested-refusal  a Refused, SystemExit or sys.exit message literal that no test contains
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, or a long
-                 function docs/LIMITS.json records with its reason; own section, never a candidate
-Every row is a candidate for a reader to judge: a hook entry point or a CLI
+                 function docs/LIMITS.json records with its reason
+The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 """
@@ -37,7 +37,7 @@ import re
 import sys
 from pathlib import Path
 
-from _fleet import is_test, quoted, read, tracked as git_tracked
+from _fleet import LISTED, is_test, quoted, read, tracked as git_tracked
 from cut_measure import alike, functions
 
 CODE = {".py", ".sh", ".js", ".ts"}
@@ -471,20 +471,21 @@ def sweep(repo):
 
 
 def show(kind, where, detail):
-    print(f"{kind:11} {quoted(where)}  {detail}")
+    print(f"{kind:11} {quoted(where)}  {' '.join(detail.splitlines())}")  # one row, one line
 
 
 def main(argv):
     repo = argv[1] if len(argv) > 1 else "."
     rows = sweep(repo)
-    for kind, where, detail in rows:
-        if kind != "debt":
-            show(kind, where, detail)
-    debt = [r for r in rows if r[0] == "debt"]
-    if debt:
-        print("debt:")
-        for kind, where, detail in debt:
-            show(kind, where, detail)
+    for row in rows:
+        if row[0] not in LISTED:
+            show(*row)
+    for listed in LISTED:
+        mine = [r for r in rows if r[0] == listed]
+        if mine:
+            print(f"{listed}:")
+            for row in mine:
+                show(*row)
     return 0
 
 

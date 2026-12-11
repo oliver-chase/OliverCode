@@ -11,6 +11,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _fleet  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib import agent_loop  # noqa: E402
+
 
 class ScanRoot(unittest.TestCase):
     def test_no_path_argument_returns_the_default(self):
@@ -63,11 +66,21 @@ class Tracked(unittest.TestCase):
     def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+
+            def same():  # _fleet's copy and the loop's own
+                self.assertEqual(" ".join(agent_loop.validation_command(root) or []) or None, _fleet.validation_command(root))
+
+            same()
             self.assertIsNone(_fleet.validation_command(root))
             (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
             self.assertEqual("npm run check", _fleet.validation_command(root))
+            same()
             (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
             self.assertEqual("npm run verify", _fleet.validation_command(root))
+            same()
+            (root / "scripts").mkdir()
+            (root / "scripts" / "validate.sh").write_text("true\n")
+            same()
 
 
 class FleetRoot(unittest.TestCase):

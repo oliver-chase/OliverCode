@@ -1,9 +1,11 @@
 import atexit
+import io
 import shutil
 import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import sweep
@@ -154,3 +156,7 @@ class SweepTest(unittest.TestCase):
                           ("debt", "scripts/lib/a.py:1", "500 rows, move to sqlite")],
                          sorted(r for r in rows if r[0] == "debt"))
         self.assertEqual([], [r for r in rows if r[0] != "debt" and r[1] == "scripts/lib/a.py:1"])
+        out = io.StringIO()
+        with redirect_stdout(out):  # a literal with newlines must not print a blank or a second row
+            sweep.show("untested-refusal", "a.py:4", "bad\n\ninput\n")
+        self.assertEqual(1, len(out.getvalue().splitlines()))

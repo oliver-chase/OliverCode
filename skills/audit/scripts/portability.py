@@ -7,7 +7,7 @@ Usage:
     portability.py --staged [repo]   # the skill rows of each skill that holds a path named on standard input, as the index holds it
     portability.py --help            # prints this text
 Exit codes: 0 for no blockers, 1 when any blocker is found, 2 when --skills finds no SKILL.md.
-Each blocker prints as one `kind  where  detail` row. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
+Each blocker prints as one `kind  where  detail` row. A repo row that docs/AUDIT-ACCEPTED.md accepts prints and is not counted. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
 counts and file paths only: never an address, a secret value or a commit hash. A path with a space prints in double quotes. A home-path row names the account folder.
 Kinds:
     secret-file      a tracked credential file (.env, key, token or credentials file)
@@ -391,7 +391,8 @@ def main(argv):
         print(f"opted-out: {quoted(path)}")
     if not skills_only:
         print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
-    blockers = [r for r in rows if r[0] != "note"]
+    kept = set() if skills_only else accepted(target)  # skill rows come filtered, and --staged reads HEAD's list
+    blockers = [r for r in rows if r[0] != "note" and r[:2] not in kept]
     print(f"portability: {len(blockers)} blocker(s)")
     return 1 if blockers else 0
 

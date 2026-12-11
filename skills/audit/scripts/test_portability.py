@@ -116,7 +116,7 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("history-secret", kinds(root))
 
     def test_history_secrets_match_any_case_and_unquoted_and_count_every_commit(self):
-        files = {"README.md": "# T\n", "LICENSE": "x\n"}
+        files = {"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n"}
         root = repo(files, email=NOREPLY)
         for i in range(12):
             (root / "c.env").write_text("Api" + "Key=" + chr(97 + i) * 24 + "\n")
@@ -124,6 +124,10 @@ class PortabilityTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "commit", "-qm", str(i)], check=True, capture_output=True, env=NOREPLY_ENV)
         rows = [r for r in portability.scan(root)[0] if r[0] == "history-secret"]
         self.assertEqual([("history-secret", "12-commits")], [r[:2] for r in rows])
+        (root / "docs").mkdir()
+        for accepted, code in (("", 1), ("Accepted: history-secret 12-commits - made-up fixture\n", 0)):
+            (root / "docs" / "AUDIT-ACCEPTED.md").write_text(accepted)
+            self.assertEqual(code, run_main(root)[0], accepted)
 
     def test_a_branch_other_than_the_checked_out_one_is_scanned(self):
         root = repo({"README.md": "# T\n", "LICENSE": "x\n"}, email=NOREPLY)

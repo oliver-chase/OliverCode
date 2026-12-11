@@ -34,8 +34,8 @@ For verification (SKILL.md step 4): Before readers start, run
 `audit_ledger.py <target> --check-claim FILE --claim TEXT` to drop earlier rejections. Run
 `findings.py LEDGER verdicts --from FILE --claims DIR --session S` to record verdicts. Run
 `findings.py LEDGER report --brief --session S --epic N` for the reader's brief. File each
-verdict with `findings.py LEDGER file --session S --id F3 --issue 812`. Run `findings.py LEDGER
-reject FILE --claim TEXT` for rejected findings.
+verdict with `findings.py LEDGER file --session S --id F3 --issue 812`. `verdicts` remembers each
+rejected claim; remember any other with `audit_ledger.py <target> --reject FILE --claim TEXT`.
 
 Exit 1 on a refusal, with the reason. Tests: python3 -m unittest test_findings
 """
@@ -48,7 +48,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from _fleet import BACKLOG_SKILL
+from _fleet import BACKLOG_SKILL, LISTED
 from check_report import LENSES
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -163,8 +163,15 @@ def _join(keep, other):
     return "; ".join(p for i, p in enumerate(parts) if _norm(p) not in [_norm(q) for q in parts[:i]])
 
 
+def _confirmed(row):
+    return (row["verdict"] or {}).get("status") == "confirmed"
+
+
 def _absorb(keep, other, led):
-    keep["priority"] = min((p for p in (keep["priority"], other["priority"]) if p), default=None)
+    judged = [r for r in (keep, other) if _confirmed(r)]  # a confirmed priority outranks an unjudged one
+    keep["priority"] = min((r["priority"] for r in judged or (keep, other) if r["priority"] in SCALE), default=None)
+    if judged:
+        keep["verdict"] = judged[0]["verdict"]
     for field in ("defect", "evidence", "fix"):
         keep[field] = _join(keep[field], other[field])
     keep["rule"] = keep["rule"] or other["rule"]
@@ -208,7 +215,7 @@ def cross(led, session):
 
 def verdict(led, session, fid, reader, status, priority="", blocker="", evidence=""):
     """A reader who did not write the finding tries to refute it. Confirmed takes a priority, unproven names its blocker
-    and carries no priority, rejected leaves the board and the report."""
+    and carries no priority, rejected leaves the board and the report. An unproven verdict leaves a confirmed one."""
     _owner(led, session)
     _crossed(led, "run cross first, so each merged finding gets one verdict")
     row = _find(led, fid)
@@ -218,6 +225,8 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
         raise Refused(f"status {status!r} is not a verdict. Fix: use confirmed, unproven or rejected")
     if status == "unproven" and not blocker.strip():
         raise Refused("an unproven finding names its blocker. Fix: pass --blocker with what stopped the proof")
+    if status == "unproven" and _confirmed(row):  # a reader who could not prove it has not refuted it
+        return row["id"]
     if status == "confirmed":
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
@@ -351,13 +360,13 @@ def _finding_row(f):
 
 
 def _flagged(script, out):
-    """The rows of a script's output that name a finding: every sweep row but its debt rows (listed, never candidates),
+    """The rows of a script's output that name a finding: every sweep row but its LISTED kinds (never candidates),
     and of cut_measure only the test rows with a repeated, text-only or doc-reading count, since its other rows measure
     commits."""
     lines = out.splitlines()
     if script == "cut_measure.py":
         return [l for l in lines if l.startswith("test\t") and any(int(n) for n in l.split("\t")[4:7])]
-    return [l for l in lines if not l.startswith(("debt:", "debt "))]
+    return [l for l in lines if l.split()[0].rstrip(":") not in LISTED]
 
 
 def _clean_rows(target, chunks):
@@ -550,6 +559,7 @@ def body(epic, f, files, near=(), new=()):
     creates = f"Creates: {', '.join(new)}\n" if new else ""
     coverage = (f"the audit verified each defect by running it or reading the code (findings {f['id']}); "
                 f"{checked}. second opinion skipped: the verifier's run is the second reading")
+    changes = "".join(f"Change: {'new' if p in new else 'edit'} {p}, apply finding {f['id']}\n" for p in files)
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, "
             f"so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n  Scenario: Finding {f['id']} is fixed\n"
@@ -560,6 +570,7 @@ def body(epic, f, files, near=(), new=()):
             f"Existing coverage checked: {coverage}.\n\n"
             f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
+            f"{changes}Tests: change, an existing test of these files, where the fix changes behavior\n"
             f"{removes}{creates}Files area: {', '.join(files)}\n")
 
 
@@ -739,7 +750,7 @@ def _ledger_cmd(path, led, cmd, opts, flags):
     elif cmd == "verdict":
         fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
                                                        "priority", "blocker", "evidence")))
-        print(f"{fid} {opts['status']}")
+        print(f"{fid} {_find(led, fid)['verdict']['status']}")
     elif cmd == "file":
         fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"))
         print(f"{fid} filed as #{str(opts.get('issue')).lstrip('#')}")

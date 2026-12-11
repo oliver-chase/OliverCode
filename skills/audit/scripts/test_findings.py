@@ -232,6 +232,17 @@ class Verdicts(Base):
         findings.file_issue(self.led, "lead", "F2", 901)
         self.assertNotIn("F1", findings.report(self.led, "lead"))
 
+    def test_a_later_unproven_verdict_leaves_a_confirmed_one(self):
+        self.crossed()
+        confirm(self.led, "F1", "P1")
+        findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="no run")
+        self.led["cross"] = False  # a later wave's line, merged into the same finding
+        findings.add(self.led, "skills", item(where="a.py:0", defect="d0", priority="P0"))
+        findings.cross(self.led, "lead")
+        findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="no run")
+        (row,) = self.led["findings"]
+        self.assertEqual(("confirmed", "P1"), (row["verdict"]["status"], row["priority"]))
+
     def test_a_confirmed_finding_needs_a_priority_and_a_known_status(self):
         self.crossed()
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
@@ -376,6 +387,7 @@ class Pipeline(Base):
             if "check_story_format.py" in line:
                 text = Path(args[2]).read_text(encoding="utf-8")
                 problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, new=True)
+                            + check_story_format.plan_problems(text, self.target)
                             + check_story_format.overlap_problems(text, open_stories))
                 checks.extend(problems)
                 return int(bool(problems)), "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems), ""
@@ -383,6 +395,7 @@ class Pipeline(Base):
         code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
         self.assertEqual(code, 0, out)
         self.assertTrue(any("Open story #77" in part for part, _ in checks))
+        self.assertFalse([part for part, _ in checks if "Open story" not in part])
         self.assertEqual([g[-2:] for g in guards], [["--repo", "acme/widgets"]] * 2)
         skill = next(b for b in posted if "Files area: skills/a.md, scripts/lib/new_part.py" in b)
         for part in ("Blocked by: none.", "Related: #77 (Files area overlaps)", "the open-story check at filing names #77",
