@@ -358,12 +358,15 @@ def command_place() -> int:
 def rebuild_stale_hooks(apply: bool) -> list[str]:
     """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch:
     rebase it onto that branch, then build its hooks again. A merged worktree is retired by `clean`
-    itself, and a dirty one is kept. A rebase that conflicts is aborted and named."""
+    itself, and a dirty one or one a builder holds is kept. A rebase that conflicts is aborted and named."""
     from lib import agent_loop, cmd_land, health_standards, placement
     lines = []
     for wt in placement.worktrees():
         base = f"origin/{agent_loop.default_branch(wt.path)}"
         if wt.dirty or wt.merged or not health_standards.stale_hook(wt.path, base):
+            continue
+        if why := placement.held_reason(wt):  # a builder may be working in it, so a rebase would change it under them
+            lines.append(f"KEPT {wt.path} ({why}), so it is not rebased")
             continue
         if not apply:
             lines.append(f"REBUILD {wt.path} (its hooks predate {base}; run with --apply to rebase "

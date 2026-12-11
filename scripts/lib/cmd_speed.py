@@ -36,9 +36,14 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
     rows = [r for r in every if intake.runner(r) == "drain"
             and (str(r["slug"]).lower() == slug.lower() if r.get("slug")
                  else str(r.get("repo")).lower() in names)]
-    midnight = datetime.fromtimestamp(now, timezone.utc).astimezone(local_config.zone())
-    midnight = midnight.replace(hour=0, minute=0, second=0, microsecond=0)
-    start = (midnight - timedelta(days=days - 1)).timestamp()
+    zone = local_config.zone()
+    today = datetime.fromtimestamp(now, timezone.utc).astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+
+    def midnight(back: int) -> int:  # the local midnight `back` days ago, so a clock change makes a 23 or 25 hour day
+        wall = today - timedelta(days=back)
+        return int((wall.replace(tzinfo=zone) if zone else wall.astimezone()).timestamp())
+
+    start = midnight(days - 1)
     kept = _summaries(names, start)
     if not any(r.get("stage") == "landed" and status.epoch(r.get("at")) >= start for r in rows) \
             and not any(s["landed"] for _, s in kept):
@@ -48,8 +53,11 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
     kept = [(at, s) for at, s in kept if at < first]
     cut = max((at + agent_loop.SUMMARY_SECONDS for at, _ in kept), default=0)
     rows = [r for r in rows if status.epoch(r.get("at")) >= cut]
-    step = 7200 if days == 1 else 86400
-    windows = [(at, min(at + step, now)) for at in range(int(start), int(now), step)]
+    if days == 1:
+        windows = [(at, min(at + 7200, now)) for at in range(start, int(now), 7200)]
+    else:
+        edges = [midnight(back) for back in range(days - 1, -2, -1)]
+        windows = [(a, min(b, now)) for a, b in zip(edges, edges[1:]) if a < now]
     splits = status.window_split(windows, [{"slug": slug, "name": name}], every)
     tagged = [(slug, r) for r in rows]
     stories, stops = status.usage_stories(tagged), status.usage_stops(tagged)

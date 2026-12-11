@@ -290,6 +290,14 @@ class TestNewRepo(SetupCase):
         self.assertEqual("", backlog_setup.commit_msg_problem(self.repo, backlog_setup.repo_gates.hook_templates(REPO_ROOT)))
         self.assertEqual(".githooks", git(self.repo, "config", "--get", "core.hooksPath").stdout.strip())
 
+    def test_apply_keeps_the_repos_own_commit_msg_hook(self):
+        own = self.repo / ".githooks" / "commit-msg"
+        own.parent.mkdir()
+        own.write_text("#!/bin/sh\nexit 0\n")
+        self.run_setup()
+        self.assertEqual("#!/bin/sh\nexit 0\n", own.read_text())
+        self.assertIn("Kept", self.text)
+
     def test_apply_refuses_and_names_each_hook_it_would_stop(self):
         hooks = [self.repo / ".git" / "hooks" / name for name in ("pre-commit", "pre-push")]
         for hook in hooks:

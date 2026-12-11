@@ -150,6 +150,12 @@ class TestRecordedWrites(Isolated):
         self.assertEqual([], self.replay(["issue", "close", "1"]))
         self.assertEqual([], recorded_writes(self.home))
 
+    def test_a_rest_hold_sends_no_rest_write_and_keeps_it_queued(self):
+        gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
+        rest = ["api", "-X", "POST", "repos/o/r/issues/1/comments", "-f", "body=a"]
+        self.assertEqual([["gh", "issue", "close", "1"]], self.replay(rest, ["issue", "close", "1"]))
+        self.assertEqual([["gh", *rest]], [r["argv"] for r in gh_budget._read()])
+
     def test_a_recorded_write_is_sent_at_the_cap_and_a_replay_holds_there(self):
         for name, seeded, lane in (("cap", [time.time() - 10] * 250, ""), ("share", [int(time.time()) - 10] * 150, "drain")):
             with self.subTest(name):

@@ -897,7 +897,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ())}
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ()),
+               *(("dead weight",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 

@@ -260,7 +260,7 @@ def replay(run=None) -> str:
     twice. One refused because its card is archived can never be sent, so it leaves the queue at once as dropped (#1810). Any other
     failure stays queued and counted, and after OWNER_AFTER failures it moves to the owner queue. A rate limit stops the run and
     counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
-    in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs. An empty queue returns '' and makes no gh call."""
+    in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs, and while REST is held no REST write does. An empty queue returns '' and makes no gh call."""
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -284,6 +284,9 @@ def _replay(run) -> str:
     for row in rows:
         argv = row.get("argv", [])
         cmd = " ".join(argv)[:80]
+        if not _guard().spends_points(" ".join(argv)) and blocked_until("rest"):
+            lines.append(f"held: {cmd} (REST is held until about {_clock(blocked_until('rest'))}, so it stays queued)")
+            continue
         if sends_a_write(argv):
             why = reserve_write(lane=row.get("lane", ""))  # before the send, so a record that fails sends nothing
             if why:

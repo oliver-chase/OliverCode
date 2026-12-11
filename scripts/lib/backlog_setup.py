@@ -374,7 +374,10 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     # 4. Hook
     hooks, unset = hooks_dir_for(target)
     templates = repo_gates.hook_templates(oc_root)
-    if commit_msg_problem(target, templates):
+    own = hooks / "commit-msg"
+    if own.is_file() and own.read_bytes() != (templates / "commit-msg").read_bytes():
+        out(f"Kept {own}, the repo's own commit-msg hook. It differs from the story-reference template, so add the template's story check to it by hand.")
+    elif commit_msg_problem(target, templates):
         changes.append(f"install the story-reference commit-msg hook in {hooks}")
         if apply:
             deploy_hook(hooks, templates, "commit-msg")

@@ -21,6 +21,7 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 # A fault in OliverCode's own code is the maintainer's: an install whose settings name no engineBranch neither reads nor files one.
 DAILY_CAP = 3
 MAX_READS = 3
+SEEN_DAYS = 90  # how long a not-a-bug verdict stays in bug-seen.json
 LOG_LINES = 40  # the end of a failing CI job's log, which is where the failure is
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
 OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
@@ -352,6 +353,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 entry.update(drafted)
                 new += file_entry(entry) is None
     finally:
+        old = failure_log.stamp(((now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(days=SEEN_DAYS)).timestamp())
+        for sig in [k for k, e in seen.items() if e.get("verdict") == "not a bug" and not e.get("story") and isinstance(e.get("at"), str) and e["at"] < old]:
+            del seen[sig]  # a read verdict that old only costs one more read if the failure comes back
         try:
             failure_log.write_private(seen_path(), json.dumps(data, indent=1))
         except OSError:

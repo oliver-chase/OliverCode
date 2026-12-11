@@ -722,6 +722,7 @@ class RunnerWrites(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual([], recorded_writes(self.home))
         sent = []
+        cmd_drain.gh_budget.clear()  # the hold has lapsed, and a replay inside it sends no REST write
         cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"]], sent)
         self.assertEqual([int], [type(t) for t in recorded_writes(self.home)])

@@ -689,10 +689,16 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
         (self.main / "c.txt").write_text("c"); git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Stage c (#2)")
         git(self.main, "push", "-q", "origin", "staging")  # staging holds a commit main does not, so a rebase onto main would not match
         stale = placement.Worktree(self.wt, "story/9", False, False, self.main)
-        with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
-                mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
-                mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(cmd_land, "prepare_worktree", return_value=[]):
-            code, out = quiet(cmd_repo.command_clean, True)
+        def clean(held):
+            with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
+                    mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
+                    mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(cmd_land, "prepare_worktree", return_value=[]), \
+                    mock.patch.object(placement, "held_reason", return_value=held):
+                return quiet(cmd_repo.command_clean, True)
+        before = git(self.wt, "rev-parse", "HEAD").stdout
+        self.assertIn("KEPT", clean("a dispatch claim holds story #9")[1])  # a story a builder holds is not rebased
+        self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
+        code, out = clean("")
         self.assertEqual(0, code, out)
         self.assertIn("rebased onto origin/staging", out)
         self.assertEqual(git(self.main, "rev-parse", "origin/staging").stdout, git(self.wt, "rev-parse", "HEAD^").stdout, "the worktree sits on the landing branch")
