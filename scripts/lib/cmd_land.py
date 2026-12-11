@@ -14,6 +14,8 @@ unless a `Pins behavior: file::test` line names it), `RESULT push-failed` (the p
 main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
 minutes while main moves and each rebase is clean). A second land for a story that is already
 running refuses.
+A tree that passed before the rebase is not validated again when the commits the rebase picked
+up change none of the story's files, the tests that import them or the modules those import.
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one and an assertion moved into an existing test file the commit edits; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it. A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses.
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
@@ -105,10 +107,17 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                     code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
                 agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text, "landing")
                 if code == 0:
+                    validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
                     return True
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
+
+
+def _imports(text: str, names: set[str]) -> bool:
+    """Whether an import statement in the Python source `text` names one of `names`."""
+    start = r"^\s*(?:from|import)\b(?:[^(\n]*\([^)]*?|.*?)\b"
+    return any(re.search(rf"{start}{re.escape(n)}\b", text, re.M) for n in names)
 
 
 def validate_tests(wt: Path, base: str) -> list[str]:
@@ -124,7 +133,7 @@ def validate_tests(wt: Path, base: str) -> list[str]:
     for test in sorted(Path(wt, "tests").glob("test_*.py")):
         rel = f"tests/{test.name}"
         text = test.read_text(encoding="utf-8", errors="replace") if names and rel not in changed else ""
-        if rel in changed or any(re.search(rf"^\s*(?:from|import)\b.*\b{re.escape(n)}\b", text, re.M) for n in names):
+        if rel in changed or _imports(text, names):
             found.append(rel)
     return found
 
@@ -494,8 +503,16 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
 
 
 def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[str], log) -> bool:
-    """Squash and rebase on the fetched base and check the commit. True when its tree has a pass
-    on record. Raises _Stop on a refusal."""
+    """Squash and rebase on the fetched base and check the commit. Raises _Stop on a refusal.
+    True when its tree needs no validation: it has a pass on record, or HEAD passed before the
+    rebase and nothing the base gained since changes a file of the story, a test that imports one
+    or a module such a test imports. That pass is then recorded for the new tree, which the
+    pre-push hook reads.
+    shortcut: imports are followed one level, by module name, upgrade when a break lands that a
+    test reaches through a second module or a path it reads."""
+    # the base HEAD passed on, when it did, read before the reset drops that commit
+    passed = validated.recorded_pass(gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
+    prior = gitfiles.out(wt, "merge-base", "HEAD", f"origin/{base}").strip() if passed else ""
     # an earlier try's LIMITS.json amend would conflict with the one main now holds
     gitfiles.run(wt, "reset", "-q", "--keep", head)
     if not squash(wt, story, log):
@@ -531,13 +548,29 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
         log.write(f"Removed tests that story #{story} names: {names}.\n")
         _story_comment(wt, story, f"This commit removes the tests the story names: {names}.",
                        told, log)
-    tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
-    passed = validated.recorded_pass(tree) if tree else None
-    # a pass on record for this tree stands; a rebase that changed it has none
-    if passed:
+    tree = gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip()
+    if passed := validated.recorded_pass(tree):
         log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses "
                   "that record and does not validate again\n")
-    return bool(passed)
+        return True
+    # only a validate.sh repo has its tests mapped to the files they import
+    if not prior or agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
+        return False
+    diff = ("diff", "--name-only", "--no-renames")
+    # every landing moves the ceiling, so its file would tie any two stories together
+    own = set(gitfiles.out(wt, *diff, since, "HEAD").splitlines()) - {limits.LIMITS_FILE}
+    gained = set(gitfiles.out(wt, *diff, prior, since).splitlines())
+    tests = set(validate_tests(wt, since))
+    texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
+                      for t in tests if (wt / t).is_file())
+    modules = {Path(p).stem for p in gained if p.endswith(".py")}
+    if gained & (own | tests) or any(_imports(texts, {m}) for m in modules):
+        return False
+    validated.record(wt, tree)
+    commits = gitfiles.out(wt, "log", "--format=%h %s", f"{prior}..{since}").splitlines()
+    log.write(f"--- {since} gained commits unrelated to this story, so the passed result stands "
+              f"and land does not validate again: {'; '.join(commits)}\n")
+    return True
 
 
 def stack(items: list[tuple[Path, str]]) -> bool:

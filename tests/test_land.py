@@ -480,7 +480,8 @@ class TestLandChatTelemetry(Base):
 
 
 class TestLandReusesAPass(Base):
-    """A tree the runner validated and recorded is pushed without a second validation, and a tree the rebase changed is validated again (#910)."""
+    """A recorded pass is pushed without a second validation, also after a rebase that picked up
+    only unrelated commits. One that reaches the story is validated again."""
 
     def test_a_recorded_pass_for_the_same_tree_is_pushed_without_a_second_validation(self):
         validated.record(self.wt)
@@ -491,15 +492,35 @@ class TestLandReusesAPass(Base):
         log = (self.root / "home" / "land" / "land-main-9.log").read_text()
         self.assertIn("passed validation at", log, "the log names the record land used")
 
-    def test_a_tree_the_rebase_changed_is_validated_again_before_the_push(self):
-        validated.record(self.wt)
-        self.move_main()
-        with mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as validates:
-            self.landed()
-        validates.assert_called_once()
-        [row] = validation_rows()
-        self.assertEqual((0, False), (row["exit"], "failing_line" in row))
-        self.assertIsInstance(row["seconds"], int)
+    def test_a_rebase_validates_again_only_when_it_picked_up_something_of_the_storys(self):
+        lines = "1\n2\n3\n4\n5\n6\n7\n"
+        # what staging changed, its new text, and the validations the landing then runs
+        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 0),
+                                 ("lines.txt", lines.replace("7", "seven"), 1),
+                                 ("dep.py", "x = 1\n", 1),
+                                 ("tests/test_new.py", "import b\n", 1)):
+            with self.subTest(name):
+                self.setUp()
+                self.body = "Adds: about 100 lines"
+                (self.main / "docs").mkdir()
+                (self.main / "tests").mkdir()
+                (self.main / "docs/LIMITS.json").write_text('{"limit": 500}')
+                self.move_main("lines.txt", lines)
+                git(self.wt, "pull", "-q", "--rebase", "origin", "main")
+                self.put("lines.txt", lines.replace("1", "one"))
+                self.put("b.py", "y = 1\n")
+                self.put("tests/test_b.py", "from lib import (b,\n                 dep)\n")
+                git(self.wt, "add", ".")
+                git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
+                validated.record(self.wt)
+                self.move_main(name, text)
+                before = len(validation_rows())
+                self.landed()
+                ran = validation_rows()[before:]
+                self.assertEqual([(0, False)] * runs,
+                                 [(r["exit"], "failing_line" in r) for r in ran])
+                log = (self.root / "home" / "land" / "land-main-9.log").read_text()
+                self.assertEqual(not runs, "Main moves (#1)" in log.partition("unrelated")[2])
 
 
 class TestTouchedTests(unittest.TestCase):
@@ -576,6 +597,7 @@ class TestLandWaitsForATurn(Base):
                 mock.patch.object(cmd_land.time, "monotonic", lambda: self.now):
             self.landed()
         self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
+        self.assertEqual(1, len(validation_rows()))  # main gained only n.txt, so the pass stands
 
     def test_a_conflict_met_after_the_wait_ends_the_land_and_frees_the_turn(self):
         with self.waiting(lambda: self.move_main("b.txt")):

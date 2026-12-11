@@ -831,10 +831,10 @@ class CurrentBase(unittest.TestCase):
         self.assertEqual(("pushed", 0), (word, runs))
         self.assertIn("land reuses that record", log)
 
-    def test_a_base_that_moves_after_the_validation_began_is_validated_again_by_the_landing(self):
+    def test_unrelated_work_landing_after_the_validation_leaves_the_pass_standing(self):
         self.assertTrue(self.check()[0])
         self.move_base()
-        self.assertEqual(("pushed", 1), self.land()[:2])
+        self.assertEqual(("pushed", 0), self.land()[:2])
 
     def test_a_merge_commit_keeps_its_resolution_through_the_rebase(self):
         self.move_base("story.txt", "theirs\n")
