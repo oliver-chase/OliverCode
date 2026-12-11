@@ -188,7 +188,7 @@ class TestRealIo(unittest.TestCase):
                     mock.patch.object(drain_io.cmd_land.gitfiles, "out", return_value="abc"), \
                     mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
                     mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net):
-                grown = drain_io.cmd_land.small_growth(Path("/wt"), "main", body)
+                grown = drain_io.land_gate.small_growth(Path("/wt"), "main", body)
                 self.assertEqual(net if small else 0, grown)
         for body, net, declared in (("", 25, True), ("", 26, False),
                                     ("Deletes: scripts/a.py", 8, False)):
@@ -197,8 +197,8 @@ class TestRealIo(unittest.TestCase):
                     mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net), \
                     mock.patch.object(drain_io.Io, "declare") as declare, \
                     mock.patch.object(drain_io.Io, "branch", return_value="staging"), \
-                    mock.patch.object(drain_io.cmd_land, "small_growth",
-                                      wraps=drain_io.cmd_land.small_growth) as grew, \
+                    mock.patch.object(drain_io.land_gate, "small_growth",
+                                      wraps=drain_io.land_gate.small_growth) as grew, \
                     mock.patch.object(drain_io.Io, "comment") as comment:
                 sessions, out = self.read_commit(TWO_TESTS, body=body)
                 line = f"Adds: about {net} lines"

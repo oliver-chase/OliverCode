@@ -646,8 +646,7 @@ class Io:
             area = intake.files_area(body)
             for word, refusal in (
                     ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
-                    ("cut-grew", lambda: "" if cmd_land.small_growth(worktree, self.branch(), body)
-                     else cmd_land.growth(worktree, since, body)),
+                    ("cut-grew", lambda: land_gate.growth(worktree, since, self.branch(), body)),
                     ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)),
                     ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
                 if text := refusal():
@@ -659,7 +658,7 @@ class Io:
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
         if (out.get("done") and (body := cmd_land.story_body(worktree, str(n))) is not None
-                and (net := cmd_land.small_growth(worktree, self.branch(), body))):
+                and (net := land_gate.small_growth(worktree, self.branch(), body))):
             line = f"Adds: about {net} lines"  # declared now, so no landing slot is refused
             self.declare(n, [line])
             self.comment(n, f"The drain set `{line}` on this story, since its commit adds {net} "

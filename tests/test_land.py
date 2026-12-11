@@ -922,13 +922,13 @@ class TestCutStoryGrowth(Base):
                  ("Removes assertions: a.py::t", False), ("Files area: x", False))
         for body, grows in cases:
             with self.subTest(body=body):
-                refused = cmd_land.growth(self.wt, base, body)
+                refused = land_gate.growth(self.wt, base, "main", body)
                 self.assertEqual(grows, bool(refused))
                 if grows:
                     self.assertIn("adds 3 net line(s)", refused)
                     self.assertIn("grow.txt (+3)", refused)
         git(self.wt, "rm", "-q", "grow.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#2118)")
-        self.assertEqual("", cmd_land.growth(self.wt, base, "Deletes: old.py grow.txt"))
+        self.assertEqual("", land_gate.growth(self.wt, base, "main", "Deletes: old.py grow.txt"))
 
 
 class TestStorySizeGate(Base):
@@ -950,18 +950,18 @@ class TestStorySizeGate(Base):
 
     def test_growth_past_the_declared_lines_is_refused(self):
         self.commit("a\nb\nc\n")
-        adds = "adds 3 net line(s) outside tests and "
-        for line, reason in (("", ""),
-                             ("Adds: about 2 lines", adds + "1 over its `Adds: about 2 lines`"),
-                             ("Adds: about 3 lines", "")):
+        # a 1-line overage lands: small_growth's leniency, the same a build is let pass
+        for line in ("", "Adds: about 2 lines", "Adds: about 3 lines"):
             with self.subTest(line=line):
-                refused = cmd_land.growth(self.wt, "origin/main", line)
-                self.assertIn(reason, refused)
-                self.assertEqual(not reason, not refused)
+                self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", line))
+        self.put("more.py", "\n".join(str(n) for n in range(30)) + "\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow more (#9)")
+        refused = land_gate.growth(self.wt, "origin/main", "main", "Adds: about 2 lines")
+        self.assertIn("31 over its `Adds: about 2 lines`", refused)
         self.put("docs/LIMITS.json", json.dumps({"limit": 100, "noGrowth": True}))
-        refused = cmd_land.growth(self.wt, "origin/main", "")
-        self.assertIn("adds 3 net line(s), tests included", refused)
-        self.assertEqual(0, cmd_land.small_growth(self.wt, "main", ""))
+        refused = land_gate.growth(self.wt, "origin/main", "main", "")
+        self.assertIn("adds 33 net line(s), tests included", refused)
+        self.assertEqual(0, land_gate.small_growth(self.wt, "main", ""))
 
     def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):
         self.body = ("Files area: new.py\nCreates: new.py\n"

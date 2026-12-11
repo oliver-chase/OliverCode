@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, intake
+from lib import gitfiles, intake, limits
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -602,3 +602,44 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded, area)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
+
+
+CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
+SMALL_GROWTH = 25  # net lines the drain declares for a story itself
+
+
+def small_growth(wt: Path, branch: str, body: str) -> int:
+    """The net lines since origin/`branch`, the branch the story lands on, when the size gate
+    refuses them and they pass the story's Adds line, or it has none, by SMALL_GROWTH or fewer.
+    Else 0, as for a story with a Deletes line, or with no Adds line under `noGrowth`."""
+    since = gitfiles.out(wt, "merge-base", f"origin/{branch}", "HEAD").strip()
+    declared = limits.ADDS.search(body)
+    unpaid = not declared and limits.read_limits(wt).get("noGrowth")
+    if CUT_LINE.search(body) or unpaid or not since or not limits.size_refusal(wt, since, body):
+        return 0
+    net = limits.net_lines(wt, since)
+    over = net - (int(declared[1].replace(",", "")) if declared else 0)
+    return net if over <= SMALL_GROWTH else 0
+
+
+def growth(wt: Path, since: str, branch: str, body: str) -> str:
+    """The refusal of a story whose commits grow the files its Deletes line names, or the code past
+    the size it declares, or "". A build may pass a small overage on the promise the drain declares
+    it after, so land excuses the same `small_growth` leftover here, the one place both ask; a
+    Deletes line's growth is never excused, since small_growth returns 0 for one."""
+    if small_growth(wt, branch, body):
+        return ""
+    cut = CUT_LINE.search(body or "")
+    size = limits.size_refusal(wt, since, body)
+    if not cut:
+        return size
+    named = body[cut.start():].split("\n", 1)[0]
+    diff = gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout
+    rows = [line.split("\t") for line in diff.splitlines()]
+    rows = [(int(a), int(d), p) for a, d, p in rows if a.isdigit() and d.isdigit() and p in named]
+    net = sum(a - d for a, d, _ in rows)
+    if net <= 0:
+        return size
+    grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
+    return (f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing "
+            f"landed. Files that grew: {grew}.")

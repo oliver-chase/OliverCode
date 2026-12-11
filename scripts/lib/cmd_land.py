@@ -408,41 +408,6 @@ def unproven(wt: Path, since: str, body: str) -> str:
             "old code, or name it on a Pins behavior line when it guards behavior that already worked.") if passing else ""
 
 
-CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
-SMALL_GROWTH = 25  # net lines the drain declares for a story itself
-
-
-def growth(wt: Path, since: str, body: str) -> str:
-    """The refusal of a story whose commits grow the files its Deletes line names, or the code
-    past the size it declares, or ""."""
-    cut = CUT_LINE.search(body or "")
-    size = limits.size_refusal(wt, since, body)
-    if not cut:
-        return size
-    named = body[cut.start():].split("\n", 1)[0]
-    rows = [line.split("\t") for line in gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout.splitlines()]
-    rows = [(int(a), int(d), p) for a, d, p in rows if a.isdigit() and d.isdigit() and p in named]
-    net = sum(a - d for a, d, _ in rows)
-    if net <= 0:
-        return size
-    grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
-    return f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
-
-
-def small_growth(wt: Path, branch: str, body: str) -> int:
-    """The net lines since origin/`branch`, the branch the story lands on, when the size gate
-    refuses them and they pass the story's Adds line, or it has none, by SMALL_GROWTH or fewer.
-    Else 0, as for a story with a Deletes line, or with no Adds line under `noGrowth`."""
-    since = gitfiles.out(wt, "merge-base", f"origin/{branch}", "HEAD").strip()
-    declared = limits.ADDS.search(body)
-    unpaid = not declared and limits.read_limits(wt).get("noGrowth")
-    if CUT_LINE.search(body) or unpaid or not since or not limits.size_refusal(wt, since, body):
-        return 0
-    net = limits.net_lines(wt, since)
-    over = net - (int(declared[1].replace(",", "")) if declared else 0)
-    return net if over <= SMALL_GROWTH else 0
-
-
 def unplanned(wt: Path, since: str, body: str) -> str:
     """The refusal of a commit that adds a file no Creates line names, or "". A test file named for a created module belongs to it (#2444)."""
     planned = intake.creates(body)
@@ -550,7 +515,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                        f"The Files area is {', '.join(area)}.", told, log)
     refused, gone = land_gate.weakening(wt, since, body)
     for word, check in (("weakened-test", lambda: refused),
-                        ("cut-grew", lambda: growth(wt, since, body)),
+                        ("cut-grew", lambda: land_gate.growth(wt, since, base, body)),
                         ("unplanned-file", lambda: area and unplanned(wt, since, body)),
                         ("unproven-test", lambda: unproven(wt, since, body))):
         if text := check():
