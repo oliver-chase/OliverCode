@@ -424,12 +424,15 @@ def unplanned(wt: Path, since: str, body: str) -> str:
 
 
 def grew(wt: Path, base: str, title: str, body: str) -> str:
-    """The refusal of a shrink story whose commits leave code and test lines the same or higher, or "" (#2861). Guides count in neither."""
+    """The refusal of a shrink story whose commits leave code and test lines the same or higher, or "" (#2861). A change to guides
+    alone is measured on the guides."""
     if not intake.shrinks(title, body):
         return ""
     from check_story_format import GUIDE_PATH  # noqa: PLC0415 -- intake puts it on the path
     rows = [r.split("\t") for r in gitfiles.run(wt, "diff", "--numstat", "--no-renames", f"origin/{base}...HEAD").stdout.splitlines()]
-    added, removed = (sum(int(r[i]) for r in rows if r[0] != "-" and not GUIDE_PATH.search(r[2])) for i in (0, 1))
+    rows = [r for r in rows if r[0] != "-"]
+    counted = [r for r in rows if not GUIDE_PATH.search(r[2])] or rows
+    added, removed = (sum(int(r[i]) for r in counted) for i in (0, 1))
     return "" if removed > added else (f"Refused: this story is meant to shrink the code, and its commits add {added} code and test lines "
                                        f"and remove {removed}, so nothing landed.")
 
