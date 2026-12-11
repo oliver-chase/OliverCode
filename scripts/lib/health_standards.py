@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import time
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -16,7 +17,7 @@ from lib import launcher as _launcher
 from lib import failure_log, gitfiles, model, repo_gates, repo_state
 from lib.cmd_repo import wanted
 from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
-from lib.local_config import OC_ROOT, claude_dir as _claude_dir
+from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
 
 
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
@@ -92,6 +93,24 @@ def _check_worktree_hooks() -> Tally:
             return warn(f"{base} is not in this checkout, so hooks were not compared with it")
         return ok(f"every worktree's commit hooks are current with {base}")
     return sum((warn(stale_hook_text(path, why)) for path, why in stale), NOTHING)
+
+
+RELEASE_DAYS = 7
+
+
+def _check_release_age(root: Path = OC_ROOT) -> Tally:
+    """Warn a maintainer when main has lacked work on the engineBranch for more than RELEASE_DAYS. It only reads: the owner releases."""
+    from lib.cmd_land import RELEASE_BRANCH as main
+    # equal content is nothing to release, though a release cut by hand never holds staging's own commits
+    if not (staging := setting("engineBranch")) or not gitfiles.run(root, "diff", "--quiet", f"origin/{main}", f"origin/{staging}", timeout=30).returncode:
+        return NOTHING
+    # shortcut: after a hand-cut release the count and age include its commits until the next promote, which makes main staging's own commit
+    log = gitfiles.run(root, "log", "--no-merges", "--format=%ct", f"origin/{main}..origin/{staging}", timeout=30)
+    times = [int(t) for t in log.stdout.split()]
+    if log.returncode or not times or (age := time.time() - min(times)) <= RELEASE_DAYS * 86400:
+        return NOTHING
+    section("Release")
+    return warn(f"origin/{main} is {len(times)} commit(s) behind origin/{staging}, the oldest {int(age // 86400)} days old. Release them with `olivercode promote`")
 
 
 COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")

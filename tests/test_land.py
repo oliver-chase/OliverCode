@@ -1911,6 +1911,25 @@ class TestPromote(PromoteBase):
         self.assertEqual(0, self.promote()[0])  # nothing left, so no label is sent again
         self.assertEqual(2, len(self.labels))
 
+    def test_rollback_restores_the_previous_release_in_a_new_commit(self):
+        old = self.sha("origin/main")
+        self.assertEqual(0, self.promote()[0])
+        bad, staging = self.sha("origin/main"), self.sha("origin/staging")
+        self.results = [False, True]
+        with mock.patch.object(cmd_land.Path, "cwd", return_value=self.main):
+            code, out = quiet(cmd_land.command_promote, ["--rollback"])
+            self.assertEqual((1, bad), (code, self.sha("origin/main")), out)  # content that fails validation is not pushed
+            code, out = quiet(cmd_land.command_promote, ["--rollback"])
+            self.assertEqual(0, code, out)
+            self.assertIn("git merge -s ours origin/main", out)
+            git(self.main, "fetch", "-q", "origin")
+            new = self.sha("origin/main")
+            self.assertEqual((self.sha(f"{old}^{{tree}}"), bad, staging), (self.sha(f"{new}^{{tree}}"), self.sha(f"{new}^"), self.sha("origin/staging")))
+            self.assertEqual(1, quiet(cmd_land.command_promote, ["--rollback"])[0])  # already rolled back
+        code, out = self.promote()
+        self.assertEqual((1, new), (code, self.sha("origin/main")))
+        self.assertIn("git merge -s ours origin/main", out)  # a plain merge would drop the release from staging
+
     def test_refused_labels_are_queued_and_promote_succeeds(self):
         (self.main / "s7.txt").write_text("7")
         git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Story 7 (#7)")

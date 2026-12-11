@@ -12,7 +12,7 @@ from lib.health_checks import _check_health_settings as _check_install_settings 
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
-from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_standards, _check_worktree_hooks
+from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
     _check_gh_auth, _check_gh_version, _check_oversized_tracked,
     _check_path_checkout, _check_python, _check_remotes_resolve,
@@ -94,6 +94,7 @@ def command_health(daily_run: bool = False) -> int:
     total += _check_placement_drift(OC_ROOT)
     total += _check_placement()
     total += _check_worktree_hooks()
+    total += _check_release_age()
     total += _check_policy_and_budget()
 
     section("Memory, standards and state")

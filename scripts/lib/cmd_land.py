@@ -19,7 +19,7 @@ A pushed story whose body has a section headed `After landing` or `Machine step`
 
 A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
 stays in its worktree, and no branch is pushed for it.
-`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story, unread audit files or tracked lines over the size goal.
+`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story, unread audit files or tracked lines over the size goal. `promote --rollback` gives main the previous release's content again in a new commit.
 """
 
 from __future__ import annotations
@@ -46,6 +46,10 @@ from lib import gitfiles
 TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
+# what users run, apart from default_branch, which is where stories land
+# shortcut: releases target main by name; upgrade when a repo releases to another branch
+RELEASE_BRANCH = "main"
+ROLLBACK = "Roll main back to"  # how a rollback commit's subject starts
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
 PENDING = "After-landing step pending"  # how the line starts that the drain reads from a land's output (#1566)
 # A section is headed by a Markdown heading or a bold line, so a scenario that only says "after landing" is none. The heading stays out of it, and it
@@ -738,23 +742,51 @@ def _audit_coverage(wt: Path) -> str:
     return f"No file is unread since it changed, and the tracked files hold {limits.line_totals(wt)[0]} lines."
 
 
+def _release_refusal(repo: Path) -> str:
+    """Why this checkout cannot move main, else "" with origin fetched."""
+    if not local_config.setting("engineBranch") or not agent_loop.is_engine_repo(repo):
+        return "Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo."
+    if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
+        return "Refused: git fetch origin failed, so staging and main are unknown."
+    return ""
+
+
+@contextlib.contextmanager
+def _detached(repo: Path, commit: str):
+    """A temporary worktree of repo at commit, with its dependency folders, removed on exit. None when git cannot make one."""
+    with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
+        try:
+            if gitfiles.run(repo, "worktree", "add", "-q", "--detach", tmp, commit).returncode:
+                yield None
+            else:
+                link_venv(repo, Path(tmp))
+                yield Path(tmp)
+        finally:
+            gitfiles.run(repo, "worktree", "remove", "--force", tmp)
+
+
+def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
+    """Push refspec from wt to origin, which the push hook allows for a release."""
+    return subprocess.run(["git", "-C", str(wt), "push", "origin", refspec], env={**os.environ, "ALLOW_BRANCH_PUSH": "1"}, capture_output=True, text=True)
+
+
 def promote(repo: Path) -> int:
     """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within bug_speed.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse runs before the push, so a
     refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
-    if not staging or not agent_loop.is_engine_repo(repo):
-        print("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
-        return 1
     if slug and run_lock.active(slug):
         print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
         return 1
-    if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
-        print("Refused: git fetch origin failed, so staging and main are unknown.")
+    if why := _release_refusal(repo):
+        print(why)
         return 1
-    main = "main"  # shortcut: promote targets main by name, the story's own word for it; upgrade when a repo promotes to another branch
+    main = RELEASE_BRANCH
     if gitfiles.run(repo, "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{staging}").returncode:
-        print(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. Merge {main} into {staging} first.")
+        fix = f"Merge {main} into {staging} first."
+        if gitfiles.run(repo, "log", "-1", "--format=%s", f"origin/{main}").stdout.startswith(ROLLBACK):
+            fix = f"A plain merge would take the rolled back work off {staging}: run `git merge -s ours origin/{main}` on {staging} and push it."
+        print(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. {fix}")
         return 1
     ahead = gitfiles.run(repo, "log", "--reverse", "--no-merges", "--format=%s", f"origin/{main}..origin/{staging}").stdout.splitlines()
     if not ahead:
@@ -767,67 +799,102 @@ def promote(repo: Path) -> int:
         print(why)
         return 1
     stories = list(dict.fromkeys(m.group(1) for s in ahead if (m := re.search(r"\(#(\d+)\)\s*$", s))))
-    with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
-        wt = Path(tmp)
-        try:
-            if gitfiles.run(repo, "worktree", "add", "-q", "--detach", str(wt), head).returncode:
-                print("Refused: a worktree for the promotion could not be made.")
+    with _detached(repo, head) as wt:
+        if wt is None:
+            print("Refused: a worktree for the promotion could not be made.")
+            return 1
+        audited = _audit_coverage(wt)
+        print(audited)
+        if audited.startswith("Refused"):
+            return 1
+        rehearsed, said = _rehearse_upgrade(repo, wt, head)
+        if not rehearsed:
+            print(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
+            return 1
+        began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
+        with agent_loop.holding("landing", fresh=True):
+            passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
+        if not passed:
+            print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
+            return 1
+        took, limit = time.monotonic() - began[0], bug_speed.VALIDATION_BUDGET
+        if took > limit:
+            print(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
+            return 1
+        old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
+        archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
+        if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+            print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
+            archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
+            if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
                 return 1
-            link_venv(repo, wt)
-            audited = _audit_coverage(wt)
-            print(audited)
-            if audited.startswith("Refused"):
+        if _push(wt, f"{head}:refs/heads/{main}").returncode:
+            print(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+            return 1
+        names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
+        print(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
+        unlabeled = [n for n in stories if _gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
+        if unlabeled:
+            try:
+                for n in unlabeled:
+                    gh_budget.enqueue(["gh", "api", f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main"], cwd=str(repo))
+            except OSError:
+                print("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
                 return 1
-            rehearsed, said = _rehearse_upgrade(repo, wt, head)
-            if not rehearsed:
-                print(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
-                return 1
-            began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
-            with agent_loop.holding("landing", fresh=True):
-                passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
-            if not passed:
-                print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
-                return 1
-            took, limit = time.monotonic() - began[0], bug_speed.VALIDATION_BUDGET
-            if took > limit:
-                print(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
-                return 1
-            env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
-            old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
-            archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
-            if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
-                archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
-                if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                    print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
-                    return 1
-            if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{head}:refs/heads/{main}"], env=env, capture_output=True, text=True).returncode:
-                print(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
-                return 1
-            names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
-            print(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
-            unlabeled = [n for n in stories if _gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
-            if unlabeled:
-                try:
-                    for n in unlabeled:
-                        gh_budget.enqueue(["gh", "api", f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main"], cwd=str(repo))
-                except OSError:
-                    print("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
-                    return 1
-                print(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
-                return 0
-            print(f"{len(stories)} stories carry on-main.")
+            print(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
             return 0
-        finally:
-            gitfiles.run(repo, "worktree", "remove", "--force", tmp)
+        print(f"{len(stories)} stories carry on-main.")
+        return 0
+
+
+def rollback(repo: Path) -> int:
+    """Give main the previous release's content in a new commit on its head, after one validation of that content, which the push gate asks for.
+    The previous release is the nearest archive/main-* tag behind main, which promote leaves at main's old head."""
+    if why := _release_refusal(repo):
+        print(why)
+        return 1
+    main = RELEASE_BRANCH
+    if gitfiles.run(repo, "fetch", "-q", "origin", f"+refs/tags/archive/{main}-*:refs/tags/archive/{main}-*").returncode:
+        print(f"Refused: the release tags could not be fetched, so {main} was not moved.")
+        return 1
+    bad = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
+    tags = gitfiles.run(repo, "tag", "--merged", bad, "--list", f"archive/{main}-*").stdout.split()
+    # a tag at the release branch's own head is a promote that tagged and then could not push
+    behind = {tag: count for tag in tags if (count := int(gitfiles.run(repo, "rev-list", "--count", f"{tag}..{bad}").stdout))}
+    if not behind:
+        print(f"Refused: no archive/{main}-* tag marks a release before origin/{main}, so there is nothing to roll back to.")
+        return 1
+    tag = min(behind, key=behind.get)
+    if not gitfiles.run(repo, "diff", "--quiet", tag, bad).returncode:
+        print(f"Refused: origin/{main} already holds the content of {tag}, so nothing was rolled back.")
+        return 1
+    new = gitfiles.run(repo, "commit-tree", f"{tag}^{{tree}}", "-p", bad, "-m", f"{ROLLBACK} {tag}").stdout.strip()
+    with _detached(repo, new) as wt:
+        if not new or wt is None:
+            print(f"Refused: the rollback commit or its worktree could not be made, so {main} was not moved.")
+            return 1
+        with agent_loop.holding("landing", fresh=True):
+            passed, tail = agent_loop.validate(wt)
+        if not passed:
+            print(f"Refused: the repo's validation failed on the content of {tag}, so {main} was not moved. Failing gate output:\n{tail}")
+            return 1
+        pushed = _push(wt, f"{new}:refs/heads/{main}")
+        if pushed.returncode:
+            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{pushed.stdout}{pushed.stderr}".strip())
+            return 1
+    staging = local_config.setting("engineBranch")
+    print(f"{main} holds the content of {tag} again, in the new commit {new[:8]} on {bad[:8]}. Before the next promote, run "
+          f"`git merge -s ours origin/{main}` on {staging} and push it: a plain merge would take the rolled back work off {staging}.")
+    return 0
 
 
 def command_promote(argv: list[str]) -> int:
-    if argv:
-        print("Usage: olivercode promote")
+    if argv not in ([], ["--rollback"]):
+        print("Usage: olivercode promote [--rollback]")
         return 2
     top = gitfiles.run(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip()
     if not top:
         print("Refused: promote runs inside the OliverCode checkout.")
         return 1
-    return promote(Path(top))
+    return (rollback if argv else promote)(Path(top))
