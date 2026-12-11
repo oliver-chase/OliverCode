@@ -84,7 +84,7 @@ def clear_leftovers(io, say=print) -> None:
         say(f"Cleanup failed: {' '.join('; '.join(failed).split())}")
 
 
-def low_disk(io, state: dict, say=print) -> str:
+def ensure_room(io, state: dict, say=print) -> str:
     """The free space, such as '4.2 GB', while it is under DISK_FLOOR, else "". The first time a run finds it so, the removals run once and the space
     is read again. A read that fails counts as room."""
     free = io.free_space()
@@ -121,6 +121,22 @@ def skipped_summary(skipped: dict, repo: str) -> str:
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 
 
+def run_end_reason(io, state: dict, code: int) -> str:
+    """Why the run ended, for the run-end log row, with any GitHub hold, end time or cap folded in. "" when the run closed every story it met."""
+    why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if state.get("limited")
+           else f"The run stopped: {state['held']}." if state.get("held")
+           else "The run stopped: validation calls a command that is gone." if state.get("gone")
+           else "The run was interrupted." if code == 130
+           else "The run crashed." if sys.exc_info()[0]
+           else f"The run stopped: {getattr(io, 'unread', '') or 'the open stories were not read'}." if code
+           else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
+           else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
+           else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
+           else "")
+    why = " ".join(filter(None, (why, getattr(io, "hold_told", ""), END_REACHED if past_end(io, state) else "")))  # the end time stands beside any other reason, so the next step never says to start the drain again
+    return f"{at_cap(state)} {why}".strip()  # the cap goes first, since the run log cuts a long reason
+
+
 def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None) -> None:
     """On an engine repo, close each of the open `issues` whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
     a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named. While the installed checkout is
@@ -154,19 +170,17 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
         attempt(lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n))
 
 
-def _stop_on_term(signum, frame):
-    """SIGTERM ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out."""
-    raise KeyboardInterrupt
-
-
-def _hangup_handler():
-    """A SIGHUP, such as a closed terminal, ends a run the same way, because builder and validation sessions do not get the hangup themselves."""
-    terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()]  # read now: a closed terminal may no longer say it is one
+def _stop_signal(mute: bool = False):
+    """A handler that ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out. `mute` is for SIGHUP, such as a
+    closed terminal: builder and validation sessions do not get the hangup themselves, and a closing terminal can hang up twice, so the second
+    must not cut the cleanup short by writing to it."""
+    terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()] if mute else ()  # read now: a closed terminal may no longer say it is one
 
     def stop(signum, frame):
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closing terminal can hang up twice, and the second must not cut the cleanup short
-        for name in terminal:  # a write to a closed terminal raises, which would skip the cleanup
-            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+        if mute:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            for name in terminal:  # a write to a closed terminal raises, which would skip the cleanup
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
         raise KeyboardInterrupt
 
     return stop
@@ -245,6 +259,14 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state["end_told"] = True
             say(f"No new story starts. {END_REACHED}")
         return bool(at_cap(state, say) or ended or state.get("moved") or state.get("gone"))
+
+    def skip_once(n: int, key, why: str, kind: str = "") -> None:
+        """Record why the run did not start story `n`, under `kind` for its run-end row, and say the reason once per drain, keyed so a changed cause, such as new blockers, says it again."""
+        if kind:
+            skipped[n], reasons[n] = kind, why
+        if key not in reported:
+            reported.add(key)
+            say(f"Skipped #{n}: {why}.")
 
     def enqueue(issue: dict, worktree: Path) -> None:
         nonlocal hold_end
@@ -412,22 +434,14 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     else:
                         why += " and none could be found"
                 if why:  # each skipped story is named once per drain, with the reason
-                    skipped[issue["number"]] = "owner" if owner_gated(issue) else kind
-                    reasons[issue["number"]] = why
-                    if issue["number"] not in reported:
-                        reported.add(issue["number"])
-                        say(f"Skipped #{issue['number']}: {why}.")
+                    skip_once(issue["number"], issue["number"], why, "owner" if owner_gated(issue) else kind)
                     continue
                 if intake.SIZE_LINE.search(issue.get("body") or "") and (text_size := intake.size_of(issue)) != str(issue["size"]).strip().upper() and issue["number"] not in mismatched:
                     mismatched.add(issue["number"])
                     say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size}.")
                     io.set_card(issue["number"], {"size": text_size})
                 if held := io.blockers(issue, still_open):  # a story waits until every blocker is closed, and the skip names the blocker
-                    skipped[issue["number"]] = "blocker"
-                    reasons[issue["number"]] = f"it is blocked by open {', '.join(f'#{b}' for b in held)}"
-                    if (issue["number"], tuple(held)) not in reported:
-                        reported.add((issue["number"], tuple(held)))
-                        say(f"Skipped #{issue['number']}: {reasons[issue['number']]}.")
+                    skip_once(issue["number"], (issue["number"], tuple(held)), f"it is blocked by open {', '.join(f'#{b}' for b in held)}", "blocker")
                     continue
                 if skipped.get(issue["number"]) != "claimed":  # a claim is read again below, and only its end clears that reason
                     skipped.pop(issue["number"], None)
@@ -436,7 +450,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so
             state.pop("disk", None)  # and this one while a nearly full disk holds the picks
             held_since = len(state.get("base", ())) > checked[1]  # a held story leaves `todo`, and its base still needs the check and a fix story
-            if (todo or held_since) and (free := low_disk(io, state, say)):
+            if (todo or held_since) and (free := ensure_room(io, state, say)):
                 state["disk"] = free
                 if not low:
                     say(f"No builder starts: the disk that holds the worktrees has {free} free, under {storage.readable(storage.DISK_FLOOR)}.")
@@ -475,16 +489,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 if claim := io.claimed(issue):
                     taken.add(issue["number"])
-                    skipped[issue["number"]], reasons[issue["number"]] = "claimed", f"it is {claim}"
-                    if (issue["number"], "claimed") not in reported:  # once per drain, though a renewed claim changes its time
-                        reported.add((issue["number"], "claimed"))
-                        say(f"Skipped #{issue['number']}: it is {claim}.")
+                    skip_once(issue["number"], (issue["number"], "claimed"), f"it is {claim}", "claimed")  # once per drain, though a renewed claim changes its time
                     continue
                 spent = agent_loop.logged_spend(f"story-{issue['number']}", io.slug)
                 if spent >= agent_loop.BACKSTOP:  # a claim would only stop again
-                    if (issue["number"], "capped") not in reported:
-                        reported.add((issue["number"], "capped"))
-                        say(f"Skipped #{issue['number']}: it spent its cap.")
+                    skip_once(issue["number"], (issue["number"], "capped"), "it spent its cap")
                     continue
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)
@@ -683,9 +692,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         return detach(argv, repo, spawn)
     io, pid = io_factory(repo, slug, parallel=options.get("parallel")), os.getpid()
     on_main = threading.current_thread() is threading.main_thread()  # signal handlers can only be set on the main thread
-    previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_on_term)} if on_main else {}
+    previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_signal())} if on_main else {}
     if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays
-        previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
+        previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _stop_signal(mute=True))
     code, state, ran, restart, began = 0, new_state(), False, False, time.time()
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it
     state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
@@ -719,22 +728,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             if restart or state.get("handed"):  # before the run-end row, where `watch` stops
                 agent_loop.log_stage(f"run-{repo.name}", repo.name, "restarting",
                                      reason=f"OliverCode moved from {state['head'][:8]} to {state['moved'][:8]}, so the drain starts again on the new code.")
-            why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if state.get("limited")
-                   else f"The run stopped: {state['held']}." if state.get("held")
-                   else "The run stopped: validation calls a command that is gone." if state.get("gone")
-                   else "The run was interrupted." if code == 130
-                   else "The run crashed." if sys.exc_info()[0]
-                   else f"The run stopped: {getattr(io, 'unread', '') or 'the open stories were not read'}." if code
-                   else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
-                   else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
-                   else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
-                   else "")  # `watch --until-exit` prints it
-            if getattr(io, "hold_told", ""):
-                why = f"{why} {io.hold_told}".lstrip()
-            if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again
-                why = f"{why} {END_REACHED}".lstrip()
-            if at_cap(state):  # first, since the run log cuts a long reason
-                why = f"{state['capped']} {why}".rstrip()
+            why = run_end_reason(io, state, code)  # `watch --until-exit` prints it
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
             pace = bug_speed.run_pace(len(state["closed"]), began)
