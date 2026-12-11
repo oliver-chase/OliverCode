@@ -9,6 +9,7 @@ The gates guard against honest mistakes and careless agents. A commit that rewri
 `bash scripts/validate.sh` runs every active check from the repo root:
 
 - With no argument it runs the pre-commit gates, reference integrity (`scripts/lib/reference_check.py`), the docs check, the size warning (`olivercode limits check`, which never fails the run), the bloat and code quality checks, and the tests
+- Outside CI a low-risk change runs only the test files that name what it changed (`olivercode validated touching`). Every test runs for a removed file, an added line that deletes files or handles a secret, a change to validation, landing, hooks, install, maintain, shell or config files, code no test names, or `OLIVERCODE_FULL_SUITE=1`. CI always runs every test
 - `--tree` is the same as no argument, because the pre-commit gates always scan every tracked file; any other unknown option exits 2 and records nothing
 - `--gate NAME` runs one gate alone, where `NAME` is one of the commit gates listed below
 - `--check-repo <dir>` runs the bloat and code quality checks on another checkout

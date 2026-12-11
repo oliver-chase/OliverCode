@@ -8,7 +8,7 @@ from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_di
 
 VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
 REPO_CHECKS = load_script("scripts/lib/repo_checks.py").__file__
-from lib import quality_checks  # noqa: E402 -- load_script put scripts/ on the path
+from lib import quality_checks, validated  # noqa: E402 -- load_script put scripts/ on the path
 
 
 class ScratchCheck(unittest.TestCase):
@@ -26,6 +26,26 @@ class ScratchCheck(unittest.TestCase):
     def run_check(self):
         return subprocess.run(["bash", str(VALIDATE), "--check-repo", str(self.repo)],
                               capture_output=True, text=True, env=git_env())
+
+
+class PickedTests(ScratchCheck):
+    """`olivercode validated touching`: the tests a local validation runs."""
+
+    def picked(self, rel, text):
+        self.add("scripts/shapes.py", "def area():\n    return 1\n")
+        self.add("tests/test_shapes.py", "import shapes\n")
+        self.add("tests/test_other.py", "pass\n")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.add(rel, text)
+        return validated.touching(self.repo)
+
+    def test_a_low_risk_change_runs_the_tests_that_name_it(self):
+        change = "def area():\n    return 2\n"
+        self.assertEqual(["tests/test_shapes.py"], self.picked("scripts/shapes.py", change))
+
+    def test_a_change_that_deletes_files_runs_every_test(self):
+        self.assertIsNone(self.picked("scripts/shapes.py", "shutil.rmtree(path)\n"))
 
 
 class CheckRepo(ScratchCheck):

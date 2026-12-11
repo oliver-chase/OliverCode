@@ -146,8 +146,44 @@ def scan_base(root: Path) -> str:
     return base if tree and is_validated(tree) else ""
 
 
+# a change to one of these, or an added line that deletes or handles a secret, runs every test
+RISKY_PATH = re.compile(r"secret|auth|money|promote|install|hooks|gates|validat|smoke_runner|land|"
+                        r"placement|maintain|sweep|\.(sh|json|ya?ml)$", re.I)
+RISKY_LINE = re.compile(r"^\+(?!\+\+).*(rmtree|unlink|rmdir|--force|reset\W+--hard|\"-[dD]\"|"
+                        r"worktree\W+remove|secret|password|api_?key)", re.M | re.I)
+
+
+def touching(root: Path) -> list[str] | None:
+    """The test files that name what this branch changes, or None when every test must run: the
+    change is risky, removes a file, or holds code no test names. A document no test names adds
+    none."""
+    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
+    start = f"refs/remotes/origin/{agent_loop.default_branch(root)}"
+    if not (base := gitfiles.out(root, "merge-base", "HEAD", start).strip()):
+        return None
+    rows = [row.split("\t", 1) for row in
+            gitfiles.out(root, "diff", "--no-renames", "--name-status", base).splitlines()]
+    rows += [("A", p) for p in
+             gitfiles.out(root, "ls-files", "--others", "--exclude-standard").splitlines()]
+    if (not rows or any(state == "D" or RISKY_PATH.search(p) for state, p in rows)
+            or RISKY_LINE.search(gitfiles.out(root, "diff", base))):
+        return None
+    tests = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in gitfiles.out(
+        root, "ls-files", "tests/test_*.py", "skills/*/scripts/test_*.py").splitlines()}
+    picked: set[str] = set()
+    for _, path in rows:
+        word = re.compile(rf"\b{re.escape(Path(path).stem)}\b")
+        named = {t for t, text in tests.items() if word.search(text)}
+        covering = {path} if path in tests else named
+        if not covering and not path.endswith(".md"):
+            return None
+        picked |= covering
+    return sorted(picked)
+
+
 def command(argv: list[str]) -> int:
-    """`olivercode validated snapshot | record [TREE] | scan-base` (in the current repo) or `olivercode validated check SHA`."""
+    """`olivercode validated snapshot | record [TREE] | scan-base | touching` (in the current
+    repo) or `olivercode validated check SHA`."""
     root = Path(gitfiles.out(Path.cwd(), "rev-parse", "--show-toplevel", check=True).strip())
     if argv == ["snapshot"]:
         print(working_tree(root))
@@ -155,10 +191,14 @@ def command(argv: list[str]) -> int:
     if argv[:1] == ["record"] and len(argv) <= 2:
         record(root, argv[1] if len(argv) == 2 else None)
         return 0
+    if argv == ["touching"]:
+        picked = touching(root)
+        print("full" if picked is None else "\n".join(picked) or "none")
+        return 0
     if argv == ["scan-base"]:
         print(scan_base(root))
         return 0
     if len(argv) == 2 and argv[0] == "check":
         return check(root, argv[1])
-    print("Usage: olivercode validated snapshot | record [TREE] | scan-base | check SHA")
+    print("Usage: olivercode validated snapshot | record [TREE] | scan-base | touching | check SHA")
     return 1

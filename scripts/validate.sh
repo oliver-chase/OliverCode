@@ -74,9 +74,20 @@ run_code_quality() {
 run_smoke_tests() {
   # Skipped when tests/ does not exist. Tests build their own fixtures, so they pass identically everywhere.
   [[ -d "${REPO_ROOT}/tests" ]] || return 0
+  # A local run of a low-risk change runs only the tests naming what it changed. CI runs them all.
+  local picked=full
+  if [[ -z "${CI:-}${OLIVERCODE_FULL_SUITE:-}" ]]; then
+    picked="$(python3 "${SCRIPT_DIR}/olivercode" validated touching 2>/dev/null)" || picked=full
+  fi
+  if [[ "$picked" == none ]]; then
+    echo "=== validate: no test names this change, so none runs ==="
+    return 0
+  fi
+  [[ "$picked" != full ]] || picked=""
   echo "=== validate: running smoke tests ==="
   # Each test module runs in its own process, several at a time (scripts/lib/smoke_runner.py), with failures replayed in full.
-  python3 "${SCRIPT_DIR}/lib/smoke_runner.py" "$REPO_ROOT" || exit 1
+  # shellcheck disable=SC2086
+  python3 "${SCRIPT_DIR}/lib/smoke_runner.py" "$REPO_ROOT" $picked || exit 1
   echo "=== validate: smoke tests passed ==="
 }
 
