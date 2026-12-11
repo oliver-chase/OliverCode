@@ -581,13 +581,25 @@ def check_job_python(agents: Path | None = None) -> list[Problem]:
     return [Problem("jobpython", f"the daily job runs {exe} ({'.'.join(map(str, found)) if found else 'unknown version'}), below {'.'.join(map(str, MIN_PYTHON))}: run `olivercode maintain --schedule` to reinstall it with {launchd.job_python()}")]
 
 
+def close_resolved() -> int:
+    """Close each open owner question whose story closed on GitHub, except after-landing steps, which the owner runs after the story closes. Returns how many closed."""
+    from lib import cmd_owner, settle_stopped
+    done = 0
+    for item in cmd_owner.items():
+        key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
+        if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
+                and key and intake.epic_state(key[1], int(key[2])) == "closed"):
+            cmd_owner.close(item["id"], answer="Closed: the story it waits on is closed")
+            done += 1
+    return done
+
+
 def check_queues(fix: bool) -> list[Problem]:
-    """Closes each denied-step owner line whose check now passes, once `maintain --fix` runs. It creates no issue."""
+    """Closes each owner question whose story closed, once `maintain --fix` runs. It creates no issue."""
     if not fix:
         return []
-    from lib import denials
     try:
-        denials.close_resolved()
+        close_resolved()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return [Problem("queues", f"the owner queue was not processed: {error}", fixable=False, unread=True)]
     return []

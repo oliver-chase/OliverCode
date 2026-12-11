@@ -1726,7 +1726,7 @@ class TestHealthStep(Base):
 
 class TestQueues(Base):
     def test_the_queue_check_closes_resolved_denials_on_fix_only_files_nothing_and_names_a_failure(self):
-        with mock.patch("lib.denials.close_resolved") as close, mock.patch("subprocess.run") as gh:
+        with mock.patch("lib.maintain.close_resolved") as close, mock.patch("subprocess.run") as gh:
             self.assertEqual([], maintain.check_queues(False))
             close.assert_not_called()
             self.assertEqual([], maintain.check_queues(True))

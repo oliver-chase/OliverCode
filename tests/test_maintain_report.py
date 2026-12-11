@@ -85,7 +85,7 @@ class TestOwnerLines(Base):
     def test_a_step_that_reports_a_failed_read_keeps_its_lines(self):
         failed = OSError("disk full")
         reads = (("gaps", "failure_gaps", mock.patch.object(maintain.intake, "repeated_blockers", side_effect=failed)),
-                 ("queues", "queues", mock.patch("lib.denials.close_resolved", side_effect=failed)),
+                 ("queues", "queues", mock.patch("lib.maintain.close_resolved", side_effect=failed)),
                  ("outsiders", "outsiders", mock.patch("lib.outsiders.warn", side_effect=failed)))
         for step, check, patch in reads:
             cmd_owner.add("maintain", f"maintain {step}: an earlier line")

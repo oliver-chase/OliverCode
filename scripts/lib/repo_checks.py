@@ -3,7 +3,6 @@
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
     repo_checks.py quality DIR    # TS files, Python errors, hardcoded main, unimported modules
-    repo_checks.py style DIR      # the pre-commit gate: added lines past docs/LIMITS.json
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
 Each exits 1 on a failure. The checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
@@ -124,32 +123,12 @@ def quality(dir_: str) -> int:
     return 0
 
 STYLE_SUFFIXES = (".py", ".sh", ".ts", ".tsx")
-STORY_REF = re.compile(r"#\d+")
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 BRACED_FUNCTION = re.compile(
     r"^(\s*)(?:(?:export\s+)?(?:async\s+)?function\s+(\w+)|(\w+)\s*\(\)\s*\{)")
 COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*|^\s*(?:/\*|\*).*")}
 # shortcut: no escaped quotes or multi-line strings; upgrade if a style row misses a real
 # comment because of one
 QUOTED_SPAN = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`")
-
-
-def _diff_added(root: str, base: str | None = None) -> dict[str, set[int]]:
-    """The line numbers each staged code file adds against base.
-
-    base None means HEAD, and an unborn HEAD counts as empty."""
-    diff = gitfiles.out(
-        Path(root), "-c", "core.quotepath=false", "diff", "--cached", "-U0", "--no-renames",
-        "--diff-filter=ACMT", *([base] if base else []), "--", *(f"*{s}" for s in STYLE_SUFFIXES))
-    added: dict[str, set[int]] = {}
-    current = None
-    for line in diff.splitlines():
-        if line.startswith("+++ b/"):
-            current = added.setdefault(line[6:], set())
-        elif current is not None and (hunk := HUNK.match(line)):
-            start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
-            current.update(range(start, start + count))
-    return added
 
 
 def _py_spans(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
