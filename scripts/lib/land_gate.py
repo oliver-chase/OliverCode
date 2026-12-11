@@ -608,13 +608,13 @@ CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M
 SMALL_GROWTH = 25  # net lines the drain declares for a story itself
 
 
-def _sized_body(wt: Path, body: str) -> str:
-    """`body`, with HEAD's own `Adds:` line appended when the story holds none: a multi-round
-    build the drain has not copied it from still declares its growth, so it is not refused for
-    it again."""
-    if limits.ADDS.search(body or ""):
+def _sized_body(wt: Path, since: str, body: str) -> str:
+    """`body`, with an `Adds:` line a commit since `since` holds appended when the story names
+    none: a multi-round build the drain has not copied it from still declares its growth, on
+    any round's commit, so it is not refused for it again."""
+    if limits.ADDS.search(body or "") or not since:
         return body
-    own = limits.ADDS.search(gitfiles.out(wt, "log", "-1", "--format=%B"))
+    own = limits.ADDS.search(gitfiles.out(wt, "log", f"{since}..HEAD", "--format=%B"))
     return f"{body or ''}\n{own[0].strip()}" if own else body
 
 
@@ -624,7 +624,7 @@ def small_growth(wt: Path, branch: str, body: str) -> int:
     or fewer. Else 0, as for a story with a Deletes line, or with no Adds line anywhere under
     `noGrowth`."""
     since = gitfiles.out(wt, "merge-base", f"origin/{branch}", "HEAD").strip()
-    body = _sized_body(wt, body)
+    body = _sized_body(wt, since, body)
     declared = limits.ADDS.search(body)
     unpaid = not declared and limits.read_limits(wt).get("noGrowth")
     if CUT_LINE.search(body) or unpaid or not since or not limits.size_refusal(wt, since, body):
@@ -642,7 +642,7 @@ def growth(wt: Path, since: str, branch: str, body: str) -> str:
     if small_growth(wt, branch, body):
         return ""
     cut = CUT_LINE.search(body or "")
-    size = limits.size_refusal(wt, since, _sized_body(wt, body))
+    size = limits.size_refusal(wt, since, _sized_body(wt, since, body))
     if not cut:
         return size
     named = body[cut.start():].split("\n", 1)[0]

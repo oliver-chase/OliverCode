@@ -152,13 +152,19 @@ class TestLandSquash(Base):
 
     def test_several_commits_land_as_one_with_the_title_and_number(self):  # #2580: another story's commit, left in the range by a history rewrite, names nothing
         git(self.wt, "commit", "-q", "--amend", "-m", "Other story (#907)")
-        for name, subject in (("c", "fix up c"), ("d", "Add d (#9)")):
-            (self.wt / f"{name}.txt").write_text(name)
-            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", subject)
+        (self.wt / "c.txt").write_text("c")
+        git(self.wt, "add", ".")
+        git(self.wt, "commit", "-q", "-m", "fix up c", "-m", "Adds: about 5 lines")
+        (self.wt / "d.txt").write_text("d")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
         self.landed()
-        self.assertEqual(["Add d (#9)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
+        self.assertEqual(["Add d (#9)", "one"],
+                          git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
         for name in ("b", "c", "d"):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
+        # an earlier round's own Adds line survives the squash, so a land-time read still finds it
+        self.assertEqual("Add d (#9)\n\nAdds: about 5 lines\n\n",
+                          git(self.main, "log", "-1", "--format=%B", "origin/main").stdout)
 
     def conflicting_commits(self):
         """The story's first commit and main both rewrite a.txt."""
@@ -965,6 +971,9 @@ class TestStorySizeGate(Base):
         git(self.wt, "commit", "-q", "--amend", "-m", "Grow more (#9)", "-m",
             "Adds: about 33 lines")
         # the commit's own line counts
+        self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", ""))
+        # a later round's commit, holding no Adds line itself, still finds an earlier one's
+        git(self.wt, "commit", "-q", "--allow-empty", "-m", "Fix review note (#9)")
         self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", ""))
 
     def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):

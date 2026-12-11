@@ -260,7 +260,10 @@ def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
     story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
     that ends in (#N), or else the first one, with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
-    when its subject ends in (#N), the form placement's landing_sha reads, and else gains the number and keeps its body. Returns False when the squash failed."""
+    when its subject ends in (#N), the form placement's landing_sha reads, and else gains the
+    number and keeps its body, or, holding several, any round's own `Adds:` line, so growth's
+    read of HEAD's body still finds it once the rest is dropped. Returns False when the squash
+    failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
     alone = len(commits) == 1
@@ -271,7 +274,12 @@ def squash(wt: Path, story: str, log) -> bool:
     title = re.sub(r"\s*\(#\d+\)\s*$", "", own).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
-    body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip() if alone else ""
+    if alone:
+        body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip()
+    else:
+        log_range = gitfiles.run(wt, "log", "--reverse", "--format=%B", f"{upstream}..HEAD").stdout
+        added = limits.ADDS.search(log_range)
+        body = added[0].strip() if added else ""
     made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})", *(["-m", body] if body else []))
     new = made.stdout.strip()
     if made.returncode or not new or gitfiles.run(wt, "reset", "--soft", new).returncode:
