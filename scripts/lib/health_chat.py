@@ -156,14 +156,6 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
     return list(first.values()), len(early)
 
 
-def _compact_point(claude_dir: Path) -> int | None:
-    """The auto-compact window the user's settings set, else the one install set, in tokens; None when neither is set."""
-    value = failure_log.read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
-    if isinstance(value, int) and value > 0:
-        return value
-    return auto_compact_record().get("window")
-
-
 def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
     """Names of the tool servers a chat in these folders connects: user-level ones and each folder's own in ~/.claude.json, and each
     folder's .mcp.json. Reads only, and returns names only."""
@@ -191,7 +183,8 @@ def _check_chat_start(claude_dir: Path, since: float | None = None) -> Tally:
     info(f"the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")
     if early:
         info(f"{early} chat(s) summarized within their first {EARLY_CALLS} calls")
-    point = _compact_point(claude_dir)
+    set_now = failure_log.read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)  # the window that applies, else the one install set
+    point = set_now if isinstance(set_now, int) and set_now > 0 else auto_compact_record().get("window")
     if point is None:
         return NOTHING
     if median <= START_SHARE * point:

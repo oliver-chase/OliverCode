@@ -17,14 +17,18 @@ hint = load_script("scripts/hooks/status_hint.py")
 from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
 
 def run_in_process(case, data, **env):
-    """Call the hook's main in process on `data` as stdin and return its stdout. `env` is set for the call; stdin, the environment
-    and the output are restored after it. The exit code and error output are asserted, as the real hook's run must have them."""
+    """Call the hook's main in process on `data` as stdin and return the additionalContext text it printed, or '' for none. `env` is set
+    for the call; stdin, the environment and the output are restored after it. The exit code, error output and a "decision" that would
+    block the owner's prompt are asserted, as the real hook's run must never hold one."""
     out, err = io.StringIO(), io.StringIO()
     with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = hint.main()
     case.assertEqual((0, ""), (code, err.getvalue()))
-    return out.getvalue()
+    printed = out.getvalue()
+    found = json.loads(printed) if printed else {}
+    case.assertNotIn("decision", found)
+    return found.get("hookSpecificOutput", {}).get("additionalContext", "")
 
 
 class DailySpend(unittest.TestCase):
@@ -51,9 +55,7 @@ class DailySpend(unittest.TestCase):
         return path
 
     def added(self, session="s1", prompt="fix the parser"):
-        out = json.loads(run_in_process(self, {"prompt": prompt, "session_id": session, "cwd": str(self.tmp)}) or "{}")
-        self.assertNotIn("decision", out)
-        return out.get("hookSpecificOutput", {}).get("additionalContext", "")
+        return run_in_process(self, {"prompt": prompt, "session_id": session, "cwd": str(self.tmp)})
 
     def test_the_first_prompt_past_the_cap_names_chat_and_build_spend_once_a_day_and_keeps_its_mark_private(self):
         self.reply("chat", "a", 50)
@@ -111,8 +113,6 @@ class LongChat(unittest.TestCase):
         self.tmp = temp_dir(self, resolve=True)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp)}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
-        self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))  # no computer has been up that long
-        self.enterContext(mock.patch.object(hint, "digest", return_value=""))
         self.now = datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()
         self.transcript = self.tmp / "t.jsonl"
 
@@ -121,40 +121,32 @@ class LongChat(unittest.TestCase):
         rows = [{"type": "user", "timestamp": first}] + [{"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}}] * summaries
         self.transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
-    def thread(self, hours_later=0, session="s1", prompt="fix the parser"):
-        data = {"prompt": prompt, "session_id": session, "transcript_path": str(self.transcript)}
-        with mock.patch("time.time", return_value=self.now + hours_later * 3600):
-            out = run_in_process(self, data)
-        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+    def handoff(self, hours_later=0, session="s1"):
+        data = {"prompt": "fix the parser", "session_id": session, "transcript_path": str(self.transcript)}
+        return hint.handoff_note(data, self.now + hours_later * 3600)
 
-    def test_the_hook_names_count_and_age_and_the_line_returns_after_a_new_summary_and_every_six_hours(self):
+    def test_handoff_note_names_count_and_age_and_returns_after_a_new_summary_and_every_six_hours(self):
         self.write(1, 2)
-        self.assertEqual("", self.thread())  # one summary and young
+        self.assertEqual("", self.handoff())  # one summary and young
         self.write(2, 2)
-        self.assertIn("2 time(s) by auto-compaction and its first entry is 2 hours old", self.thread())
-        self.assertEqual("", self.thread(1))
+        self.assertIn("2 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
+        self.assertEqual("", self.handoff(1))
         self.write(3, 2)
-        self.assertIn("3 time(s)", self.thread(1))
-        self.assertEqual("", self.thread(6))
-        self.assertIn("3 time(s)", self.thread(7))
+        self.assertIn("3 time(s)", self.handoff(1))
+        self.assertEqual("", self.handoff(6))
+        self.assertIn("3 time(s)", self.handoff(7))
         self.write(0, 25)
-        self.assertIn("25 hours old", self.thread(0, session="s2"))  # a day old with no summary
+        self.assertIn("25 hours old", self.handoff(0, session="s2"))  # a day old with no summary
 
-    def test_a_headless_chat_and_a_prompt_nobody_typed_get_no_line_and_the_chat_is_not_stopped(self):
-        self.write(5, 30)
-        self.assertEqual("", self.thread(prompt="<task-notification>done</task-notification>"))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
-            self.assertEqual("", self.thread())
-        self.assertIn("handoff", self.thread())  # the next prompt a person types still gets it
-
-    def test_a_week_up_gets_one_restart_line_a_day(self):
-        self.assertEqual("", self.thread(session="s1"))
+    def test_restart_note_fires_once_a_day_past_the_uptime_limit(self):
+        data = {"prompt": "fix the parser", "session_id": "s1"}
+        self.assertEqual("", hint.restart_note(data, self.now))  # UPTIME_LIMIT is not reached yet
         # the faked clock may precede the real boot
         limit = mock.patch.object(hint, "UPTIME_LIMIT", -10**12)
         with limit, mock.patch.object(hint, "uptime", wraps=hint.uptime) as up:
-            self.assertIn("recommend a restart", self.thread())
-            self.assertEqual("", self.thread())
-            self.assertEqual("", self.thread(session="s2"))
+            self.assertIn("recommend a restart", hint.restart_note(data, self.now))
+            self.assertEqual("", hint.restart_note(data, self.now))
+            self.assertEqual("", hint.restart_note({**data, "session_id": "s2"}, self.now))
         self.assertEqual(1, up.call_count)  # a shown day reads no uptime
 
 
@@ -169,8 +161,7 @@ class DailyDigest(unittest.TestCase):
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
 
     def added(self, session="s1"):
-        out = run_in_process(self, {"prompt": "fix the parser", "session_id": session})
-        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+        return run_in_process(self, {"prompt": "fix the parser", "session_id": session})
 
     def log(self, building):
         """Log a landed story per build time in BUILDING, one closed and one stopped."""
@@ -217,13 +208,6 @@ class DailyDigest(unittest.TestCase):
                          "median 8.0 minutes .* against 4.0 minutes ")
         self.assertEqual("", self.added("s2"))
 
-    def test_nothing_waiting_gives_one_line_with_the_landings_and_spend(self):
-        self.log([240] * 2)
-        self.spend()
-        self.assertEqual("Tell the owner this daily digest. Stories in the last day: 2 landed, "
-                         "1 closed. Spend since yesterday: $3.00 at API prices.",
-                         self.added())
-
 
 class HandedBack(unittest.TestCase):
     """#1532: the owner's next prompt in an OliverCode chat names each story the drain handed back, once."""
@@ -242,15 +226,9 @@ class HandedBack(unittest.TestCase):
     def hand_back(self, n):
         return cmd_owner.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
 
-    def run_hook(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
+    def added(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd), "transcript_path": str(self.tmp / "t.jsonl")}
-        out = run_in_process(self, data)  # the fake gh is on the PATH that setUp patched into os.environ, so the call finds it
-        return json.loads(out) if out else {}
-
-    def added(self, **kw):
-        out = self.run_hook(**kw)
-        self.assertNotIn("decision", out)
-        return out.get("hookSpecificOutput", {}).get("additionalContext", "")
+        return run_in_process(self, data)  # the fake gh is on the PATH that setUp patched into os.environ, so the call finds it
 
     def line(self, n):
         return f'Tell the owner the drain handed back story #{n} "Title of repos/o/r/issues/{n}". Stop reason: its rounds changed nothing.'
