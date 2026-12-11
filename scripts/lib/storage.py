@@ -230,8 +230,9 @@ def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> l
              for problem in sweep(fix, [folder], what, ours, remove, step, size)]
     from lib.maintain_state import LOG_QUIET_SECONDS, _free_lock, cut_log  # lazy: it imports this
 
-    def left(p: Path) -> bool:
-        return _old_land_log(p, LAND_LEFT)
+    def left(p: Path) -> bool:  # a held lock is not listed, so it is never reported removed
+        free = p.suffix != ".lock" or _free_lock(p, remove=False)
+        return free and _old_land_log(p, LAND_LEFT)
 
     def drop(p: Path) -> None:  # a lock a land holds stays
         _free_lock(p, remove=True) if p.suffix == ".lock" else p.unlink()

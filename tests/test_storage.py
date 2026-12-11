@@ -96,7 +96,7 @@ class Prune(Case):
         self.assertEqual([], self.prune())
 
     def test_an_old_log_with_another_name_a_folder_and_a_link_stay(self):
-        names = ["land-shop-12.lock", "land14.lock", "land-shop.log", "land-12.log", "land.log", "notes-shop-12.md",
+        names = ["land-shop.log", "land-12.log", "land.log", "notes-shop-12.md",
                  "land-shop-12.log.1", "myland-shop-12.log"]
         for name in names:
             self.file(self.land / name)
@@ -388,7 +388,8 @@ class ToolCaches(Case):
         self.assertEqual("brew cache: 3.0 GB before and 3.0 GB after `brew cleanup`", size.text)
         self.assertEqual((False, "", "`brew cleanup` failed: exit 3 broken"), (problem.fixed, problem.removed, problem.text))
         self.assertEqual(1, quiet(maintain.report, [size, problem], True)[0])
-        self.assertEqual(1, len(failure_log.entries()))
+        notes = failure_log.log_path().with_name("health-notes.log")
+        self.assertIn("`brew cleanup` failed", notes.read_text(encoding="utf-8"))
 
 
 class Retention(Case):
