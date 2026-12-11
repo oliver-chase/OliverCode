@@ -1,6 +1,6 @@
 # Style
 
-A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code, beside the five rules and the test rule in `scripts/lib/standard.py`.
+A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code, beside the six rules and the test rule in `scripts/lib/standard.py`.
 
 ## The practices
 
