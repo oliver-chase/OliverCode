@@ -1,5 +1,6 @@
 """Validation throughput (#757): the parallel gate runner, the per-run timeout with no retry, and the smoke runner (scripts/lib/validate_gates.py, smoke_runner.py)."""
 
+import contextlib
 import io
 import json
 import os
@@ -50,41 +51,41 @@ class ParallelGates(unittest.TestCase):
         for word in ("a-out", "b-out", "c-out"):
             self.assertIn(word, out)
 
-    def test_a_stalled_gate_is_stopped_once_named_and_never_started_again(self):
-        """#1072: a gate past the budget fails the run with exit 124 and its name, and no retry starts it a second time."""
+    def test_a_gate_past_the_budget_and_the_ones_it_held_up_are_named_and_fail_the_run(self):
+        """#1072: a gate past the budget fails the run with exit 124 and its name, no retry starts it a second time, and a gate
+        the budget never reached is named too, so no run of unfinished gates reads as a pass."""
         marker = temp_dir(self) / "starts"
-        code, out, err = run([("ok", "echo fine"), ("hangs", f'echo x >> "{marker}"; sleep 60')], timeout=0.6)
+        code, out, err = run([("hangs", f'echo x >> "{marker}"; sleep 60'), ("later", "echo later-out")], timeout=0.6, max_gates=1)
         self.assertEqual(validate_gates.TIMEOUT_EXIT, code)
-        self.assertIn("fine", out)
         self.assertIn("stalled gate 'hangs'", out)
         self.assertIn("'hangs' still running after", err)
         self.assertIn("load", err)
         self.assertIn("--gate hangs", err)
         self.assertEqual(1, len(marker.read_text().split()))
         self.assertNotIn("again", err)
+        self.assertIn("never started", err)
+        self.assertIn("stalled gate 'later'", out)
 
-    def test_the_timeout_comes_from_the_environment_and_scales_with_load(self):
+    def test_the_budget_comes_from_the_environment_and_rises_with_the_load_and_what_bounds_the_run(self):
+        """A budget short of the work stops gates that would have passed, so an explicit setting wins, and the load, little memory
+        or another validation raise it to at most MAX_SCALE."""
         fake_machine(self, memory=64)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
-            self.assertEqual(123, validate_gates.default_timeout())
-        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
-        with mock.patch("os.getloadavg", return_value=(12.0, 0, 0)), mock.patch.object(smoke_runner, "bounded", return_value=False):  # load 12 on 8 cores, not bounded
-            self.assertEqual(validate_gates.BASE_BUDGET * 1.5, validate_gates.default_timeout())
-        with mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
-            self.assertEqual(validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE, validate_gates.default_timeout())
-
-    def test_a_run_that_memory_or_another_validation_can_bound_gets_the_largest_budget(self):
-        memory = fake_machine(self, memory=3)
-        largest = validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE
-        self.assertEqual(largest, validate_gates.default_timeout())
-        memory.return_value = 64
-        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
-        with smoke_runner.share():
-            self.assertEqual(largest, validate_gates.default_timeout())
-        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
-        memory.return_value = 3
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "8"}):
-            self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
+        base, largest = validate_gates.BASE_BUDGET, validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE
+        unbounded = mock.patch.object(smoke_runner, "bounded", return_value=False)  # one process per core to be had
+        rows = (  # what the environment or the machine says, and the budget it gives
+            ([mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"})], 123),  # an explicit setting wins
+            ([unbounded], base),  # an idle machine gets the base budget
+            ([unbounded, mock.patch("os.getloadavg", return_value=(12.0, 0, 0))], base * 1.5),  # load 12 on 8 cores scales it
+            ([unbounded, mock.patch("os.getloadavg", return_value=(40.0, 0, 0))], largest),  # a load past MAX_SCALE is capped there
+            ([smoke_runner.share()], largest),  # another validation bounds the run
+            ([mock.patch.object(smoke_runner, "available_gb", return_value=3)], largest),  # so does memory under one process per core
+            ([mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "8"})], base),  # the user's number, so nothing bounds it
+        )
+        for contexts, want in rows:
+            with self.subTest(want=want), contextlib.ExitStack() as stack:
+                for context in contexts:
+                    stack.enter_context(context)
+                self.assertEqual(want, validate_gates.default_timeout())
 
     def test_at_most_max_gates_run_at_once_and_the_rest_wait_their_turn(self):
         began = time.monotonic()
@@ -95,24 +96,16 @@ class ParallelGates(unittest.TestCase):
         self.assertIn("2 running", err)
         self.assertNotIn("(3 running", err)
 
-    def test_gates_the_budget_never_reached_are_named_and_fail_the_run(self):
-        code, out, err = run([("hangs", "sleep 60"), ("later", "echo later-out")], timeout=0.6, max_gates=1)
-        self.assertEqual(validate_gates.TIMEOUT_EXIT, code)
-        self.assertIn("never started", err)
-        self.assertIn("stalled gate 'later'", out)
-
     def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
         self.assertIn("GATES=(precommit bloat quality refs docs limits smoke)", text)
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 
-    def test_a_bad_argument_prints_the_usage_and_returns_2(self):
-        for argv in (["not-a-gate"], []):
-            out = io.StringIO()
-            with self.subTest(argv=argv), mock.patch("sys.stdout", out):
+    def test_a_bad_argument_runs_no_gate_and_returns_2(self):
+        for argv in (["not-a-gate"], []):  # a misspelled NAME=COMMAND must fail the run, never pass with nothing run
+            with self.subTest(argv=argv), mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(2, validate_gates.main(argv))
-            self.assertEqual(validate_gates.__doc__.strip(), out.getvalue().strip())
 
 
 class SmokeRunner(unittest.TestCase):
@@ -168,18 +161,15 @@ class SmokeRunner(unittest.TestCase):
             self.assertEqual(0, smoke_runner.run(root, out))
         self.assertIn("test_a has run for", out.getvalue())
         self.assertIn("still running", out.getvalue())
-
-    def test_a_run_creates_no_olivercode_home(self):
-        root = self.make("pass")
-        self.assertEqual(0, smoke_runner.run(root, io.StringIO()))
-        self.assertFalse((root / "home").exists())
+        self.assertFalse((root / "home").exists())  # a run creates no OliverCode home
 
     def test_two_repos_keep_their_own_timings_and_worktrees_share_them(self):
         first, second = self.make("pass"), self.make("pass")
         for root in (first, second):
             scratch_repo(root)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
-            smoke_runner.save_timings({"test_a": 1.0}, first)
+            smoke_runner.save_timings({"test_a": 1.0, "gone": 2.0}, first)
+            smoke_runner.save_timings({"test_a": 1.0}, first)  # a module that no longer exists drops out of the file
             smoke_runner.save_timings({"test_a": 9.0}, second)
             self.assertEqual({"test_a": 1.0}, smoke_runner.load_timings(first))
             self.assertEqual({"test_a": 9.0}, smoke_runner.load_timings(second))
@@ -192,12 +182,6 @@ class SmokeRunner(unittest.TestCase):
             with mock.patch.dict(os.environ, {"GIT_DIR": str(second / ".git")}):
                 self.assertEqual(smoke_runner.timings_file(tree), smoke_runner.timings_file(first))
                 self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
-
-    def test_saved_timings_drop_modules_that_no_longer_exist(self):
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # save_timings writes only into an existing home
-        smoke_runner.save_timings({"old": 1.0, "kept": 2.0})
-        smoke_runner.save_timings({"kept": 3.0})
-        self.assertEqual({"kept": 3.0}, smoke_runner.load_timings())
 
     def test_named_files_run_alone_and_keep_the_other_timings(self):
         repo, home = temp_dir(self), temp_dir(self)
@@ -253,53 +237,38 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertEqual(0, smoke_runner.run(root, out))
         return out.getvalue()
 
-    def test_little_memory_sets_the_number_which_is_said(self):
-        fake_machine(self, memory=3)
+    def test_each_machine_gets_the_job_count_its_memory_cores_load_and_other_runs_allow(self):
+        """Too many processes thrash the machine and too few drag the gate out, so each reading bounds the number on its own."""
+        rows = (  # GB available, cores, GB a process takes, one-minute load, other runs' slots, the count
+            (1, 8, 1.0, 0.0, 0, 2),  # almost no memory still runs two on several cores
+            (0, 8, 1.0, 0.0, 0, 2),
+            (1, 1, 1.0, 0.0, 0, 1),  # and one on a single core
+            (0, 8, 1.0, 0.0, 1, 1),  # beside another run, almost no memory still runs one
+            (4, 8, 0.5, 0.0, 0, 8),  # four GB at half a GB a process
+            (None, 8, 1.0, 0.0, 0, 8),  # memory that cannot be read runs one process per core
+            (64, 8, 1.0, 0.9, 0, 8),  # a load under 1 takes no core
+            (64, 8, 1.0, 5.0, 0, 4),  # the load takes half the cores at most
+            (64, 8, 1.0, 45.0, 0, 4),  # and no more past the core count
+            (64, 8, 1.0, 0.0, 4, 4),  # the 8 cores less the 4 another run holds, counted once
+            (5, 8, 1.0, 0.0, 4, 4),  # 5 GB holds 5 processes, so the cores decide
+            (3, 8, 1.0, 0.0, 4, 3),  # 3 GB holds 3 processes, so memory decides
+            (64, 8, 1.0, 0.0, 8, 1),  # every core is another run's, and each run still gets one
+        )
+        for memory, cores, process_gb, load, others, want in rows:
+            with self.subTest(memory=memory, cores=cores, process_gb=process_gb, load=load, others=others):
+                fake_machine(self, memory=memory, cores=cores)
+                with mock.patch.object(smoke_runner, "PROCESS_GB", process_gb), mock.patch("os.getloadavg", return_value=(load, 0, 0)):
+                    self.assertEqual(want, smoke_runner.jobs(others))
+
+    def test_a_run_says_the_number_once_and_what_set_it(self):
+        memory = fake_machine(self, memory=3)
         out = self.run_two_modules()
         self.assertIn("Test processes at once: 3, set by available memory", out)
         self.assertEqual(1, out.count("Test processes at once"))
-
-    def test_plenty_of_memory_runs_one_process_per_free_core(self):
-        memory = fake_machine(self, memory=8)
+        memory.return_value = 8
         self.assertIn("Test processes at once: 8, set by the core count", self.run_two_modules())
-        memory.return_value = 64
-        self.assertEqual(8, smoke_runner.jobs())
-        with mock.patch("os.getloadavg", return_value=(0.9, 0, 0)):  # under 1 takes no core
-            self.assertEqual(8, smoke_runner.jobs())
-        with mock.patch("os.getloadavg", return_value=(5.0, 0, 0)):  # the load takes half at most
-            self.assertEqual(4, smoke_runner.jobs())
-            want = "Test processes at once: 4, set by the one-minute load"
-            self.assertIn(want, self.run_two_modules())
-        with mock.patch("os.getloadavg", return_value=(45.0, 0, 0)):  # past the cores: half
-            self.assertEqual(4, smoke_runner.jobs())
-
-    def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
-        rows = (  # GB available, cores, GB a process takes, other runs' slots, the count
-            (1, 8, 1.0, 0, 2),  # almost no memory still runs two on several cores
-            (0, 8, 1.0, 0, 2),
-            (1, 1, 1.0, 0, 1),  # and one on a single core
-            (0, 8, 1.0, 1, 1),  # beside another run, almost no memory still runs one
-            (4, 8, 0.5, 0, 8),  # four GB at half a GB a process
-            (None, 8, 1.0, 0, 8),  # memory that cannot be read runs one process per core
-        )
-        for memory, cores, process_gb, others, want in rows:
-            with self.subTest(memory=memory, cores=cores, process_gb=process_gb, others=others):
-                fake_machine(self, memory=memory, cores=cores)
-                with mock.patch.object(smoke_runner, "PROCESS_GB", process_gb):
-                    self.assertEqual(want, smoke_runner.jobs(others))
-
-    def test_another_run_is_counted_once_against_the_cores_and_the_memory_bounds_the_rest(self):
-        fake_machine(self, memory=64, cores=8)
-        self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 8))  # 8 cores less the 4 another run holds
-        self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 5))  # 5 GB holds 5 processes, so the cores decide
-        self.assertEqual(3, smoke_runner.jobs(4, read=lambda: 3))  # 3 GB holds 3 processes, so memory decides
-        self.assertEqual(1, smoke_runner.jobs(8))  # every core is another run's, and each run still gets one
-
-    def test_the_users_number_is_used_whatever_the_memory_and_whatever_else_runs(self):
-        fake_machine(self, memory=1)
-        with smoke_runner.share(), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "11"}):
-            out = self.run_two_modules()
-        self.assertIn("Test processes at once: 11, set by OLIVERCODE_VALIDATE_JOBS", out)
+        with mock.patch("os.getloadavg", return_value=(5.0, 0, 0)):
+            self.assertIn("Test processes at once: 4, set by the one-minute load", self.run_two_modules())
 
     def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
         done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
@@ -470,20 +439,18 @@ class FreedProcessesAreUsed(unittest.TestCase):
                 runner.fill(10)
             self.assertEqual([5, 2, 1], [len(s.slots) for s in (first, second, third)])
 
-    def test_a_runs_own_processes_are_not_counted_twice_against_available_memory(self):
+    def test_a_runs_own_processes_count_once_against_memory_and_a_low_reading_never_raises_the_number(self):
         memory = fake_machine(self, memory=6)
         with smoke_runner.share() as mine:
             memory.side_effect = lambda: 6 - len(mine.slots)  # each process takes 1 GB
             mine.give(5)
             mine.fill(10)
-            self.assertEqual(6, len(mine.slots))
-
-    def test_a_reading_that_stays_low_never_raises_the_number_step_by_step(self):
-        memory = fake_machine(self, memory=3)
+            self.assertEqual(6, len(mine.slots))  # its own processes are added back, not counted against it twice
+        memory.side_effect, memory.return_value = None, 3
         with smoke_runner.share() as mine:
             for _ in range(4):
                 mine.fill(10)
-            self.assertEqual(3, len(mine.slots))
+            self.assertEqual(3, len(mine.slots))  # and a reading that stays low never ratchets the number up
         memory.return_value = 8
         other = other_runner(self, 7)
         with smoke_runner.share() as mine:

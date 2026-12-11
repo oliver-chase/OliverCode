@@ -34,37 +34,24 @@ TIMEOUT_EXIT = 124
 PROGRESS = "=== validate: gate "  # every live progress line starts with this, so `olivercode land` can pass them through
 
 
-def _number(name: str, default: float) -> float:
-    raw = os.environ.get(name, "")
-    try:
-        value = float(raw)
-        return value if value > 0 else default
-    except ValueError:
-        if raw:
-            print(f"validate: {name}={raw!r} is not a positive number, using {default:g}", file=sys.stderr)
-        return default
-
-
-def _load() -> float:
-    try:
-        return os.getloadavg()[0]
-    except OSError:
-        return 0.0
+def _smoke():
+    import smoke_runner  # late: beside this file, but `lib.validate_gates` importers have no scripts/lib on their path
+    return smoke_runner
 
 
 def default_timeout() -> float:
-    explicit = _number("OLIVERCODE_VALIDATE_TIMEOUT", 0)
+    smoke = _smoke()
+    explicit = smoke.env_number("OLIVERCODE_VALIDATE_TIMEOUT", 0)
     if explicit:
         return explicit
-    import smoke_runner  # beside this file; imported here because `lib.validate_gates` importers have no scripts/lib on their path
-    if smoke_runner.bounded():  # the runner has not started, so how few processes it will take is unknown
+    if smoke.bounded():  # the runner has not started, so how few processes it will take is unknown
         return BASE_BUDGET * MAX_SCALE
-    return BASE_BUDGET * min(MAX_SCALE, max(1.0, _load() / (os.cpu_count() or 1)))
+    return BASE_BUDGET * min(MAX_SCALE, max(1.0, smoke.load_avg() / (os.cpu_count() or 1)))
 
 
 def default_max_gates() -> int:
     """How many gates run at once: OLIVERCODE_VALIDATE_GATES, or the core count."""
-    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES", os.cpu_count() or 1)))
+    return max(1, int(_smoke().env_number("OLIVERCODE_VALIDATE_GATES", os.cpu_count() or 1)))
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -80,22 +67,10 @@ def _kill(proc: subprocess.Popen) -> None:
             continue
 
 
-def _start(command: str, log: Path, env: dict) -> subprocess.Popen:
-    fh = open(log, "w", encoding="utf-8")
-    try:
-        return subprocess.Popen(["bash", "-c", command], stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                                start_new_session=True)
-    finally:
-        fh.close()
-
-
-def _say(err, line: str) -> None:
-    print(line, file=err, flush=True)
-
-
 def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sys.stdout,
               err=sys.stderr, max_gates: int | None = None) -> int:
     """Run (name, command) gates, at most max_gates at once, and replay them in order. Returns the run's exit code."""
+    smoke = _smoke()
     timeout = default_timeout() if timeout is None else timeout
     max_gates = max(1, default_max_gates() if max_gates is None else max_gates)
     env = {**os.environ}
@@ -113,11 +88,14 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
                     codes[name] = procs.pop(name).returncode
                     took[name] = time.monotonic() - started[name]
                     word = "passed" if codes[name] == 0 else f"failed (exit {codes[name]})"
-                    _say(err, f"{PROGRESS}'{name}' {word} in {took[name]:.0f}s ===")
+                    print(f"{PROGRESS}'{name}' {word} in {took[name]:.0f}s ===", file=err, flush=True)
                 while waiting and len(procs) < max_gates:
                     name = waiting.pop(0)
-                    procs[name], started[name] = _start(commands[name], logs[name], env), time.monotonic()
-                    _say(err, f"{PROGRESS}'{name}' started ({len(procs)} running, {len(waiting)} waiting) ===")
+                    with open(logs[name], "w", encoding="utf-8") as fh:  # the gate goes on writing to it after this handle closes
+                        procs[name] = subprocess.Popen(["bash", "-c", commands[name]], stdout=fh, stderr=subprocess.STDOUT,
+                                                       stdin=subprocess.DEVNULL, env=env, start_new_session=True)
+                    started[name] = time.monotonic()
+                    print(f"{PROGRESS}'{name}' started ({len(procs)} running, {len(waiting)} waiting) ===", file=err, flush=True)
                 if procs:
                     time.sleep(0.1)
         except BaseException:  # Ctrl-C or a crash leaves no gate running
@@ -131,21 +109,21 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
         for proc in procs.values():
             _kill(proc)
         stalled = list(procs) + waiting
-        load, cores = _load(), os.cpu_count() or 1
+        load, cores = smoke.load_avg(), os.cpu_count() or 1
         for name in procs:
             took[name] = now - started[name]
-            _say(err, f"{PROGRESS}'{name}' still running after {now - started[name]:.0f}s at the {timeout:.0f}s budget "
-                      f"(OLIVERCODE_VALIDATE_TIMEOUT), load {load:.1f} on {cores} cores; stopped. "
-                      f"Rerun it alone: bash scripts/validate.sh --gate {name} ===")
+            print(f"{PROGRESS}'{name}' still running after {now - started[name]:.0f}s at the {timeout:.0f}s budget "
+                  f"(OLIVERCODE_VALIDATE_TIMEOUT), load {load:.1f} on {cores} cores; stopped. "
+                  f"Rerun it alone: bash scripts/validate.sh --gate {name} ===", file=err, flush=True)
         if waiting:
-            _say(err, f"=== validate: never started before the budget: {', '.join(waiting)} ===")
+            print(f"=== validate: never started before the budget: {', '.join(waiting)} ===", file=err, flush=True)
         for name, _ in gates:
             if logs[name].exists():  # a gate the budget never reached has no log
                 out.write(logs[name].read_text(encoding="utf-8", errors="replace"))
             if name in stalled:
                 print(f"=== validate: stalled gate '{name}': no result within the {timeout:.0f}s budget ===", file=out)
     out.flush()  # a caller that merges the streams then never gets the summary line inside the replay (#1481)
-    print(f"validate: gates took {time.monotonic() - run_began:.0f}s in all, at most {max_gates} at once, load {_load():.1f} "
+    print(f"validate: gates took {time.monotonic() - run_began:.0f}s in all, at most {max_gates} at once, load {smoke.load_avg():.1f} "
           f"on {os.cpu_count() or 1} cores. Gate seconds: "
           + ", ".join(f"{n} {took[n]:.0f}" for n, _ in gates if n in took), file=err)
     failing = [codes[n] for n, _ in gates if n in codes and codes[n] != 0]

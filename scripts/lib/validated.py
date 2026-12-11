@@ -135,13 +135,16 @@ def check(root: Path, sha: str) -> int:
     return 1
 
 
+def _merge_base(root: Path) -> str:  # the merge base of HEAD and the story's start branch on origin, or '' when there is none
+    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
+    return gitfiles.out(root, "merge-base", "HEAD", f"refs/remotes/origin/{agent_loop.default_branch(root)}").strip()
+
+
 def scan_base(root: Path) -> str:
     """The merge base of a story branch and its start branch if that tree passed, else ''."""
-    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
     if not gitfiles.out(root, "branch", "--show-current").strip().startswith("story/"):
         return ""
-    start = agent_loop.default_branch(root)
-    base = gitfiles.out(root, "merge-base", "HEAD", f"refs/remotes/origin/{start}").strip()
+    base = _merge_base(root)
     tree = gitfiles.out(root, "rev-parse", f"{base}^{{tree}}").strip() if base else ""
     return base if tree and is_validated(tree) else ""
 
@@ -157,9 +160,7 @@ def touching(root: Path) -> list[str] | None:
     """The test files that name what this branch changes, or None when every test must run: the
     change is risky, removes a file, or holds code no test names. A document no test names adds
     none."""
-    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
-    start = f"refs/remotes/origin/{agent_loop.default_branch(root)}"
-    if not (base := gitfiles.out(root, "merge-base", "HEAD", start).strip()):
+    if not (base := _merge_base(root)):
         return None
     rows = [row.split("\t", 1) for row in
             gitfiles.out(root, "diff", "--no-renames", "--name-status", base).splitlines()]

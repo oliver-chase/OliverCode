@@ -129,6 +129,26 @@ def plan(mods: list[tuple[str, Path, str]], timings: dict[str, float], workers: 
     return [u[1:] for u in sorted(units, key=lambda u: -u[0])]
 
 
+def env_number(name: str, default: float) -> float:
+    """The positive number NAME holds, or DEFAULT when unset, empty or invalid (named on stderr when it was set but invalid)."""
+    raw = os.environ.get(name, "")
+    try:
+        if (value := float(raw)) > 0:
+            return value
+    except ValueError:
+        if raw:
+            print(f"validate: {name}={raw!r} is not a positive number, using {default:g}", file=sys.stderr)
+    return default
+
+
+def load_avg() -> float:
+    """The one-minute load average, or 0.0 when it cannot be read."""
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return 0.0
+
+
 def asked() -> int:
     """The number OLIVERCODE_VALIDATE_JOBS holds when it is 1 or more, else 0."""
     try:
@@ -151,14 +171,6 @@ def available_gb() -> int | None:
         return None
 
 
-def busy_cores() -> int:
-    """Whole cores the one-minute load takes, rounded down so a load under 1 takes none; 0 when the load cannot be read."""
-    try:
-        return int(os.getloadavg()[0])
-    except OSError:
-        return 0
-
-
 def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
     """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
     cores the load takes (now, when None), whichever is more, the load at most half the cores.
@@ -167,7 +179,7 @@ def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
         return asked()
     cores = os.cpu_count() or 4
     free = (read or available_gb)()
-    load = busy_cores() if busy is None else busy
+    load = int(load_avg()) if busy is None else busy  # whole cores, so a load under 1 takes none
     cap = cores - max(others, min(load, cores - cores // 2))  # the cores, never the memory reading
     bound = cap if free is None else min(cap, int(free // PROCESS_GB))
     return max(1, bound) if others else max(bound, min(2, cores))
@@ -222,7 +234,7 @@ class Share:
 
     def __init__(self):
         self.slots, self.others, self.limit, self.memory = [], 0, 0, 0
-        self.busy = busy_cores()  # read once, so this run's own processes never shrink its count while it runs
+        self.busy = int(load_avg())  # read once, so this run's own processes never shrink its count while it runs
 
     def available(self) -> int | None:
         """The GB this run's processes and new ones may take together. Available memory already lacks what the run's own processes
