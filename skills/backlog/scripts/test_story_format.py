@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: F401  isolates the local config
 import check_story_format as sf
 from lib import backlog_setup, intake
 
