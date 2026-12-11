@@ -80,7 +80,7 @@ COMMANDS = [
     ("olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]", "Show whether the shared GitHub rate-limit hold is on and until when. clear lifts the hold early, report shows what each session spent, queue holds a gh command for the reset and replay or --schedule runs the queue"),
     ("olivercode board fit BODY_FILE --title TITLE --config FILE", "Reads a story body for its fit, with no model call: adds a Related line to a story body for each open story whose Files area overlaps and names each Files area path that is not on the branch stories land on (origin's copy, fetched first; the engineBranch on an OliverCode checkout) and that no Creates line names, and it changes no issue"),
     ("olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | REPO... "
-     "[--hours H] [--cap DOLLARS] --goal TEXT | --stop",
+     "[--hours H] [--cap DOLLARS] --goal TEXT | --stop [--now]",
      "Start a detached process, with its log under the OliverCode home, that works a "
      "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
      "gated skipped), P0 first, start builders one at a time while the computer has room, "
@@ -96,7 +96,8 @@ COMMANDS = [
      "unless `--hours` names one), no repo has work left or the spending cap is reached "
      "(no cap unless `--cap` names one), and `--goal` names what the run is for, and one "
      "reviewer judges it when the run ends. `--stop` tells the run to stop, so no new "
-     "story starts and it ends after the work in progress. While a run is in progress, "
+     "story starts and it ends after the work in progress, or at once with `--now`. "
+     "While a run is in progress, "
      "only the run starts a drain for a repo it names"),
     ("olivercode watch [REPO] [--until-exit]", "Print one line per new stage row of the run log, such as `#169 in repo: validating`, and exit when a run ends or no drain holds the repo's run lock. With --until-exit, which needs REPO, print nothing while the drain runs and one line when it ends, with its landed and stopped counts and why. A session runs that form in the background. Reads only the run log, with no model or GitHub call"),
     ("olivercode owner add --session SID --step TEXT (--command CMD --error ERROR | --decision | --tab URL --after TEXT [--check TEXT]) | list | done ID|KIND [--answer TEXT] [--always ACTION] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, and done keeps the words --answer gives, and --always ACTION makes that kind of line a standing rule in .olivercode/policy.json; neither changes a session's title or pin. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),

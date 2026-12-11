@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -315,15 +316,25 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     return 0
 
 
-def stop(io=None) -> int:
-    """Tell the run in progress to stop: no new story starts, and the run ends after the work in progress."""
+def stop(io=None, now: bool = False) -> int:
+    """Tell the run in progress to stop: no new story starts, and the run ends after the work in
+    progress.
+    With `now`, each of its drains is ended at once, which releases the stories it was
+    building."""
     io = io or Io()
-    if not active(io.now()):
+    if not (record := active(io.now())):
         print("No heads down run is in progress.")
         return 1
     failure_log.write_private(stop_path(), "")  # before the end time, so the run never reads this stop as its time being reached
     failure_log.write_private(end_path(), _stamp(io.now()))
-    print("The run was told to stop. No new story starts, and it ends after the work in progress.")
+    if now:
+        for repo in record["repos"]:
+            lock = run_lock.active(repo["slug"], io.now())
+            for pid in (lock.get("pid"), (lock.get("finishing") or {}).get("pid")):
+                if pid and run_lock.pid_alive(pid):
+                    os.kill(pid, signal.SIGTERM)  # the drain releases its claims on the way out
+    print("The run was told to stop. No new story starts, and "
+          + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0
 
 
@@ -711,6 +722,9 @@ def run(io=None) -> int:
         record["why"] = f"Stopped, not done: {len(waiting)} refused stories wait in Backlog: {'; '.join(waiting)}."
     record["why"] = record["why"] or ALL_DONE
     record["ended"] = io.now()
+    if stop_path().exists():
+        agent_loop.log_stage("run-heads-down", "heads-down", "stop-exit",
+                             started_at=stop_path().stat().st_mtime)
     record["held_seconds"] = round(record["ended"] - record["start"]) if record.get("awake") else 0
     write(record)
     print(f"Heads down run ended. {record['why']}")

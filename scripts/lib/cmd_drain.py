@@ -603,10 +603,12 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
 
 
 def parse_args(argv: list[str]) -> dict | None:
-    """The options of a `drain` command, or None when it would print its use: a plain drain of one repo, a heads down run of one or more repos with
-    `--hours`, or `--stop` alone. `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
-    if argv == ["--stop"]:
-        return {"repos": [], "stop": True}
+    """The options of a `drain` command, or None when it would print its use: a plain drain of one
+    repo, a heads down run of one or more repos with
+    `--hours`, or `--stop` with an optional `--now`. `repos` holds the repos in the order named, and
+    each option given sits under its name without the dashes."""
+    if argv in (["--stop"], ["--stop", "--now"]):
+        return {"repos": [], "stop": True, "now": "--now" in argv}
     args, options = list(argv), {"repos": []}
     while args:
         arg = args.pop(0)
@@ -645,7 +647,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         run = cmd_headsdown.Io()
         run.spawn = spawn
         if "stop" in options:
-            return cmd_headsdown.stop(run)
+            return cmd_headsdown.stop(run, options["now"])
         return cmd_headsdown.start(options["repos"], options["hours"], options.get("cap", cmd_headsdown.CAP), options.get("goal", ""), io=run)
     name = options["repos"][0]
     repo = resolve_repo(name)
