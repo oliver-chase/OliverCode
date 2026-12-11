@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 

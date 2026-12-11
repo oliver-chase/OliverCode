@@ -445,11 +445,9 @@ def _other_remote(rest: list[str]) -> bool:
 
 
 def _default_branch(repo: str, rest: list[str]) -> str:
-    try:
-        done = subprocess.run(["git", "-C", _push_dir(repo, rest), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return "main"
-    return done.stdout.strip().removeprefix("origin/") or "main"
+    """The branch a push lands on: engineBranch for an OliverCode checkout, else origin/HEAD."""
+    from lib import agent_loop  # local: only a push needs it, not every tool call
+    return agent_loop.default_branch(_push_dir(repo, rest))
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "

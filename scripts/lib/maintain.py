@@ -22,7 +22,8 @@ from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
 from lib import gh_budget
-from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_lock
+from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
+from lib import repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
@@ -51,11 +52,12 @@ GONE_REASON = "the daily job no longer reports it"
 
 
 def _repos(cfg: placement.Config) -> list[Path]:
-    if not cfg.root.is_dir():
-        return []
-    return [p for p in sorted(cfg.root.iterdir())
-            if not p.name.startswith("_") and ((p / ".git").is_dir() or (p / hygiene.NOSYNC).is_dir())
-            and not repo_state.skipped(p.name, p)]
+    found = placement.repos(cfg)
+    if cfg.root.is_dir():  # a broken .git symlink on a protected repo leaves its nosync folder
+        have = {p.resolve() for p in found}
+        found += [p for p in sorted(cfg.root.iterdir()) if p.resolve() not in have
+                  and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
+    return [p for p in found if not repo_state.skipped(p.name, p)]
 
 
 def dataless_files(repo: Path) -> list[Path]:
@@ -470,16 +472,12 @@ ONE_TIME_DATE = re.compile(r"-(\d{4}-\d{2}-\d{2})$")
 
 
 def _stray_processes(ps_text: str, own_pid: int) -> list[str]:
-    """One line per claude, ffmpeg or python process of this user that has run for a day or more, from `ps -axo pid=,etime=,user=,comm=` text.
+    """One line per claude, ffmpeg or python process of this user that has run a day or more.
     Another account's processes are not this user's to report."""
-    user, out = getpass.getuser(), []
-    for line in ps_text.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 4 or "-" not in parts[1] or parts[0] == str(own_pid) or parts[2] != user:
-            continue
-        if Path(parts[3]).name in STRAY_COMMANDS:
-            out.append(f"process {parts[0]} ({Path(parts[3]).name}) owned by {parts[2]} has run {parts[1].split('-')[0]} day(s)")
-    return out
+    user = getpass.getuser()
+    return [f"process {pid} ({comm}) owned by {user} has run {etime.split('-')[0]} day(s)"
+            for pid, etime, _, comm in health_machine.old_processes(ps_text, user)
+            if pid != str(own_pid) and comm in STRAY_COMMANDS]
 
 
 STRAY_FILE = re.compile(r"out-.*")
@@ -548,7 +546,9 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     if busy:
         found.append(Problem(IN_USE_STEP, f"{len(busy)} worktree(s) stay while in use:\n    " + "\n    ".join(busy)))
     if ps_text is None:
-        ps_text = subprocess.run(["ps", "-axo", "pid=,etime=,user=,comm="], capture_output=True, text=True, timeout=20).stdout
+        fields = health_machine.CLAUDE_PS_FIELDS
+        ps_text = subprocess.run(["ps", "-axo", fields], capture_output=True,
+                                  text=True, timeout=20).stdout
     stray = _stray_processes(ps_text, os.getpid())
     if stray:
         found.append(Problem("tidy", f"{len(stray)} long-running process(es), none stopped:\n    " + "\n    ".join(stray)))

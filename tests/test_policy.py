@@ -179,6 +179,10 @@ class TestEvaluate(unittest.TestCase):
                 self.assertIsNone(d, command)
             else:
                 self.assertEqual(expected, (d.kind, d.rule), command)
+        staging = self.on_branch("staging")  # the gate must read engineBranch, not just origin/HEAD
+        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+            d = policy.evaluate_bash(policy.DEFAULT, "git push origin staging", staging)
+            self.assertIsNone(d)
 
     def test_a_push_to_a_branch_besides_the_default_is_denied_with_the_three_exits(self):
         repo = self.on_branch("feat")  # no origin here, so the default branch is main on any checkout, whatever branch the suite runs from

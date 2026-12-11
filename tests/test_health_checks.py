@@ -941,22 +941,6 @@ class TestMemoryAndVersion(unittest.TestCase):
         self.assertEqual(result[3], 1)
         self.assertTrue((root / ".claude-optimization" / "memory" / "MEMORY.md").exists())
 
-    def test_a_checkout_behind_upstream_prints_the_count_and_the_log(self):
-        up = temp_dir(self)
-        scratch_repo(up, branch="main")
-        (up / "a.txt").write_text("a")
-        git(up, "add", "."); git(up, "commit", "-q", "-m", "first")
-        fork = temp_dir(self)
-        subprocess.run(["git", "clone", "-q", str(up), str(fork)], check=True)
-        git(fork, "remote", "rename", "origin", "upstream")
-        (up / "x.txt").write_text("x")
-        git(up, "add", "."); git(up, "commit", "-q", "-m", "Closed #99")
-        git(fork, "fetch", "-q", "upstream")
-        result, text = quiet(health_topology._check_commits_behind, fork)
-        self.assertIn("1 commit(s) behind upstream/main", text)
-        self.assertIn("Closed #99", text)
-        self.assertEqual(result, (0, 0, 0, 1))
-
 
 class StateLimits(unittest.TestCase):
     def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):

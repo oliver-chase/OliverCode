@@ -148,12 +148,18 @@ def checkouts(base: Path):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (here_path / d).is_symlink()]
 
 
+def repos(cfg: Config) -> list[Path]:
+    """Every repo directly under cfg.root: not a reserved `_...` folder, holding a `.git` folder."""
+    if not cfg.root.is_dir():
+        return []
+    return [p for p in sorted(cfg.root.iterdir())
+            if not p.name.startswith("_") and (p / ".git").is_dir()]
+
+
 def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:
     """(worktree, owning repo) for every linked worktree git knows about, wherever it sits (including /tmp)."""
     found = []
-    for repo in sorted(cfg.root.iterdir()) if cfg.root.is_dir() else []:
-        if repo.name.startswith("_") or not (repo / ".git").is_dir():
-            continue
+    for repo in repos(cfg):
         for line in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=30).stdout.splitlines():
             if line.startswith("worktree "):
                 path = Path(line[9:])
@@ -505,12 +511,8 @@ def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]
     """One line per origin branch prunable_remote allows whose changes its repo's default branch holds (held_by_default). With apply it is
     deleted on origin. Any other branch is someone's own and is never listed, and a branch a worktree has checked out is never touched."""
     cfg = cfg or config()
-    if not cfg.root.is_dir():
-        return []
     lines = []
-    for repo in sorted(cfg.root.iterdir()):
-        if repo.name.startswith("_") or not (repo / ".git").is_dir():
-            continue
+    for repo in repos(cfg):
         if apply and gitfiles.run(repo, "fetch", "--prune", "--quiet", "origin", timeout=30).returncode != 0:
             lines.append(f"FAILED {repo.name}: could not fetch origin, so no remote branch was checked")
             continue

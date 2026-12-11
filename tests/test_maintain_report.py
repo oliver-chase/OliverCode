@@ -170,7 +170,8 @@ class TestOwnerLines(Base):
             suite = maintain.Problem("health", out.getvalue().split("[FAIL] ")[1].strip())
             with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
                     mock.patch.object(maintain.gitfiles, "run", return_value=mock.Mock(stdout=age)):
-                tidy = maintain.check_tidy(self.cfg, False, ps_text=f"12 {days}-00:00:00 {maintain.getpass.getuser()} python3\n",
+                ps = f"12 {days}-00:00:00 {maintain.getpass.getuser()} 1024 python3\n"
+                tidy = maintain.check_tidy(self.cfg, False, ps_text=ps,
                                            tasks_dir=self.claude / "none")
             self.daily(tidy=tidy, health=[suite])
 
@@ -341,7 +342,8 @@ class TestTidy(Base):
         self.assertIn(f"{a} (used in the last 2 hours", log)
 
     def test_a_stray_process_older_than_a_day_is_listed_with_age_and_owner_and_another_accounts_is_not(self):
-        ps = "11 05:00 me claude\n12 2-03:04:05 me /usr/bin/ffmpeg\n13 3-00:00:01 root launchd\n14 4-00:00:00 other /usr/bin/python3\n"
+        ps = ("11 05:00 me 1024 claude\n12 2-03:04:05 me 2048 /usr/bin/ffmpeg\n"
+              "13 3-00:00:01 root 4096 launchd\n14 4-00:00:00 other 8192 /usr/bin/python3\n")
         with mock.patch("getpass.getuser", return_value="me"):
             text = " ".join(p.text for p in self.tidy(False, ps)[0])
         self.assertIn("process 12 (ffmpeg) owned by me has run 2 day(s)", text)

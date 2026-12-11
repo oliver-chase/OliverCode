@@ -361,7 +361,7 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
 def _bodies(source: str) -> dict[str, str]:
     """{name: its stripped lines below the def line} of each test function in a Python file, so a moved or renamed test keeps its body."""
     lines, found = source.split("\n"), {}
-    for name, (first, last) in (land_gate._test_functions(source) or {}).items():
+    for name, (first, last) in (land_gate.test_functions(source) or {}).items():
         if name.split("::")[-1].startswith("test"):
             held = [line.strip() for line in lines[first - 1:last]]
             found[name] = "\n".join(held[next((i for i, line in enumerate(held) if re.match(r"(?:async\s+)?def\b", line)), 0) + 1:])

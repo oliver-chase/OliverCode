@@ -143,28 +143,6 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
     return passed, failed, 0, warned
 
 
-def _check_commits_behind(oc_root: Path) -> tuple[int, ...]:
-    """Print how many commits this checkout is behind upstream/main (origin/main on a clone) and their one-line log.
-
-    Reads only refs already fetched, so health stays offline. A checkout with neither remote ref has nothing to compare.
-    """
-    for ref in ("upstream/main", "origin/main"):
-        done = gitfiles.run(oc_root, "log", "--oneline", f"HEAD..{ref}", timeout=30)
-        if done.returncode == 0:
-            break
-    else:
-        print("  [INFO] no upstream/main or origin/main fetched, so the commits behind were not counted")
-        return 0, 0, 0
-    lines = done.stdout.splitlines()
-    if not lines:
-        print(f"  [OK] level with {ref}")
-        return 1, 0, 0
-    print(f"  [WARN] {len(lines)} commit(s) behind {ref}. Run `olivercode update`. Newest first:")
-    for line in lines[:15]:
-        print(f"         {line}")
-    return 0, 0, 0, 1
-
-
 def _check_python() -> tuple[int, int, int]:
     """The `python3` a shell finds must meet MIN_PYTHON (lib/cli.py).
 

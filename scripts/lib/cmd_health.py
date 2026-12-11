@@ -15,7 +15,7 @@ from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memor
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_standards import _check_managed_hooks_only, _check_standards, _check_worktree_hooks, install_linked
 from lib.health_topology import (
-    _check_commits_behind, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
+    _check_gh_auth, _check_gh_version, _check_oversized_tracked,
     _check_path_checkout, _check_python, _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -168,7 +168,6 @@ def command_health(daily_run: bool = False) -> int:
     print("\nMemory, standards and state:")
     t.add(*_check_memory(OC_ROOT))
     t.add(*_check_memory_link(OC_ROOT))
-    t.add(*_check_commits_behind(OC_ROOT))
     t.add(*_check_clean_clone_suite())
     t.add(*_check_install_settings())
     t.add(*_check_git_identity())

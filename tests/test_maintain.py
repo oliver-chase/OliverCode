@@ -805,7 +805,7 @@ class RepoRepairCase(Base):
             "file": mock.patch.object(intake, "file_story", return_value=42),
             "private": mock.patch.object(local_config, "private_repos", return_value={}),
             "device": mock.patch.object(placement, "belongs_to_other_device", return_value=False),
-            "backlog": mock.patch.object(intake, "has_backlog_config", return_value=True),
+            "backlog": mock.patch.object(local_config, "has_backlog_config", return_value=True),
             "archived": mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}),
             "visible": mock.patch.object(cmd_fleet, "repo_visibility", return_value=("private", "")),  # no gh call from a test
         }

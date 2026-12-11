@@ -139,7 +139,8 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
     if not gaps:
         return None
     asked: dict = {}
-    found = intake.epic_of(path, local_config.OC_ROOT, asked=asked) if intake.has_backlog_config(path) else None
+    found = (intake.epic_of(path, local_config.OC_ROOT, asked=asked)
+             if local_config.has_backlog_config(path) else None)
     if found and found[2] == "refused":
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no repair story is filed: {asked[found[0], path]}"))
         return None

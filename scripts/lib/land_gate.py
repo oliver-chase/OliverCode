@@ -55,7 +55,7 @@ def _changed_lines(diff: str) -> list[tuple[str, int, str, str, int]]:
     return rows
 
 
-def _test_functions(source: str) -> dict[str, tuple[int, int]] | None:
+def test_functions(source: str) -> dict[str, tuple[int, int]] | None:
     """{`name` or `Class::name`: (first line, last line)} of each function in a Python file, decorators included. None when it does not parse."""
     try:
         todo = [("", ast.parse(source))]
@@ -86,7 +86,7 @@ def _is_js(path: str) -> bool:
 
 
 def _parser(path: str):
-    return _js_tests if _is_js(path) else _test_functions
+    return _js_tests if _is_js(path) else test_functions
 
 
 def _answering(name: str, old: dict, new: dict) -> tuple[list[str], list[str]]:
@@ -133,7 +133,8 @@ def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[
     excused = {}
     for entry in declared:
         path, _, name = entry.partition("::")
-        old, new = (_test_functions(gitfiles.run(wt, "show", f"{rev}:{path}").stdout) for rev in (since, "HEAD"))
+        old, new = (test_functions(gitfiles.run(wt, "show", f"{rev}:{path}").stdout)
+                    for rev in (since, "HEAD"))
         if old is None or new is None:
             continue
         was, left = _answering(name, old, new)
@@ -487,7 +488,8 @@ def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: d
     """The story lines that excuse the tests holding the base lines `olds` of `path`, each with the count of assertions it cuts, in the form the gate reads,
     and the Files area line when the area omits `path`, or "" when the file does not parse.
     A test gone from the file is a `Removes tests` entry and one that stays is `Removes assertions`; a renamed test excuses nothing."""
-    old, new = _test_functions((before or {}).get(path, "")), _test_functions((after or {}).get(path, ""))
+    old = test_functions((before or {}).get(path, ""))
+    new = test_functions((after or {}).get(path, ""))
     if old is None or new is None:
         return ""
     names = Counter(min((q for q, (a, b) in old.items() if a <= n <= b), key=lambda q: old[q][1] - old[q][0], default="") for n in olds)

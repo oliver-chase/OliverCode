@@ -108,17 +108,22 @@ def _check_sleep(runner=None, system: str | None = None) -> tuple[int, ...]:
 CLAUDE_PS_FIELDS = "pid=,etime=,user=,rss=,comm="
 
 
-def long_claude_processes(ps_text: str, user: str | None = None) -> list[tuple[str, str, int]]:
-    """(pid, running time, resident KB) for each claude process of this user that has run for a day or more, from
-    `ps -axo pid=,etime=,user=,rss=,comm=` text. Another account's processes are not this user's to report (#1618)."""
-    user = user or getpass.getuser()
+def old_processes(ps_text: str, user: str) -> list[tuple[str, str, int, str]]:
+    """(pid, running time, resident KB, command name) for each process of `user` running a day or
+    more, from `ps -axo pid=,etime=,user=,rss=,comm=` text. Another account's is not this user's."""
     out = []
     for line in ps_text.splitlines():
         parts = line.split(None, 4)
-        if len(parts) < 5 or "-" not in parts[1] or parts[2] != user or not parts[3].isdigit() or Path(parts[4]).name != "claude":
+        if len(parts) < 5 or "-" not in parts[1] or parts[2] != user or not parts[3].isdigit():
             continue
-        out.append((parts[0], parts[1], int(parts[3])))
+        out.append((parts[0], parts[1], int(parts[3]), Path(parts[4]).name))
     return out
+
+
+def long_claude_processes(ps_text: str, user: str | None = None) -> list[tuple[str, str, int]]:
+    """(pid, running time, resident KB) for each claude process this user ran a day or more."""
+    found = old_processes(ps_text, user or getpass.getuser())
+    return [(pid, etime, rss) for pid, etime, rss, comm in found if comm == "claude"]
 
 
 def _memory(kb: int) -> str:
