@@ -635,23 +635,8 @@ def small_growth(wt: Path, branch: str, body: str) -> int:
 
 
 def growth(wt: Path, since: str, branch: str, body: str) -> str:
-    """The refusal of a story whose commits grow the files its Deletes line names, or the code past
-    the size it declares, or "". A build may pass a small overage on the promise the drain declares
-    it after, so land excuses the same `small_growth` leftover here, the one place both ask; a
-    Deletes line's growth is never excused, since small_growth returns 0 for one."""
+    """The refusal of a story whose commits grow the code past the size it declares, or "". A build may pass a small overage on the promise the drain declares
+    it after, so land excuses the same `small_growth` leftover here, the one place both ask."""
     if small_growth(wt, branch, body):
         return ""
-    cut = CUT_LINE.search(body or "")
-    size = limits.size_refusal(wt, since, _sized_body(wt, since, body))
-    if not cut:
-        return size
-    named = body[cut.start():].split("\n", 1)[0]
-    diff = gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout
-    rows = [line.split("\t") for line in diff.splitlines()]
-    rows = [(int(a), int(d), p) for a, d, p in rows if a.isdigit() and d.isdigit() and p in named]
-    net = sum(a - d for a, d, _ in rows)
-    if net <= 0:
-        return size
-    grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
-    return (f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing "
-            f"landed. Files that grew: {grew}.")
+    return limits.size_refusal(wt, since, _sized_body(wt, since, body))

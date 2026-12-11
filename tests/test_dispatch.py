@@ -84,16 +84,7 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("scripts/user.py:3", out)
         self.assertNotIn("def other", out)
         self.assertIn("| scripts | The helper scripts |", out)  # the folder's map row beside the code (#2450)
-        row = ("scripts/long.py: long_one is 82 lines "
-               "(cap 80, twice functionLines in docs/LIMITS.json)")
-        self.assertIn(row, out)
-        self.assertLess(out.index(row), out.index("Code the story names"))
-        self.assertIn("so put added lines in a new or another function", out)
         self.assertIn("lineWidth 100, functionLines 40", out)
-        self.assertIn("repo_checks.py style .`", out)
-        self.assertIn("scripts/wide.sh:1 line is 116 wide", out)
-        self.assertIn("scripts/wide.sh:1 comment names a story (#12)", out)
-        self.assertIn("scripts/long.py: 1 more rows not shown", out)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
         with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:

@@ -15,11 +15,11 @@ running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
 modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the larger of the processes other validations
-hold and the one-minute load outside OliverCode's tests (read once, at the start), and bounded by
-the memory in whole GB over PROCESS_GB, one process's peak. With no other validation, it is never
+hold and the one-minute load rounded down (read once, when the run starts; #2420, #2576), and bounded by the available memory in whole GB
+divided by PROCESS_GB, one test process's peak. With no other validation running, it is never
 under 2 on more than one core. A failed memory read leaves the core count. Each unit holds a locked
-file in $OLIVERCODE_HOME/validate-slots, which gates use too, so a runner takes what is left or
-waits, landings first, and counts again while units wait. A number the user set stays all run.
+file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
+counts again, so it starts more at once when another runner frees processes (#1684). A number the user set stays for the whole run.
 
 -b buffers a module's output and this runner replays it only for a failing module: several tests exercise paths that print "[FAIL]"
 or "Error:" by design, and unbuffered, a green run read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
@@ -47,10 +47,8 @@ from pathlib import Path
 
 
 MAX_CHUNKS = 6
-LENT = "OLIVERCODE_SLOT_LENT"  # slot folder, for what a slot's holder starts
 PROCESS_GB = 0.5  # measured peak of one test process with its children: 0.10 GB on 29 Nov 2026, floored at 0.5 GB (docs/GATES.md)
 HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
-RUNNER = re.compile(r"\S*[Pp]ython[\d.]*( -\S+)* (\S*/)?(smoke_runner|validate_gates)\.py( |$)")
 HERE = Path(__file__).resolve().parent
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
 LISTER = ("import sys, unittest\n"
@@ -153,39 +151,21 @@ def available_gb() -> int | None:
         return None
 
 
-def own_cores() -> float:
-    """Cores of each runner or gate process and all under it, 0 when ps fails.
-    shortcut: an ended process stays in the load a minute, upgrade when that narrows runs."""
-    def ours(pid):
-        while pid in table and not RUNNER.match(table[pid][2]):
-            pid = table[pid][0]
-        return pid in table
-    try:
-        out = subprocess.check_output(["ps", "-A", "-ww", "-o", "pid=,ppid=,pcpu=,command="],
-                                      timeout=10, text=True, errors="replace")
-        table = {r[0]: r[1:] for r in (x.split(None, 3) for x in out.splitlines()) if len(r) > 3}
-        return sum(float(cpu) for pid, (_, cpu, _) in table.items() if ours(pid)) / 100
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return 0.0
-
-
 def busy_cores() -> int:
-    """Whole cores of load less own_cores(), rounded down; 0 when the load cannot be read."""
+    """Whole cores the one-minute load takes, rounded down so a load under 1 takes none; 0 when the load cannot be read."""
     try:
-        return max(0, int(os.getloadavg()[0] - own_cores()))
+        return int(os.getloadavg()[0])
     except OSError:
         return 0
 
 
 def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
-    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the more of
-    `others` runs' and the `busy` load's (at most half), bounded by memory GB (`read`) / PROCESS_GB.
-    At least 1, 2 with no others on 2+ cores, and 0 when the others hold every core."""
+    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
+    cores the load takes (now, when None), whichever is more, the load at most half the cores.
+    Bounded by the memory GB (`read`) / PROCESS_GB: at least 1, 2 with no others on 2+ cores."""
     if asked():
         return asked()
     cores = os.cpu_count() or 4
-    if others >= cores:
-        return 0
     free = (read or available_gb)()
     load = busy_cores() if busy is None else busy
     cap = cores - max(others, min(load, cores - cores // 2))  # the cores, never the memory reading
@@ -237,18 +217,11 @@ def bounded() -> bool:
     return jobs(others) < (os.cpu_count() or 4)
 
 
-def lending() -> dict[str, str]:
-    return {**os.environ, LENT: str(home() / "validate-slots")}
-
-
 class Share:
-    """The slots one run holds, None with no home. A landing (a validation turn) goes first."""
+    """The test processes one run holds, a slot for each. With no OliverCode home to write, a slot is None and nothing is shared."""
 
     def __init__(self):
-        self.lent = os.environ.get(LENT) == str(home() / "validate-slots")
-        self.slots, self.others, self.limit, self.memory = [None] * self.lent, 0, 0, 0
-        self.landing = bool(os.environ.get("OLIVERCODE_VALIDATION_TURN"))
-        self.waiting, self.yielded = None, False  # the landing's lock, and whether one made us wait
+        self.slots, self.others, self.limit, self.memory = [], 0, 0, 0
         self.busy = busy_cores()  # read once, so this run's own processes never shrink its count while it runs
 
     def available(self) -> int | None:
@@ -265,42 +238,28 @@ class Share:
         self.limit = 0
         try:
             with claiming() as folder:
-                mine = sum(1 for slot in self.slots if slot)
-                self.others = max(0, held(folder) - mine - self.lent)
+                self.others = held(folder) - sum(1 for slot in self.slots if slot)
                 self.limit = jobs(self.others, self.available, self.busy)
-                if self.waiting:
-                    self.waiting.close()
-                free = None if self.landing or asked() else lock_slot(folder / "landing-waits")
-                self.yielded = not (self.landing or asked() or free)
-                if free:
-                    free.close()
-                if self.yielded:
-                    self.limit = min(self.limit, len(self.slots))
                 number = 0
                 while len(self.slots) < min(self.limit, wanted or self.limit):
                     handle = lock_slot(folder / f"slot-{number}")
                     if handle:
                         self.slots.append(handle)
                     number += 1
-                short = len(self.slots) < (wanted or os.cpu_count() or 4)
-                if self.landing and self.others and short:
-                    self.waiting = open(folder / "landing-waits", "a")
-                    fcntl.flock(self.waiting, fcntl.LOCK_SH)
         except OSError:
             self.limit = self.limit or jobs(self.others, self.available, self.busy)
             self.slots += [None] * (min(self.limit, wanted or self.limit) - len(self.slots))
 
     def give(self, keep: int) -> None:
-        """Free every slot past the first `keep`; a lent one is its lender's to free."""
-        while len(self.slots) > max(keep, self.lent):
+        """Free every slot past the first `keep`."""
+        while len(self.slots) > keep:
             slot = self.slots.pop()
             if slot:
                 slot.close()
 
     def line(self) -> str:
         room = (os.cpu_count() or 4) - max(self.others, self.busy)  # what the cores leave, before memory
-        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "a waiting landing" if self.yielded
-               else "available memory" if self.limit < room
+        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "available memory" if self.limit < room
                else "the one-minute load" if self.busy > self.others else "what other validations leave" if self.others
                else "the core count")
         return f"  Test processes at once: {self.limit}, set by {why}"
@@ -315,8 +274,6 @@ def share():
         yield mine
     finally:
         mine.give(0)
-        if mine.waiting:
-            mine.waiting.close()
 
 
 def tests_in(path: Path) -> list[Path]:
@@ -368,8 +325,7 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
             started[name] = began
             with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
                 # No module sees this machine's global git settings, such as a global core.hooksPath (#1283).
-                env = {**lending(), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-                       "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
+                env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
                 code = subprocess.run([sys.executable, "-m", "unittest", "-b", *(ids or [module])], cwd=folder, stdout=log,
                                       stderr=subprocess.STDOUT, env=env).returncode
             return name, code, time.monotonic() - began
@@ -389,8 +345,6 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
                         futures[future] = unit[0]
                         running.add(future)
                     mine.give(len(running))  # a run with fewer units than it may start holds no spare slot
-                if not running:
-                    time.sleep(1.0)  # every slot is taken, and wait() returns at once on nothing
                 _, running = wait(running, timeout=1.0, return_when=FIRST_COMPLETED)
                 mine.give(len(running))
                 now = time.monotonic()

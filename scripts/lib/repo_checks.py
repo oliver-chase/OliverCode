@@ -141,17 +141,6 @@ COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*
 QUOTED_SPAN = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`")
 
 
-def _added_lines(root: str) -> dict[str, set[int]]:
-    """The line numbers each staged code file adds, read from the staged diff.
-    During a merge a line counts only when the staged tree also adds it against
-    MERGE_HEAD, so a line the other parent brings is not the merge's own."""
-    added = _diff_added(root)
-    if gitfiles.out(Path(root), "rev-parse", "-q", "--verify", "MERGE_HEAD").strip():
-        other = _diff_added(root, "MERGE_HEAD")
-        added = {rel: lines & other.get(rel, set()) for rel, lines in added.items()}
-    return added
-
-
 def _diff_added(root: str, base: str | None = None) -> dict[str, set[int]]:
     """The line numbers each staged code file adds against base.
 
@@ -208,62 +197,6 @@ def _braced_spans(text: str, rel: str) -> tuple[list[tuple[int, str]], list[tupl
     return comments, functions
 
 
-def _style_rows(rel: str, text: str, added: set[int], width: int,
-                length: int) -> tuple[list[str], list[tuple[str, int, str, int]]]:
-    """(rows that block for a wide line or a story-naming comment, (file, first line, name, length)
-    of each function over functionLines that an added line touches)."""
-    spans = _py_spans if rel.endswith(".py") else lambda t: _braced_spans(t, rel)
-    comments, functions = spans(text)
-    rows = [f"{rel}:{n} line is {len(line)} wide (lineWidth {width} in docs/LIMITS.json)"
-            for n, line in enumerate(text.splitlines(), 1) if n in added and len(line) > width]
-    rows += [f"{rel}:{n} comment names a story ({STORY_REF.search(c).group()}), "
-             "and code comments hold no story numbers"
-             for n, c in comments if n in added and STORY_REF.search(c)]
-    long_funcs = [(rel, first, name, last - first + 1) for first, last, name in functions
-                  if last - first + 1 > length and any(first <= n <= last for n in added)]
-    return rows, long_funcs
-
-
-def staged_style(root: str) -> int:
-    """Block a commit whose added lines name a story, run wide, or end a function past twice
-    functionLines that nothing declares. Note one merely past functionLines if noGrowth is set."""
-    try:
-        cfg = json.loads((Path(root) / "docs" / "LIMITS.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        cfg = {}
-    width = cfg.get("lineWidth", 100)
-    length = cfg.get("functionLines", 40)
-    no_growth = cfg.get("noGrowth", False)
-    cap, blocked, long_funcs = length * 2, [], []
-    for rel, added in _added_lines(root).items():
-        text = gitfiles.out(Path(root), "show", f":{rel}")
-        rows, funcs = _style_rows(rel, text, added, width, length)
-        blocked += rows
-        long_funcs += funcs
-    declared = {}  # {function name: the lines it may run to}
-    if any(n > cap for *_, n in long_funcs):
-        from lib import cmd_land, limits  # noqa: PLC0415 -- only a function past the cap needs them
-        recorded = limits.read_limits(Path(root)).get("longFunctions", {})
-        declared = {name: row["lines"] for name, row in recorded.items()}
-        # a story that cannot be read declares nothing, so its long function still blocks
-        branch = gitfiles.out(Path(root), "branch", "--show-current").strip()
-        story = re.fullmatch(r"story/(\d+)", branch)
-        body = cmd_land.story_body(Path(root), story[1]) if story else None
-        declared.update((name, int(n.replace(",", "")))
-                        for name, n, _ in limits.LONG_FUNCTION.findall(body or ""))
-    for rel, first, name, n in long_funcs:
-        where = f"{rel}:{first} function {name} is {n} lines"
-        if n > max(cap, declared.get(name, 0)):
-            blocked.append(f"{where} (functionLines {length} in docs/LIMITS.json, "
-                           f"over the {cap}-line cap)")
-        elif no_growth:
-            print(f"  NOTE: {where}, over functionLines {length} in docs/LIMITS.json: "
-                  "one job done well is reviewed, not split for length alone.")
-    for row in blocked:
-        print(f"  BLOCKED: {row}")
-    return 1 if blocked else 0
-
-
 def legacy(dir_: str) -> int:
     """Read-only: list each code line that serves a replaced version, then the count. Exit 1 when any is listed."""
     print("=== legacy scan: code that serves a replaced version ===")
@@ -291,8 +224,8 @@ def legacy(dir_: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy", "style"):
-        checks = {"bloat": bloat, "quality": quality, "legacy": legacy, "style": staged_style}
+    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy"):
+        checks = {"bloat": bloat, "quality": quality, "legacy": legacy}
         return checks[argv[0]](argv[1])
     print(__doc__.strip())
     return 2

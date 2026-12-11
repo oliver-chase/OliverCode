@@ -103,9 +103,6 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
 EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
-GATE_NOTE = ("Commit gate rows for the Files area. A commit that adds or edits a listed line is "
-             "refused, as is one adding to a listed function with no `Long function:` allowance, "
-             "so put added lines in a new or another function:\n")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -160,20 +157,13 @@ def modules(created: list[str], repo) -> list[str]:
 
 
 def file_excerpts(body: str, repo) -> str:
-    """The brief's repo facts: commit gate rows, named code, map rows and size limits, or ''."""
-    repo, parts, gate, total, out = Path(repo), [], [], 0, ""
-    length = (declared := limits.read_limits(repo)).get("functionLines", 40)
-    note = f"(cap {2 * length}, twice functionLines in docs/LIMITS.json)"
+    """The brief's repo facts: named code, map rows and size limits, or ''."""
+    repo, parts, total, out = Path(repo), [], 0, ""
+    declared = limits.read_limits(repo)
     for rel in intake.files_area(body):
         if not rel.endswith(repo_checks.STYLE_SUFFIXES):
             continue
         text = (repo / rel).read_text("utf-8", "replace") if (repo / rel).is_file() else ""
-        rows, funcs = repo_checks._style_rows(rel, text, set(range(1, text.count("\n") + 2)),
-                                              declared.get("lineWidth", 100), length)
-        gate += rows[:10]  # a file full of old rows must not fill the brief
-        if len(rows) > 10:
-            gate.append(f"{rel}: {len(rows) - 10} more rows not shown")
-        gate += [f"{rel}: {name} is {n} lines {note}" for *_, name, n in funcs if n > 2 * length]
         for name, source in _functions(repo / rel, body):
             if total > EXCERPT_CHARS:  # the budget is full, so no further grep for callers
                 continue
@@ -187,14 +177,13 @@ def file_excerpts(body: str, repo) -> str:
             break
         out += part + "\n\n"
     rows = map_rows(body, repo)
-    sections = [GATE_NOTE + "\n".join(gate) + "\n"] if gate else []
+    sections = []
     if out:
         sections.append(f"Code the story names:\n\n{out}")
     if rows:
         sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
     if sizes := [f"{k} {declared[k]}" for k in ("lineWidth", "functionLines") if k in declared]:
-        sections.append(f"Limits in docs/LIMITS.json: {', '.join(sizes)}. Before a commit, "
-                        f"stage, then run `python3 {shlex.quote(repo_checks.__file__)} style .`\n")
+        sections.append(f"Limits in docs/LIMITS.json: {', '.join(sizes)}.\n")
     return "\n".join(sections)
 
 

@@ -5,11 +5,10 @@ hold the run to a time budget (#757, #776).
     validate_gates.py NAME=COMMAND...
 
 Each argument is a gate: a name, then `=`, then a shell command. Up to OLIVERCODE_VALIDATE_GATES gates run at once (default: the
-cores the outside load leaves free at the start, at least 1), each holding a test slot and writing
-to its own file, and the rest start as running gates finish. A line goes to stderr as a gate starts
-and as it finishes, with its elapsed seconds, so a slow run shows its step at once. At the end the
-output is replayed in the order the gates were given, so the log reads as if they had run one after
-another. The exit code is the first failing gate's (any failing gate fails the run), else 0.
+cores the one-minute load leaves free when the run starts, at least 1; #2576), each writing to its own file, and the rest start as running gates finish. A line goes to stderr the moment a gate
+starts and the moment it finishes, with its elapsed seconds, so a slow run shows its step at once. At the end the output is
+replayed in the order the gates were given, so the log reads as if they had run one after another. The exit code is the first
+failing gate's exit code (any failing gate fails the run), and 0 when every gate passes.
 
 The budget is OLIVERCODE_VALIDATE_TIMEOUT seconds. Unset, it is BASE_BUDGET seconds scaled by how loaded the machine is (the
 one-minute load average over the core count, at least 1 and at most MAX_SCALE), and by MAX_SCALE whatever the load when memory or
@@ -64,10 +63,8 @@ def default_timeout() -> float:
 
 
 def default_max_gates() -> int:
-    """OLIVERCODE_VALIDATE_GATES, or the cores less the outside load rounded down, at least 1."""
-    import smoke_runner
-    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES",
-                               (os.cpu_count() or 1) - smoke_runner.busy_cores())))
+    """How many gates run at once: OLIVERCODE_VALIDATE_GATES, or the core count."""
+    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES", os.cpu_count() or 1)))
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -99,15 +96,13 @@ def _say(err, line: str) -> None:
 def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sys.stdout,
               err=sys.stderr, max_gates: int | None = None) -> int:
     """Run (name, command) gates, at most max_gates at once, and replay them in order. Returns the run's exit code."""
-    import smoke_runner
     timeout = default_timeout() if timeout is None else timeout
     max_gates = max(1, default_max_gates() if max_gates is None else max_gates)
-    env = smoke_runner.lending()
+    env = {**os.environ}
     codes: dict[str, int] = {}
     took: dict[str, float] = {}
     run_began = time.monotonic()
-    with smoke_runner.share() as pool, \
-            tempfile.TemporaryDirectory(prefix="olivercode-gates-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="olivercode-gates-") as tmp:
         logs = {name: Path(tmp) / f"{i}-{name}.log" for i, (name, _) in enumerate(gates)}
         commands = dict(gates)
         waiting, procs, started = [name for name, _ in gates], {}, {}
@@ -119,15 +114,12 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
                     took[name] = time.monotonic() - started[name]
                     word = "passed" if codes[name] == 0 else f"failed (exit {codes[name]})"
                     _say(err, f"{PROGRESS}'{name}' {word} in {took[name]:.0f}s ===")
-                pool.give(len(procs))
                 while waiting and len(procs) < max_gates:
-                    pool.fill(len(procs) + 1)
-                    if len(pool.slots) <= len(procs):  # the pool has none for another gate yet
-                        break
                     name = waiting.pop(0)
                     procs[name], started[name] = _start(commands[name], logs[name], env), time.monotonic()
                     _say(err, f"{PROGRESS}'{name}' started ({len(procs)} running, {len(waiting)} waiting) ===")
-                time.sleep(0.1)
+                if procs:
+                    time.sleep(0.1)
         except BaseException:  # Ctrl-C or a crash leaves no gate running
             for proc in procs.values():
                 _kill(proc)

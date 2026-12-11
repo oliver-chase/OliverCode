@@ -917,26 +917,6 @@ NAMED_TEST = GUIDE_TESTS[GUIDE_TESTS.index("    def test_the_guide_names"):GUIDE
 OPENS_ASSERTS = "        self.assertTrue(True)\n        self.assertIsNone(None)\n"
 
 
-class TestCutStoryGrowth(Base):
-    def test_a_story_with_a_cut_line_lands_only_when_it_adds_no_net_lines(self):  # #2118
-        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
-        (self.wt / "grow.txt").write_text("a\nb\nc\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow (#2118)")
-        cases = (("Deletes: none", False), ("Deletes: nothing, because the view is new.", False),
-                 ("Deletes: old.py", False),
-                 ("Deletes: old.py and grow.txt", True), ("Removes tests: a.py::t", False),
-                 ("Removes assertions: a.py::t", False), ("Files area: x", False))
-        for body, grows in cases:
-            with self.subTest(body=body):
-                refused = land_gate.growth(self.wt, base, "main", body)
-                self.assertEqual(grows, bool(refused))
-                if grows:
-                    self.assertIn("adds 3 net line(s)", refused)
-                    self.assertIn("grow.txt (+3)", refused)
-        git(self.wt, "rm", "-q", "grow.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#2118)")
-        self.assertEqual("", land_gate.growth(self.wt, base, "main", "Deletes: old.py grow.txt"))
-
-
 class TestStorySizeGate(Base):
     """Net lines past an `Adds:` line are refused, growth with none is warned, and a landing leaves
     the ceiling alone."""
