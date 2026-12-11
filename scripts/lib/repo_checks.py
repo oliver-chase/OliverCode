@@ -124,25 +124,6 @@ def quality(dir_: str) -> int:
     for where in quality_checks.hardcoded_main(dir_, files):
         print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
         issues += 1
-    lib, tests = Path(dir_) / "scripts" / "lib", Path(dir_) / "tests"
-    if lib.is_dir() and tests.is_dir():
-        imported: set[str] = set()  # module names a test imports, as lib.X, from lib or load_script
-        for test in sorted(tests.glob("*.py")):
-            if _syntax_error(test):
-                continue  # the syntax check above names it
-            for node in ast.walk(ast.parse(test.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Import):
-                    imported.update(a.name.rsplit(".", 1)[-1] for a in node.names)
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    last = node.module.rsplit(".", 1)[-1]
-                    imported.update([a.name for a in node.names] if last == "lib" else [last])
-                elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "load_script":
-                    imported.update(Path(a.value).stem for a in node.args[:1]
-                                    if isinstance(a, ast.Constant))
-        for module in sorted(lib.glob("*.py")):
-            if module.stem != "__init__" and module.stem not in imported:
-                print(f"  [FAIL] no test file imports scripts/lib/{module.stem}.py")
-                issues += 1
     if issues:
         print(f"=== validate: code quality FAILED ({issues} issue(s)) ===")
         return 1

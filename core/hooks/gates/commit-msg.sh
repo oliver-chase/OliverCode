@@ -67,10 +67,9 @@ if [ -n "$BAD_COAUTHOR" ]; then
   block
 fi
 
-# One definition of a test path and of a file that is not code, shared by the merge exemption and TEST-WITH-CODE-1.
+# One definition of a file that is not code, read by the merge exemption.
 # Code is every staged file except documentation and data: markup, styles, images, data and
 # config formats, and the plain repo files such as LICENSE. A language the hook has never heard of counts as code.
-TEST_PATH='(^|/)tests?/|(^|/)test_[^/]*$|_test\.[^/]*$|\.test\.[^/]*$|^scripts/(live-check|check-)[^/]*$'
 NON_CODE='\.(md|txt|json|jsonl|csv|tsv|ya?ml|toml|html?|css|svg|png|jpe?g|gif|ico|webp|pdf|lock|xml|ini|cfg|conf|example|sample)$|(^|/)(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes|\.mailmap)$'
 staged_code() { git diff --cached --name-only --no-renames "$@" | grep -vE "$NON_CODE" || true; }
 
@@ -129,24 +128,6 @@ if [ -z "${EXEMPT_STORY:-}" ] && ! printf '%s\n' "$MESSAGE" | grep -Eq "$STORY_R
   echo "  Add the story number, for example \"Fix the sync (#53)\" or a line \"Story: #53\"."
   echo "  A revert or fixup/squash commit that names an existing commit, a merge that stages no code and a repo's first commit are exempt."
   echo "  To turn the check off for a repo, the owner commits $OPTOUT_REL."
-  block
-fi
-
-# TEST-WITH-CODE-1. A commit that adds or changes code also changes a test, or says why not on a
-# line "No test: <reason>". Code is a staged file outside a test path that NON_CODE does not name; a
-# test is anything under tests/ or named test_*, *_test.* or *.test.*, and a check script directly under
-# scripts/ named check-* or live-check*, which is itself the test it runs. An .html page is markup and
-# does not count: script worth a test belongs in a .js file, which does.
-CODE_CHANGED="$(staged_code --diff-filter=AMT | grep -vE "$TEST_PATH" || true)"
-TEST_CHANGED="$(git diff --cached --name-only --no-renames --diff-filter=AMT | grep -E "$TEST_PATH" || true)"
-# A commit whose code files add fewer lines than they remove needs no test and no reason.
-CODE_DELTA="$(git diff --cached --numstat --no-renames | NON_CODE="$NON_CODE" TEST_PATH="$TEST_PATH" awk \
-  '$3 !~ ENVIRON["NON_CODE"] && $3 !~ ENVIRON["TEST_PATH"] && $1 != "-" { d += $1 - $2 } END { print d + 0 }')"
-if [ -n "$CODE_CHANGED" ] && [ -z "$TEST_CHANGED" ] && [ "$CODE_DELTA" -ge 0 ] \
-    && ! printf '%s\n' "$MESSAGE" | grep -Eiq '^[[:space:]]*no test:[[:space:]]*[^[:space:]]'; then
-  echo "[commit-msg] BLOCKED: this commit changes code and no test:"
-  printf '%s\n' "$CODE_CHANGED" | sed -n '1,5s/^/    /p'
-  echo "  Add or update a test in the same commit, or add a line \"No test: <reason>\" to the message."
   block
 fi
 

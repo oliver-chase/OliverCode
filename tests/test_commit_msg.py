@@ -43,14 +43,14 @@ MERGE = "MERGE_HEAD"
 TABLE = [
     # A repo-name finding is listed with the others, and a stub guard that always finds one stands in for the registry.
     ("Fix the cache", {"scripts/lib/__init__.py": "", "scripts/lib/repo_name_guard.py": "raise SystemExit(1)\n"}, 1,
-     ["names no story", "names another repo", "3 blocking findings"]),
+     ["names no story", "names another repo", "2 blocking findings"]),
     # STORY-REF-1: a reference is a standalone # and a positive number.
     ("Add a feature", {}, 1, ["names no story", "1 blocking finding", "!findings"]),
     # One message holds every near miss, so any one of them read as a reference lets it through.
     ("Fix 5#3\nFix a#53\nFix x#53b\nEntity &#39; here\nUse colour #123abc\n"
      "Fix the # sign\nFix #0\nFix (#000)", {}, 1, ["names no story"]),
     *[(m, {}, 0, []) for m in ("Fix (#53)", "Fix org/repo#53", "Fix #53.", "Fix #53, #54", "Add a feature\n\nStory: #53", "#53 fix")],
-    # A revert or autosquash is exempt only when it names a commit that exists, and still needs a test for its code.
+    # A revert or autosquash is exempt only when it names a commit that exists.
     (f'Revert "{FIRST}"\n\nThis reverts commit {{sha}}.', {}, 0, []),
     (f'Revert "{FIRST}"', {}, 1, []),
     ('Revert "no such commit"', {}, 1, []),
@@ -58,7 +58,6 @@ TABLE = [
     (f"squash! fixup! {FIRST}", {}, 0, []),
     (f"amend! {FIRST}", {}, 0, []),
     ("fixup! no such commit", {}, 1, []),
-    (f"fixup! {FIRST}", TOOL, 1, ["no test"]),
     # A subject that starts with "Merge" is a merge only when MERGE_HEAD is set, and a merge that stages code is checked.
     ("Merge the login fix", {}, 1, []),
     ("Merge branch 'use-x-instead-of-y'", {MERGE: ""}, 0, []),
@@ -68,22 +67,8 @@ TABLE = [
     *[(f"Merge branch x (#5)\n\n{bad}", {}, 1, ["Co-Authored-By"]) for bad in (
         "Co-authored-by: Claude <noreply@anthropic.com>", "Co-Authored-By: Claude <claude@anthropic.com>",
         "co-authored-by: Jane Doe <jane@example.invalid>", "Co-Authored-By: Claude")],
-    # A code change needs a test change or a stated reason. A check script under scripts/ is its own test, and a
-    # deleted test or code under docs/ is not a test.
-    # The hook lists the first five code files, so six files take two rows.
-    *[("Add a tool (#5)", dict.fromkeys(rels, "x\n"), 1, ["no test", *rels])
-      for rels in (("tool.py", "run.sh", "app.swift"),
-                   ("bin/tool", "scripts/build.mjs", "docs/tools/helper.py"))],
-    ("Add a tool (#5)\n\nNo test: a constant with no behavior", TOOL, 0, []),
-    ("Change the tool (#5)", {**TOOL, "tests/test_tool.py": "import tool\n"}, 0, []),
-    ("Add a tool (#5)", {**TOOL, "tests/test_old.py": None}, 1, ["no test"]),
-    # A rewrite that removes more code lines than it adds needs no test; one that adds as many as it removes does.
-    ("Shrink the tool (#5)", {"old.py": "x = 1\n"}, 0, []),
-    ("Rewrite the tool (#5)", {"old.py": "x = 1\ny = 3\nz = 3\n"}, 1, ["no test"]),
-    ("Docs only (#5)", dict.fromkeys(("docs/guide.md", "data.csv", "page.html", "LICENSE"), "x\n"),
-     0, []),
-    # A check script counts as a test, so beside the files above it would let any of them through.
-    ("Add a check (#5)", {"scripts/live-check.mjs": "x\n"}, 0, []),
+    # A code change needs no test change.
+    ("Add a tool (#5)", TOOL, 0, ["!no test"]),
     # VOICE-1 warns and never blocks, and only in a repo with docs/VOICE.md.
     ("Use the cache rather than the API (#5)\n\n- did a thing.\nIt is a guide, not a rule.",
      VOICE, 0, ["WARNING", "voice", "rather than the API", "- did a thing.", "a guide, not a rule",
@@ -92,7 +77,7 @@ TABLE = [
     ("Use the cache rather than the API (#5)", {}, 0, ["!voice"]),
     # Every blocking finding prints together before the commit is refused.
     ("Use the cache rather than the API\n\nCo-Authored-By: Claude", {**VOICE, **TOOL}, 1,
-     ["names no story", "changes code and no test", "co-author line", "WARNING", "3 blocking findings"]),
+     ["names no story", "co-author line", "WARNING", "2 blocking findings"]),
 ]
 
 

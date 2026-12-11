@@ -31,7 +31,7 @@ Every non-trivial change in every repo follows this sequence without being asked
 1. **Measure the gap.** Count what exists, run what runs and read the live code and what calls it
 2. **Write the spec** as a story in the repo's board before any code: the failure it prevents, what is in scope and out, and the watch-out
 3. **Rank by the cost of being wrong.** Silent data loss first, then a bypassable security boundary, then a loud and recoverable failure, then cost, then ergonomics
-4. **Build one spec at a time, test first.** Write the failing test, a new assertion on an existing test where one fits (none where an assertion already proves the behavior), implement, then remove the guard to confirm the test goes red and restore it
+4. **Build one spec at a time, with lean tests.** Most changes need no new test. Point to the existing test that covers the behavior, or edit it when the behavior changes. Add a case only for a real bug, or where a failure would lose data or money, expose a secret or push the wrong code, and put it in an existing test file. Never add a test because a file, function or gate has none
 5. **Update the documents** the change affects, and read the diff for stale references
 6. **Validate** with the repo's own command and read its exit code. A failing run never counts as completion. Before the commit, run `olivercode commit-check FILE_OR_TEXT` on the draft message: it lists every blocking finding of the commit-msg gate and every voice warning at once
 7. **Commit and push** with a message that gives the why

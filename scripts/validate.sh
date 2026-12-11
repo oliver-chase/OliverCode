@@ -65,9 +65,8 @@ run_bloat_check() {
 }
 
 run_code_quality() {
-  # Code quality in one repo (default: this one): TypeScript files over 400 lines, a
-  # Python syntax error, and a scripts/lib module no test file imports. The module
-  # check reads the imports of every test, because tests here are named for the behavior they cover.
+  # Code quality in one repo (default: this one): TypeScript files over 400 lines
+  # and Python syntax errors.
   python3 "${SCRIPT_DIR}/lib/repo_checks.py" quality "${1:-$REPO_ROOT}"
 }
 

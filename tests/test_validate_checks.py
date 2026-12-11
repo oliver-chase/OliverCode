@@ -72,7 +72,6 @@ class CheckRepo(ScratchCheck):
             ("archive/old.md", "# Old\n", "archive/old.md"),  # a tracked archive directory
             ("notes.md", "Status: SUPERSEDED\n\nOld text.\n", "notes.md"),  # a file that marks itself historical
             ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
-            ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module a test names only as a bare word (#2388)
             # a hardcoded main, found by lib.quality_checks.hardcoded_main
             (quality_checks.CHECKS_ON_THE_INSTALL[0],
              'gitfiles.run(r, "rev-parse", "origin/main")\n',
@@ -98,16 +97,6 @@ class CheckRepo(ScratchCheck):
         self.assertNotIn("big.test.ts", done.stdout)
         self.add("docs/LIMITS.json", '{"fileLines": 399}')
         self.assertIn("edge.ts has 400 lines (limit 399)", self.run_check().stdout)
-
-    def test_a_lib_module_a_test_imports_passes_and_a_text_mention_does_not(self):
-        rows = (("import covered\n", 0), ("from lib import covered\n", 0),
-                ("SOURCE = 'covered.py'\n", 1))  # a text mention with no import is not coverage
-        for mention, code in rows:
-            with self.subTest(mention=mention):
-                self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
-                self.add("scripts/lib/covered.py", "X = 1\n")
-                self.add("tests/test_covered.py", mention)
-                self.assertEqual(code, self.run_check().returncode)
 
 
 class UnknownOption(unittest.TestCase):
