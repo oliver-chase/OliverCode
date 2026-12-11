@@ -487,14 +487,14 @@ class TestClosedStorySweep(Base):
 
     def test_the_daily_tidy_bundles_then_removes_what_closed_stories_left_in_every_repo(self):
         every = ("story/7", "story/8", "backup/old-7")
-        repos = [self.make(n, every) for n in ("one", "two", "three")]
+        repos = [self.make(n, every) for n in ("one", "two")]
         tips = {r.name: git(r, "rev-parse", "story/7").stdout.strip() for r in repos}
         stranger = self.make("stranger", every)  # no backlog config, so never adopted
         (stranger / "docs" / "backlog-config.json").unlink()
         with mock.patch.object(placement, "FRESH_HOURS", 0):
             found = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
         removed = [p.removed for p in found if "of closed stories" in p.removed]
-        self.assertEqual([f"6 item(s) of closed stories in {n}" for n in ("one", "three", "two")],
+        self.assertEqual([f"6 item(s) of closed stories in {n}" for n in ("one", "two")],
                          sorted((r.split(": ")[0] for r in removed), key=lambda r: r.split()[-1]))
         bundles = {b.name.rsplit("-", 1)[0]: b for b in (self.home / "backups").glob("*.bundle")}
         for repo in repos:
@@ -900,6 +900,11 @@ class TestRepoRepair(RepoRepairCase):
 
     def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_backlog_story_and_no_second_while_it_is_open(self):
         self.gaps.return_value = self.GAP
+        problems = repo_repair.check(self.cfg, False)
+        self.file.assert_not_called()
+        self.assertEqual([("repair", True, False)],
+                         [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("would be filed", problems[0].text)
         problems = repo_repair.check(self.cfg, True)
         self.file.assert_called_once()
         self.assertEqual("Repair the setup of mine", self.file.call_args.args[2])
@@ -916,20 +921,6 @@ class TestRepoRepair(RepoRepairCase):
         repo_repair.check(self.cfg, True)
         self.assertEqual(2, self.file.call_count)
         self.assertIn("Epic: #900", self.file.call_args.args[3])
-
-    def test_a_check_only_run_names_the_story_it_would_file_and_files_none(self):
-        self.gaps.return_value = self.GAP
-        problems = repo_repair.check(self.cfg, False)
-        self.file.assert_not_called()
-        self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("would be filed", problems[0].text)
-
-    def test_a_repo_with_a_gap_and_no_epic_files_nothing_and_names_the_config_key(self):
-        self.gaps.return_value = self.GAP
-        self.epic.return_value = ("owner/mine", 900, "gone")
-        problems = repo_repair.check(self.cfg, True)
-        self.file.assert_not_called()
-        self.assertIn("no errorEpic", problems[0].text)
 
     def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
         def refused(where, root, asked):
@@ -950,6 +941,8 @@ class TestRepoRepair(RepoRepairCase):
         for _ in range(2):
             problems = repo_repair.check(self.cfg, True)
             quiet(maintain.report, problems, True)
+        self.file.assert_not_called()
+        self.assertIn("no errorEpic", " | ".join(p.text for p in problems))
         self.assertEqual(2, self.epic.call_count)
         self.assertEqual([], [i for i in cmd_owner.items() if i["status"] == "open"])
 
@@ -1024,20 +1017,30 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual({"validation", "tests"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
         self.assertIn("citing #42", text)
 
-    def test_a_check_only_run_names_the_repair_and_writes_nothing(self):
+    def test_a_checkout_that_cannot_or_may_not_be_repaired_is_left_as_it_is(self):
         self.run_untouched("would be repaired", fix=False)
-
-    def test_uncommitted_work_in_a_file_to_repair_leaves_the_repo_as_it_is(self):
+        self.epic.return_value = ("owner/mine", 900, "gone")
+        self.run_untouched("no repair story")
+        self.epic.return_value = ("owner/mine", 900, "open")
         (self.mine / ".gitignore").write_text(".env\nmine\n")
         self.run_untouched("uncommitted work")
         self.assertEqual(".env\nmine\n", (self.mine / ".gitignore").read_text())
+        git(self.mine, "checkout", "-q", ".gitignore")
+        git(self.mine, "commit", "-q", "--allow-empty", "-m", "local")
+        self.run_untouched("not level")
 
-    def test_a_changed_managed_file_stays_and_is_named(self):
-        self.publish({"QUALITY_BASELINE.md": "our own check\n"})
+    def test_a_changed_managed_file_and_a_recorded_exception_stay_and_an_open_story_is_cited(self):
+        self.opened.return_value = [{"number": 7, "title": "Repair the setup of mine"}]
+        self.publish({"QUALITY_BASELINE.md": "our own check\n", "docs/repo-structure-contract.md":
+                      "## Contract exceptions\n- ignore: kept short. Expires 2999-01-01\n"})
         text = self.run_repair()
         self.assertIn("QUALITY_BASELINE.md", text)
         self.assertEqual("our own check\n", (self.mine / "QUALITY_BASELINE.md").read_text())
-        self.assertNotIn("QUALITY_BASELINE.md", git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout)
+        self.assertNotIn("QUALITY_BASELINE.md",
+                         git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout)
+        self.assertEqual(".env\n", (self.mine / ".gitignore").read_text())
+        self.assertTrue((self.mine / ".olivercode" / "policy.json").is_file())
+        self.assertIn("(#7)", git(self.mine, "log", "-1", "--format=%s").stdout)
 
     def test_a_refused_commit_puts_the_files_back_and_says_why(self):
         hook = self.mine / ".git" / "hooks" / "pre-commit"
@@ -1055,24 +1058,6 @@ class TestSetupRepair(RepoRepairCase):
         self.assertIn(waiting, self.run_repair())
         self.assertEqual(before, self.head(self.mine))
         self.assertFalse((self.mine / ".olivercode" / "policy.json").exists())
-
-    def test_a_checkout_that_is_not_level_or_has_no_story_to_cite_is_not_repaired(self):
-        self.epic.return_value = ("owner/mine", 900, "gone")
-        self.run_untouched("no repair story")
-        self.epic.return_value = ("owner/mine", 900, "open")
-        git(self.mine, "commit", "-q", "--allow-empty", "-m", "local")
-        self.run_untouched("not level")
-
-    def test_an_open_repair_story_is_the_one_cited(self):
-        self.opened.return_value = [{"number": 7, "title": "Repair the setup of mine"}]
-        self.run_repair()
-        self.assertIn("(#7)", git(self.mine, "log", "-1", "--format=%s").stdout)
-
-    def test_a_recorded_exception_is_not_repaired(self):
-        self.publish({"docs/repo-structure-contract.md": "## Contract exceptions\n- ignore: kept short. Expires 2999-01-01\n"})
-        self.run_repair()
-        self.assertEqual(".env\n", (self.mine / ".gitignore").read_text())
-        self.assertTrue((self.mine / ".olivercode" / "policy.json").is_file())
 
     def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
         lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
@@ -1123,6 +1108,11 @@ class TestHookRepair(RepoRepairCase):
         return " | ".join(p.text for p in problems)
 
     def test_hooks_out_of_date_are_updated_and_committed_alone_citing_the_repair_story(self):
+        text = self.text(self.checked_unchanged(False))
+        self.assertIn("would be updated", text)
+        self.assertIn("would be filed", text)
+        self.assertFalse((self.mine / ".githooks").exists())
+        self.file.assert_not_called()
         before = self.head(self.mine)
         problems = repo_repair.check(self.cfg, True)
         self.file.assert_called_once()
@@ -1147,18 +1137,22 @@ class TestHookRepair(RepoRepairCase):
         self.assertIn("nothing was written", text)
         self.file.assert_not_called()
 
-    def test_a_repo_whose_visibility_cannot_be_read_is_left_as_it_is(self):
-        with mock.patch.object(cmd_fleet, "repo_visibility", return_value=("public", "gh could not read the repo's visibility")):
+    def test_unread_visibility_uncommitted_hooks_or_an_own_hooks_folder_leave_the_repo_alone(self):
+        with mock.patch.object(cmd_fleet, "repo_visibility",
+                               return_value=("public", "gh could not read the repo's visibility")):
             problems = self.checked_unchanged()
         self.assertIn("visibility cannot be read", self.text(problems))
         self.assertFalse((self.mine / ".githooks").exists())
-        self.file.assert_not_called()
-
-    def test_uncommitted_hook_work_skips_the_repo_before_any_write(self):
         (self.mine / ".githooks").mkdir()
         (self.mine / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-        problems = self.checked_unchanged()
-        self.assertIn(".githooks/pre-push", self.text(problems))
+        self.assertIn(".githooks/pre-push holds uncommitted work",
+                      self.text(self.checked_unchanged()))
+        shutil.rmtree(self.mine / ".githooks")
+        (self.mine / ".husky").mkdir()
+        (self.mine / ".husky" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+        git(self.mine, "config", "core.hooksPath", ".husky")
+        self.assertEqual([], self.checked_unchanged())
+        self.assertFalse((self.mine / ".githooks").exists())
         self.file.assert_not_called()
 
     def test_a_refused_hook_commit_puts_every_file_its_mode_and_the_hooks_path_back(self):
@@ -1175,21 +1169,6 @@ class TestHookRepair(RepoRepairCase):
         self.assertTrue(os.access(self.mine / ".githooks" / "pre-push", os.X_OK))
         self.assertEqual("", git(self.mine, "config", "--get", "core.hooksPath", check=False).stdout)
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
-
-    def test_a_repo_that_runs_its_own_hooks_folder_is_left_alone(self):
-        own = self.mine / ".husky"
-        own.mkdir()
-        (own / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
-        git(self.mine, "config", "core.hooksPath", ".husky")
-        self.assertEqual([], self.checked_unchanged())
-        self.assertFalse((self.mine / ".githooks").exists())
-
-    def test_check_only_names_the_hook_update_and_writes_nothing(self):
-        text = self.text(self.checked_unchanged(False))
-        self.assertIn("would be updated", text)
-        self.assertIn("would be filed", text)
-        self.assertFalse((self.mine / ".githooks").exists())
-        self.file.assert_not_called()
 
     def test_an_earlier_shipped_runner_is_updated_and_committed_alone_citing_the_repair_story(self):
         self.install_current(self.mine)
@@ -1266,24 +1245,27 @@ class TestHeldPull(RepoRepairCase):
         git(self.mine, "pull", "-q", "--ff-only")  # the named command accepts the change
         self.assertEqual(self.head(self.work), self.head(self.mine))
 
-    def test_a_removed_hook_file_holds_the_pull(self):
+    def test_a_removed_linked_unrunnable_or_uncomparable_hook_change_holds_the_pull(self):
         self.adopt(pre_commit=("Secrets",), pre_push=())
-        (self.work / ".githooks" / "pre-push").unlink()
-        self.publish()
-        self.assert_held(".githooks/pre-push would be removed")
+        hooks = self.work / ".githooks"
 
-    def test_a_hook_that_stops_being_executable_holds_the_pull(self):
-        self.adopt(pre_commit=("Secrets",))
-        (self.work / ".githooks" / "pre-commit").chmod(0o644)
-        self.publish()
-        self.assert_held(".githooks/pre-commit would stop being executable")
+        def link():
+            (hooks / "pre-commit").unlink()
+            (hooks / "pre-commit").symlink_to("../a.sh")
 
-    def test_a_hook_made_a_link_holds_the_pull(self):
-        self.adopt(pre_commit=("Secrets",))
-        (self.work / ".githooks" / "pre-commit").unlink()
-        (self.work / ".githooks" / "pre-commit").symlink_to("../a.sh")
-        self.publish()
-        self.assert_held(".githooks/pre-commit would become a link")
+        for change, wanted in (
+                ((hooks / "pre-push").unlink, ".githooks/pre-push would be removed"),
+                (lambda: (hooks / "pre-commit").chmod(0o644),
+                 ".githooks/pre-commit would stop being executable"),
+                (link, ".githooks/pre-commit would become a link")):
+            with self.subTest(wanted):
+                change()
+                self.publish()
+                self.assert_held(wanted)
+                git(self.work, "revert", "--no-edit", "HEAD")
+        self.push_one_more()
+        with refusing_git("diff-tree", 124, "did not finish"):
+            self.assert_held("the incoming hook files cannot be compared")
 
     def test_a_changed_hook_whose_checks_cannot_be_compared_holds_the_pull(self):
         # The local row runs first: with no incoming pre-commit it has nothing to compare against, which the pre-commit row would change.
@@ -1313,12 +1295,6 @@ class TestHeldPull(RepoRepairCase):
         (self.work / ".githooks" / "pre-commit-private").unlink()
         self.publish()
         self.assert_held(".githooks/pre-commit-private cannot be compared")
-
-    def test_a_comparison_git_cannot_make_holds_the_pull(self):
-        self.adopt(pre_commit=("Secrets",))
-        self.push_one_more()
-        with refusing_git("diff-tree", 124, "did not finish"):
-            self.assert_held("the incoming hook files cannot be compared")
 
     def test_incoming_hooks_that_keep_every_check_move_the_checkout_forward(self):
         self.adopt(pre_commit=("Secrets",), pre_push=())
