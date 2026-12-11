@@ -10,29 +10,33 @@ from unittest import mock
 
 import check_report
 import findings
-import findings_report
-import findings_stories
 
-sys.path.insert(0, str(findings_stories.BACKLOG_SKILL / "scripts"))
+sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
 
 
-def fake_run(calls, issues=()):
-    """Stands in for findings.run: records each command, answers gh issue list with `issues`,
-    files as issue 100+n."""
+def fake_run(calls, issues=(), answer=lambda args, line: None):
+    """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n.
+    `answer` takes the arguments and their joined line, and a (code, stdout, stderr) it returns wins."""
     def run(args, cwd=None, input=None):
         calls.append(args)
-        out = ""
-        if "cut_measure.py" in " ".join(args):  # unflagged rows, so the lens stays clean
+        line, out = " ".join(args), ""
+        if given := answer(args, line):
+            return subprocess.CompletedProcess(args, *given)
+        if "cut_measure.py" in line:  # unflagged rows, so the lens stays clean
             out = "test\tt.py\t9\t1\t0\t0\t0\t3\ncommit\tabc\t1\n"
-        elif "sweep.py" in " ".join(args):  # debt only: over-engineering still gets its clean row
+        elif "sweep.py" in line:  # debt only: over-engineering still gets its clean row
             out = "debt:\ndebt        a.py:1  shortcut: x\n"
         elif args[:2] == ["gh", "issue"]:
             out = json.dumps(list(issues))
-        elif args[0] == "gh" and "POST" in args and not any("sub_issues" in a for a in args):
+        elif args[0] == "gh" and "POST" in args and "sub_issues" not in line:
             out = f"{100 + len(calls)} {1000 + len(calls)}\n"
         return subprocess.CompletedProcess(args, 0, out, "")
     return run
+
+
+def bodies(args):
+    return [Path(a[len("body=@"):]).read_text(encoding="utf-8") for a in args if a.startswith("body=@")]
 
 
 def item(**kw):
@@ -46,69 +50,6 @@ def confirm(led, fid, priority="P1"):
     findings.verdict(led, "lead", fid, "fresh-reader", "confirmed", priority)
 
 
-def batch_link_run(links, base):
-    def run(args, cwd=None, input=None):
-        if "batch_project.py" in " ".join(args):
-            return subprocess.CompletedProcess(args, 1, "", "board refused")
-        if any("sub_issues" in a for a in args):
-            links.append(args)
-            code = 1 if len(links) == 2 else 0
-            return subprocess.CompletedProcess(args, code, "", "link refused")
-        return base(args, cwd, input)
-    return run
-
-
-def story_check_run(checks, posted, guards, open_stories, base):
-    def run(args, cwd=None, input=None):
-        if "repo_name_guard.py" in " ".join(args):
-            guards.append(args)
-        if "check_story_format.py" in " ".join(args):
-            text = Path(args[2]).read_text(encoding="utf-8")
-            fmt = check_story_format.check_body(text, line_numbers=True, files=True,
-                                                 fit=True, title=args[4], new=True)
-            problems = fmt + check_story_format.overlap_problems(text, open_stories)
-            checks.append(problems)
-            out = "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems)
-            code = 1 if problems else 0
-            return subprocess.CompletedProcess(args, code, out, "")
-        for a in args:
-            if a.startswith("body=@"):
-                posted.append(Path(a[len("body=@"):]).read_text(encoding="utf-8"))
-        return base(args, cwd, input)
-    return run
-
-
-def epic_run(epics, comments, links, stories_text, base):
-    def run(args, cwd=None, input=None):
-        if args == ["gh", "api", "repos/acme/widgets/issues/1"]:
-            data = {"title": "Audit", "body": "Goal: fix it",
-                    "sub_issues_summary": {"total": 100}}
-            return subprocess.CompletedProcess(args, 0, json.dumps(data), "")
-        if "title=Audit (part 2)" in args:
-            epics.append(args)
-            return subprocess.CompletedProcess(args, 0, "500\n", "")
-        if any(a.endswith("/issues/1/comments") for a in args):
-            comments.append(args)
-        if any("sub_issues" in a for a in args):
-            links.append(args)
-        for a in args:
-            if a.startswith("body=@"):
-                path = Path(a[len("body=@"):])
-                stories_text.append(path.read_text(encoding="utf-8"))
-        return base(args, cwd, input)
-    return run
-
-
-def scripts_print_run(base):
-    def run(args, cwd=None, input=None):
-        if "sweep.py" in " ".join(args):
-            return subprocess.CompletedProcess(args, 0, "orphan  a.py:1  unused\n", "")
-        if "cut_measure.py" in " ".join(args):
-            return subprocess.CompletedProcess(args, 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", "")
-        return base(args, cwd, input)
-    return run
-
-
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -118,9 +59,9 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, run=None):
         out = io.StringIO()
-        with redirect_stdout(out):
+        with redirect_stdout(out), mock.patch.object(findings, "run", run or fake_run([])):
             code = findings.main(["findings.py", self.path, *args])
         return code, out.getvalue()
 
@@ -145,13 +86,12 @@ class OneLedger(Base):
         led = findings.load(self.path)
         self.assertEqual([f["id"] for f in led["findings"]], ["F1", "F2", "F3"])
 
-    def test_second_start_is_refused(self):
+    def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
-
-    def test_off_scale_priority_unknown_lens_and_missing_field_are_refused(self):
-        for bad in (item(priority="high"), item(lens="style"), item(fix="")):
-            self.assertRefused(findings.add, self.led, "skills", bad)
-        self.assertRefused(findings.add, self.led, "nowhere", item())
+        for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),
+                           ("nowhere", item())):
+            with self.subTest(bad=bad, chunk=chunk):
+                self.assertRefused(findings.add, self.led, chunk, bad)
 
 
 class OneCoordinator(Base):
@@ -164,7 +104,7 @@ class OneCoordinator(Base):
         self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        self.assertRefused(findings_report.report, self.led, "chunk-session")
+        self.assertRefused(findings.report, self.led, "chunk-session")
 
     def test_filing_waits_for_the_cross_pass(self):
         findings.add(self.led, "skills", item())
@@ -203,8 +143,6 @@ class CrossPass(Base):
         self.assertEqual(len(self.led["findings"]), 2)
         self.assertEqual(checks, ['check rule "one home" (F3, found in skills) in scripts'])
 
-
-class MergeKeepsText(Base):
     def test_two_findings_on_one_line_keep_both_defects_fixes_and_the_higher_priority(self):
         findings.add(self.led, "skills", item(priority="P1", where="a.py:5", defect="drops text", evidence="e1", fix="fix one"))
         findings.add(self.led, "scripts", item(priority="P0", where="a.py:5", defect="wrong id", evidence="e2", fix="fix two"))
@@ -220,11 +158,11 @@ class OneReport(Base):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak | a\nb"))
         self.cross_all()
-        self.assertRefused(findings_report.report, self.led, "lead")
+        self.assertRefused(findings.report, self.led, "lead")
         confirm(self.led, "F1", "P2")
         confirm(self.led, "F2", "P0")
         findings.file_issue(self.led, "lead", "F2", 911)
-        table = findings_report.report(self.led, "lead")
+        table = findings.report(self.led, "lead")
         rows = table.splitlines()[2:]
         self.assertIn("| P0 | F2 |", rows[0])
         self.assertIn("| P2 | F1 |", rows[1])
@@ -267,7 +205,7 @@ class Verdicts(Base):
     def test_an_unjudged_or_unconfirmed_finding_is_not_filed_or_reported(self):
         self.crossed()
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
-        self.assertRefused(findings_report.report, self.led, "lead")
+        self.assertRefused(findings.report, self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -282,7 +220,7 @@ class Verdicts(Base):
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="needs the prod log")
         self.assertIsNone(self.led["findings"][0]["priority"])
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
-        table = findings_report.report(self.led, "lead")
+        table = findings.report(self.led, "lead")
         self.assertIn("Unproven, no priority", table)
         self.assertIn("needs the prod log", table)
         self.assertEqual(check_report.rows_without_issue(table.splitlines()), [])
@@ -292,7 +230,7 @@ class Verdicts(Base):
         findings.verdict(self.led, "lead", "F1", "reader", "rejected")
         confirm(self.led, "F2")
         findings.file_issue(self.led, "lead", "F2", 901)
-        self.assertNotIn("F1", findings_report.report(self.led, "lead"))
+        self.assertNotIn("F1", findings.report(self.led, "lead"))
 
     def test_a_confirmed_finding_needs_a_priority_and_a_known_status(self):
         self.crossed()
@@ -349,8 +287,8 @@ class Pipeline(Base):
         (claims / "B1-R4.txt").write_text("- **B1-R4** Accuracy, suspected. `d.py:4` counts wrong.\n")
         src.write_text(src.read_text() + "B1-R4 | unproven | - | needs the prod log | probe it\n")
         calls = []
-        with mock.patch.object(findings, "run", fake_run(calls)):
-            code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
+        code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead",
+                                 run=fake_run(calls))
         led = findings.load(self.path)
         self.assertEqual(code, 0, out)
         self.assertEqual([(f["lens"], f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]],
@@ -362,8 +300,7 @@ class Pipeline(Base):
         (claims / "B2-R1.txt").write_text(
             "- **B2-R1** Accuracy, suspected. `d.py:4` counts wrong.\n")
         src.write_text("B2-R1 | confirmed | P2 | ran the count | fix it\n")
-        with mock.patch.object(findings, "run", fake_run([])):
-            code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
+        code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
         # A later same-lens claim citing d.py:4 merges into the earlier unproven B1-R4 without
         # findings.py's _absorb raising on min(None, "P2") (F185).
         self.assertEqual(code, 0, out)
@@ -372,132 +309,107 @@ class Pipeline(Base):
         self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
     def test_group_files_each_broken_finding_alone_and_no_note(self):
-        found = [fnd("F1", "skills/a.md:1", "P0"), fnd("F2", "skills/a.md:2", "P1"),
-                 fnd("F3", "skills/a.md:3")]
-        self.assertEqual([[f["id"] for f in cur] for cur, _ in findings_stories.group(found)],
-                         [["F1"], ["F2"]])
-        four = [fnd(f"F{i}", "skills/a.md:1") for i in range(1, 5)]
-        self.assertIn("Size: M.", findings_stories.body(1, four, ["skills/a.md"]))
-        text = findings_stories.body(
-            1, [dict(fnd("F1", "skills/a.md:1"), defect="see <name> at Line 17")], ["skills/a.md"])
+        found = [fnd("F1", "skills/a.md:1", "P0"), fnd("F2", "skills/a.md:2", "P1"), fnd("F3", "skills/a.md:3")]
+        self.assertEqual([f["id"] for f in findings.group(found)], ["F1", "F2"])
+        text = findings.body(1, dict(found[0], defect="see <name> at Line 17"), ["skills/a.md"])
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
         self.assertNotIn("closed stories", text)
-        cut = dict(fnd("F1", "tests/test_a.py::test_dup"), lens="test necessity",
+        self.assertNotIn("Removes tests:", text)
+        cut = dict(fnd("F1", "tests/test_a.py::test_dup", "P1"), lens="test necessity",
                    fix="cut tests/test_a.py::test_dup, kept tests/test_a.py::test_keep; "
                        "cut tests/test_a.py::test_two, kept tests/test_a.py::test_other")
-        text = findings_stories.body(1, [cut], [findings._path(cut["where"][0])])
         removes = "Removes tests: tests/test_a.py::test_dup, tests/test_a.py::test_two\n"
-        self.assertIn(removes + "Files area: tests/test_a.py\n", text)
-        self.assertNotIn("Removes tests:", findings_stories.body(1, four, ["skills/a.md"]))
+        self.assertIn(removes + "Files area: tests/test_a.py\n", findings.body(1, cut, ["tests/test_a.py"]))
 
     def test_stories_dry_run_files_nothing_and_a_real_run_files_only_what_has_no_issue(self):
-        self.judged("skills/a.md:1", "scripts/b.py:2")
+        long = "the count is wrong " * 8 + "so it reads the file once"
+        findings.add(self.led, "skills", item(where="scripts/b.py:2", defect=long))
+        self.judged("skills/a.md:1")
         calls = []
-        with mock.patch.object(findings, "run", fake_run(calls)):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run")
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run", run=fake_run(calls))
         self.assertEqual(code, 0, out)
         self.assertIn("stories: 2 planned", out)
         self.assertFalse([c for c in calls if "POST" in c])
+        title = next(l for l in out.splitlines() if l.startswith("F1 | ")).split(" | ")[2]
+        self.assertLessEqual(len(title), 80)
+        self.assertTrue(long.startswith(title) and long[len(title)] == " ", title)  # a whole word, not a cut mid-word
         calls = []
-        with mock.patch.object(findings, "run", fake_run(calls)):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run(calls))
         self.assertEqual(code, 0, out)
         self.assertEqual(len([c for c in calls if c[0] == "gh" and c[4:5] == ["repos/acme/widgets/issues"]]), 2)
         self.assertTrue(any("batch_project.py" in " ".join(c) for c in calls))
-        led = findings.load(self.path)
-        self.assertTrue(all(f["issue"] for f in led["findings"]))
+        self.assertTrue(all(f["issue"] for f in findings.load(self.path)["findings"]))
         calls = []
-        with mock.patch.object(findings, "run", fake_run(calls)):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run(calls))
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "POST" in c])
-
-    def test_a_long_defect_becomes_a_title_cut_at_a_word(self):
-        defect = "the count is wrong " * 8 + "so it reads the file once"
-        findings.add(self.led, "skills", item(where="skills/a.md:1", defect=defect))
-        self.cross_all()
-        confirm(self.led, "F1")
-        findings.save(self.path, self.led)
-        with mock.patch.object(findings, "run", fake_run([])):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run")
-        title = next(l for l in out.splitlines() if " | " in l).split(" | ")[2]
-        self.assertLessEqual(len(title), 80)
-        self.assertTrue(defect.startswith(title) and defect[len(title)] == " ",
-                        title)  # a whole word, not a cut mid-word
 
     def test_a_batch_failure_after_an_error_keeps_the_first_error(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         links = []
-        with mock.patch.object(findings, "run", batch_link_run(links, fake_run([]))):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+
+        def answer(args, line):
+            if "batch_project.py" in line:
+                return 1, "", "board refused"
+            if "sub_issues" in line:
+                links.append(args)
+                return int(len(links) == 2), "", "link refused"
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
         self.assertEqual(code, 1)
         self.assertIn("not linked to #1", out)
         self.assertNotIn("board refused", out)
 
-    def test_a_finding_on_an_open_stories_file_relates_to_it_and_a_new_file_is_created(self):
+    def test_a_story_relates_to_an_open_story_on_its_file_and_creates_the_new_files_its_fix_names(self):
         (self.target / "skills").mkdir()
         (self.target / "skills" / "a.md").write_text("# a\n")
-        self.judged("skills/a.md:1", "scripts/new.py:2")
+        findings.add(self.led, "skills", item(where="scripts/new.py:2", defect="no script"))
+        findings.add(self.led, "skills", item(where="skills/a.md:1", defect="move to new file",
+                                              fix="Move code to scripts/lib/new_part.py"))
+        self.judged()
         open_stories = {77: {"title": "Edit a.md", "body": "Files area: skills/a.md\n"}}
         checks, posted, guards = [], [], []
-        run_fn = story_check_run(checks, posted, guards, open_stories, fake_run([]))
-        with mock.patch.object(findings, "run", run_fn):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+
+        def answer(args, line):
+            if "repo_name_guard.py" in line:
+                guards.append(args)
+            if "check_story_format.py" in line:
+                text = Path(args[2]).read_text(encoding="utf-8")
+                problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, title=args[4], new=True)
+                            + check_story_format.overlap_problems(text, open_stories))
+                checks.extend(problems)
+                return int(bool(problems)), "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems), ""
+            posted.extend(bodies(args))
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
         self.assertEqual(code, 0, out)
-        self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))
+        self.assertTrue(any("Open story #77" in part for part, _ in checks))
         self.assertEqual([g[-2:] for g in guards], [["--repo", "acme/widgets"]] * 2)
-        skill = next(b for b in posted if "Files area: skills/a.md" in b)
-        self.assertIn("Blocked by: none.", skill)
-        self.assertIn("Related: #77 (Files area overlaps)", skill)
-        self.assertIn("the open-story check at filing names #77", skill)
+        skill = next(b for b in posted if "Files area: skills/a.md, scripts/lib/new_part.py" in b)
+        for part in ("Blocked by: none.", "Related: #77 (Files area overlaps)", "the open-story check at filing names #77",
+                     "Creates: scripts/lib/new_part.py",
+                     "Fit: no existing file fits scripts/lib/new_part.py, so the fix adds that file."):
+            self.assertIn(part, skill)
         new = next(b for b in posted if "Files area: scripts/new.py" in b)
         self.assertIn("Creates: scripts/new.py", new)
         self.assertIn("Blocked by: none.", new)
 
-    def test_a_fix_names_a_new_file_in_text_that_does_not_exist(self):
-        (self.target / "skills").mkdir()
-        (self.target / "skills" / "a.md").write_text("# a\n")
-        fix = "Move code to scripts/lib/new_part.py"
-        findings.add(self.led, "skills",
-                     item(where="skills/a.md:1", fix=fix, defect="move to new file"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        findings.cross(self.led, "lead")
-        for f in self.led["findings"]:
-            confirm(self.led, f["id"])
-        findings.save(self.path, self.led)
-        checks, posted, guards = [], [], []
-        run_fn = story_check_run(checks, posted, guards, {}, fake_run([]))
-        with mock.patch.object(findings, "run", run_fn):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
-        self.assertEqual(code, 0, out)
-        story = next(b for b in posted if "Files area:" in b)
-        self.assertIn("Files area: skills/a.md, scripts/lib/new_part.py",
-                      story)
-        self.assertIn("Creates: scripts/lib/new_part.py", story)
-        self.assertIn("Fit: no existing file fits scripts/lib/new_part.py, "
-                      "so the fix adds that file.", story)
-
-    def filed_report_prose(self):
-        """Two findings filed as issues 900 and 901 and saved; returns the report's prose."""
-        self.judged("skills/a.md:1", "scripts/b.py:2")
-        self.led["findings"][0]["defect"] = "a | b\nc"
-        for n, f in zip((900, 901), self.led["findings"]):
-            findings.file_issue(self.led, "lead", f["id"], n)
-        findings.save(self.path, self.led)
-        keys = (*findings.PROSE, *check_report.LENSES)
-        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in keys}
-        prose["read and unknown"] = ("Unknown: nothing; every file was read.\n"
-                                     "Codified: none, every method was already in the skill.")
-        return prose
-
     def test_a_full_epic_continues_under_one_part_2_epic_filed_once(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
-        epics, comments, links, stories_text = [], [], [], []
-        run_fn = epic_run(epics, comments, links, stories_text, fake_run([]))
-        with mock.patch.object(findings, "run", run_fn):
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        epics, comments, links, posted = [], [], [], []
+
+        def answer(args, line):
+            if args == ["gh", "api", "repos/acme/widgets/issues/1"]:
+                full = {"title": "Audit", "body": "Goal: fix it", "sub_issues_summary": {"total": 100}}
+                return 0, json.dumps(full), ""
+            if "title=Audit (part 2)" in args:
+                epics.append(args)
+                return 0, "500\n", ""
+            if "/issues/1/comments" in line:
+                comments.append(args)
+            if "sub_issues" in line:
+                links.append(args)
+            posted.extend(bodies(args))
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
         self.assertEqual(code, 0, out)
         self.assertEqual(len(epics), 1)
         self.assertTrue(any(a.startswith("body=Part 2 of #1, which holds") for a in epics[0]))
@@ -505,101 +417,55 @@ class Pipeline(Base):
         self.assertIn("continue under #500.", comments[0][-1])
         self.assertEqual([c[4] for c in links], ["repos/acme/widgets/issues/500/sub_issues"] * 2)
         self.assertEqual(findings.load(self.path)["parts"], {"1": "500"})
-        self.assertEqual(len(stories_text), 2)
-        self.assertTrue(all("Epic: #500\n" in t for t in stories_text))
+        self.assertEqual(len(posted), 2)
+        self.assertTrue(all("Epic: #500\n" in t for t in posted))
 
-    def test_report_refuses_a_missing_prose_key(self):
-        prose = self.filed_report_prose()
-        partial = dict(prose)
-        del partial["goal"], partial["accuracy"]
-        prose_file = Path(self.tmp.name) / "prose.json"
-        prose_file.write_text(json.dumps(partial))
-        code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
-        self.assertEqual(code, 1)
-        self.assertIn("goal", out)
-        self.assertIn("accuracy", out)
-
-    def test_report_saves_a_dated_record_with_metadata(self):
+    def test_report_needs_every_prose_key_passes_its_check_saves_a_record_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
+        self.led["findings"][0]["defect"] = "a | b\nc"
         for n, f in zip((900, 901), self.led["findings"]):
             findings.file_issue(self.led, "lead", f["id"], n)
         findings.save(self.path, self.led)
-        prose = {k: f"{k.capitalize()}: text."
-                 for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = "Unknown: nothing.\nCodified: none."
+        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
+        prose["read and unknown"] = ("Unknown: nothing; every file was read.\n"
+                                     "Codified: none, every method was already in the skill.")
         prose_file = Path(self.tmp.name) / "prose.json"
-        prose_file.write_text(json.dumps(prose))
-        issues = [{"number": 900, "state": "OPEN", "stateReason": None},
-                  {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
-        with mock.patch.object(findings, "run", fake_run([], issues)):
-            code, out = self.run_cli("report", "--full", "--session", "lead",
-                                     "--prose", str(prose_file))
-        self.assertEqual(code, 0, out)
-        record_dir = Path(self.path).parent / "runs"
-        self.assertTrue(record_dir.exists())
-        records = list(record_dir.glob("*-record.json"))
-        self.assertEqual(len(records), 1)
-        record = json.loads(records[0].read_text(encoding="utf-8"))
-        self.assertIn("date", record)
-        self.assertIn("commit", record)
-        self.assertIn("line_count", record)
-        self.assertIn("counts", record)
-        self.assertEqual(record["line_count"], 2)
-
-    def test_report_passes_the_check_once_prose_is_complete_and_refuses_lens_rows_left_out(self):
-        prose = self.filed_report_prose()
-        prose_file = Path(self.tmp.name) / "prose.json"
+        full = ("report", "--full", "--session", "lead", "--prose", str(prose_file))
+        prose_file.write_text(json.dumps({k: v for k, v in prose.items() if k not in ("goal", "accuracy")}))
+        code, out = self.run_cli(*full)
+        self.assertEqual(code, 1)
+        self.assertIn("goal", out)
+        self.assertIn("accuracy", out)
         prose_file.write_text(json.dumps(prose))
         issues = [{"number": 900, "state": "OPEN", "stateReason": None},
                   {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
         calls = []
-        with mock.patch.object(findings, "run", fake_run(calls, issues)):
-            code, out = self.run_cli("report", "--full", "--session", "lead",
-                                     "--prose", str(prose_file))
+        code, out = self.run_cli(*full, run=fake_run(calls, issues))
         self.assertEqual(code, 0, out)
         listing = next(c for c in calls if c[:2] == ["gh", "issue"])
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
-        script_counts = [sum(s in " ".join(c) for c in calls)
-                         for s in ("sweep.py", "cut_measure.py")]
-        self.assertEqual(script_counts, [1, 1])
+        self.assertEqual([sum(s in " ".join(c) for c in calls) for s in ("sweep.py", "cut_measure.py")], [1, 1])
         self.assertIn("| a \\| b c |", out)
         self.assertIn("| Over-engineering and unused parts | Checked, nothing found by", out)
         self.assertEqual(check_report.check(out), [])
-        self.assertTrue(Path(self.path).exists(), "ledger should persist after report --full")
-        run_fn = scripts_print_run(fake_run([], issues))
-        with mock.patch.object(findings, "run", run_fn):
-            code, out = self.run_cli("report", "--full", "--session", "lead",
-                                     "--prose", str(prose_file))
+        [record] = (Path(self.path).parent / "runs").glob("*-record.json")
+        record = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual(record["line_count"], 2)
+        self.assertLessEqual({"date", "commit", "counts"}, record.keys())
+
+        def flagged(args, line):
+            if "sweep.py" in line:
+                return 0, "orphan  a.py:1  unused\n", ""
+            if "cut_measure.py" in line:
+                return 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", ""
+        code, out = self.run_cli(*full, run=fake_run([], issues, flagged))
         self.assertEqual(code, 0, out)
         self.assertIn("| Leftovers | Checked, nothing found in batch", out)
-        check_problems = check_report.check(out)
-        self.assertTrue(any("findings never mention the lens: test necessity" in p
-                            for p in check_problems))
-        msg = "ledger should persist after second report --full"
-        self.assertTrue(Path(self.path).exists(), msg)
-        with mock.patch.object(findings, "run", fake_run([])):
-            code, out = self.run_cli("report", "--full", "--final", "--session", "lead",
-                                     "--prose", str(prose_file))
+        self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
+        self.assertTrue(Path(self.path).exists(), "ledger should persist after report --full")
+        code, out = self.run_cli(*full, "--final")
         self.assertEqual(code, 0, out)
-        msg = "ledger should be deleted after report --full --final"
-        self.assertFalse(Path(self.path).exists(), msg)
-
-
-class Flagged(unittest.TestCase):
-    def test_flagged_skips_debt_header_and_debt_rows_for_sweep(self):
-        sweep_out = ("unused-def  a.py:1  not used\norphan  b.py:2  orphaned\n"
-                     "debt:\ndebt  c.py:3  shortcut: reason\n")
-        rows = findings_report._flagged("sweep.py", sweep_out)
-        self.assertEqual(len(rows), 2)
-        self.assertNotIn("debt:", rows)
-        for row in rows:
-            self.assertNotIn("debt  ", row)
-
-    def test_flagged_filters_flagged_test_rows_for_cut_measure(self):
-        cut_out = "test\tt.py\t9\t1\t1\t0\t0\t3\ncommit\tabc\t1\ntest\tx.py\t5\t0\t0\t0\t0\t1\n"
-        rows = findings_report._flagged("cut_measure.py", cut_out)
-        self.assertEqual(len(rows), 1)
-        self.assertIn("test\tt.py\t9\t1\t1\t0\t0\t3", rows)
+        self.assertFalse(Path(self.path).exists(), "ledger should be deleted after report --full --final")
 
 
 if __name__ == "__main__":

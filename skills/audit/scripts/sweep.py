@@ -16,7 +16,13 @@ Kinds:
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant
     pinned-literal  a test string equal to a constant of a module the test imports
     stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with
-    repeat-call, raw-subprocess, fixed-branch, direct-config-read, example-drift, absent-text, untested-refusal  see sweep_rows.py
+    repeat-call  a function that makes one identical git, gh, helper or open call twice
+    raw-subprocess  a git or gh subprocess call outside the repo's helper (a scripts/lib function that runs ["git", *args]), or with no timeout
+    fixed-branch  a literal main, master, origin/main or origin/master in a git call's arguments
+    direct-config-read  a .py file that reads a config, settings or .local. file by name when a loader (a config module or a load* function) reads it too
+    example-drift  a key of a tracked *example*.json whose value differs from a DEFAULTS dict in the code
+    absent-text  an assertNotIn literal that no tracked file outside tests holds
+    untested-refusal  a Refused, SystemExit or sys.exit message literal that no test contains
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, or a long
                  function docs/LIMITS.json records with its reason; own section, never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
@@ -28,13 +34,11 @@ import ast
 import collections
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from _fleet import git, is_test, quoted, read, tracked as git_tracked
+from _fleet import is_test, quoted, read, tracked as git_tracked
 from cut_measure import alike, functions
-import sweep_rows
 
 CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
@@ -50,10 +54,32 @@ SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
 STALE_PATH = re.compile(r"`([\w.-]+/[\w./-]*\.\w+)`")
 DISPATCH = re.compile(r'cmd == "([\w-]+)"')
+BRANCHES = {"main", "master", "origin/main", "origin/master"}
+SPAWN = {"run", "check_output", "check_call", "call", "Popen"}
+READERS = {"open", "read_text", "read_bytes", "load", "loads", "safe_load"}
+CONFIG = (".json", ".toml", ".yml", ".yaml")
+EXITS = {"Refused", "SystemExit", "exit"}
 
 
 def tracked(repo):
     return [f for f in git_tracked(repo) if Path(f).suffix in TEXT]
+
+
+def _name(call):
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _calls(node):
+    return [n for n in ast.walk(node) if isinstance(n, ast.Call)]
+
+
+def _defs(tree):
+    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _line(body, at):
+    return body.count("\n", 0, at) + 1
 
 
 def _can_fail(fn):
@@ -61,7 +87,7 @@ def _can_fail(fn):
     def walk(node, in_except):
         for ch in ast.iter_child_nodes(node):
             bad = in_except or isinstance(ch, ast.ExceptHandler)
-            name = sweep_rows._name(ch) if isinstance(ch, ast.Call) else ""
+            name = _name(ch) if isinstance(ch, ast.Call) else ""
             if (not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises")) or walk(ch, bad):
                 return True
         return False
@@ -75,8 +101,8 @@ def test_rows(text, files, trees):
         if rel not in trees:
             continue
         tree = trees[rel]
-        for fn in ast.walk(tree):
-            if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test")):
+        for fn in _defs(tree):
+            if not fn.name.startswith("test"):
                 continue
             body = fn.body[1:] if ast.get_docstring(fn) else fn.body
             key = ast.dump(ast.Module(body=body, type_ignores=[])) if len(body) >= 3 else None
@@ -195,16 +221,8 @@ def stale_rows(repo, files, text):
         found = [(m.start(), f"olivercode {m.group(1)}") for m in STALE_CMD.finditer(body) if dispatch and m.group(1) not in dispatch]
         found += [(m.start(), m.group(1)) for m in STALE_PATH.finditer(body) if m.group(1) not in creates
                   and not any(p == m.group(1) or p.endswith("/" + m.group(1)) for p in paths)]
-        rows += [("stale-name", f"{rel}:{body.count(chr(10), 0, at) + 1}", what) for at, what in found]
+        rows += [("stale-name", f"{rel}:{_line(body, at)}", what) for at, what in found]
     return rows
-
-
-def _sites(node, fn="<module>"):
-    """Every call under node as (called name, enclosing function, Call)."""
-    for ch in ast.iter_child_nodes(node):
-        if isinstance(ch, ast.Call):
-            yield sweep_rows._name(ch), fn, ch
-        yield from _sites(ch, ch.name if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
 
 
 def _passes(call, i, param):
@@ -213,17 +231,17 @@ def _passes(call, i, param):
             or any(isinstance(a, ast.Starred) for a in call.args) or (i is not None and len(call.args) > i))
 
 
-def call_rows(files, text, words, trees):
+def call_rows(trees):
     """unpassed-param rows from the calls in every tracked .py file."""
     calls = collections.defaultdict(list)
-    for rel, tree in trees.items():
-        for name, fn, call in _sites(tree):
-            calls[name].append((rel, fn, call))
+    for tree in trees.values():
+        for call in _calls(tree):
+            calls[_name(call)].append(call)
     rows = []
     for rel, tree in trees.items():
         if is_test(rel):
             continue
-        for fn in sweep_rows._defs(tree):
+        for fn in _defs(tree):
             if fn.name in RUNTIME or fn.name.startswith("__") or not calls[fn.name]:
                 continue
             a = fn.args
@@ -232,30 +250,156 @@ def call_rows(files, text, words, trees):
             withdef = [(p.arg, i - skip) for i, p in enumerate(pos) if i >= len(pos) - len(a.defaults)]
             withdef += [(p.arg, None) for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None]
             for param, i in withdef:
-                if not any(_passes(c, i, param) for _, _, c in calls[fn.name]):
+                if not any(_passes(c, i, param) for c in calls[fn.name]):
                     rows.append(("unpassed-param", f"{rel}:{fn.lineno}", f"{fn.name} {param}"))
     return rows
 
 
-def near_copies(repo, files):
+def near_copies(text, files):
     """similar rows: a function five body lines or more, 70% or more alike to a function of that size in another tracked .py file, code or
     test."""
-    funcs = {rel: [f for f in functions(read(repo, rel)) if len(f[1]) >= MIN_FUNC]
-             for rel in tracked(repo) if rel.endswith(".py")}
+    funcs = {rel: [f for f in functions(text[rel]) if len(f[1]) >= MIN_FUNC] for rel in files if rel.endswith(".py")}
     rows = []
-    for rel in files:
-        if rel not in funcs:
-            continue
-        for key, x in funcs[rel]:
+    for rel, mine in funcs.items():
+        for key, x in mine:
             name, line = key.split(":")
-            where = f"{rel}:{line}"
-            for other in funcs:
+            for other, theirs in funcs.items():
                 if other == rel:
                     continue
-                for okey, y in funcs[other]:
+                for okey, y in theirs:
                     hit = alike(x, y)
                     if hit:
-                        rows.append(("similar", where, f"{name} repeats {okey.split(':')[0]} in {other}, {hit[0]}% alike"))
+                        rows.append(("similar", f"{rel}:{line}", f"{name} repeats {okey.split(':')[0]} in {other}, {hit[0]}% alike"))
+    return rows
+
+
+def _argv(call):
+    """The first element of a subprocess call's list argument when it is git or gh, else None."""
+    if _name(call) in SPAWN and call.args and isinstance(call.args[0], ast.List) and call.args[0].elts:
+        head = call.args[0].elts[0]
+        if isinstance(head, ast.Constant) and head.value in ("git", "gh"):
+            return call.args[0]
+    return None
+
+
+def _own_calls(fn):
+    """The calls in a function's body, not in the functions or lambdas nested in it."""
+    stack, out = list(fn.body), []
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(n, ast.Call):
+            out.append(n)
+        stack.extend(ast.iter_child_nodes(n))
+    return out
+
+
+def _helpers(trees):
+    """(module stem, function) for each scripts/lib function that runs ["git", *args], and the functions of its module that call it."""
+    found = set()
+    for rel, tree in trees.items():
+        if not rel.startswith("scripts/lib/") or is_test(rel):
+            continue
+        wrap = {fn.name for fn in _defs(tree) if any((a := _argv(c)) is not None and any(isinstance(e, ast.Starred) for e in a.elts)
+                                                     for c in _own_calls(fn))}
+        stem = Path(rel).stem
+        local = lambda f: isinstance(f, ast.Name) or isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == stem
+        wrap |= {fn.name for fn in tree.body if isinstance(fn, ast.FunctionDef) and any(local(c.func) and _name(c) in wrap for c in _own_calls(fn))}
+        found |= {(stem, w) for w in wrap}
+    return found
+
+
+def _calls_helper(call, helpers, imported):
+    f = call.func
+    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+        return (f.value.id, f.attr) in helpers
+    return isinstance(f, ast.Name) and f.id in imported
+
+
+def call_shape_rows(trees):
+    """repeat-call, raw-subprocess and fixed-branch rows."""
+    helpers, rows = _helpers(trees), []
+    for rel, tree in trees.items():
+        if is_test(rel):
+            continue
+        imported = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                    for a in n.names if ((n.module or "").split(".")[-1], a.name) in helpers}
+        stem = Path(rel).stem
+        for fn in _defs(tree):
+            seen = set()
+            for c in sorted(_own_calls(fn), key=lambda c: (c.lineno, c.col_offset)):
+                argv, helper = _argv(c), _calls_helper(c, helpers, imported)
+                where = f"{rel}:{c.lineno}"
+                if argv is not None or helper or _name(c) in READERS - {"load", "loads", "safe_load"}:
+                    key = ast.dump(c)
+                    if key in seen:
+                        rows.append(("repeat-call", where, f"{fn.name} repeats {ast.unparse(c)[:60]}"))
+                    seen.add(key)
+                if argv is not None:
+                    inside = (stem, fn.name) in helpers
+                    if helpers and not inside:
+                        rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} outside the repo's helper"))
+                    elif not any(k.arg in ("timeout", None) for k in c.keywords):
+                        rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} with no timeout"))
+                args = argv.elts if argv is not None else c.args if helper else []
+                rows += [("fixed-branch", where, a.value) for a in args if isinstance(a, ast.Constant) and a.value in BRANCHES]
+    return rows
+
+
+def config_rows(trees, text, files):
+    """direct-config-read and example-drift rows."""
+    readers = {}
+    for rel, tree in trees.items():
+        if is_test(rel) or not any(_name(c) in READERS for c in _calls(tree)):
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and Path(n.value).suffix in CONFIG and " " not in n.value \
+                    and any(w in Path(n.value).name for w in ("config", "settings", ".local.")):
+                readers.setdefault(Path(n.value).name, {}).setdefault(rel, n.lineno)
+    rows = []
+    for name, where in readers.items():
+        loaders = {rel for rel in where if "config" in Path(rel).stem
+                   or any(isinstance(f, ast.FunctionDef) and f.name.startswith("load") for f in trees[rel].body)}
+        if loaders:
+            rows += [("direct-config-read", f"{rel}:{line}", f"reads {name} outside {', '.join(sorted(loaders))}")
+                     for rel, line in where.items() if rel not in loaders]
+    defaults = {}
+    for rel, tree in trees.items():
+        for n in tree.body:
+            target = n.targets[0] if isinstance(n, ast.Assign) and len(n.targets) == 1 else getattr(n, "target", None)
+            if isinstance(target, ast.Name) and target.id.endswith("DEFAULTS") and isinstance(n.value, ast.Dict) and not is_test(rel):
+                try:
+                    defaults[rel] = ast.literal_eval(n.value)
+                except ValueError:
+                    pass
+    for rel in (f for f in files if f.endswith(".json") and "example" in Path(f).name):
+        try:
+            example = json.loads(text[rel])
+        except ValueError:
+            continue
+        if not isinstance(example, dict) or not defaults:
+            continue
+        src, base = max(defaults.items(), key=lambda d: len(d[1].keys() & example.keys()))
+        rows += [("example-drift", rel, f"{k} is {json.dumps(example[k])}, {src} has {json.dumps(base[k])}")
+                 for k in sorted(example.keys() & base.keys()) if example[k] != base[k]]
+    return rows
+
+
+def weak_test_rows(trees, text):
+    """absent-text and untested-refusal rows."""
+    code = "\n".join(body for rel, body in text.items() if not is_test(rel))
+    tests = "\n".join(body for rel, body in text.items() if is_test(rel))
+    rows = []
+    for rel, tree in trees.items():
+        for c in (c for c in _calls(tree) if c.args):
+            first = c.args[0]
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value):
+                continue  # shortcut: literal messages only, upgrade when a check can trace a message built at run time
+            if is_test(rel) and _name(c) == "assertNotIn" and first.value not in code:
+                rows.append(("absent-text", f"{rel}:{c.lineno}", first.value[:60]))
+            elif not is_test(rel) and _name(c) in EXITS and first.value not in tests:
+                rows.append(("untested-refusal", f"{rel}:{c.lineno}", first.value[:60]))
     return rows
 
 
@@ -293,7 +437,7 @@ def _py_def_rows(rel, text, files, words):
         users = [o for o in files if o != rel and Path(o).suffix in CODE | {""}
                  and name in words[o]]
         own = words[rel][name] > 1
-        line = text[rel].count("\n", 0, m.start()) + 1
+        line = _line(text[rel], m.start())
         if not users and not own:
             rows.append(("unused-def", f"{rel}:{line}", name))
         elif users and all(is_test(o) for o in users) and not own:
@@ -331,15 +475,6 @@ def _orphan_rows(rel, text, files):
     return []
 
 
-def _debt_rows(rel, text):
-    """The debt rows of one file."""
-    rows = []
-    for m in SHORTCUT.finditer(text[rel]):
-        line = text[rel].count("\n", 0, m.start()) + 1
-        rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows
-
-
 def _file_rows(rel, text, files, words):
     """unused-def, test-only, orphan and debt rows for one file."""
     rows = []
@@ -347,7 +482,7 @@ def _file_rows(rel, text, files, words):
         rows.extend(_py_def_rows(rel, text, files, words))
     rows.extend(_orphan_rows(rel, text, files))
     if Path(rel).suffix in CODE and not is_test(rel):
-        rows.extend(_debt_rows(rel, text))
+        rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
     if rel == "docs/LIMITS.json":
         rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, "
                      f"because {row['because']}")
@@ -355,16 +490,15 @@ def _file_rows(rel, text, files, words):
     return rows
 
 
-def sweep(repo, similar=True):
+def sweep(repo):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
     trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     rows = [r for rel in files for r in _file_rows(rel, text, files, words)]
-    return (rows + call_rows(files, text, words, trees) + test_rows(text, set(files), trees) +
-            guard_rows(text, files, trees) + stale_rows(repo, files, text) +
-            (near_copies(repo, files) if similar else []) +
-            layout_rows(text, files, trees) + sweep_rows.rows(files, text, trees))
+    return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
+            stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
+            call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text))
 
 
 def show(kind, where, detail):

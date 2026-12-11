@@ -50,7 +50,7 @@ ROWS_FILES = {
 
 class SweepRowsTest(unittest.TestCase):
     def test_each_kind_flags_its_shape_and_spares_the_clean_one(self):
-        found = {(k, w, d) for k, w, d in sweep.sweep(git_repo(ROWS_FILES), similar=False)}
+        found = {(k, w, d) for k, w, d in sweep.sweep(git_repo(ROWS_FILES))}
         expected = [
             ("repeat-call", "scripts/lib/work.py:7",
              "twice repeats gitfiles.run(repo, 'rev-parse', 'HEAD')"),
@@ -75,24 +75,6 @@ class SweepRowsTest(unittest.TestCase):
 
 
 class SweepTest(unittest.TestCase):
-    def test_flags_unused_and_test_only_and_no_length_row(self):
-        root = git_repo({
-            "scripts/lib/a.py": "def used():\n    pass\n\ndef dead():\n    pass\n\ndef only_tested():\n    pass\n",
-            "scripts/lib/b.py": "from a import used\nused()\n" + "x = 1\n" * 401,
-            "tests/test_a.py": "from a import only_tested\nonly_tested()\n",
-        })
-        found = sweep.sweep(root)
-        rows = {(k, d) for k, _, d in found}
-        self.assertIn(("unused-def", "dead"), rows)
-        self.assertIn(("test-only", "only_tested"), rows)
-        self.assertNotIn(("unused-def", "used"), rows)
-        self.assertNotIn("oversized", {k for k, _ in rows})  # length is never a row
-
-    def test_a_def_named_only_in_prose_or_async_is_still_flagged(self):
-        root = git_repo({"scripts/lib/m.py": "def helper_in_docs():\n    pass\n\nasync def run_loop():\n    pass\n",
-                         "docs/notes.md": "Call helper_in_docs and run_loop.\n"})
-        self.assertEqual({"helper_in_docs", "run_loop"}, {d for k, _, d in sweep.sweep(root) if k == "unused-def"})
-
     def test_each_single_repo_case_flags_exactly_its_expected_rows(self):
         cases = [
             ({"scripts/check.py": "x = 1\n", "scripts/run_check.py": "x = 1\n", "README.md": "Run scripts/run_check.py daily.\n"},
@@ -115,6 +97,11 @@ class SweepTest(unittest.TestCase):
              ("orphan",), "", {"core/hooks/gates/secrets.sh", "scripts/docs_check.py", "scripts/build.py"}),
         ]
         cases += [
+            # a def named only in prose, or async, is unused; one only tests name is test-only
+            ({"scripts/lib/a.py": "def used():\n    pass\n\ndef only_tested():\n    pass\n\nasync def run_loop():\n    pass\n",
+              "scripts/lib/b.py": "from a import used\nused()\n", "tests/test_a.py": "from a import only_tested\nonly_tested()\n",
+              "docs/notes.md": "Call run_loop. Run scripts/lib/b.py.\n"},
+             ("unused-def", "test-only"), "", {"scripts/lib/a.py:4", "scripts/lib/a.py:7"}),
             ({"scripts/lib/intake.py": "REPEAT_HOURS = 24\n\ndef stale(age):\n    return age > REPEAT_HOURS\n\ndef late(delta):\n    return delta > timedelta(hours=72)\n",
               "tests/test_intake.py": "from intake import stale\nassert stale(25)\n"},
              ("edge",), "intake.py", {"scripts/lib/intake.py:4", "scripts/lib/intake.py:7"}),
