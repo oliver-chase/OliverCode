@@ -74,10 +74,6 @@ class NotTheStorys(RuntimeError):
     key = cause = ""
 
 
-class Grew(RuntimeError):
-    """A shrink story's round did not shrink the code, so its build ends there (#2861)."""
-
-
 class CommandGone(NotTheStorys):
     """A failed validation called a command that no longer exists. The fault is in the code that ran it."""
 
@@ -634,9 +630,7 @@ class Io:
 
         base, conflicts = f"origin/{self.branch()}", []  # the files the latest check found in conflict
 
-        def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model
-            if gitfiles.out(cwd, "rev-list", f"{base}..HEAD").strip() and (why := cmd_land.grew(cwd, self.branch(), issue["title"], issue.get("body") or "")):
-                raise Grew(why)
+        def check(cwd):
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
@@ -651,18 +645,21 @@ class Io:
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             body = issue.get("body") or "" if body is None else body
             area = intake.files_area(body)
+            def grew():  # no commit adds and removes nothing, which the landing reads as no shrink
+                text = gitfiles.out(worktree, "rev-list", f"{since}..HEAD").strip() and cmd_land.grew(worktree, self.branch(), issue["title"], body)
+                counts = re.search(r"add (\d+) .* remove (\d+)", text or "")
+                return text and f"{text} The build is {int(counts[1]) - int(counts[2])} lines over: remove that many more than you add."
+
             for word, refusal in (
+                    ("grew", grew),
                     ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
                     ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
             return ""
 
-        try:
-            out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
-                                      post=lambda text: self.comment(n, text))
-        except Grew as exc:
-            return {"done": False, "grew": str(exc)}
+        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
+                                  post=lambda text: self.comment(n, text))
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
@@ -936,17 +933,6 @@ class Io:
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
         status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
         self.set_card(n, {"status": status})
-
-    def drop(self, worktree: Path, n: int, why: str) -> bool:
-        """Discard story n's worktree and local branch, and close it as not planned with `why`. Returns True when GitHub closed it."""
-        sha = gitfiles.out(worktree, "rev-parse", "HEAD").strip()  # read first, since the branch goes
-        gitfiles.run(self.repo, "worktree", "remove", "--force", str(worktree))
-        gitfiles.run(self.repo, "branch", "-D", f"story/{n}")
-        self.comment(n, f"Closed as not planned, and the work was discarded. Discarded commit: {sha}, which `git branch story/{n} {sha}` restores until git prunes it. Finding: {why}")
-        if self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"]).returncode:
-            return False
-        self.set_card(n, {"status": "Complete"})
-        return True
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree

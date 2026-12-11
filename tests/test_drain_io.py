@@ -166,12 +166,13 @@ class TestRealIo(unittest.TestCase):
         return sessions, out
 
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
-        for tests, code, refused in (
+        for tests, code, refused, *body in (
             (ONE_TEST, "scripts/a.py", "weakened-test\n\nRefused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing)."),  # #2095
             (TWO_TESTS, "scripts/b.py", "unplanned-file\n\nRefused: this commit adds scripts/b.py, which no Creates line names, so nothing landed. Put the code in an existing file, or add a Creates line with its Fit reason."),  # #2447
+            (TWO_TESTS, "scripts/a.py", "grew\n\nRefused: this story is meant to shrink the code, and its commits add 3 code and test lines and remove 0, so nothing landed. The build is 3 lines over: remove that many more than you add.", "Rewrite: a"),  # #2916
         ):
             with self.subTest(refused.partition("\n")[0]):
-                sessions, out = self.read_commit(tests, code=code)
+                sessions, out = self.read_commit(tests, code=code, body=(body or [''])[0])
                 self.assertEqual((["story-7"], False, refused), (sessions, out["done"], out["refused"]))
 
     def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
@@ -298,11 +299,6 @@ class TestRealIo(unittest.TestCase):
         git(wt, "add", "new.txt")
         git(wt, "commit", "-qm", "More work (#7)")
         self.assertTrue(self.io.pending(7))
-        sha, said = git(wt, "rev-parse", "HEAD").stdout.strip(), []
-        self.io.comment, self.io.set_card = lambda n, body: said.append(body), lambda *a: None
-        self.io.write = lambda args: subprocess.CompletedProcess(args, 0, "", "")
-        self.assertTrue(self.io.drop(wt, 7, "it grew"))
-        self.assertIn(f"Discarded commit: {sha}", said[0])  # the one way back to discarded work
 
     def commit_file(self, path: str, subject: str) -> None:
         (self.repo / path).parent.mkdir(parents=True, exist_ok=True)

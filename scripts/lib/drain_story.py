@@ -298,8 +298,6 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 return False, tokens
             out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
                    else {"done": False, "reader_failed": verdict["text"]})
-        if out.get("grew"):
-            return io.drop(worktree, n, out["grew"]), tokens
         if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted
             held = held_comment(worktree, out["held"], out.get("earlier", ""))
             state.setdefault("again", {})[n] = f"{AGAIN}\n\n{held}"  # the drain may build it once more with the finding
