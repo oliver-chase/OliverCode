@@ -72,7 +72,10 @@ SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it. For each test or "
           "assertion you delete, also end with `Removes tests: file::test` (or `Removes assertions:`).")
 VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress note before it."
-TAKEN_BACK = re.compile(r"\bI (?:cannot|can not|can['’]t|won['’]t|will not|don['’]t|do not) (?:pass|give (?:it |this )?(?:a )?pass)\b|\bPASS is not the verdict\b", re.I)
+# The verdict a brief that asks for PASS is answered with: a field of the reply, so no rule over its prose can read findings as a pass.
+VERDICT_SCHEMA = {"type": "object", "required": ["verdict"], "properties": {
+    "verdict": {"enum": ["pass", "findings"], "description": "`pass` where the brief says to answer PASS, else `findings`."},
+    "findings": {"type": "string", "description": "Each finding on its own line."}}}
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
@@ -652,7 +655,8 @@ def usage_limit(reply: dict) -> dict:
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
            attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False) -> dict:
-    """One fresh headless reader on the diff, the story and the test output. Only a PASS verdict that the reply never takes back passes.
+    """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
+    and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
     The reader of a rewrite gets the diff uncut.
     A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
@@ -671,19 +675,22 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         return {"verdict": "pass", "text": "PASS"}
     diff = full if rewrite else cut_diff(full)
     prompt = brief.format(task=task, diff=diff, tail=tail)
+    schema = VERDICT_SCHEMA if "Answer PASS" in brief else None
     failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # a cut or rewrite diff takes longer to check
     limit: dict = {}
     for attempt in range(1, attempts + 1):
         began = time.time()
         try:
-            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name)
+            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name, schema=schema)
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             failure = str(exc)
             reply = timed_out(exc, began) if isinstance(exc, model.ModelTimeout) else {"stderr": failure}
         else:
-            text = (reply.get("text") or "").strip()
-            if reply.get("code", 0) == 0 and text:
-                verdict = "pass" if verdict_line(text, "pass")[0] and not TAKEN_BACK.search(text) else "findings"
+            text, answer = (reply.get("text") or "").strip(), reply.get("structured") or {}
+            if reply.get("code", 0) == 0 and (text or answer):
+                verdict = "pass" if answer.get("verdict") == "pass" else "findings"
+                # never empty: the loop knows a second findings verdict by the first one's text
+                text = str(answer.get("findings") or "").strip() or text or f"The reader answered {verdict} and listed nothing."
                 log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
                 log_review(session, verdict, text, **({"diff": key} if key else {}))
                 tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))

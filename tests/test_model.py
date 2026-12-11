@@ -32,6 +32,9 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual(("ok", "abc", 57, 0), (out["text"], out["session_id"], out["tokens"], out["code"]))
         self.assertEqual({"input": 3, "output": 4, "cache_read": 100, "cache_write": 50}, out["usage"])
         self.assertEqual(0.0123, out["cost_usd"])
+        self.assertIsNone(out["structured"])
+        _, out = self.call(json.dumps({"structured_output": {"verdict": "pass"}}), schema={"type": "object"})
+        self.assertEqual({"verdict": "pass"}, out["structured"])
 
     def test_no_api_key_is_read_or_passed(self):
         self.enterContext(mock.patch.object(model, "claude_dir", return_value=self.home))
@@ -58,6 +61,7 @@ class TestRunCli(unittest.TestCase):
             ({"resume": "abc"}, "--resume", "abc"),
             ({"system": "be brief"}, "--append-system-prompt", "be brief"),
             ({"model": "m-1"}, "--model", "m-1"),
+            ({"schema": {"type": "object"}}, "--json-schema", '{"type": "object"}'),
             ({"allowed_tools": "Bash"}, "--allowedTools", "Bash"),
             ({}, "--mcp-config", '{"mcpServers":{}}'),
             ({}, "--allowedTools", "Read,Edit,Write,Bash,Grep,Glob"),

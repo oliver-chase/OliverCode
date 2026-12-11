@@ -156,7 +156,7 @@ class TestRealIo(unittest.TestCase):
                 (repo / code).write_text("x = 1\ny = 2\nz = 3\n")
                 git(repo, "add", ".")
                 git(repo, "commit", "-qm", "work (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
+            return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
 
         story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py\nCreates: scripts/a.py, scripts/lib/policy.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
@@ -849,7 +849,7 @@ class CurrentBase(unittest.TestCase):
                     fix()
                 else:
                     self.commit(self.wt, "more.txt", "more\n", "more (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1", "cost_usd": cost}
+            return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1", "cost_usd": cost}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
@@ -940,7 +940,7 @@ class CurrentBase(unittest.TestCase):
                 seen["prompt"] = prompt
             else:
                 self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
+            return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \

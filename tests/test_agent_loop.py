@@ -21,7 +21,8 @@ from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
-    return {"code": code, "text": text, "tokens": tokens, "session_id": session_id}
+    answer = {"structured": {"verdict": "pass"}} if text == "PASS" else {}  # a reader's pass is a field of its reply, not its text
+    return {"code": code, "text": text, "tokens": tokens, "session_id": session_id, **answer}
 
 
 def repo_with_validation(case, script="exit 0\n", repo=None):
@@ -1047,23 +1048,27 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 5), (out["done"], len(run.prompts)))
         self.assertIn("scripts/a.py: no test", run.prompts[3])
 
-    def test_only_a_pass_verdict_passes(self):
-        for text, verdict in (("PASS", "pass"), ("PASS, the diff does what the story says.", "pass"), ("PASSING concerns", "findings"),
-                              ("PASS—the diff does what the story says.", "pass"), ("**PASS**—notes", "pass"),
-                              ("Passing is not a verdict", "findings"), ("scripts/a.py: wrong", "findings")):
-            with self.subTest(text=text):
-                out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(reply(text)), say=lambda *_: None)
-                self.assertEqual(verdict, out["verdict"])
+    def test_only_a_pass_in_the_verdict_field_passes_whatever_the_prose_says(self):
+        glued = "I checked it against the existing code.PASS"
+        for text, answer, verdict, said in (
+                (glued, {"verdict": "pass"}, "pass", glued),
+                ("", {"verdict": "pass"}, "pass", "The reader answered pass and listed nothing."),
+                ("a.py returns Status.PASS", {"verdict": "findings", "findings": "a.py: wrong"}, "findings", "a.py: wrong"),
+                ("PASS", {"verdict": "findings"}, "findings", "PASS"),
+                ("PASS", None, "findings", "PASS"),
+                ("The log line says PASS before the check runs.", {}, "findings", "The log line says PASS before the check runs.")):
+            with self.subTest(text=text, answer=answer):
+                seen = {}
+                run = lambda prompt, cwd, **kw: seen.update(kw) or {**reply(), "text": text, "structured": answer}
+                out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertEqual({"verdict": verdict, "text": said}, out)
+                self.assertEqual(agent_loop.VERDICT_SCHEMA, seen["schema"])
 
-    def test_a_pass_after_a_progress_note_passes_unless_the_reply_takes_it_back(self):  # #1477
-        note = "Still reviewing: I've checked the callers and I'm about to give the verdict."
-        for text, verdict in ((f"{note}\n\nPASS\n\n- notes", "pass"), (f"{note}\n**PASS**", "pass"), ("**PASS**", "pass"),
-                              ("PASS\n\nI can't pass it because one scenario is unmet.", "findings"),
-                              (f"{note}\n\nPASS\n\nOn reflection I can’t pass it because one scenario is unmet.", "findings"),
-                              (f"{note}\n\nPASS is not the verdict here.", "findings"), (f"{note}\n\n- a.py: wrong\n\nPASS", "findings")):
+    def test_a_verdict_word_is_read_off_the_first_line_or_after_one_progress_note(self):
+        for text, word in (("VERDICT: nothing", "verdict nothing"), ("Still reading.\n**VERDICT: nothing**", "verdict nothing"),
+                           ("Still reading.\nVERDICT: nothing to add", ""), ("One.\nTwo.\nVERDICT: nothing", "")):
             with self.subTest(text=text):
-                out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(reply(text)), say=lambda *_: None)
-                self.assertEqual(verdict, out["verdict"])
+                self.assertEqual(word, agent_loop.verdict_line(text, "verdict nothing")[0])
 
     def test_a_brief_swaps_the_question_and_skips_the_diff_it_does_not_name(self):
         run = Scripted(reply("BUG\nroot cause"))
@@ -1434,7 +1439,7 @@ class TestLoop(unittest.TestCase):
 
         def run(prompt, cwd, **kw):
             briefs.append(prompt)
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
+            return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
 
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
             for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):

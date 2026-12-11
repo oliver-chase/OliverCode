@@ -87,12 +87,13 @@ def builder_env() -> dict:
 
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
-            system: str = "", model: str = "", resume: str = "") -> dict:
-    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings'}. `resume` continues an earlier Claude Code session.
+            system: str = "", model: str = "", resume: str = "", schema: dict | None = None) -> dict:
+    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings', 'structured'}. `resume` continues an earlier Claude Code session.
     `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
     The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016); `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
     The call runs inside FENCE with the environment builder_env gives it.
+    `schema` is a JSON Schema the reply must fit, and `structured` is the object the CLI returns for it, None when it returns none.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
     if not shutil.which("claude"):
@@ -110,6 +111,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         argv += ["--append-system-prompt", system]
     if model:
         argv += ["--model", model]
+    if schema:
+        argv += ["--json-schema", json.dumps(schema)]
     if resume:
         argv += ["--resume", resume]
         known = resume
@@ -122,11 +125,13 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],
            "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": None,
-           "settings": "project" if project else "current"}
+           "settings": "project" if project else "current", "structured": None}
     try:
         data = json.loads(ran.stdout)
         out["text"] = str(data.get("result") or "")
         out["session_id"] = str(data.get("session_id") or "")
+        if isinstance(data.get("structured_output"), dict):
+            out["structured"] = data["structured_output"]
         out["stop"] = str(data.get("terminal_reason") or data.get("subtype") or "")
         if not out["text"] and data.get("errors"):
             out["text"] = "; ".join(str(e) for e in data["errors"])
