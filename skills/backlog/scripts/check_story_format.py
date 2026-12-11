@@ -346,6 +346,12 @@ def main(argv=None):
         problems += [(f'"{start}" line "{line.strip()}" is not in the form the gates read',
                       f"write it as `{form}`") for line in body.splitlines()
                      if re.match(rf"\W*{start}", line, re.I) and not reads.match(line)]
+    for line in body.splitlines():
+        if re.match(r"\W*Deletes:", line, re.I):
+            problems += [(f"Reverses #{n}", f"add `Reverses #{n}:` with the figure #{n} "
+                          "protected and how this story keeps it or why it no longer holds")
+                         for n in re.findall(r"#(\d+)", line)
+                         if not re.search(rf"^\W*Reverses #{n}:\W*\S", body, re.I | re.M)]
     if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root, slug)
