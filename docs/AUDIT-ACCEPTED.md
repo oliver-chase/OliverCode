@@ -127,3 +127,5 @@ Accepted: one-caller scripts/lib/agent_loop.py - _reader_call is a step of revie
 Accepted: one-caller scripts/lib/backlog_setup.py - the _run_setup and error_epic_step stages and the helpers those stages call are named steps of setup, kept apart so each stays under the 40-line limit the gate enforces (#2671)
 Accepted: one-caller scripts/lib/bug_intake.py - the stages split from bugs and report_slowdown are named steps of one intake run, kept apart so each stays under the 40-line limit the gate enforces (#2671)
 Accepted: oversized scripts/lib/bug_intake.py:1 - one intake run; the stages of the bugs split stay with it, since that story adds no file, and splitting the module is a story of its own (#2671)
+Accepted: one-caller skills/audit/scripts/change_check.py:21 - the test calls change_rows directly
+Accepted: one-caller skills/audit/scripts/change_check.py:49 - split out to keep change_rows short

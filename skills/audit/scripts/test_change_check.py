@@ -1,0 +1,22 @@
+import unittest
+
+import change_check
+from test_sweep import commit, git_repo
+
+
+class ChangeCheckTest(unittest.TestCase):
+    def test_second_copies_repeats_long_comments_and_dangling_calls_are_named(self):
+        line = "total = sum(values) / len(values)  # mean\n"
+        root = git_repo({"m.py": line, "a.py": "def mean(v):\n    pass\n",
+                         "b.py": "def old():\n    pass\nold()\n"})
+        commit(root)
+        (root / "b.py").write_text("def mean(v):\n    pass\nold()\n")
+        (root / "n.py").write_text("# one\n# two\n# three\n" + line)
+        rows = change_check.change_rows(root)
+        for row in (("duplicate", "mean", "a.py", "b.py"), ("still called", "old", "b.py"),
+                    ("repeated", "n.py", line.strip()), ("comment", "n.py", "3 lines")):
+            self.assertIn(row, rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

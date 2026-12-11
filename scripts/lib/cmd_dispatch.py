@@ -19,6 +19,7 @@ sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import batch_project  # noqa: E402
 import log_action  # noqa: E402
 
+MEASURE = shlex.quote(str(OC_ROOT / "skills" / "audit" / "scripts" / "change_check.py"))
 HEADLESS_RULES = """Builder rules:
 - Commit on the branch only, by explicit path, and reference the story as (#{n}) in every message
 - The runner logs the story and closes it, so you never log or close
@@ -29,15 +30,23 @@ HEADLESS_RULES = """Builder rules:
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
 - {model}
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
+- Never trim input validation, security or error handling that prevents data loss. Fix a bug \
+in the shared code its callers use, after reading them
+- Before you commit, run `python3 {measure}` and clean what it \
+prints once; it refuses nothing
 - Extend the function or file the story names, and add no module, command, file or config the story does not ask for
 - Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
 - Test each behavior once: where an existing test reaches it, add the assertion or a subTest row to that test and write no new test function. Where an assertion already proves a scenario, add no test and name that assertion in your summary
-- A scenario that changes a message or a document or removes code is proven by a command's real output, such as a search that finds no trace, so write no test for it. A story that only deletes, merges or audits adds no test, and its report needs only that search plus the passing suite. Write a test only for logic a later change could break
+- A scenario that changes a message or a document or removes code is proven by a command's real \
+output, such as a search that finds no trace, so write no test for it. A story that only \
+deletes, merges or audits adds no test, and its report needs only that search plus the passing \
+suite. Write a test only for logic a later change could break, and delete the tests of code you \
+remove
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 - Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
 - Code comments hold no story numbers; added lines stay within lineWidth in docs/LIMITS.json
-{check}- Report the branch and the commits
+{check}- Report the branch, the commits, and anything you skipped or did not check, with its risk
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
@@ -82,7 +91,10 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(bloat="; ".join(agent_loop.BLOAT), n=n, model=model, check=check_rule(body))}\n"
+    rules = HEADLESS_RULES.format(measure=MEASURE, bloat="; ".join(agent_loop.BLOAT), n=n,
+                                  model=model, check=check_rule(body))
+    added = extras + chr(10) if extras else ""
+    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:
         text += f"\nAn earlier builder stopped here: {note}\nContinue from the work already in this worktree.\n"
     return text
