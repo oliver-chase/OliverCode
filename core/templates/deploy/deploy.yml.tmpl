@@ -41,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Deploy
+        id: deploy
         env:
           DEPLOY_KEY: ${{ secrets.__DEPLOY_SECRET__ }}
         run: __DEPLOY_COMMAND__
@@ -56,12 +57,12 @@ jobs:
           exit 1
       - name: Roll back
         id: rollback
-        if: failure() && steps.live.outcome == 'failure'
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.live.outcome == 'failure')
         env:
           DEPLOY_KEY: ${{ secrets.__DEPLOY_SECRET__ }}
         run: __ROLLBACK_COMMAND__
       - name: File a P0
-        if: failure() && steps.live.outcome == 'failure'
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.live.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

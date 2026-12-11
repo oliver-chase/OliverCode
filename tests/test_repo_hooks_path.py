@@ -61,6 +61,7 @@ class ValidateTemplateTests(unittest.TestCase):
         text = (REPO_ROOT / "core/templates/deploy/deploy.yml.tmpl").read_text()
         self.assertIn("id: rollback", text)
         self.assertIn("steps.rollback.outcome == 'success' && 'rolled back' || 'ROLLBACK FAILED'", text)
+        self.assertIn("failure() && (steps.deploy.outcome == 'failure' || steps.live.outcome == 'failure')", text)
 
 
 if __name__ == "__main__":
