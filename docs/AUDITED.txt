@@ -2,72 +2,11 @@
 # run 2026-11-23 findings 43 files 394
 # run 2026-12-07 findings 235 files 281
 # run 2026-12-08 findings 232 files 329
+# run 2026-12-11 findings 79 files 345
 # rejected b76eb3cb3cad02a1eb95b2f340802a0b158aa184 tests/test_remote_branches.py :: accuracy tests test remote branches py 1 the docstring says the tests cover clean apply but no test runs the clean command every test calls placement remote branches or placement open pr directly proof grep n command clean cmd repo clean tests test remote branches py matches only the named code fix change the named code to remote branches 657 placement remote branches deletes the merged origin branches with apply and keeps the rest
-# rejected 61439087d421bb426221799d529a32bd505c263a scripts/lib/cmd_dispatch.py :: review lane rule at cmd dispatch py 76 77 copies run loop 769 one helper would serve both
-# rejected d649bef42fb7baaabb7280aefd93563ec84c447a scripts/lib/agent_loop.py :: agent loop py at 805 lines should split by moving run log i o lines 524 675 to its own module
-# rejected 10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py :: command update oc root parameter is passed by no caller
-# rejected 963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py :: stop builders has one caller and no test so it can be inlined
-# rejected 10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py :: has queue block reads validate sh up to three times per repo in one sync
-# rejected 963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py :: cmd drain py at 719 lines should split with its command line half moving to its own module
-# rejected 80ad3a74768bb5ddda4bcba4ea39c7e4511557c0 scripts/lib/cmd_headsdown.py :: cmd headsdown py at 624 lines should split with the run loop separated from start stop and follow
-# rejected 676c67cc9f9b403ae31ff2ecf1d110a81ec34a31 scripts/lib/cmd_land.py :: say flush parameter is unused and can be dropped
-# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: split cmd install py into install converge and uninstall modules under 600 lines
-# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: trash dir can be inlined
-# rejected e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py :: run log and kept lines differ and run log skips backups history
-# rejected e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py :: repo claims is a one line filter with one caller to inline
 # rejected 0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py :: record has one caller to inline
 # rejected 0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py :: largest files lines are built on the passing path and discarded
-# rejected 1992b4d7e44b24bde015f491bc10b3213cac1c3b scripts/lib/gh_budget.py :: rate limit and fetch rates are one caller wrappers to inline
-# rejected e25cc255aa83a2e9db92491cab09909c5c98c161 scripts/lib/launchd.py :: launchctl bootout and bootstrap have no timeout so a hang stalls install
-# rejected b78df2c53d928606d02bc66d1153ad8d86bc0c6f scripts/lib/repo_gates.py :: docstring says shipped hook runs in maintenance but bootstrap is its only caller
-# rejected 056c4825dd6781a39202df30f064472cc116e60d scripts/lib/repo_state.py :: leftover comment describes an old deleted cache entry
-# rejected b3b7494eb64f790dec2cb5fac1f64eeb4ee932f0 scripts/lib/policy.py :: split policy py into a download guard and a shell word reader
-# rejected af6a30d7ef6e96522519419e4ac38277b8bf0e3e scripts/hooks/gh_guard.py :: gh guard rebuilds policy normalize fd stripping inline
-# rejected 85993feb073aca88c1c2f7eadc9caa11ebcf1255 scripts/lib/session_reap.py :: session reap reaps nothing so the module name no longer fits
-# rejected 23528ebbfc8f133552ae29c788c4bb13652fb784 skills/audit/scripts/done_check.py :: per epic open story gh call repeats backlog s open issue check
-# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: drop the manual verdict file and plain report flow
-# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: split story filing out of findings py
-# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: join and run lines have one caller each and can be inlined
-# rejected 707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py :: status drift is left over from cmd boardsweep and has one caller inline it
-# rejected cbefe4381390c38732f4a9b1c6f7482428539f6c skills/backlog/scripts/check_kanban_baseline.py :: by name is one caller inline it
-# rejected 707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py :: closed as not planned is one caller inline it
-# rejected 75ffb9f735385a6ac6807efe9a6b91769f2ec3cd skills/backlog/scripts/check_story_format.py :: b12 s1 coverage line and fit line duplicate the text regexes rejected the swap changes which bodies pass
-# rejected e2a15dcf81162bbc707dc83e8907901a495c1f6b skills/backlog/scripts/test_board_hygiene.py :: b12 s5 importisolation subprocess tests can go rejected they guard first use in a repo without docs backlog config json
-# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 r8 stage start set with no cleanup leaks between tests rejected every testloop test uses s1 and no test reads the stale value
-# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 s2 run log row parsing copied seven times needs one helper rejected each line has its own filter and a helper saves nothing
-# rejected 9af36352e586a09d125ad981314e9a205cf09869 skills/backlog/scripts/test_log_action.py :: b13 s3 hand built runner repeats recorder and builder args repeats args rejected recorder would need two options and builder args differs on purpose
-# rejected 032d9c1aeb41f8d4c18ba89a2dca7886c9deca36 skills/backlog/scripts/test_story_format.py :: b13 s4 five fixture only tests become one table rejected they assert in four shapes
-# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 s5 test agent loop py should split into three files rejected a split saves no lines and no gate asks for it
-# rejected a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py :: b14 r2 project url assertion unrelated to the workflow steps test rejected the test name promises the board url
-# rejected a3b429f1322cc408b4ae23a0a4675d763e6b564f tests/test_claude_hooks.py :: b14 r5 hard coded tuning values break on retune rejected the lenses name no tuning value rule and the assert is a precondition
-# rejected 5e3ec1d2694e59cb670b42bcac33842a6895a69c tests/test_cmd_health.py :: b14 s5 exact health summary sentence rejected the test is named for that wording
-# rejected a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py :: b14 s7 split test backlog setup py and move fakegithub to a helper rejected no gate asks and the helper would have one consumer
-# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 r3 test drain docstring wrong since it tests drain io units rejected every cited block is part of a drain run test
-# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 r4 parallel 3 capacity assertion repeats test drain io rejected it runs with other repos building and catches a mutation the other cannot
-# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 s1 split test drain py into several files rejected no gate asks the runner already splits by timing and net lines are zero
-# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 s3 r4 and r5 remove two assertion lines rejected restates r4 and r5
-# rejected c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py :: b16 s1 full refusal wording repeats test land rejected it pins drain io s composition and a sentence test land never asserts
-# rejected 3ede4fb69aae265c184024f8c322d64b27348198 tests/test_gh_budget.py :: b16 s3 send fewer writes assert repeats another branch rejected it is the only test of the lane less hour cap
-# rejected c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py :: b16 s6 split test drain io py and test gh budget py rejected no gate asks and 2485 already re points test gh budget py
-# rejected 477842298597bd7878c1e047b81aa99305de6b38 tests/test_hook_install_health.py :: b17 s1 session note half repeats test claude hooks rejected it proves the note on a repo set up by the shipped installer
-# rejected a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py :: b17 s2 split test health checks py per health module rejected no gate asks and it collides with 2481 and 2467
-# rejected a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py :: b17 s3 patch the module under test after the split rejected framed on the rejected split and 2481 rewrites those patches
-# rejected 27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py :: b17 s4 inline hold end rejected saves one line and is a style preference
-# rejected 27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py :: b17 s5 split test headsdown py waiting classes rejected no gate asks and the rest stays over 400 lines
-# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: b18 s1 claude dir install test duplicates the claude as file test rejected it holds run log row assertions the other lacks
-# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: b18 s2 broken settings install test duplicates another rejected only it asserts the settings file stays unchanged on install
-# rejected a9d17d5753485ba09ead1743a641b18092dff566 tests/test_owner_queue.py :: the 40 word step cutoff in cmd owner is untested by mutation a 41 word case already fails 41
-# rejected 882e23ac716ab58248940cfb97f5a699c4bbfb7f tests/test_maintain_report.py :: the drift test name misstates what it asserts the text comes from main checkout drift as named
-# rejected ee08908ebb75907be049879d430f0fdefbb77445 tests/test_maintain.py :: repo repair tests should move to their own test file no gate asks for it and its home is test maintain py
-# rejected e92d09197b801536a71444d2e6d125a06775cdde tests/test_run_lock.py :: the 30 minute stall limit is untested near its edge the asserted minute count in the message pins the constant
-# rejected a1de6eae978bffa1dbbe3cfeae4caebba197afbd tests/test_policy.py :: five policy tests can merge into one verdict table the merge grows the file and loses the rule names
-# rejected 94d1692c12d2cb16aaced0d6d652c5423ab9ba15 tests/test_status.py :: the slowdown test name says doubles but the series triples the asserted behavior is what the name states
 # rejected edab9131d665a9f816bd8e36d3a9fcbfc842f128 tests/test_smoke_gate_runs_skill_tests.py :: passing duplicates the string in test validate gates py an import saves no line
-# rejected f75129d51f67b297e28a579355c112e212f56d13 tests/test_validate_gates.py :: the literal gates source line assertion can be deleted it is the only check that the parallel run lists every gate
-# rejected 9c2eb7985c1f994a7afc73c1c12f43fde9c14ed2 tests/test_wip.py :: the restore test name says time but no time is asserted the name over claims it omits nothing asserted
-# rejected c505332a9a90ce21c352033e30257c73f2a996f1 tests/test_validated_push.py :: inline the one caller oc checkout helper its docstring would return as a comment
-# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: removed jobs duplicates checkout job labels and can go an upgrade from stable or another checkout path still leaves those plists
-# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: automemoryoff and autocompactwindow share one setup the setups differ in environment and patches
 eb8c6845bed537c212648697dd58f92895880a55 .claude/skills/olivercode-adoption
 6d4968bec5fba8de84675a88387ceb349a7fc987 .githooks/commit-msg
 657ee545cdec74ef328f3ff7cbd94bb01bbb8fb5 .githooks/pre-commit
@@ -75,22 +14,22 @@ a53fc1056249460973604624447acd5ff6b49e78 .githooks/pre-push
 02190adca69c9453214231e624ab92b57aa51319 .github/workflows/framework-ci.yml
 0926098a17a9e8f95d803322abe2f1bb2a74a31b .gitignore
 d114deadf10b25e2535dabf01f4792bac8a641f5 .olivercode/policy.json
-241b6e16d22023df9bf57ca072a373dc29c1c2f5 CHANGELOG.md
-fc9e5a8348217628db60fabafec7a478c44ce6ac CLAUDE.md
+d38a3be13a538abf691b67d087b8e253fbbfe058 CHANGELOG.md
+2a2ad86f7d1fa39cd0544205c336a2af5b09cd89 CLAUDE.md
 0e513eaf6c590bdaddaafe6b0d551bedd4acff47 LICENSE
-9aad7ad67aeaf5a756a3f9b5f05da92156820fc8 README.md
+9bf2b417e1395b2832f86dbb19a8eef67418fa37 README.md
 227cea215648b1af34a87c9acf5b707fe02d2072 VERSION
 076cc75a811303a2d3a2ddb857f29f2c34a367cb core/hooks/failure-log.sh
-65a193c7bac9be80f6ac23c389137357f9cfd8e0 core/hooks/gates/archive-files.sh
-daf5682fa6657bdc6c44084744b6ecfff3d8fef5 core/hooks/gates/commit-msg.sh
+5998704fb5647fe7d41904c25bb90788e0bd0111 core/hooks/gates/archive-files.sh
+f54ab7c3226860df8738292b990d7f87469a896d core/hooks/gates/commit-msg.sh
 0f83016ddf94551861b77c94904b47f03f621180 core/hooks/gates/owner-identifiers.sh
 a742493282ae42a1d5d9593d635a22b89fc5e88d core/hooks/gates/pii.sh
-39bc9bc74e1dbbd1ba0bb5250bad24f842f65e23 core/hooks/gates/repo-local.sh
+8ce4848a26ac32501ebed65cffff3dfe13346b21 core/hooks/gates/repo-local.sh
 14905632a16e196ba69fd770c95f4f4c32314b2b core/hooks/gates/secrets.sh
-76ef9795b44d92c6ea95b5ea532d4702748c8527 core/hooks/header.sh
-33846aaf68f1c0f14eb057d7be10b2ad5446493e core/hooks/pii-rows.sh
+0dee158dbe57afc4c05b07d245a2bc92e72c87f9 core/hooks/header.sh
+09680df9606832f5442e0a43f8da03b64547f452 core/hooks/pii-rows.sh
 2737ad852e013d1c90340a9768e26c0628a500fe core/hooks/pre-push.sh
-6388296d25717a59b4b9d55db1c3141b8511130f core/hooks/secret-patterns.sh
+4ae0b3cf3f910e8edd729871b50d078c8f8e12af core/hooks/secret-patterns.sh
 ea6c83dcbea5c8838d3d2312f3e174092eb569b5 core/templates/deploy/deploy.yml.tmpl
 56d3f3e6a66375747f5762b80e5fc83447173cce core/templates/project/.env.example
 e7ae1dbacf0691dba9569f61b8aedb614018f87a core/templates/project/.gitignore
@@ -99,301 +38,318 @@ d6f9491a68fddc2453a6e3a7d9d5705ed027387e core/templates/project/CLAUDE.md
 76295ba4e8c2dace29eb788abc91ca1b7993c22d core/templates/project/QUALITY_BASELINE.md
 ddc8c6dd066f58002e66420e12270f74d9ae0d95 core/templates/project/docs/IDENTIFIER-GATE.json
 d0bf64b8299e39d40b34cc51f8ba18dd8b924724 core/templates/project/docs/repo-structure-contract.md
-1bf7ed7bd36b543286bdfc67f73a216e3ea272aa core/templates/project/scripts/check-structure-contract.mjs
+a6c9223af0eb3ccaa5210a1680dfc2ddd8b7448e core/templates/project/scripts/check-structure-contract.mjs
 e6edad55240ffaae1f1a43b0d5ebe7903c559d51 core/templates/project/scripts/docs_check.py
 b92d9307e97b7285520c6d995a8e01a9447fbc0e core/templates/project/scripts/validate.sh
-a0e7cbddb96c80435236dbb572ad174030d53c22 docs/AUDIT-ACCEPTED.md
-ae099fe3204c8f0b1fe3e58474449fbf5f99acfd docs/BACKLOG.md
-04264cc8ebb7664fb302dfb50131bd6f5acaae6c docs/CONTRACT.md
+80aca0b19e7b7122c454bb529eb719718b0cc908 docs/AUDIT-ACCEPTED.md
+190b80b76c5a768efddf43ae87db9be284394006 docs/CONTRACT.md
 7e1cf09ff16ef52b5d041820d820e4744e571259 docs/DESIGN.md
-d97088142ccbd9fbdcc8a699e0b298f5410deca3 docs/GATES.md
+87927efca713f9b7f1500d4b6dbb2ab7726270c0 docs/GATES.md
 c7179e666ae3b3ccb67b62f82c39891d20f70eeb docs/IDENTIFIER-GATE.json
-662d7838208f9a3c6d523f9e8023c430d4705241 docs/LIMITS.json
+94063b31556ab3a0f4ce2a727ea930d7a7938cf3 docs/LIMITS.json
 e7f285d357a4a516079cd1b096c1d91768b37b25 docs/PII-GATE.json
-cf95f01d98efce13f550318e693534f384347cf1 docs/REFERENCE.md
-9a02b9d296670f06bbb69be43f36cd9bb365dcd6 docs/RULES.md
-d129f7f564b680752de27e841cb59caeb071bb4f docs/SETUP.md
+812d0937bb790a3e435470d583692f0126a9cd9f docs/REFERENCE.md
+afb8fb702f794148a3e705bdffa59e8c10203cf7 docs/RULES.md
+370f685b444842e4f5087c2106757b2ee7fa427c docs/SETUP.md
 a27896451de2d80579d76f2846397d6bbd235a0f docs/SHARING.md
-b9d4c31d13cba78ff4b24dff1e31badbceef5dab docs/SUITE-CHECKS.json
-0bd78b4df02e0feefbeaa0f56a06d81bf4e97243 docs/SYSTEM-MAP.md
+51232a2c11acfd796a35f5b295dfc5688c3ed642 docs/STYLE.md
+49b842dab1d58b9744e675a4f09224a970d1e5e7 docs/SUITE-CHECKS.json
+d6aae544caf411240800d77c4490d0e990c1969f docs/SYSTEM-MAP.md
 422087802a9590756ede1eed2934bdf9d2ab81e8 docs/VERSIONING.md
-cc4692b5de012d6ed1b9551147cee9b55f720b0f docs/VOICE.md
-123c23c1fdcb44cf4b048b82074b69c23a938ffa docs/backlog-config.json
-c11550d733a6c458758e92e97c915a8641bd574b olivercode.local.example.json
+30d23760072285cf089bc751978c59bf7d4987b6 docs/VOICE.md
+1cc7e372721fe28cd2090013f938295d1ab4c183 docs/backlog-config.json
+ffddb16e29fc29cbb15fca6f9619cc74c16fbee2 olivercode.local.example.json
 d8b319d490930d1aef8da036fdf1b9e5069d39c5 scripts/build-hooks.py
 e6cd11e0398b82d7e5c386c4aee0f409267e8e12 scripts/first_run_check.sh
-758c17298ab6329a0c275195c5497085f66c4734 scripts/hooks/archived_guard.py
-4fa04499c42cdfafc685197172a6f47526753913 scripts/hooks/commit_guard.py
-faa2be715a5f877ba617de2e68ccd0aeb6167e66 scripts/hooks/early-stop-guard.py
-af6a30d7ef6e96522519419e4ac38277b8bf0e3e scripts/hooks/gh_guard.py
-5a81c89678e4ce29f36a04546274c1e54d8dc698 scripts/hooks/gh_watch.py
-bd4c8df5ed611b2ae1059cb2ddddce804874cf56 scripts/hooks/memory_guard.py
-9ec4bac2ffbc58093e181a73991c8e0fde56cbe4 scripts/hooks/model_guard.py
-1ff0b3cb6810e4f274c0cf3c83921940439cae46 scripts/hooks/placement_guard.py
-d7cfd73fe41b687ae819db3dad51dca9329f9af2 scripts/hooks/policy_guard.py
-302fb963de35be8a72eba1f15c2352bdb7f67512 scripts/hooks/pretool_guard.py
-2943da0eaf861b46be6bc714d639e2b3bbaecd96 scripts/hooks/reset_guard.py
-be420891bca986ebbe726c2834d2ee8df24bead1 scripts/hooks/session_check.py
-e7619bcf858403944cdf876a61044e3b0030bd38 scripts/hooks/status_hint.py
-8008a9e01aecf5645c75f6ae1e35f7513b71a668 scripts/hooks/watch_guard.py
-033c235ee40aa47984362a4e6624795cacf03a2c scripts/hooks/wip_save.py
+3d9973ba55b1d58c9ef72d9a6e2edba5b35f5034 scripts/hooks/archived_guard.py
+71596a971894f95b5fac54068391ff25ca8b2e05 scripts/hooks/commit_guard.py
+174000047f06d9b4b879560ca5e00d2e75771281 scripts/hooks/early-stop-guard.py
+7b114db5b3a6d05aa8b66d4bdc73f30f1bb48f50 scripts/hooks/gh_guard.py
+c99147991074fcab2418a63dfe6fddde2971faf7 scripts/hooks/gh_watch.py
+0ca1f51ac4d06521d202a7e3deb80ef1aae57272 scripts/hooks/memory_guard.py
+4135c5c0a06d7f249971b9f2b76a00d834dfbc43 scripts/hooks/model_guard.py
+8621579a1b61310f37955a8a0b15a8bd8626b3e4 scripts/hooks/placement_guard.py
+2da7cd5f65c77f86b64c4e6e28fa4004e07fbc3b scripts/hooks/policy_guard.py
+ba49bfc5dc7f9a4a75e63364324318416dba8a19 scripts/hooks/pretool_guard.py
+c489a3fe0437b83db45ed299aca65e51385a43ce scripts/hooks/reset_guard.py
+1d6a114ddd8f5c015031f126085efdbcc275c124 scripts/hooks/session_check.py
+5af92e4cda26b42b36c58514d635f8bbbe4bc8a8 scripts/hooks/status_hint.py
+ad7eef768c000dccbd1f73c2f3350606897a9480 scripts/hooks/watch_guard.py
+6b5951028ad3951aa346474750994907c841c50f scripts/hooks/wip_save.py
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 scripts/lib/__init__.py
-d649bef42fb7baaabb7280aefd93563ec84c447a scripts/lib/agent_loop.py
-7a995f5c6d9824c98de666481b5f84be39da439e scripts/lib/backlog_setup.py
-aa54ff5f2e7c739ce275904a4f2e623e4a4c8eed scripts/lib/board_api.py
+60062d834a20f297658e92634bdfef6bbda759b1 scripts/lib/agent_loop.py
+2667d3aa35937f86e4e6161e2942fe6a09bacd4d scripts/lib/backlog_setup.py
+b2fe2d02d1042c4fcce2cb5bccdd4d025a897130 scripts/lib/board_api.py
 34ff082237793a6f4b6c142ea527ba37dba7f950 scripts/lib/board_mirror.py
-06198ba903f0c6d87f42ba786a3a846289dd3646 scripts/lib/bug_intake.py
-ce2bc6a2f92992d3ecc565cc78d3e645c31fe612 scripts/lib/bug_speed.py
-4bae35984e4049652a7553d075dfcacecea716a2 scripts/lib/claude_settings.py
-992ba7784f2634bf01b800763e2161072eea37eb scripts/lib/cli.py
-9acd95546dda5f9ceffde33b4713b72c4961ad85 scripts/lib/cmd_commit_check.py
-61439087d421bb426221799d529a32bd505c263a scripts/lib/cmd_dispatch.py
-963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py
-10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py
+fe9ee6316ec8a48f64ea78ecbc1dd5fcb7c6cf30 scripts/lib/bug_intake.py
+1ba92f496298dfc6d4fa0ba87e4d2ab16fe74f99 scripts/lib/bug_speed.py
+a2a30997efe28d4264ec3f6fe758aae80bb8b0ad scripts/lib/claude_settings.py
+e99a993a55f0aa66879bf54b530ed43de56ce37d scripts/lib/cli.py
+020fd58e203872d8efbb809c81c6bc62ec481670 scripts/lib/cmd_commit_check.py
+6e5c9b6f297056a8946ee6347e83f9d5cd34a009 scripts/lib/cmd_dispatch.py
+7875adace8f96f63509a92e52178b8502d5064b9 scripts/lib/cmd_drain.py
+b04907081b07ca2137e8402045208a47c93b2552 scripts/lib/cmd_fleet.py
 7791770f9fe6a8f187e251ea58aa3f0e1020f150 scripts/lib/cmd_ghreplay.py
-9ca1c29b73b189ad6ae6e453b5e8f2a986fd9002 scripts/lib/cmd_guide.py
-80ad3a74768bb5ddda4bcba4ea39c7e4511557c0 scripts/lib/cmd_headsdown.py
-99698f6e8aaddda9a32e3bd3655c31b1d175ca02 scripts/lib/cmd_health.py
-0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py
-676c67cc9f9b403ae31ff2ecf1d110a81ec34a31 scripts/lib/cmd_land.py
-94640d00fba69a8e503f6ad2f23c0782c4f18a00 scripts/lib/cmd_limits.py
-19fe2f36a7baef816b1545bdf56ebae9d8074a1a scripts/lib/cmd_owner.py
-83fcc3c1b13c8983af5445a9a40e87ce94656b8d scripts/lib/cmd_repo.py
-e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py
+cc1f7aa1c4b284811333912270b6188a861017a9 scripts/lib/cmd_guide.py
+0580925cacbd99bc61a68ac3db0357e7ee663675 scripts/lib/cmd_headsdown.py
+20ed42d9568cd5d9b6373db74d13a8193c4f9dc3 scripts/lib/cmd_health.py
+a559b6243ddba11e50e9f11378d8ba1d2dd5360d scripts/lib/cmd_install.py
+e429292d5685b43e7872802edf76dba6173e12c6 scripts/lib/cmd_land.py
+d2652754a6dc9bb77ae7d6cf1e7eee98a4f692de scripts/lib/cmd_owner.py
+8a149dc267afd770ffb7866abee436120925141f scripts/lib/cmd_replay.py
+ccc748111578abba97cb352921bdde112f670d1b scripts/lib/cmd_repo.py
+675ad08c338a1fd9ae033d27c29de567e0d3bcdf scripts/lib/cmd_speed.py
+3ab7575c30b07adb7d8a5650a6642bfa31f6ac1b scripts/lib/cmd_status.py
 0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py
-75707ecb3c4b7667d1920a9c69f946cae23c4e12 scripts/lib/denials.py
-84810262c5cdb0bfd3d8186fbda749293f4d25c5 scripts/lib/drain_io.py
-5d4d1b1a4ee651e3d43d2fdc4ab4939a7e079a4e scripts/lib/drain_story.py
-72d885cbf9a0283fbdbf715aafef8d94e71b8d6b scripts/lib/engine_only.py
-27285cafe26e81dcfe16cb2f92ef1aa8a2a0c794 scripts/lib/failure_log.py
-667e43a7e25f71dd5100e0f80d140bcd55bb83f8 scripts/lib/fleet_name_check.py
-1992b4d7e44b24bde015f491bc10b3213cac1c3b scripts/lib/gh_budget.py
+deac0a4dd76b13d19dd19cffdc9b0992a3300cc5 scripts/lib/denials.py
+964f013c37277928fe4c4bb5c1445f86a56141af scripts/lib/drain_io.py
+05b1e8d8139af191123bbcbdf5c28b90d4230946 scripts/lib/drain_story.py
+8e3894724516237e9f26743e802a07103daeb30d scripts/lib/engine_only.py
+f7e9f2edbf9c8969d9506660213b86c0f8872e17 scripts/lib/failure_log.py
+0f395d30c6edc67315b2c6aefc5db22c1b74c325 scripts/lib/fleet_name_check.py
+06cf59eae085dd0100b8e948d353aba014937f3f scripts/lib/gh_budget.py
+4f7d64618405d8383d3a90ed82be07aa7c921ec0 scripts/lib/gh_cost.py
 40bd023fb934724cf1e408e62c4ebc0b8dac3656 scripts/lib/gitfiles.py
-9ff7f4a38d7b38d4eb2487dcb8efb7173f54220c scripts/lib/health_chat.py
-e52d864be2a89b04ac7a0c58e3e347434eb35e77 scripts/lib/health_checks.py
-9b2ba9e3b1fb4e4c704442049899c5bdd578e4de scripts/lib/health_machine.py
-ead67a5a2342d92dd80ab0c4f60c1ca143c09966 scripts/lib/health_standards.py
-ff34c71b4cefb6c6b94db3b4827d1be5e838470d scripts/lib/health_topology.py
-3f1d4a62c364a6036374903b0f981f3fcd801ddd scripts/lib/hygiene.py
-2bc67b725c5d32edeb19318478452d449efe8c21 scripts/lib/intake.py
-e25cc255aa83a2e9db92491cab09909c5c98c161 scripts/lib/launchd.py
-b5cd139ca45d3df79ac6ab6372c7bab8be02331a scripts/lib/launcher.py
-220d6eea886e2a3be56a1ad75718e4560edb7414 scripts/lib/limits.py
-eb6bcc7ece81c585da7e9fffbad5edb1b5ad5fd6 scripts/lib/local_config.py
-984f534a90736e461bfb78b3053762dac5c13cb8 scripts/lib/main_checkout.py
-0356339f9ffd355b9e94094569434cee5ffc931e scripts/lib/maintain.py
-7b41a671800e2961cc7dcf9c5ccef67b58281b37 scripts/lib/model.py
-fde0ab7ad8384c779575ce048962232fb53df711 scripts/lib/open_issues.py
+1d1233193bae4ad1a98735611ec7e71f3bc71fa0 scripts/lib/health_chat.py
+83cd9ae7814b2bba1993dbfbc243ac6f3bfbad5a scripts/lib/health_checks.py
+dddaea9253e74c25cb3663d1d53e44576b495373 scripts/lib/health_machine.py
+8955bf182f884777eead841e9795bdeb08279bd4 scripts/lib/health_report.py
+23f91e81bcf524d00603030c85aec6fc53ad3552 scripts/lib/health_standards.py
+b07fa0def8ec760e8529dacbc99a8e87863f4722 scripts/lib/health_topology.py
+5f6808ee99f570577ff9d1f7543dc335d08f5837 scripts/lib/hygiene.py
+a4ad2cb97e91bfdb46b4a62c9264ed67ed47d83d scripts/lib/intake.py
+b94df9ab3a53ca05d0cc7f998144670b183e40b8 scripts/lib/land_gate.py
+2ed71a23040ea54dcade65647093b7fc8a0a9641 scripts/lib/launchd.py
+5984ce7b649397e9163687be6200c9fdb0a6b5e7 scripts/lib/launcher.py
+149fa3c7f583d28ae7b00ca054e615174ab4cdcb scripts/lib/limits.py
+0b55fb61113a30743293d366e5244364d22ca114 scripts/lib/local_config.py
+8bd06b7a7ae6d8ec05fc7ab256496b59e271479e scripts/lib/main_checkout.py
+16e61efdcd3e44b8c88feea3f6d1fba8de54b6bc scripts/lib/maintain.py
+d7e0404e67c43f312b9796f80b4b1063571f949d scripts/lib/maintain_state.py
+3a8b8d02192c990499428caeb733a557742ff3c8 scripts/lib/model.py
+ee483cfd849cc4a8ddd7039891caa9cac179b301 scripts/lib/open_issues.py
 da35175d8426e4a0660f446cd2015aff217eb860 scripts/lib/outsiders.py
-586cb9ae3b5ff1264ad18e94afdfc7d3d134de19 scripts/lib/placement.py
-b3b7494eb64f790dec2cb5fac1f64eeb4ee932f0 scripts/lib/policy.py
-5ba356e5eecfbb46954197e800f8e404df8d2097 scripts/lib/reference_check.py
+5b17d35d036625eb2a2bb9668437583edc0d2629 scripts/lib/placement.py
+fe01a52ada9119fc71eadc3cdfe520e839133732 scripts/lib/placement_gate.py
+b1b1902f5a91758eff50595c4e3760f55a33d46f scripts/lib/policy.py
+b3c829cbc7d392b3bcd2b47cf36a38cda9dae86f scripts/lib/process_table.py
+68831d6867aa3f5973c7b56268306ccbcee13e47 scripts/lib/quality_checks.py
+5d15cb8cd408d72286d155af37027d7c30ac479e scripts/lib/reference_check.py
 d9a02b9714c48ab55e150c3b5912da71d1891ff9 scripts/lib/rename_check.py
-379c5780139a25dd0f4c1e117e53e4c18035fed2 scripts/lib/repo_checks.py
-b78df2c53d928606d02bc66d1153ad8d86bc0c6f scripts/lib/repo_gates.py
-2732b8a7a72e7e687d2eaef15604c9351f28381a scripts/lib/repo_name_guard.py
-7f4bee6d0c2534c17d061430e0fd777249c7313b scripts/lib/repo_repair.py
-056c4825dd6781a39202df30f064472cc116e60d scripts/lib/repo_state.py
-10fe1af65b2770ab2775127597b6896da38e2c94 scripts/lib/run_lock.py
-927b4bc7023e3f6ba73736ff6161895ad3db9573 scripts/lib/run_scope.py
-ac8398ca58fe39629bd8f30507e1d38f4d78bbc0 scripts/lib/schedules.py
-85993feb073aca88c1c2f7eadc9caa11ebcf1255 scripts/lib/session_reap.py
-e638b90cef9b04a81602a61718cfbb6675734657 scripts/lib/settle_stopped.py
+51b247e8bffdd74d70483e70b9be2b5d10a2f2de scripts/lib/repo_checks.py
+244216c8a9fe45928eb1a6917446356ae1617301 scripts/lib/repo_gates.py
+8cab1a8a4710f85c71db56a5fdf639fa8b52d4f9 scripts/lib/repo_name_guard.py
+e2b88c8af99fb3505d4aed28dae9ea1b6e3da220 scripts/lib/repo_repair.py
+fbd7f77508ae6802cead1d42173446443e414cfb scripts/lib/repo_state.py
+19974df2589a8a3934b48ec5cb414257b465adb9 scripts/lib/report_days.py
+278242971dc59110c83e22eaedf189dc4bf0fd23 scripts/lib/run_lock.py
+4a0d42bdf02f286f667685f906b97d43d5a42cbc scripts/lib/run_scope.py
+922c0b5325fbada611250b1403c62094afdb317b scripts/lib/schedules.py
+032be0600d5d4b8973f20a12b2b2148760fcc196 scripts/lib/settle_groom.py
+ccfcec4d1e72f2cb1268ad7574705733c0ff9a2a scripts/lib/settle_stopped.py
 9e8f0fb865e6b8085daea999b24377a28865e6c9 scripts/lib/skill_links.py
 a5508ffaf397b9edc3d38970bb4846b10e563462 scripts/lib/skills_catalog.py
-6b8e01bda3f8feac9dcd371c03d62c4742de8c60 scripts/lib/slowdowns.py
-b4b035f0cd99a8bef071aa155f3c3a82ffed47fa scripts/lib/smoke_runner.py
-6ca3c7a086253d866e09c966a0b483cbcc1255b6 scripts/lib/storage.py
-35a98c10a428c4353b92e998a70287f341c98011 scripts/lib/update_state.py
-21fd4b0f7af86fbe70569af29bd2373a1f1c170e scripts/lib/usage_sessions.py
-1b9ab74efd5f0250fe1b9df29343fdb56ac61516 scripts/lib/validate_gates.py
-1bf2ce72dc466461e4d10da685fc62e9f360cf3b scripts/lib/validated.py
+706ace4235cdb75949d8c5ed9948b548b71a3186 scripts/lib/slowdowns.py
+7269dba1fe1002f25b80779b01eba90519fda9ba scripts/lib/smoke_runner.py
+fe0e4d4ee7349af3796dc229aee6023ca2a4ee40 scripts/lib/standard.py
+4cdc65abff8b5404b6e6df5ee5ef52c1c0c59b69 scripts/lib/storage.py
+7abc2acb92ca06e96638d5319ba4999881736ff2 scripts/lib/update_state.py
+401d647fc215aa48a57b26bcc05999052d864c47 scripts/lib/usage_sessions.py
+62c338ca13aa894791aed3102d835980eaa7327b scripts/lib/validate_gates.py
+c4e0cc170d7cc0794674c97db6fe025cdf1b24a5 scripts/lib/validated.py
 643f4dab7ea696d483f7cde26f43c3ab414a4052 scripts/lib/wip.py
-11389f9e4008e0faea9db5d98261f5f9de0ee8ed scripts/olivercode
+997fb834ec1072e60c82c0211b201d3f745d2294 scripts/olivercode
 c09a3519cd1d0be0104363bb6b58c4c231189958 scripts/qa/leak_scan.py
-83dd840c2df04cf780fddcb800379598a0e6323d scripts/qa/probe-secret-gate.sh
-559ce56fe291dddf611ca6bd7262f0102682a390 scripts/qa/rehearse-install.sh
-b3297040e7edbdab7e28b57aca4aed9b0ac75163 scripts/qa/rehearse-upgrade.sh
+303f6e5a984860d253f7242990477cf4f20319b5 scripts/qa/probe-secret-gate.sh
+aa7de6b66cd064adcef8a8ab84f009437a213355 scripts/qa/rehearse-install.sh
+11967629e265d94bc8edb05165fde69c85500215 scripts/qa/rehearse-upgrade.sh
 846dcdd7a480c29fa9f656185856beca1bbc4510 scripts/run-tests.sh
-799b412b35331baa47245c0dd84734d79887d1a0 scripts/validate.sh
-19bfb9db2d3723380622f5c8c82e8d62c13d4ebc shared/backlog-config.example.json
+f169535484f840ebf2d5d2b933298a0952d97d05 scripts/validate.sh
+f15a6f852bff1e9f9bc3561c6bffeb7c4c4b303d shared/backlog-config.example.json
 cef91817a50840ab16b52c5026d521a15d374ff4 shared/kanban-baseline.json
 5536197d673df1fac7981209266271dc1549ca70 shared/project-bootstrap-manifest.json
 27a8595053c6fd75faffe273a716910167f7aa07 skills/INDEX.md
-777502d2af538bbe8d76498e9d9dd1d41a04b4fd skills/audit/SKILL.md
-c8ad3d5f2c09a3d12c09cc444dc7364358249c71 skills/audit/references/changes.md
-689b5811c06d8c826ec51d2997a616e5f0f323a8 skills/audit/references/cut.md
+a3b3c89f07a23183e67265ff24adc3749aa78b80 skills/audit/SKILL.md
+ffcd519b855fa1a6a0c70413f3f53fba8efa6635 skills/audit/references/changes.md
+9476e4bf7db3d1834d578d0df9f1642dcedf7f4c skills/audit/references/cut.md
 7717c6da11d39b5be62ae9381dbf89c121ac072f skills/audit/references/docs.md
-8c9649182b0ec7ef93b76aa41a0c1b8695a8a851 skills/audit/references/done.md
+80fd886de9c146f46cf6c7e13d5e5b88b43d24d9 skills/audit/references/done.md
 ecd5a8e1471bd3317f8263aefecd77eee39c91b0 skills/audit/references/frontend-ux.md
 ed3300e3f409836091d3b3f94a6d87390a2f1809 skills/audit/references/leftovers.md
-ecc11b9ce256c82b0908b9067da910110222435c skills/audit/references/lenses.md
+39162d49f3e513171d30b4129a44f3a43cce35a2 skills/audit/references/lenses.md
 d2ae9fdcf4fa80da99a7060be393e7762a1e93f2 skills/audit/references/plan.md
 f0d8e061779e1cdf114ce90b51110906bf9181b3 skills/audit/references/security.md
 500968c83f9526e9d22bb452c80e467f523a9b89 skills/audit/references/skills.md
-7be8fda8f538e0e408c9f16f84bec0336e84ed40 skills/audit/references/system.md
+a742f11550a6cdb7774004975e5da7c2f7df3b00 skills/audit/references/system.md
 efe88765a6065dc5012ae78d916d789078314492 skills/audit/scripts/_fleet.py
 a950df19061ec13b71b0749906d4a761b35fa1e8 skills/audit/scripts/audit_ledger.py
-2d1490f4acb6dee1a5803779ef26bff5eb77ed7b skills/audit/scripts/check_report.py
-445cdde3fb81d42067887acc9b6749fbfb195399 skills/audit/scripts/check_skill_structure.py
-7a3a6590c04aa7c85f888705f675526ba0ea4142 skills/audit/scripts/cut_measure.py
-23528ebbfc8f133552ae29c788c4bb13652fb784 skills/audit/scripts/done_check.py
-a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py
-9dd70b6c1bcc0f722ba8a9e91ac947dcdf8e9a92 skills/audit/scripts/fleet_check.py
-1ec5afa9b0fca788cc71ac58a94c8b2c6efba689 skills/audit/scripts/load_guard.py
-7b23c55d455a27d5a43463cdb58cc89deef80a9c skills/audit/scripts/overlap.py
-4f74fc04ca321a4dee56b5501d18ee7177119746 skills/audit/scripts/portability.py
-c5aae9e279d1f67701d0fab3da8eaf4bfec014e4 skills/audit/scripts/skill_weight.py
-d586446b5ab4f00047cc3ad3a8f7ccecbcaa12be skills/audit/scripts/sweep.py
+893f8e37776e57533993b833515f0f36b4d8ada5 skills/audit/scripts/change_check.py
+90fe323e850812f66158f405c48106c306da4e9f skills/audit/scripts/check_report.py
+324df9f7ab571339ea7f870050f84f07b45e3f01 skills/audit/scripts/check_skill_structure.py
+156f2a9795bdc271affaef37beb9e804fc0c6bcb skills/audit/scripts/cut_measure.py
+20aa8e5ce5f1e9b340cbc645a327acdce2aa772c skills/audit/scripts/done_check.py
+ca195b20c7c2943cbf4c1323967ef89ea579d0ea skills/audit/scripts/findings.py
+f4932c15ff79c8b3f78cc1b015b381bb4b2c6918 skills/audit/scripts/fleet_check.py
+0ff09f71c8a5b787dca328b0f63cc75b2cae4d56 skills/audit/scripts/load_guard.py
+aaf9fc9a29d5145efcc024c5653d7e93b550a758 skills/audit/scripts/org_names.py
+6fe3f3b1b0d1fd900abbc9e173acc91430938cca skills/audit/scripts/overlap.py
+945469dbab2b935dfa7ae8f859b0f10968f52aec skills/audit/scripts/portability.py
+0ab171f1c86706f41a97abf18dfa3d4496a4f047 skills/audit/scripts/skill_weight.py
+b76a69a36098e4ddc3c15c6965fbe32b9c288c0e skills/audit/scripts/sweep.py
 b26d55da6555d51dd15c834c115eba73e963c6a3 skills/audit/scripts/test_audit_ledger.py
-0ca5ca80323f5f738fe9f21a5b6ea2607f2d126f skills/audit/scripts/test_check_report.py
-c5813dc2be0b228ce09f7c5abe757962c306f952 skills/audit/scripts/test_check_skill_structure.py
-4d8fc9a7af03acea4117413b986affd580b7dd33 skills/audit/scripts/test_cut_measure.py
-c68fb2ff62b2c89ab0769c559deedcb291e88346 skills/audit/scripts/test_done_check.py
-20b5d62cf21c2903867b831c4c003fec220bcaa6 skills/audit/scripts/test_findings.py
-9893743f40e95fd62c69f7d2e736b603e06ffd96 skills/audit/scripts/test_fleet.py
-43b426eac312a74b09096ddc87e3f03157067892 skills/audit/scripts/test_fleet_check.py
-4a03a85a8cba7e4dfa158bd747f7e5b2081858fd skills/audit/scripts/test_load_guard.py
+26e91f115dba9b8f1b8ae5ca595271daefa31ca0 skills/audit/scripts/test_change_check.py
+e58ac625b0d4e39ffe7ad45777bc1017026fbbaf skills/audit/scripts/test_check_report.py
+d441dbe09e12c55cea3973d2e7513a6885dfa8d8 skills/audit/scripts/test_check_skill_structure.py
+ced1db68873621d09a7d0ad5edeefa24b6e7fa63 skills/audit/scripts/test_cut_measure.py
+8673bae26e09b3bd65a616611d0795f50faf0add skills/audit/scripts/test_done_check.py
+355eeaa0cdf89736b749721bda17a69995a9d938 skills/audit/scripts/test_findings.py
+c08627d4ee77df67b6ad9b96d3a820eafd329eb9 skills/audit/scripts/test_fleet.py
+3073c7f0d8bbccb24f85924d4b9ecd6c22889e45 skills/audit/scripts/test_fleet_check.py
+7c1476ee4a6284f3c154cefbf90c6e7d4a173dd7 skills/audit/scripts/test_load_guard.py
 59ecde767974f26b72bfb19bf92be1efb9045a24 skills/audit/scripts/test_overlap.py
-bfa237f8c27e4edd61e1bebc1c46839deeefc169 skills/audit/scripts/test_portability.py
-4ccb6b2ce716279994de781594b9bde1d8530af9 skills/audit/scripts/test_sweep.py
-ded8d37928c728328dd996b56a0a061351d15578 skills/backlog/SKILL.md
-a80b0f1f44cf08a2c4aa7e1a5cedf758b06812b8 skills/backlog/references/project-fields.md
-095e605a2a6688613257c69057aaac5f6242c3f0 skills/backlog/references/story-template.md
-9745b7e3592364c8bd7b33cc0c9e2f35bac6424a skills/backlog/scripts/batch_project.py
-606b1b38bb6206d59b2dc86b7423d880c5f59094 skills/backlog/scripts/board_grooming.py
-42c065cd698388b2398e0e0e61923d56215b0d33 skills/backlog/scripts/board_rest.py
-707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py
-cbefe4381390c38732f4a9b1c6f7482428539f6c skills/backlog/scripts/check_kanban_baseline.py
-75ffb9f735385a6ac6807efe9a6b91769f2ec3cd skills/backlog/scripts/check_story_format.py
-81216298cdca95324cf5a90dc544d69673d2cf78 skills/backlog/scripts/complete_story.py
+572e8def9658c4c73e33bc900c16eb9e4d55926a skills/audit/scripts/test_portability.py
+49657eb7ca7f63ae57a374ae8b912e7fc9ce93d5 skills/audit/scripts/test_sweep.py
+b0ff631c0652737db2a2c27e00e715a9326c58dd skills/backlog/SKILL.md
+f5393560133fc8c31019666d143a4d3b20920958 skills/backlog/references/heads-down.md
+98c723c67cabb5222e0421429a4dc2fe8266a0eb skills/backlog/references/project-fields.md
+627d0e4d17e7a030518ec4c734c859525104a971 skills/backlog/references/story-template.md
+c7376e724794f971116bf22fbe056f4a3b500308 skills/backlog/scripts/batch_project.py
+f2062ae42f42d07dc1b30d56ca741071a481557a skills/backlog/scripts/board_grooming.py
+4274b3a1f271d064b3386120ef928c1a6dbd51b2 skills/backlog/scripts/board_rest.py
+203db8fe826fb19b165bdf64e1a8dc31c23b3b4b skills/backlog/scripts/check_board_hygiene.py
+f6197c4de6b28bf313b709269b7d4256c005509e skills/backlog/scripts/check_kanban_baseline.py
+07a21efd51d577caf47ff37876ae5b10527b50f1 skills/backlog/scripts/check_story_format.py
+ebef76151b94497ce52d5bfccddf914a31d0be17 skills/backlog/scripts/complete_story.py
 2e84b693e7b3c1811b1f61c5c2969664b319d054 skills/backlog/scripts/fixtures/backlog-config.json
 c9c89f16847e387de6c27850b9a44480fb4715eb skills/backlog/scripts/fixtures/board-correct.json
 13abc7122025903895a4104b4a0f11ae2b02b1fe skills/backlog/scripts/fixtures/builder-only.json
 d8975b69ee93c5a7d176f661d4792f3225b6e97f skills/backlog/scripts/fixtures/epic-good.body
 79d478b008bc4548dec37ee7971abf878a9314d4 skills/backlog/scripts/fixtures/no-builder.json
-0b145a0c6e2bbfa7d1ec85b33116b3e0e68ac5e6 skills/backlog/scripts/fixtures/story-bad-values.body
-e6ac52179fdd20943d170c2d93f27c34143f47a7 skills/backlog/scripts/fixtures/story-good.body
-4c78dc4dc939ecba1b35b43630c2ad326606a9f7 skills/backlog/scripts/fixtures/story-incomplete-scenario.body
-ce4b0b34ac57f984f5686deadb92665d62b3b04f skills/backlog/scripts/fixtures/story-no-epic.body
-0b3bbacd70cd6f3a6a01674eb81950091b270a9f skills/backlog/scripts/fixtures/story-no-gherkin.body
-a0c30fd7a81455f60505d4200b15af029e7a6c72 skills/backlog/scripts/fixtures/story-no-sentence.body
-e502c92e61ddafe8435a57cf590e39e52135ebb0 skills/backlog/scripts/fixtures/story-scenarios.body
-4b7ec05bb58afd92fa507e7969328c2112544f98 skills/backlog/scripts/log_action.py
-4e83c29d17f1596e1f7ac697d014b3ad6ee2abf4 skills/backlog/scripts/test_batch_project.py
-e2a15dcf81162bbc707dc83e8907901a495c1f6b skills/backlog/scripts/test_board_hygiene.py
+477e485ec223d8edd5aa7ce006daf9644c585b0e skills/backlog/scripts/fixtures/story-bad-values.body
+90836c7d6d101224537269d8232541bfe9282c59 skills/backlog/scripts/fixtures/story-good.body
+8b2a2311e85047149ba3421f54db1d0d160aa754 skills/backlog/scripts/fixtures/story-incomplete-scenario.body
+36cb68acdf70e947c86ca6d619c522e4fb6244d9 skills/backlog/scripts/fixtures/story-no-epic.body
+0a1c5be18f28b07633cab4cfedc4ff5f3b8f8112 skills/backlog/scripts/fixtures/story-no-gherkin.body
+aaff8075df3e70c45073852f93eb5b925c212850 skills/backlog/scripts/fixtures/story-no-sentence.body
+0f311dad1941be920ddc49f51394409edf0d28b7 skills/backlog/scripts/fixtures/story-scenarios.body
+e2f4f14bdcbb718305b6099423bb797507e79051 skills/backlog/scripts/live_check.py
+18574cbe0eb957a9a020139df03c6ca07a009e16 skills/backlog/scripts/log_action.py
+1b9623b6824ab438a19e1c65b7f19c7e3a2921d2 skills/backlog/scripts/test_batch_project.py
+28fee5510480d9ab218ccb66dcb11dc2fd709196 skills/backlog/scripts/test_board_hygiene.py
 29527d4041a023d06b2eefd79a2989594604bcf3 skills/backlog/scripts/test_board_rest.py
-41be60eb140a51fb51a27bb0933615e2cb87237f skills/backlog/scripts/test_complete_story.py
-dbdeb8b701a295e9ccedfdc8871f6e453d09a631 skills/backlog/scripts/test_kanban_baseline.py
-9af36352e586a09d125ad981314e9a205cf09869 skills/backlog/scripts/test_log_action.py
-032d9c1aeb41f8d4c18ba89a2dca7886c9deca36 skills/backlog/scripts/test_story_format.py
-4d8c0be405707ffe05ecc0104ffb4b440335d90e skills/diagnosing-bugs/SKILL.md
+6958d64d0836da859e6cf4d2db6b8f5db72123c8 skills/backlog/scripts/test_complete_story.py
+078b780221e2d5a7a758ede8e9691ceb3875c182 skills/backlog/scripts/test_kanban_baseline.py
+7bfc367baa1d3819cf515ed59b69e3063719fb49 skills/backlog/scripts/test_live_check.py
+ba428ce3579a94c5e0aed58746a09e93cef340c9 skills/backlog/scripts/test_log_action.py
+580ab3b3c3683a43fcb3f6bbabd92128a1ede94a skills/backlog/scripts/test_story_format.py
+1c6f04692dd070cb1db0590a52e6c32d2811ceb6 skills/diagnosing-bugs/SKILL.md
 9ad0e8f81b633063cf34b54e7d50b9249458d593 skills/diagnosing-bugs/scripts/hitl_loop.sh
 6f087cc15e6c78b0c4c59a41aed485af5f28aa56 skills/diagnosing-bugs/scripts/test_hitl_loop.py
-6b7afa32fe4f2027fc26fe25271d982829c8e2fd skills/olivercode-adoption/SKILL.md
-d634a28aa482b8a3f160542abe79272ae13ab0bf skills/plan/SKILL.md
-f1d8d0d622c9a29985d15c05777ac21f6fcfc684 skills/skill-creation/SKILL.md
-ec8f9408a2bd98c41f3cb59f57b123b26d397b8a skills/skill-creation/references/repair.md
-420a8c72124733f438ae22cdba9cdddc8a956da9 tests/_drain_case.py
-3a1a9b0a58bd31fbf534fdc88eced8d987e4ec4f tests/_fleet_case.py
-7d78b57589ffbc5f93f3d5f990aa77fdae63b92a tests/_headsdown_case.py
-b78fa9a55d67752e9985125aac7a1780689ec0ba tests/_maintain_case.py
-a341e90b5f24d0f9e9ede578f21b2fd89f6b873d tests/_support.py
-ed4368d2c5d00e3951c4240d8fe719615a988974 tests/test_activation_links.py
-184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py
-b361f3e457db63210cd33eae9bfd8fac7b5a9c6d tests/test_archived.py
-a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py
+6fbdc5b08e4fce67bd9b2188f96cb399bf66484d skills/olivercode-adoption/SKILL.md
+357882ff5d689cd03d79f64eedd7f9c1c493b946 skills/plan/SKILL.md
+554bb25780d4490daed0d7e4e8934f7c31d2000c skills/skill-creation/SKILL.md
+b3560f8e8a25accdcd2bfbc6ba8a9a20d32b980f skills/skill-creation/references/repair.md
+6937122ce2f6592e9429893c97fee5b2d3dc5403 tests/_drain_case.py
+00d65eb260c6a8a53b1b60dc2cd4c461ddeff2cd tests/_fleet_case.py
+2b6347e43991c8c67dfbbe72ae1b36f8e008e5c9 tests/_headsdown_case.py
+2b1ed9d4bf19849740bd290604baeaeed20e50eb tests/_maintain_case.py
+f0a3528d74582eb37bc8baef76c37971e83eb118 tests/_support.py
+5c5b9f0d5402f53e316fb6397a230816e1b26e84 tests/test_activation_links.py
+b4898d6b98c9f525a3e44b0e51d24dcec1c11122 tests/test_agent_loop.py
+de2df75758f2f73473e4b6bf67bbdd7ff82e8920 tests/test_archived.py
+bfceaf2d1cdf4c8c5a36dcb6c0d721d24f6e165e tests/test_backlog_setup.py
 02217f2e296585d8e306b5bcaee6a7a90cb181d6 tests/test_board_mirror.py
-5b428bcff137093eb7a58d5d7c818407dae0f867 tests/test_bootstrap_output.py
-47438dd715b785260eb1d24ef8321209e1949939 tests/test_build_hooks.py
-f905fead6723c47e88c46b55f749b600ff1d2354 tests/test_claims.py
-a3b429f1322cc408b4ae23a0a4675d763e6b564f tests/test_claude_hooks.py
-928b98ad27d4f0499de945a0e8913973e8c4945c tests/test_claude_settings.py
+60abf6ffd039ca45fcb9442cc9eb2a00d035d066 tests/test_bootstrap_output.py
+69190f9a6b051ffa82b9feb017367eb63c08b209 tests/test_build_hooks.py
+da213ca64ee5794f847a602fd67ab63f98c8210b tests/test_claims.py
+b7b8ee9a95425727721d489a1bcb9a384fb28c29 tests/test_claude_settings.py
 dba172f46cd4fc605e114bf08577451e73cf8337 tests/test_clean_clone_install.py
-5e3ec1d2694e59cb670b42bcac33842a6895a69c tests/test_cmd_health.py
-593ddd8390f0d7fe9f759e623443db631b8810bc tests/test_commit_msg.py
+b1c4d08392a334336dbb0589487bc128a65b92ef tests/test_commit_guard.py
+d012934c5a337d2575d1f64d64205ed9a522318f tests/test_commit_msg.py
 4cf26cc65f2c77b2d14358655b27dedfbe59d02f tests/test_context_budget.py
-9071bc2c876dd7c841341208942ababc70b7c845 tests/test_denials.py
-dde912271acc79cf0cd1e36e8e0f8187b3ddf2fb tests/test_dispatch.py
+aa36f15b975b176cb0603fec592b785b6494bfd8 tests/test_denials.py
+472450c016fd9bc573ff93144a7ff305d18b57f4 tests/test_dispatch.py
 b07a861f07382809eade431789d34c91c7336a56 tests/test_docs_accuracy.py
-23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py
-728c56ae4913d5bad31e1f3194d30e7c02b65293 tests/test_drain_canary.py
-c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py
-917fc2e84b998005daae9f427826f379206299a7 tests/test_drain_story.py
-fd58640ca2f6ea2caad3492a97c2717eba8e2b21 tests/test_early_stop_guard.py
-da0650fb2a863bf7882bc70dcf3af6234d977c2a tests/test_engine_only.py
+b10057d89e3012323dd58676db04db090f9fcdcf tests/test_drain.py
+3f3b93569efd227d32694101665bc892fddff33c tests/test_drain_canary.py
+149a4015d0c4e5a8a632770efbb71d95096bac64 tests/test_drain_io.py
+33a6170e529f75e208fbc2779496be3d00bcc8fe tests/test_drain_story.py
+955ae9ea543d1ca50032b212d66db8921dbb47f0 tests/test_early_stop_guard.py
+0bd333d11dadd12f6f8178ae50cb3112b27e490a tests/test_engine_only.py
 f58190b48fabeae8d0df3393ee23304f9857d32e tests/test_failure_log.py
-342d6e0917e9c0ed20260f3ace1769f080a89383 tests/test_fleet_name_check.py
+42865bc276af25e70f15fbd7201e8a2e637eb76d tests/test_fleet_name_check.py
 db0b81f4a6cd3d58fb0ef3a3a328a2fcb1fcdf31 tests/test_gate_content.py
 6873ce945700ff48762636b52bd57d8908cff9c8 tests/test_gate_secrets.py
-3ede4fb69aae265c184024f8c322d64b27348198 tests/test_gh_budget.py
+cc02c3f5d15f7b9c30f7620f9c74ed74c96aa5a6 tests/test_gh_budget.py
 e4a4ee1f1e4740777fd02b1b743bd64947852b14 tests/test_gitfiles.py
-84daeccf157031447fe85a6112385ffe69b2b132 tests/test_guide.py
+cccda2a078f819e18347e98803354b682c939ec8 tests/test_guide.py
 fe4895d3ae7b50afbd87282b93c27d0349da18e3 tests/test_harness_isolation.py
-27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py
-a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py
+ce0062577e59b6d7e085f3244ed79cb035984827 tests/test_headsdown.py
+63a55ba0eadebea9f0a9f0f948454f48635e436e tests/test_health_checks.py
 31728debf147556df33f991362c482083c748678 tests/test_helper_guard.py
-477842298597bd7878c1e047b81aa99305de6b38 tests/test_hook_install_health.py
-5b9ca5ac88c8b863f302924e4ac6b722492436b3 tests/test_hygiene.py
-9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py
-704da971ba45660e73bae550de1337ddc648fd05 tests/test_install_automode.py
-8feccc54ae4a66c2112d8d79ee68fcfd43727586 tests/test_intake.py
-a53acf8a4ef3781e7e8d64fcbb1da8372e100a5f tests/test_land.py
+45d078a4ff4ce618d48dfc85da1ea435a59b76ab tests/test_hook_install_health.py
+22ff58151c2809cc190447000f76498cda83cf61 tests/test_hygiene.py
+e36bb2ff845a4c73f55e0bc818cdbacb7445ecc8 tests/test_install.py
+25b84ce999a188a920a352327b5dbae6843fe814 tests/test_install_automode.py
+56a20309aa08a12b80db978d70ffa3135f149fba tests/test_intake.py
+3d44a0d5946df38d64ea93d46d06c38e87adac10 tests/test_land.py
 2f1d50177f9f827eec811e0b2486848d8d2b81e6 tests/test_launchd_path.py
-c1edbb2a1583caff8f1b7beb10638d49d973f95d tests/test_launcher_commands.py
+6cc310def1d04ae162e89e460a7f73ec0bc4994f tests/test_launcher_commands.py
 63f26f1d644877efa5ad5e73858768fc1958bedd tests/test_launcher_fleet_commands.py
-3a52872cdef34faf14b365ba77b248c03e2da322 tests/test_launcher_sync_hooks.py
-51015eb0215570db7f1174a524243c5fd377aea2 tests/test_leak_scan.py
-250e48f6b1f51a93ac4439726fba376abffbb0bb tests/test_limits.py
-ae9f2c10940f26e122588a535258252c4c1ea9ac tests/test_local_config.py
-58585dc9d4b29b5075aa7285648c8d718d7d8848 tests/test_main_checkout.py
-ee08908ebb75907be049879d430f0fdefbb77445 tests/test_maintain.py
-882e23ac716ab58248940cfb97f5a699c4bbfb7f tests/test_maintain_report.py
-3c2303fccff2c5223493ae5c45e4b7124b54b0ae tests/test_maintain_synced.py
+9fd685c38012763ee344c3177d0054de2ee7d179 tests/test_launcher_sync_hooks.py
+297fcfad4d8e163a427d0a3de46f37a5e0675bae tests/test_leak_scan.py
+75e0085253727f4d9fe77d257dc96a012d470c4d tests/test_limits.py
+ebf5d3eefd8f8f303586c4616dacf9e8ce5b8106 tests/test_local_config.py
+4eb5aedec5935238301d2b2955c7d4a8e9b1d720 tests/test_main_checkout.py
+9a7cfb87a6f0c56e77a7d194883ba9b36001d822 tests/test_maintain.py
+6e147dadab1300606f75b8fbff78574c76d24ee3 tests/test_maintain_report.py
+1e4f4cddd71a1d07ef21c5c241ab1f18e0c1f6bc tests/test_maintain_synced.py
 1a30c1910828358cdc06a6c5cc26d2e13fded088 tests/test_memory_guard.py
-2cdb6b65e545a565e4de2b835e8e3a8fd6d3e532 tests/test_model.py
+118fe7a7bd8ea4ec3ea5a3b6a48711005485264c tests/test_model.py
 8740ba34e898c083745213da64f99773d4a4ee0c tests/test_model_guard.py
-6c2a4057a89839ac066ef888024c9421e44069ab tests/test_olivercode_on_path.py
-62f32e76d0367fbff81e9708d3af411b18cb0fee tests/test_open_issues.py
-629256d60b0ac99dee32e62d5c60498e8d6f9dda tests/test_outsiders.py
-60d84c0509c5160efe63fa1c68aae65d769c58b3 tests/test_owner_identifiers.py
-a9d17d5753485ba09ead1743a641b18092dff566 tests/test_owner_queue.py
-da196cf91f6b3c22ace2bcb4939b1024624b7d78 tests/test_placement.py
-a1de6eae978bffa1dbbe3cfeae4caebba197afbd tests/test_policy.py
+2601cb95b0f2a3ca11a3e915866d0de17253d7fb tests/test_olivercode_on_path.py
+c29ad9d352a394a78b63dba99f30b1a075a948ef tests/test_open_issues.py
+721ce0679edb2c33634c106709ba6146d650851b tests/test_outsiders.py
+d35e99266787ccafcba899cbe56dda905a038ef5 tests/test_owner_identifiers.py
+16eb2661ffd6edfd6d4add081116497b3eb0ac68 tests/test_owner_queue.py
+6e551f15ddf01800cecca0e64c6343c22bd028e7 tests/test_placement.py
+71318cb70f4d87ffcb27053c1696eb31a57c8f0c tests/test_policy.py
 d920f223a8a1f9355ab3438520261f82631d3f18 tests/test_pre_push.py
-c8e1ad473b0e1043159758698de6ac3be5c0e3c4 tests/test_precommit_gates.py
-86930d83f6cab985cb213a7284658e01bda7bf76 tests/test_pretool_guard.py
-e8acb6caba3f06fe56340ec017f3e311a3ab3eec tests/test_private_home.py
-1d0ed51e31c55bb5d20df7ec59ea4563517db9b1 tests/test_promote_upgrade.py
-428a876e2ed19600f2483c445561145b77d81d16 tests/test_reference_check.py
+d1457841eeb37d072b951dc6d245a0fea0a61ba1 tests/test_precommit_gates.py
+d4364912ae7f630222e90a0c9d0944d346fa6dee tests/test_pretool_guard.py
+869a3e459b36f59192c053e162f8efb672df5836 tests/test_private_home.py
+6a5727868c66ec5eb8ba3766e134a05d84fa0bb6 tests/test_promote_upgrade.py
+b50ddfa20e8042e55a936204d6bb1976f0440204 tests/test_reference_check.py
 b76eb3cb3cad02a1eb95b2f340802a0b158aa184 tests/test_remote_branches.py
-41010d9fd73fe6421f834b6621dd749b3a13bea7 tests/test_rename_check.py
-89951988c8736079b59c9eb1170320391ae78383 tests/test_repo_hooks_path.py
-82ab3e758228d30c9e43f9998b557ebc8f991e9a tests/test_repo_name_guard.py
-558c2ef5bf81d2f69b60264e78a5aaa4b0c0b638 tests/test_reset_guard.py
-e92d09197b801536a71444d2e6d125a06775cdde tests/test_run_lock.py
-58f32eca94619603590e8ffb63ae68c213d478e8 tests/test_run_scope.py
+4eb8f0c29ef84d8d1a778eca5f8eac30d15d68f3 tests/test_rename_check.py
+01d967db994e5a1c4e174ac046e6cab817372bb6 tests/test_repo_hooks_path.py
+99b08c23d731c1a805ec8b588121a5beda50c7b9 tests/test_repo_name_guard.py
+d70f0de663ed8deaf8d3518e3c0ee5786c7cb86b tests/test_reset_guard.py
+59c9abbad8572496329f12f4a459a2a113aab8e1 tests/test_run_lock.py
+b446e1a9bb0030f2d5990e2b05ab340f5a30fd6c tests/test_run_scope.py
 244c8673d80520fc392b20f6058c844a99db3721 tests/test_run_tests_snapshot.py
 258f548977f13562e8a27821c00a8aa6a4a4402f tests/test_scan_speed.py
-5a703deb4d4b19cdff39f275797184e4ebe333db tests/test_schedules.py
+9298d98b1d8fa95f6450613692008ff3945b18a3 tests/test_schedules.py
 a87793661e80678d71da4fae14e670cd0c420668 tests/test_script_paths.py
-ab0ba740e0c0ef06bbaf9f14ae612b2c5edb136b tests/test_session_reap.py
-f90de904ce9b84f6a09e3bd0ff0c906d91e8184a tests/test_settle_stopped.py
+7ba63cb955fb060337ae8fa6ca567b74a8861cfd tests/test_session_check.py
+a8bd3ca86af17044f7a964ab1130a8fd1541ec76 tests/test_session_reap.py
+54d2a86055c88ac7553a25bdac6e07b11487b7df tests/test_settle_stopped.py
 3dc78882641c3775a04e62db8c49d60d89cb6676 tests/test_skill_links.py
 179e2b05860dc6b9b580a1f35b154458ffae8848 tests/test_skills_catalog.py
 edab9131d665a9f816bd8e36d3a9fcbfc842f128 tests/test_smoke_gate_runs_skill_tests.py
-94d1692c12d2cb16aaced0d6d652c5423ab9ba15 tests/test_status.py
-913c3b77d7c541e85f1f847b3dbf6c7348b15a50 tests/test_status_hint.py
-61051341f0465f4d17172b79fef7bf8a161adcb1 tests/test_storage.py
-e91316222bf73b0e46702e8f500f203cb984c9dd tests/test_structure_contract.py
+22a563b416167f8b806849800b02880e3448cec2 tests/test_status.py
+44a8aa8003fc6422413a1fdfbece670404644769 tests/test_status_hint.py
+ac6b0cee57f72dac52d0c58220ac93fce89615ff tests/test_storage.py
+6ba35c01152a306208b15f543e7e7763ccb6480f tests/test_structure_contract.py
 ac54b32fc3cbad6813ae27818e4e204a905eb621 tests/test_support_guard.py
-aea185364335d31b78c2682858bb0e777fd588e8 tests/test_update_keeps_local_learning.py
-040210989cb592abef54b5d9c86ad69bce16d880 tests/test_update_rewritten_remote.py
-b60ffc82577c0587e0771b6aed1d86b61da00a11 tests/test_update_runs_install.py
+77fd17b3d8712d01a4b960807a761f76aa10e1eb tests/test_update_keeps_local_learning.py
+a3a596fcb62d47de883460ef4afbd3cf262efa84 tests/test_update_rewritten_remote.py
+ea541580f70e5dc6ec7308ab73732e459a94521c tests/test_update_runs_install.py
 7a07c10d902f92ef86a2cc5fa87f96bbc474c30f tests/test_usage_sessions.py
-e0e986712d2cc7bf05ebfeb3092895d1f8291ff3 tests/test_user_state_survives_update.py
-1ea0185c4c896dd3bb314ff742153084e97f7c3f tests/test_validate_checks.py
-f75129d51f67b297e28a579355c112e212f56d13 tests/test_validate_gates.py
-c505332a9a90ce21c352033e30257c73f2a996f1 tests/test_validated_push.py
-891dc50d8379a911cb6464c14c24de22fd416a56 tests/test_voice_copies.py
-9c2eb7985c1f994a7afc73c1c12f43fde9c14ed2 tests/test_wip.py
+e789fd95fd6892388bf6d45251674b2c5c633189 tests/test_user_state_survives_update.py
+e0e9b228c11d04ff5ba6bb9a5cdf614f03f5d3e0 tests/test_validate_checks.py
+da1348607a84da4a6e0facfd0e6c40f9dc1f94b7 tests/test_validate_gates.py
+6179ff44b949476ceb191bb502774becbe7d2f13 tests/test_validated_push.py
+894b2fcf4a6dce8ad8887c11994421a8579e87c0 tests/test_voice_copies.py
+eaec60c7b49b8538d1915630fb3f5de4bfec09f0 tests/test_watch_guard.py
+2186c6530e68df5be6b83dce31b4ffddc4a515e5 tests/test_wip.py
