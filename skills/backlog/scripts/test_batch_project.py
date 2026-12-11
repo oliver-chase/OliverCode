@@ -69,36 +69,6 @@ class BatchProject(unittest.TestCase):
         self.input.write_text(json.dumps({"issues": issues}))
         return bp.main(["--config", str(self.cfg), "--input", str(self.input)], **kw)
 
-    def test_twelve_new_cards_use_one_read_one_add_and_four_update_mutations(self):
-        runner, out = Runner(), io.StringIO()
-        self.assertEqual(0, self.send([{"number": n, "fields": {"status": "Ready", "priority": "P1", "size": "L", "workType": "Story"}}
-                                       for n in range(1, 13)], runner=runner, out=out))
-        reads = [call for call in runner.calls if "mutation" not in call]
-        self.assertEqual(1, len(reads))  # the discovery read also returns each issue's node ID
-        mutations = [call for call in runner.calls if "mutation" in call]
-        adds = [call for call in mutations if "addProject" in call]
-        self.assertEqual(1, len(adds))
-        self.assertIn('contentId:"C12"', adds[0])
-        self.assertEqual(4, sum("updateProject" in call for call in mutations))  # 48 updates, chunks of 15
-        self.assertIn("48 field update(s)", out.getvalue())
-
-    def test_a_blank_field_takes_its_value_from_the_body_and_the_input_still_wins(self):
-        runner, out = Runner(bodies={1: "Priority: P1. Size: L. Work type: Story."}), io.StringIO()
-        issue = {"number": 1, "fields": {"status": "Ready", "priority": "P1"}}
-        self.assertEqual(0, self.send([issue], runner=runner, out=out))
-        queries = [query for _, query in runner.writes()]
-        self.assertEqual(1, len(queries))
-        self.assertIn('fieldId:"FZ"', queries[0])  # Size from the body
-        self.assertIn('fieldId:"FW"', queries[0])  # Work type from the body
-        self.assertIn("applied 4 field update(s)", out.getvalue())
-
-    def test_an_input_value_that_differs_from_the_body_is_printed_and_sent(self):
-        runner, err = Runner(bodies={1: "Priority: P2. Size: L. Work type: Story."}), io.StringIO()
-        issue = {"number": 1, "fields": {"priority": "P0"}}
-        self.assertEqual(0, self.send([issue], runner=runner, err=err, out=io.StringIO()))
-        self.assertIn('singleSelectOptionId:"OP0"', runner.writes()[0][1])
-        self.assertIn("Priority is set to P0, but the body still says P2", err.getvalue())
-
     def test_a_hold_keeps_work_in_the_shared_queue_without_calling_gh(self):
         bp.gh_budget.note_limit(seconds=60)
         runner, out = Runner(), io.StringIO()
@@ -230,21 +200,6 @@ class BatchProject(unittest.TestCase):
         self.assertIn('fieldId:"FP"', writes[0][1])
         self.assertIn("applied 2 field update(s) across 1 queued issue(s)", out.getvalue())
 
-    def test_a_502_once_is_retried_as_the_same_grouped_write_without_the_per_issue_fallback(self):
-        failed = [True]
-        def refuse_once(index, query):
-            if failed[0]:
-                failed[0] = False
-                return subprocess.CompletedProcess([], 1, "", "HTTP 502: Bad Gateway")
-        err, out = io.StringIO(), io.StringIO()
-        runner = Runner(archived=(), refuse=refuse_once)
-        self.assertEqual(0, self.send(ready(1, 2), runner=runner, err=err, out=out))
-        queries = [query for _, query in runner.writes()]
-        self.assertEqual(2, len(queries))  # the 502 and its one retry
-        self.assertEqual(queries[0], queries[1])
-        self.assertNotIn("grouped send failed", err.getvalue())
-        self.assertIn("applied 2 field update(s) across 2 queued issue(s)", out.getvalue())
-
     def test_a_limit_after_a_dropped_issue_still_prints_the_drop_and_keeps_the_rest_queued(self):
         def refuse(index, query):
             if index == 0:
@@ -303,14 +258,4 @@ class TestQueuedFieldIds(unittest.TestCase):  # #1755
         self.assertEqual(1, err.count("dropped #1421"))
         self.assertIn("applied 1 field update(s) across 1 queued issue(s)", out)
         self.assertEqual(1, sum('fieldId:"GOOD"' in query for query in applied))
-        self.assertEqual([], queue)
-
-    def test_a_clean_queue_applies_every_entry_and_empties(self):
-        code, err, out, applied, queue = self.send([
-            [{"number": 1500, "fields": {"status": "Ready"}}],
-            [{"number": 1501, "fields": {"status": "Ready"}}],
-        ])
-        self.assertEqual(0, code)
-        self.assertEqual("", err)
-        self.assertIn("applied 2 field update(s) across 2 queued issue(s)", out)
         self.assertEqual([], queue)

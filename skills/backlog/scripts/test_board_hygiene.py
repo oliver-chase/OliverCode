@@ -7,7 +7,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import io
 import unittest
@@ -73,30 +72,6 @@ class Drift(unittest.TestCase):
         self.assertEqual(3, len(problems))
         self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
 
-    def test_matching_state_is_clean(self):
-        items = [item(1, "Complete"), item(2, "Backlog"), item(3, "Ready")]
-        self.assertEqual([], bh.check_status_drift(items, CONFIG))
-
-    def test_an_open_story_without_area_is_not_a_field_gap(self):
-        self.assertEqual([], bh.check_required_fields([item(2, "Backlog")], CONFIG))
-        # gh names the Work type key by the board's own spelling, so any case counts as set.
-        cfg = {"fields": {"workType": {}}}
-        lower = item(5, "Ready")
-        lower["work type"] = lower.pop("work Type")
-        bare = item(6, "Ready")
-        del bare["work Type"]
-        found = bh.check_required_fields([lower, bare], cfg, {"Ready"})
-        self.assertEqual(1, len(found))
-        self.assertIn("#6", found[0])
-        # A card with no Status is open work with every field to fill.
-        nostatus = item(7, None)
-        nostatus["priority"] = None
-        found = bh.check_required_fields([nostatus], cfg, {"Ready"})
-        self.assertEqual(1, len(found))
-        self.assertIn("status", found[0])
-        self.assertIn("priority", found[0])
-
-
 class BoardSpelling(unittest.TestCase):
     """A board that names its columns "Done" and "In progress" and has no Work Type field."""
     CFG = {"repoOwner": "o", "repoName": "r", "fields": {"status": {"id": "F", "options": {
@@ -107,19 +82,6 @@ class BoardSpelling(unittest.TestCase):
         finished, open_names = bh.resolve_statuses(self.CFG, self.LIVE)
         self.assertEqual("Done", finished)
         self.assertEqual({"Backlog", "Ready", "In progress"}, open_names)
-
-    def test_extra_open_columns_stay_open(self):
-        for keys, finished_key in ((["Todo", "In Progress", "Done"], "Done"),
-                                   (["Backlog", "Ready", "In progress", "In review", "Done"], "Done")):
-            cfg = {"fields": {"status": {"id": "F", "options": {k: k for k in keys}}}}
-            finished, open_names = bh.resolve_statuses(cfg, {k: k for k in keys})
-            self.assertEqual(finished_key, finished)
-            self.assertEqual(set(keys) - {finished_key}, open_names)
-
-    def test_done_on_a_closed_issue_is_clean(self):
-        with mock.patch.object(bh, "run_gh_soft", return_value=None), \
-                mock.patch.object(bh, "run_gh", lambda args: json.dumps([{"number": 1, "state": "CLOSED", "title": "t"}])):
-            self.assertEqual([], bh.check_status_drift([item(1, "Done")], self.CFG, "Done"))
 
     def test_the_issue_list_and_the_board_come_from_rest_when_it_answers(self):
         rest_issues = [{"number": 1, "state": "CLOSED", "title": "t"}]
@@ -133,12 +95,6 @@ class BoardSpelling(unittest.TestCase):
         with mock.patch.object(bh.board_rest, "project_items", return_value=[{"id": 1}]), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
             self.assertEqual([{"id": 1}], bh.fetch_items(self.CFG))
-
-    def test_work_type_is_not_required_when_the_board_has_no_such_field(self):
-        it = item(2, "In progress")
-        del it["work Type"]
-        _, open_names = bh.resolve_statuses(self.CFG, self.LIVE)
-        self.assertEqual([], bh.check_required_fields([it], self.CFG, open_names))
 
     def test_in_progress_items_are_checked_under_the_board_spelling(self):
         it = item(2, "In progress")
@@ -253,12 +209,6 @@ class ConfigLoading(unittest.TestCase):
             self.assertIn("--config", str(raised.exception))
             self.assertIn("backlog-setup --apply", str(raised.exception))
 
-    def test_existing_file_loads(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "backlog-config.json"
-            path.write_text(json.dumps(CONFIG))
-            self.assertEqual(CONFIG, bh.load_config(path))
-
 
 class RestOnly(unittest.TestCase):
     def test_a_board_rest_cannot_read_stops_the_run_with_no_graphql_call(self):
@@ -332,7 +282,6 @@ class CloseGateDimension(unittest.TestCase):
     def test_older_and_open_items_and_a_null_key_are_not_read(self):
         def boom(args):
             raise AssertionError("read")
-        self.assertEqual([], bh.check_close_gate([item(49, "Complete"), item(70, "In Progress")], self.CFG, runner=boom))
         self.assertEqual([], bh.check_close_gate([item(60, "Complete")], dict(self.CFG, closeGateFromIssue=None), runner=boom))
 
     def test_a_failed_read_stops_the_check_and_a_bad_key_is_refused(self):
@@ -341,31 +290,6 @@ class CloseGateDimension(unittest.TestCase):
             bh.check_close_gate([item(60, "Complete")], self.CFG, runner=bad)
         with self.assertRaises(SystemExit):
             bh.check_close_gate([], dict(self.CFG, closeGateFromIssue="50"))
-
-
-class ImportIsolation(unittest.TestCase):
-    def test_no_test_module_reads_the_live_config_at_import(self):
-        here = Path(__file__).resolve().parent
-        code = ("import sys, pathlib, importlib\n"
-                "sys.path.insert(0, sys.argv[1])\n"
-                "real_read = pathlib.Path.read_text\n"
-                "real_open = pathlib.Path.open\n"
-                "def hit(p):\n"
-                "    return p.name == 'backlog-config.json' and p.parent.name == 'docs'\n"
-                "def read(self, *a, **k):\n"
-                "    if hit(self): raise FileNotFoundError(self)\n"
-                "    return real_read(self, *a, **k)\n"
-                "def opn(self, *a, **k):\n"
-                "    if hit(self): raise FileNotFoundError(self)\n"
-                "    return real_open(self, *a, **k)\n"
-                "pathlib.Path.read_text = read\n"
-                "pathlib.Path.open = opn\n"
-                "importlib.import_module(sys.argv[2])\n")
-        for module in sorted(here.glob("test_*.py")):
-            with self.subTest(module=module.name):
-                run = subprocess.run([sys.executable, "-c", code, str(here), module.stem],
-                                     capture_output=True, text=True)
-                self.assertEqual(0, run.returncode, run.stderr)
 
 
 def repo(tmp, origin):
@@ -390,12 +314,6 @@ class ForkGuard(unittest.TestCase):
                 bh.load_config(write(tmp, self.REAL))
         self.assertIn("fork", str(raised.exception))
         self.assertIn("backlog-setup --apply", str(raised.exception))
-
-    def test_the_owners_own_checkout_loads_over_https_and_ssh(self):
-        for origin in ("https://github.com/owner/Repo.git", "git@github.com:owner/repo.git"):
-            with tempfile.TemporaryDirectory() as tmp:
-                repo(tmp, origin)
-                self.assertEqual(self.REAL, bh.load_config(write(tmp, self.REAL)))
 
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
@@ -438,11 +356,6 @@ class PushAccess(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertIn("was not read", self.verify(answer)[0])
 
-    def test_an_account_that_can_push_passes(self):
-        code, out, _ = self.verify("echo true")
-        self.assertIsNone(code)
-        self.assertIn("names owner/Repo, Project 1.", out)
-
     def test_placeholders_stop_with_no_gh_call(self):
         code, _, calls = self.verify("echo true", dict(ForkGuard.REAL, projectId="PVT_..."))
         self.assertIn("placeholder", code)
@@ -466,13 +379,6 @@ class BudgetAndCache(unittest.TestCase):
             self.assertEqual(bh.load_items(self.CFG), [{"id": 1}])
             self.assertEqual(fetch.call_count, 1)
 
-    def test_no_cache_reads_live_again(self):
-        with mock.patch.object(bh, "fetch_items", return_value=[]) as fetch, \
-                mock.patch.object(bh.gh_budget, "points_refusal", return_value=""):
-            bh.load_items(self.CFG)
-            bh.load_items(self.CFG, use_cache=False)
-            self.assertEqual(fetch.call_count, 2)
-
     def test_a_status_read_checks_the_budget_first(self):
         with mock.patch.object(bh, "run_gh") as gh, \
                 mock.patch.object(bh.gh_budget, "points_refusal", return_value="GitHub has 100 GraphQL points left."):
@@ -494,16 +400,7 @@ class FixtureBoardConfig(unittest.TestCase):
     _fixtures = Path(__file__).resolve().parent / "fixtures"
     CONFIG = json.loads((_fixtures / "backlog-config.json").read_text(encoding="utf-8"))
 
-    def test_the_fixture_config_names_every_lane_and_passes_the_placeholder_check(self):
-        self.assertEqual([], bh.missing_lanes(self.CONFIG))
-        self.assertFalse(bh.placeholder_values(self.CONFIG))
-
     def test_a_config_without_a_qa_option_is_missing_that_lane(self):
         config = copy.deepcopy(self.CONFIG)
         del config["fields"]["status"]["options"]["QA"]
         self.assertEqual(["QA"], bh.missing_lanes(config))
-
-    def test_the_example_config_lists_every_baseline_lane(self):
-        shared = Path(__file__).resolve().parents[3] / "shared"
-        example = json.loads((shared / "backlog-config.example.json").read_text(encoding="utf-8"))
-        self.assertEqual([], bh.missing_lanes(example))

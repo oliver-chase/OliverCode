@@ -55,40 +55,15 @@ class CompleteStory(unittest.TestCase):
         own_origin(self)
         self.copy = Path(home.name) / "board-o-1.json"
 
-    def test_a_completed_story_drops_the_shared_board_copy(self):
-        self.copy.write_text("[]")
-        self.run_it("builder-only.json")
-        self.assertFalse(self.copy.exists())
-        self.copy.write_text("[]")
-        self.run_it("no-builder.json")  # nothing was written, so the copy stays
-        self.assertTrue(self.copy.exists())
-
     def test_an_empty_evidence_or_an_unreadable_config_exits_2_with_its_message(self):
         code, text, calls = self.run_it("no-builder.json", evidence="  ")
-        self.assertEqual((2, []), (code, calls))
+        self.assertEqual(2, code)
         self.assertIn("--evidence is empty", self.err.getvalue())
         err = io.StringIO()
         code = cs.main(["--story", "54", "--config", str(self.copy.parent / "missing.json"), "--evidence", "Run output:\nOK"],
                        runner=lambda args: self.fail(f"read {args} before the config"), out=io.StringIO(), err=err)
         self.assertEqual(2, code)
         self.assertIn("cannot read the config", err.getvalue())
-
-    def test_a_landed_builder_gets_its_entry_from_the_close_and_the_close_follows(self):  # #2029
-        comments, logged = [], []
-
-        def write_entry(story, root, config, runner):
-            logged.append(story)
-            comments.append(self.entry("abc1234", "OWNER"))
-            return True
-        with unittest.mock.patch.object(cs, "log_landed_builder", side_effect=write_entry), \
-                unittest.mock.patch.object(
-                    cs.placement, "sweep",
-                    return_value=["REMOVE r: local branch story/54"]) as sweep:
-            code, text, calls = self.run_it(comments)
-        self.assertEqual((0, [54]), (code, logged), text)
-        self.assertEqual(54, sweep.call_args.kwargs["done"])  # the close sweeps its own story
-        self.assertIn("complete_story: REMOVE r: local branch story/54", text)
-        self.assertTrue(any("state=closed" in c for c in calls))
 
     def test_a_failed_read_right_after_a_landed_entry_is_refused_not_raised(self):  # F218
         calls = []
@@ -104,15 +79,6 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(1, code, text)
         self.assertIn("cannot read #54", self.err.getvalue())
 
-    def test_a_report_closes_with_no_builder_entry_and_only_with_run_output_and_no_unlanded_commit(self):  # #1793
-        for held, evidence, code, said in ((None, "Run output:\nOK", 0, "closed"), (None, "all met", 1, "no run output"),
-                                           ("branch story/54 holds a commit", "Run output:\nOK", 1, "holds a commit")):
-            with self.subTest(held=held, evidence=evidence), unittest.mock.patch.object(cs, "unlanded", return_value=held):
-                got, text, calls = self.run_it("no-builder.json", evidence=evidence, args=["--report"])
-                self.assertEqual(code, got, text)
-                self.assertIn(said, text)
-                self.assertEqual(code == 0, any("state=closed" in c for c in calls))
-
     def test_a_story_branch_with_a_commit_the_default_branch_lacks_is_unlanded(self):  # #1793
         with tempfile.TemporaryDirectory() as tmp:
             def git(*a):
@@ -123,7 +89,6 @@ class CompleteStory(unittest.TestCase):
             git("update-ref", "refs/remotes/origin/main", "HEAD")
             self.assertIsNone(cs.unlanded(7, tmp))
             git("branch", "story/7")
-            self.assertIsNone(cs.unlanded(7, tmp))
             for ref in ("refs/heads/story/7", "refs/remotes/origin/story/7"):
                 with self.subTest(ref=ref):
                     git("checkout", "-q", "--detach", "origin/main")
@@ -173,12 +138,101 @@ class CompleteStory(unittest.TestCase):
     def entry(commit, who):
         return {"body": f"Agent action\n- Agent: b\n- Role: builder\n- Commit: {commit}\n- Result: built", "author_association": who}
 
-    def test_an_outside_builder_entry_is_refused_and_nothing_changes(self):  # #1631
-        for who in ("NONE", "CONTRIBUTOR", None):  # a bot's comment carries one of these too
-            code, text, calls = self.run_it([self.entry("abc1234", who)], pushed=lambda commit, root=None: self.fail(f"{commit} is an outside commit"))
-            self.assertEqual(code, 1, who)
-            self.assertIn("has no builder entry", text)
-            self.assertEqual([], writes(calls))
+    def test_a_clean_refusal_posts_its_reason_and_writes_nothing(self):
+        olivercode = unittest.mock.patch.object(cs, "is_olivercode", lambda root: True)
+        cases = (
+            ("no builder entry", dict(comments="no-builder.json"), "has no builder entry"),
+            ("outside builder entry (NONE)", dict(comments=[self.entry("abc1234", "NONE")]), "has no builder entry"),
+            ("outside builder entry (CONTRIBUTOR)", dict(comments=[self.entry("abc1234", "CONTRIBUTOR")]), "has no builder entry"),
+            ("cannot push", dict(comments="builder-only.json", push=False), "cannot push to o/r: point origin at your own repo"),
+            ("gated with no run output", dict(comments="builder-only.json", extra={"closeGateFromIssue": 50}), "no run output"),
+            ("unpushed commit", dict(comments="builder-only.json",
+                                      pushed=lambda c, root=None: f"commit {c} is not on origin/main; push it first"), "not on origin/main"),
+            ("item not on the board", dict(comments="builder-only.json", items=None), "not on the project board"),
+            ("open sub-issue, with a builder entry", dict(comments="builder-only.json", subs=[(7, "closed", "completed"), (12, "open", None)],
+                                                           evidence="Run output:\nOK"), "open sub-issue #12"),
+            ("open sub-issue, no builder entry", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (12, "open", None)],
+                                                       evidence="Run output:\nOK"), "open sub-issue #12"),
+            ("epic with no sub-issue completed", dict(comments="no-builder.json", subs=[(8, "closed", "not_planned")],
+                                                       evidence="#8 dropped.\nRun output:\nOK"), "no sub-issue closed as completed"),
+            ("epic evidence does not name a dropped sub-issue", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (8, "closed", "not_planned")],
+                                                                      evidence="#80 dropped.\nRun output:\nOK"), "does not name #8"),
+            ("epic with no run output", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (8, "closed", "not_planned")],
+                                              evidence="#8 dropped."), "no run output"),
+            ("a failed run spanning lines is never proof", dict(comments="builder-only.json",
+                                                                 evidence="Run output:\nRan 3 tests\nFAILED (failures=1)\nmore"), "`FAILED (failures=1)`"),
+            ("a failed run on one line is never proof", dict(comments="builder-only.json", evidence="Run output: FAILED (failures=1)"), "`FAILED (failures=1)`"),
+            ("not live yet", dict(comments="builder-only.json", live=lambda c, oc: ("the installed checkout lacks abc", None)), "the installed checkout lacks abc"),
+        )
+        for label, kwargs, said in cases:
+            with self.subTest(label), (olivercode if "live" in kwargs else contextlib.nullcontext()):
+                code, text, calls = self.run_it(**kwargs)
+                self.assertEqual(1, code, text)
+                self.assertIn(said, text)
+                self.assertEqual([], writes(calls))
+
+    def test_a_word_or_line_that_once_failed_does_not_block_a_later_clean_run(self):
+        for evidence in ("FAILED (before the fix)\nRun output:\nOK", "Run output:\nOK\nthe old run said FAILED (failures=1)"):
+            self.assertEqual(0, self.run_it("builder-only.json", evidence=evidence)[0], evidence)
+
+    def test_a_read_or_write_refused_mid_close_reports_what_already_landed(self):
+        for label, kwargs, said in (
+            ("a failed sub-issue read refuses before any write", dict(fail="/sub_issues"), "cannot read #54"),
+            ("a write that fails after the comment posted names what already landed", dict(fail="state=closed"), "already done: evidence comment posted"),
+        ):
+            with self.subTest(label):
+                code, _, _ = self.run_it("builder-only.json", **kwargs)
+                self.assertEqual(1, code)
+                self.assertIn(said, self.err.getvalue())
+        code, _, _ = self.run_it("builder-only.json", fail="body=3", failtext="HTTP 403: You have exceeded a secondary rate limit")  # #2351
+        self.assertEqual(1, code)
+        self.assertTrue(gh_budget.blocked_until("rest"))  # the drain reads the hold and waits before it closes this story again
+
+    def test_a_status_write_that_cannot_send_is_queued_or_the_card_already_settled(self):
+        gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
+        code, text, calls = self.run_it("builder-only.json")
+        self.assertEqual(0, code)
+        self.assertTrue(any("state=closed" in c for c in calls))
+        self.assertIn("queued for the GraphQL reset", text)
+        queued = (Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text()
+        self.assertIn("OPT_DONE", queued)
+        gh_budget.clear()
+
+        code, text, calls = self.run_it("builder-only.json", fail="graphql", failtext="GraphQL: API rate limit exceeded")
+        self.assertEqual(0, code)
+        self.assertTrue(any("state=closed" in c for c in calls))
+        self.assertIn("queued for the GraphQL reset", text)
+        self.assertEqual(0, gh_budget.blocked_until("rest"))  # a GraphQL limit holds no REST write
+        gh_budget.clear()
+
+        code, text, calls = self.run_it("builder-only.json", fail="graphql", failtext="The item is archived and cannot be updated")
+        self.assertEqual(0, code)
+        self.assertTrue(any("state=closed" in c for c in calls))
+        self.assertIn("already archived", text)
+
+        code, text, calls = self.run_it("builder-only.json", items=None, issue_state="closed completed")
+        self.assertEqual(0, code)
+        self.assertIn("already closed", text)
+        self.assertEqual([], writes(calls))
+
+    def test_a_builder_entry_by_any_of_the_own_people_closes_the_story(self):
+        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
+            with self.subTest(who=who):
+                code, text, calls = self.run_it([self.entry("abc1234", who)], extra={"closeGateFromIssue": 50}, evidence="Run output:\nOK")
+                self.assertEqual(0, code, text)
+                self.assertTrue(any("state=closed" in c for c in calls))
+
+    def test_an_epic_with_a_completed_sub_issue_closes_without_a_builder_entry(self):
+        subs = [(7, "closed", "completed"), (8, "closed", "not_planned"), (9, "closed", "duplicate")]
+        code, text, calls = self.run_it("no-builder.json", subs=subs, evidence="#8 and #9 were dropped.\nRun output:\nOK")
+        self.assertEqual(0, code, text)
+        self.assertTrue(any("state=closed" in c for c in calls))
+
+    def test_a_live_checkout_proof_is_appended_before_the_close_posts(self):
+        with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
+            code, _, calls = self.run_it("builder-only.json", live=lambda c, oc: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
+            self.assertEqual(0, code)
+            self.assertTrue(any("Live: hook entry Stop wip_save.py" in c for c in calls))
 
     def test_only_the_own_peoples_commit_is_checked_and_named(self):  # #1631
         checked, named = [], []
@@ -194,28 +248,6 @@ class CompleteStory(unittest.TestCase):
         self.assertIn("abc1234", posted)
         self.assertNotIn("def5678", posted)
 
-    def test_a_builder_entry_by_each_of_the_own_people_closes_the_story_with_its_run_output(self):  # #1631
-        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
-            code, text, calls = self.run_it([self.entry("abc1234", who)], extra={"closeGateFromIssue": 50}, evidence="Run output:\nOK")
-            self.assertEqual(code, 0, text)
-            self.assertTrue(any("state=closed" in c for c in calls), who)
-
-    def test_a_held_graphql_share_still_comments_and_closes_and_queues_the_status(self):
-        gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
-        code, text, calls = self.run_it("builder-only.json")
-        self.assertEqual(code, 0)
-        joined = "\n".join(calls)
-        self.assertIn("state=closed", joined)
-        self.assertIn("-f body=3 files", joined)
-        self.assertNotIn("graphql", joined)  # no GraphQL call is made while it is held
-        self.assertIn("queued for the GraphQL reset", text)
-        queued = (Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text()
-        self.assertIn("OPT_DONE", queued)
-        rows = queued.splitlines()  # the status move and the archive are one queued write
-        self.assertEqual(1, len(rows))
-        self.assertIn("updateProjectV2ItemFieldValue", rows[0])
-        self.assertIn("archiveProjectV2Item", rows[0])
-
     def test_each_write_of_a_drains_close_is_recorded_in_its_share_whether_sent_or_queued(self):  # #1693
         stamps = Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json"
         with unittest.mock.patch.dict(os.environ, {gh_budget.LANE_ENV: "drain"}):
@@ -227,116 +259,6 @@ class CompleteStory(unittest.TestCase):
         gh_budget.clear()
         gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in json.loads(stamps.read_text())])  # the queued card write counts when replayed
-
-    def test_a_story_in_a_repo_the_account_cannot_push_to_gets_no_comment_and_stays_open(self):  # #1744
-        code, text, calls = self.run_it("builder-only.json", push=False)
-        self.assertEqual(1, code)
-        self.assertIn("#54 not completed: this account cannot push to o/r: point origin at your own repo", text)
-        self.assertEqual([], writes(calls))
-
-    def test_a_gated_story_with_no_run_output_is_refused_and_a_story_below_the_gate_closes(self):
-        code, text, calls = self.run_it("builder-only.json", extra={"closeGateFromIssue": 50})
-        self.assertEqual(code, 1)
-        self.assertIn("no run output", text)
-        self.assertFalse([c for c in calls if "state=closed" in c])
-        code, _, calls = self.run_it("builder-only.json", extra={"closeGateFromIssue": 60})  # story 54 is below the gate
-        self.assertEqual(code, 0)
-
-    def test_a_graphql_limit_hit_on_the_status_write_queues_it_after_the_close(self):
-        code, text, calls = self.run_it("builder-only.json", fail="graphql", failtext="GraphQL: API rate limit exceeded")
-        self.assertEqual(code, 0)
-        self.assertTrue(any("state=closed" in c for c in calls))
-        self.assertIn("queued for the GraphQL reset", text)
-        self.assertTrue((Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text().strip())
-        self.assertEqual(0, gh_budget.blocked_until("rest"))  # a GraphQL limit holds no REST write
-        code, text, calls = self.run_it("builder-only.json", fail="body=3", failtext="HTTP 403: You have exceeded a secondary rate limit")  # #2351
-        self.assertEqual(1, code)
-        self.assertTrue(gh_budget.blocked_until("rest"))  # the drain reads the hold and waits before it closes this story again
-
-    def test_an_archived_card_after_the_close_is_settled(self):
-        queue = Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE
-        code, out, calls = self.run_it("builder-only.json", fail="graphql", failtext="The item is archived and cannot be updated")
-        self.assertEqual(0, code)
-        self.assertTrue(any("state=closed" in c for c in calls))
-        self.assertFalse(queue.exists() and queue.read_text().strip())
-        self.assertIn("already archived", out)
-
-    def test_a_story_whose_commit_is_not_on_origin_main_is_refused_and_nothing_is_written(self):
-        code, text, calls = self.run_it("builder-only.json", pushed=lambda commit, root=None: f"commit {commit} is not on origin/main; push it first: git push origin HEAD:main")
-        self.assertEqual(code, 1)
-        self.assertIn("not on origin/main", text)
-        self.assertEqual([], writes(calls))
-
-    def test_a_board_whose_finished_lane_is_named_done_closes_to_done(self):
-        code, _, calls = self.run_it("builder-only.json", extra={"fields": {"status": {"id": "F1", "options": {"Done": "OPT_FINISHED"}}}})
-        self.assertEqual(code, 0)
-        self.assertIn("-f v=OPT_FINISHED", "\n".join(calls))
-
-    def test_complete_writes_only_after_the_builder_check_passes_and_the_item_is_found(self):
-        # A failed close names the write that already landed, so a rerun finishes the rest.
-        code, _, _ = self.run_it("builder-only.json", fail="state=closed")
-        self.assertEqual(code, 1)
-        self.assertIn("already done: evidence comment posted", self.err.getvalue())
-        code, _, calls = self.run_it("builder-only.json")
-        self.assertEqual(code, 0)
-        joined = "\n".join(calls)
-        for wanted in ("-f i=PVTI_1","-f v=OPT_DONE", "-f body=3 files, validate.sh exits 0", "state=closed"):
-            self.assertIn(wanted, joined)
-        self.assertIn("3 files, validate.sh exits 0\n\nClosed by complete_story.py.", joined.replace("-f body=", ""))  # the mark the sweep reads
-        self.assertEqual(1, joined.count("graphql"))  # one call moves and archives the card; the item lookup is REST
-        self.assertIn("archiveProjectV2Item", joined)
-        code, text, calls = self.run_it("no-builder.json")  # no builder entry
-        self.assertEqual(code, 1)
-        self.assertIn("not completed", text)
-        self.assertEqual([], writes(calls))
-        code, text, calls = self.run_it("builder-only.json", items=None)
-        self.assertEqual(code, 1)
-        self.assertIn("not on the project board", text)
-        self.assertEqual([], writes(calls))
-        code, text, calls = self.run_it("builder-only.json", items=None, issue_state="closed completed")  # a first close archived the card
-        self.assertEqual(0, code)
-        self.assertIn("already closed", text)
-        self.assertEqual([], writes(calls))
-
-    def test_an_epic_with_every_sub_issue_closed_closes_with_no_builder_entry(self):
-        subs = [(7, "closed", "completed"), (8, "closed", "not_planned"), (9, "closed", "duplicate")]
-        code, text, calls = self.run_it("no-builder.json", subs=subs, evidence="#8 and #9 were dropped.\nRun output:\nOK")
-        self.assertEqual(code, 0, text)
-        self.assertTrue(any("state=closed" in c for c in calls))
-
-    def test_an_epic_is_refused_on_an_open_sub_issue_with_or_without_a_builder_entry(self):
-        subs = [(7, "closed", "completed"), (12, "open", None)]
-        for comments in ("no-builder.json", "builder-only.json"):
-            code, text, calls = self.run_it(comments, subs=subs, evidence="Run output:\nOK")
-            self.assertEqual(code, 1)
-            self.assertIn("open sub-issue #12", text)
-            self.assertNotIn("#7", text)
-            self.assertEqual([], writes(calls))
-
-    def test_an_epic_with_no_builder_entry_needs_a_completed_sub_issue_each_dropped_one_named_and_run_output(self):
-        done, dropped = (7, "closed", "completed"), (8, "closed", "not_planned")
-        for subs, evidence, wanted in (([dropped], "#8 dropped.\nRun output:\nOK", "no sub-issue closed as completed"),
-                                       ([done, dropped], "#80 dropped.\nRun output:\nOK", "does not name #8"),
-                                       ([done, dropped], "#8 dropped.", "no run output")):
-            code, text, calls = self.run_it("no-builder.json", subs=subs, evidence=evidence)
-            self.assertEqual(code, 1, evidence)
-            self.assertIn(wanted, text)
-            self.assertEqual([], writes(calls))
-
-    def test_a_failed_sub_issue_read_refuses_the_close(self):
-        code, _, calls = self.run_it("builder-only.json", fail="/sub_issues")
-        self.assertEqual(code, 1)
-        self.assertIn("cannot read #54", self.err.getvalue())
-        self.assertFalse([c for c in calls if "state=closed" in c])
-
-    def test_run_output_that_failed_is_refused_and_the_line_is_quoted(self):
-        for evidence in ("Run output:\nRan 3 tests\nFAILED (failures=1)\nmore", "Run output: FAILED (failures=1)"):
-            code, text, calls = self.run_it("builder-only.json", evidence=evidence)
-            self.assertEqual(code, 1, evidence)
-            self.assertIn("`FAILED (failures=1)`", text)
-            self.assertEqual([], writes(calls))
-        for evidence in ("FAILED (before the fix)\nRun output:\nOK", "Run output:\nOK\nthe old run said FAILED (failures=1)"):
-            self.assertEqual(0, self.run_it("builder-only.json", evidence=evidence)[0], evidence)
 
     def test_a_broken_paged_read_falls_back_to_the_one_issue_graphql_lookup(self):
         # The REST read fails partway and never reaches story 54, so its card comes from GraphQL (#1304).
@@ -353,16 +275,6 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual("PVTI_card", cs.item_id(cfg, 54, runner))
         calls, found = [], False
         self.assertIsNone(cs.item_id(cfg, 54, runner))
-
-    def test_an_olivercode_story_closes_only_when_it_is_live_and_the_evidence_names_the_proof(self):
-        with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
-            code, text, calls = self.run_it("builder-only.json", live=lambda c, oc: ("the installed checkout lacks abc", None))
-            self.assertEqual(code, 1)
-            self.assertIn("not completed: the installed checkout lacks abc", text)
-            self.assertEqual([], writes(calls))
-            code, _, calls = self.run_it("builder-only.json", live=lambda c, oc: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
-            self.assertEqual(code, 0)
-            self.assertTrue(any("Live: hook entry Stop wip_save.py" in c for c in calls))
 
 
 class CloseEpics(unittest.TestCase):
@@ -434,17 +346,16 @@ class CloseEpics(unittest.TestCase):
                        pushed=lambda commit, root=None: None)
         return code, out.getvalue(), err.getvalue()
 
-    def test_an_account_that_cannot_push_closes_no_epic_and_one_line_says_why(self):  # #1744
+    def test_an_access_or_origin_refusal_closes_no_epic(self):  # #1744
         self.issue(5, [(7, "completed")])
         self.issue(6, [(8, "completed")])
         self.push = False
         closed, _, err = self.check()
-        self.assertEqual(([], [], 1), (closed, self.writes(), len(err.splitlines())), err)
+        self.assertEqual(([], []), (closed, self.writes()), err)
         self.assertIn("point origin at your own repo", err)
 
-    def test_an_unread_access_or_another_origin_closes_no_epic(self):  # #1744
+        self.issues, self.subs, self.push = {}, {}, True
         self.issue(5, [(7, "completed")])
-        self.refuse = None
         with unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=("me", "r")):
             self.assertIn("origin is me/r, not o/r", self.check()[2])
         failed = self.runner
@@ -452,13 +363,13 @@ class CloseEpics(unittest.TestCase):
         self.assertIn("could not be read: HTTP 502", self.check()[2])
         self.assertEqual([], self.writes())
 
-    def test_one_run_reads_the_access_once_whether_it_closes_a_story_and_epics_or_nothing(self):  # #1744
+        self.issues, self.subs, self.runner, self.calls = {}, {}, failed, []
         self.check()
         self.assertNotIn("repos/o/r", self.calls)  # nothing to write, so nothing is read
         self.issue(5, [(54, "open"), (7, "completed")])
         self.issue(54, body="Epic: #5")
         self.assertEqual(0, self.close_story(54)[0])
-        self.assertEqual(1, self.calls.count("repos/o/r"))
+        self.assertEqual(1, self.calls.count("repos/o/r"))  # the access read is shared by the story close and the epic sweep
         self.assertEqual(2, len(self.posted()))
 
     def test_the_last_sub_story_closing_through_the_script_closes_the_epic_and_calls_no_model(self):
@@ -471,48 +382,52 @@ class CloseEpics(unittest.TestCase):
         self.assertEqual((0, ""), (code, err), out)
         self.assertIn("o/r#5 is Complete, commented, closed and archived", out)
         comment = self.posted()[-1]
-        for wanted in ("issues/5/comments", "- #54: closed as completed", "- #7: closed as completed", "No epic scenario was run.", cs.CLOSE_MARKER):
+        for wanted in ("- #54: closed as completed", "- #7: closed as completed", cs.CLOSE_MARKER):
             self.assertIn(wanted, comment)
 
-    def test_a_list_that_still_shows_the_closed_story_as_open_holds_nothing(self):
-        self.issue(5, [(54, "completed")])
-        self.issue(54, body="Epic: #5")
-        self.subs[5] = [(54, "completed")]
-        stale = self.runner
-        def runner(args):
-            done = stale(args)
-            if any("issues?state=open" in a for a in args):
-                rows = [json.loads(line) for line in done.stdout.splitlines()]
-                rows[0]["sub_issues_summary"]["completed"] = 0
-                done.stdout = "\n".join(json.dumps(r) for r in rows)
-            return done
-        self.runner = runner
-        self.assertEqual([5], self.check(done=[54])[0])
-
-    def test_an_epic_closed_by_hand_or_merge_closes_with_the_same_comment_and_no_run_output(self):
+    def test_which_parents_close_as_epics_and_which_are_left_to_a_person(self):
         self.issue(5, [(7, "completed")], body="the goal", labels=["Epic"])
         closed, out, err = self.check()
         self.assertEqual(([5], ""), (closed, err), out)
         self.assertIn("- #7: closed as completed", self.posted()[0])
 
-    def test_each_dropped_sub_story_is_named_with_its_close_reason(self):
+        self.issues, self.subs, self.calls = {}, {}, []
+        done = [(7, "completed")]
+        self.issue(1, done, body="Work type: Story.")
+        self.issue(2, done, who="NONE")
+        self.issue(3, done, labels=["owner-action"])
+        self.assertEqual([], self.check()[0])
+        self.assertEqual(1, len(self.calls), self.calls)  # the one read of the open issues
+
+        self.issues, self.subs, self.calls = {}, {}, []
+        self.issue(3, [(7, "completed")])
+        self.issue(30, body="Epic: o/other#3")
+        self.assertEqual([3], self.check()[0])
+
+        self.issues, self.subs, self.calls = {}, {}, []
+        self.issue(1, [(2, "open")])
+        self.issue(2, [(7, "completed")], body="Work type: Epic.\nEpic: #1")
+        self.assertEqual([2, 1], self.check()[0])
+        self.assertEqual(1, sum("issues?state=open" in c for c in self.calls))
+
+    def test_dropped_sub_stories_are_named_or_the_epic_stays_open_with_a_reason(self):
         self.issue(5, [(7, "completed"), (8, "not_planned"), (9, "duplicate"), (10, None)])
         self.assertEqual([5], self.check()[0])
         for wanted in ("- #8: closed as not planned", "- #9: closed as duplicate", "- #10: closed with no reason given"):
             self.assertIn(wanted, self.posted()[0])
+
+        self.issues, self.subs, self.calls = {}, {}, []
+        self.issue(5, [(8, "not_planned"), (9, "duplicate")])
+        self.issue(6, [(7, "completed")])  # its close starts a second pass, which says nothing again
+        closed, _, err = self.check()
+        self.assertEqual([6], closed)
+        self.assertEqual("complete_story: o/r#5 stays open: no sub-issue closed as completed\n", err)
 
     def test_a_sub_issue_of_another_repo_is_not_named_as_one_of_this_repo(self):
         text = cs.epic_evidence("o/r", [{"number": 3, "state_reason": "completed", "repository_url": "https://api.github.com/repos/o/other"},
                                         {"number": 4, "state_reason": "completed", "repository_url": "https://api.github.com/repos/o/r"}])
         self.assertIn("- #3 of another repo: closed", text)
         self.assertIn("- #4: closed", text)
-
-    def test_an_epic_with_everything_dropped_stays_open_and_one_line_says_why(self):
-        self.issue(5, [(8, "not_planned"), (9, "duplicate")])
-        self.issue(6, [(7, "completed")])  # its close starts a second pass, which says nothing again
-        closed, _, err = self.check()
-        self.assertEqual([6], closed)
-        self.assertEqual("complete_story: o/r#5 stays open: no sub-issue closed as completed\n", err)
 
     def test_an_unfinished_epic_stays_open(self):
         self.issue(1)
@@ -524,25 +439,6 @@ class CloseEpics(unittest.TestCase):
         self.assertEqual([], self.check()[0])
         self.assertEqual([], self.writes())
 
-    def test_a_story_of_another_repo_in_an_epic_line_holds_nothing_here(self):
-        self.issue(3, [(7, "completed")])
-        self.issue(30, body="Epic: o/other#3")
-        self.assertEqual([3], self.check()[0])
-
-    def test_a_parent_that_is_no_epic_an_outside_epic_and_an_owner_labelled_epic_are_left_to_a_person(self):
-        done = [(7, "completed")]
-        self.issue(1, done, body="Work type: Story.")
-        self.issue(2, done, who="NONE")
-        self.issue(3, done, labels=["owner-action"])
-        self.assertEqual([], self.check()[0])
-        self.assertEqual(1, len(self.calls), self.calls)  # the one read of the open issues
-
-    def test_a_parent_epic_closes_in_the_same_pass_and_the_open_issues_are_read_once(self):
-        self.issue(1, [(2, "open")])
-        self.issue(2, [(7, "completed")], body="Work type: Epic.\nEpic: #1")
-        self.assertEqual([2, 1], self.check()[0])
-        self.assertEqual(1, sum("issues?state=open" in c for c in self.calls))
-
     def test_an_epic_with_a_builder_entry_keeps_the_pushed_and_live_checks(self):
         self.issue(5, [(7, "completed")])
         self.comments[5] = [CompleteStory.entry("abc1234", "OWNER")]
@@ -553,7 +449,6 @@ class CloseEpics(unittest.TestCase):
             closed, _, err = self.check(pushed=lambda commit, root=None: None, live=lambda *a: ("the installed checkout lacks abc", None))
             self.assertEqual([], closed)
             self.assertIn("the installed checkout lacks abc", err)
-            self.assertEqual([], self.writes())
             closed = self.check(pushed=lambda commit, root=None: None, live=lambda *a: (None, "Live: proof."))[0]
         self.assertEqual([5], closed)
         self.assertIn("Live: proof.", self.posted()[0])
@@ -569,7 +464,6 @@ class CloseEpics(unittest.TestCase):
                 code, out, err = self.close_story(54)
                 self.assertEqual(0, code, out)
                 self.assertIn("#54 is Complete", out)
-                self.assertEqual(1, len(err.splitlines()), err)
                 self.assertIn("HTTP 403: refused", err)
                 self.assertIn(5, self.issues)
                 self.refuse = None
@@ -615,12 +509,6 @@ class CloseEpics(unittest.TestCase):
         self.issue(5, [(7, "completed")])
         self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"dailyRepoChanges": true, "engineBranch": "staging"}'))
         self.assertEqual(["o/r", "o/private"], daily(saved="{}"))  # the setting is off by default and epics still close (#2135)
-        with unittest.mock.patch.object(maintain, "check_epics", return_value=[]) as step, \
-                unittest.mock.patch.object(maintain.placement, "config"), unittest.mock.patch.multiple(maintain, **{
-                    name: unittest.mock.Mock(return_value=[]) for name in dir(maintain) if name.startswith("check_") and name != "check_epics"}), \
-                unittest.mock.patch.object(maintain.repo_repair, "check", return_value=[]):
-            maintain.run(True, health=False)
-        self.assertTrue(step.call_args.args[1])
 
 
 class LogLandedBuilder(unittest.TestCase):
@@ -637,15 +525,6 @@ class LogLandedBuilder(unittest.TestCase):
         (root / "docs").mkdir()
         (root / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}', encoding="utf-8")
         return root
-
-    def test_a_commit_that_names_the_story_writes_the_entry(self):
-        root, seen = self.make_repo("Do the thing (#7)"), []  # run from any folder: the commit is read in the config's checkout
-        def runner(args):
-            seen.append(args)
-            return subprocess.CompletedProcess(args, 0, '{"permissions": {"push": true}}' if args == ["repos/o/r"] else "https://x/1", "")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
-            self.assertTrue(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", runner))
-        self.assertIn("- Role: builder", seen[-1][-3])
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")

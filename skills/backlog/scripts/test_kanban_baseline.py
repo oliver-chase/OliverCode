@@ -24,67 +24,65 @@ def fixture(name):
     return fields
 
 
-
 def check(fields):
     return kb.check_baseline(fields, kb.load_baseline())
 
 
+def _status(fields):
+    return next(f for f in fields["fields"] if f["name"] == "Status")
+
+
+def _narrow_priority_and_drop_size(fields):
+    fields["fields"][:] = [f for f in fields["fields"] if f["name"] != "Size"]
+    priority = next(f for f in fields["fields"] if f["name"] == "Priority")
+    priority["options"] = priority["options"][:2]
+
+
 class Baseline(unittest.TestCase):
-    def test_a_correct_board_has_no_differences(self):
-        self.assertEqual([], check(fixture("board-correct")))
+    """Each row starts from one board and breaks one thing the baseline check must still catch, with its fix."""
 
-    def test_a_missing_qa_lane_is_reported_with_its_fix(self):
-        problems = check(fixture("board-no-qa-lane"))
-        self.assertEqual(1, len(problems))
-        self.assertIn("missing option QA", problems[0])
-        self.assertIn("Fix: add QA", problems[0])
+    ROWS = {
+        "a correct board has no differences": ("board-correct", None, []),
+        "a missing lane is named with its fix": ("board-no-qa-lane", None, ["missing option QA", "Fix: add QA"]),
+        "an extra lane is named extra": (
+            "board-correct", lambda f: _status(f)["options"].append({"id": "x", "name": "Parked"}),
+            ["extra option Parked"]),
+        "a pull-request-driven lane is called out, not listed as merely extra": (
+            "board-correct", lambda f: _status(f)["options"].append({"id": "x", "name": "PRs open"}),
+            ["driven by pull requests"]),
+        "a missing field and a narrowed option set are both reported": (
+            "board-correct", _narrow_priority_and_drop_size,
+            ["Size: the board has no single-select Size", "Priority: missing option P2"]),
+        "a Status field of the wrong type is reported": (
+            "board-correct", lambda f: _status(f).__setitem__("type", "ProjectV2Field"),
+            ["no single-select Status"]),
+    }
 
-    def test_every_pull_request_spelling_is_caught(self):
-        for lane in ("Pull Request", "PR", "PRs open", "Under review", "Merged", "In Review"):
-            with self.subTest(lane):
-                fields = fixture("board-correct")
-                status = next(f for f in fields["fields"] if f["name"] == "Status")
-                status["options"].append({"id": "x", "name": lane})
+    def test_each_kind_of_difference_is_reported_with_its_fix(self):
+        for name, (base, mutate, expect) in self.ROWS.items():
+            with self.subTest(name):
+                fields = fixture(base)
+                if mutate:
+                    mutate(fields)
                 problems = check(fields)
-                self.assertEqual(1, len(problems))
-                self.assertIn("driven by pull requests", problems[0])
+                if not expect:
+                    self.assertFalse(problems)
+                for snippet in expect:
+                    self.assertTrue(any(snippet in p for p in problems), f"{snippet!r} not in {problems}")
 
-    def test_an_unknown_lane_is_extra_and_case_differences_are_allowed(self):
-        fields = fixture("board-correct")
-        status = next(f for f in fields["fields"] if f["name"] == "Status")
-        status["options"][2]["name"] = "In progress"
-        status["options"].append({"id": "x", "name": "Parked"})
-        problems = check(fields)
-        self.assertEqual(1, len(problems))
-        self.assertIn("extra option Parked", problems[0])
-
-    def test_a_missing_field_and_a_wrong_option_set_are_reported(self):
-        fields = fixture("board-correct")
-        fields["fields"] = [f for f in fields["fields"] if f["name"] != "Size"]
-        priority = next(f for f in fields["fields"] if f["name"] == "Priority")
-        priority["options"] = priority["options"][:2]
-        problems = check(fields)
-        self.assertTrue(any(p.startswith("Size: the board has no single-select Size") for p in problems))
-        self.assertTrue(any("Priority: missing option P2" in p for p in problems))
-
-    def test_a_status_field_of_the_wrong_type_is_reported(self):
-        fields = fixture("board-correct")
-        next(f for f in fields["fields"] if f["name"] == "Status")["type"] = "ProjectV2Field"
-        self.assertTrue(any("no single-select Status" in p for p in check(fields)))
-
-
-class Command(unittest.TestCase):
-    def test_the_difference_count_follows_the_board(self):
+    def test_the_difference_count_in_the_printed_report_follows_the_board(self):
         lines = []
         ok = kb.run(fixture("board-correct"), out=lines.append)
         pr_board = fixture("board-correct")
-        next(f for f in pr_board["fields"] if f["name"] == "Status")["options"].append({"id": "St5", "name": "In review"})
+        _status(pr_board)["options"].append({"id": "St5", "name": "In review"})
         bad = kb.run(pr_board, out=lines.append)
         self.assertEqual(0, ok)
         self.assertIn("matches", lines[0])
         self.assertEqual(1, bad)
         self.assertIn("1 difference", "\n".join(lines))
 
+
+class BudgetAndFileMode(unittest.TestCase):
     def test_a_read_refused_for_graphql_points_stops_with_its_message_and_calls_no_gh(self):
         with mock.patch.object(kb.gh_budget, "points_refusal", return_value="GitHub has 10 GraphQL points left."), \
                 mock.patch.object(kb.subprocess, "run") as run, self.assertRaises(SystemExit) as stop:

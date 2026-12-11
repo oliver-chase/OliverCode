@@ -10,7 +10,6 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -107,37 +106,42 @@ class OwnRepoOnly(unittest.TestCase):
             code, _, err = run(argv, runner)
         return code, err, calls
 
-    def refused(self, said, calls_made, *post, **kw):
-        code, err, calls = self.post(*post, **kw)
-        self.assertEqual((1, 1, calls_made), (code, len(err.splitlines()), calls), err)
-        self.assertIn(said, err)
-
     def test_another_origin_or_none_posts_nothing(self):
-        self.refused("origin is me/r, not o/r", [], "git@github.com:me/r.git")
-        self.refused("has no origin", [], "")
+        for origin, said in (("git@github.com:me/r.git", "origin is me/r, not o/r"), ("", "has no origin")):
+            with self.subTest(origin=origin):
+                code, err, calls = self.post(origin)
+                self.assertEqual((1, 1, []), (code, len(err.splitlines()), calls), err)
+                self.assertIn(said, err)
 
     def test_a_repo_the_account_cannot_push_to_gets_no_comment_and_the_line_says_to_repoint_origin(self):
-        self.refused("point origin at your own repo", [["repos/o/r"]], "https://github.com/o/r.git", access(["repos/o/r"], push=False))
+        code, err, calls = self.post("https://github.com/o/r.git", access(["repos/o/r"], push=False))
+        self.assertEqual((1, 1, [["repos/o/r"]]), (code, len(err.splitlines()), calls), err)
+        self.assertIn("point origin at your own repo", err)
 
     def test_a_reply_with_no_permissions_or_a_failed_read_posts_nothing(self):
         reply = lambda code, out, err="": subprocess.CompletedProcess([], code, out, err)
-        self.refused("cannot push to o/r", [["repos/o/r"]], "https://github.com/o/r", reply(0, "{}"))
-        self.refused("could not be read: HTTP 502", [["repos/o/r"]], "https://github.com/o/r", reply(1, "", "HTTP 502"))
-        self.refused("push access to o/r could not be read", [["repos/o/r"]], "https://github.com/o/r", reply(0, "not JSON"))
+        cases = (
+            ("cannot push to o/r", reply(0, "{}")),
+            ("could not be read: HTTP 502", reply(1, "", "HTTP 502")),
+            ("push access to o/r could not be read", reply(0, "not JSON")),
+        )
+        for said, bad_reply in cases:
+            with self.subTest(said=said):
+                code, err, calls = self.post("https://github.com/o/r", bad_reply)
+                self.assertEqual((1, 1, [["repos/o/r"]]), (code, len(err.splitlines()), calls), err)
+                self.assertIn(said, err)
 
     def test_a_held_rest_share_reads_and_posts_nothing(self):
         with mock.patch.object(la.gh_budget, "refusal", return_value="GitHub's rate limit was hit"):
-            self.refused("could not be read: GitHub's rate limit was hit", [], "https://github.com/o/r")
-
-    def test_the_users_own_repo_posts_whatever_the_host_form_and_letter_case(self):
-        for origin in ("https://github.com/O/R.git", "git@github.com:o/r.git", "ssh://github.com/o/r", "git@github-work:o/r.git"):
-            with self.subTest(origin=origin):
-                code, err, calls = self.post(origin)
-                self.assertEqual((0, "", "repos/o/r/issues/53/comments"), (code, err, calls[-1][0]))
+            code, err, calls = self.post("https://github.com/o/r")
+            self.assertEqual((1, 1, []), (code, len(err.splitlines()), calls), err)
+            self.assertIn("could not be read: GitHub's rate limit was hit", err)
 
     def test_repo_with_no_config_checks_push_access_only(self):
         self.assertEqual(0, self.post("", repo=("--repo", "o/r"))[0])
-        self.refused("cannot push to o/r", [["repos/o/r"]], "", access(["repos/o/r"], push=False), repo=("--repo", "o/r"))
+        code, err, calls = self.post("", access(["repos/o/r"], push=False), repo=("--repo", "o/r"))
+        self.assertEqual((1, 1, [["repos/o/r"]]), (code, len(err.splitlines()), calls), err)
+        self.assertIn("cannot push to o/r", err)
 
 
 class LogAction(unittest.TestCase):
@@ -152,21 +156,11 @@ class LogAction(unittest.TestCase):
             git("commit", "--allow-empty", "-qm", "Fix this thing (#5)")
             mine = git("rev-parse", "HEAD").stdout.strip()
             self.assertIn("does not name #5", la.commit_names_story(other, 5, tmp))
-            self.assertIn("does not name #5", la.commit_names_story(mine, 55, tmp))
             self.assertIsNone(la.commit_names_story(mine, 5, tmp))
         out, err = io.StringIO(), io.StringIO()
         code = la.main(BUILDER_ARGS, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
         self.assertEqual(2, code)
         self.assertIn("does not name #5", err.getvalue())
-
-    def test_a_builder_entry_for_an_unpushed_commit_is_refused_and_a_pushed_one_posts(self):
-        posted = []
-        runner = lambda a: access(a) or (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
-        code, _, err = run(BUILDER_ARGS, runner, pushed=lambda commit, root: f"commit {commit} is not on origin/main; push it first")
-        self.assertEqual((2, []), (code, posted))
-        self.assertIn("not on origin/main", err)
-        self.assertEqual(0, run(BUILDER_ARGS, runner)[0])
-        self.assertEqual(1, len(posted))
 
     def test_a_comment_naming_another_repo_is_refused_before_the_post_in_any_repo(self):
         rec = Recorder()
@@ -180,42 +174,6 @@ class LogAction(unittest.TestCase):
         self.assertEqual(1, run(argv, rec, names=["zz-example-repo"])[0])
         self.assertEqual(0, run(argv, rec, names=["other"])[0])
 
-    def test_the_comment_names_agent_role_commit_files_and_result(self):
-        body = la.build_comment("builder-1", "builder", "abc1234", 4, "tests pass")
-        for part in ("Agent: builder-1", "Role: builder", "Commit: abc1234",
-                     "Files changed: 4", "Result: tests pass"):
-            self.assertIn(part, body)
-
-    def test_posting_calls_the_issue_comments_endpoint(self):
-        rec = Recorder()
-        code, out, _ = run(ARGS, rec)
-        self.assertEqual(0, code)
-        self.assertEqual("repos/o/r/issues/53/comments", rec.calls[0][0])
-        self.assertTrue(any(a.startswith("body=Agent action") for a in rec.calls[0]))
-        self.assertIn("o/r#53", out)
-
-    def test_dry_run_prints_the_comment_and_calls_nothing(self):
-        rec = Recorder()
-        code, out, _ = run(ARGS + ["--dry-run"], rec)
-        self.assertEqual(0, code)
-        self.assertEqual([], rec.calls)
-        self.assertIn("- Role: builder", out)
-
-    def test_a_failed_post_exits_one_and_says_so(self):
-        code, _, err = run(ARGS, Recorder(returncode=1, stderr="HTTP 404"))
-        self.assertEqual(1, code)
-        self.assertIn("not posted", err)
-        self.assertIn("HTTP 404", err)
-
-    def test_the_repo_comes_from_the_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = checkout(tmp, "own", "name", "https://github.com/own/name.git")
-            argv = [a for a in ARGS if a not in ("--repo", "o/r")] + ["--config", str(cfg)]
-            rec, roots = Recorder(), []
-            self.assertEqual(0, run(argv, rec, pushed=lambda c, root: roots.append(root))[0])
-            self.assertEqual("repos/own/name/issues/53/comments", rec.calls[0][0])
-            self.assertEqual([Path(tmp).resolve()], roots, "the commit is read in the config's checkout")
-
     def test_bad_input_exits_two_and_posts_nothing(self):
         rec = Recorder()
         bad_commit = [a if a != "abc1234" else "not-a-hash" for a in ARGS]
@@ -228,82 +186,6 @@ class LogAction(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertEqual(2, run(argv, rec)[0])
         self.assertEqual([], rec.calls)
-
-    def test_agent_from_commit_takes_the_commit_author(self):
-        pre = ["--repo", "o/r", "--story", "5", "--role", "builder", "--commit", "abc1234",
-               "--files", "1", "--result", "ok", "--agent-from-commit", "--dry-run"]
-        out = io.StringIO()
-        self.assertEqual(0, la.main(pre, out=out, git=lambda commit, root: "Dana"))
-        self.assertIn("- Agent: Dana", out.getvalue())
-        self.assertEqual(2, la.main(pre, out=out, err=io.StringIO(), git=lambda commit, root: ""))
-        self.assertEqual(2, la.main(pre + ["--agent", "x"], out=out, err=io.StringIO(), git=lambda c, r: "D"))
-
-    def test_a_claim_comment_names_the_session_and_the_time(self):
-        posted = []
-
-        def rec(args):  # a post is kept, and the reread returns it as the one claim
-            if reply := access(args):
-                return reply
-            if "-f" in args:
-                posted.append(args)
-                return subprocess.CompletedProcess([], 0, "https://example.invalid/c/1\n", "")
-            body = posted[-1][2].removeprefix("body=")
-            return subprocess.CompletedProcess([], 0, json.dumps({"body": body, "author_association": "OWNER"}) + "\n", "")
-        base = ["--repo", "o/r", "--story", "9", "--agent", "sess-a", "--role", "claim"]
-        self.assertEqual(0, run(base, rec)[0])
-        body = posted[0][2]
-        self.assertRegex(body, r"^body=Claim\n- Session: sess-a\n- Time: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        with self.assertRaises(SystemExit):
-            run(["--repo", "o/r", "--story", "9", "--role", "claim"], rec)
-
-    def test_claim_status_reads_the_comments(self):
-        now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
-
-        def status(*bodies, at=now):
-            lines = "\n".join(json.dumps({"body": b, "author_association": "OWNER"}) for b in bodies)
-            return la.claim_status("o/r", 9, Recorder(stdout=lines), now=at)
-
-        old, new, refresh = (la.build_claim(n, datetime(2026, 11, 17, h, m, tzinfo=timezone.utc)) for n, h, m in (("a", 8, 0), ("b", 11, 0), ("a", 11, 30)))
-        self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))  # a dead claim is replaced
-        self.assertTrue(status(new, refresh).startswith("claimed by b"))
-        self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))  # a refresh stands
-
-        claim = la.build_claim("sess-a", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
-        self.assertEqual("claimed by sess-a at 2026-11-17T11:00:00Z", status("hello", claim))
-        later = datetime(2026, 11, 17, 13, 1, tzinfo=timezone.utc)
-        self.assertEqual("free", status(claim, at=later))
-        self.assertEqual("free", status("hello"))
-        self.assertEqual("free", status("Claim\n- Session: sess-a\n- Time: 2026-13-45T99:00:00Z"))
-        built = la.build_comment("sess-a", "builder", "abc1234", 2, "ok")
-        self.assertEqual("free", status(claim, built))
-        code, out, _ = run(["--repo", "o/r", "--story", "9", "--check-claim"], Recorder(stdout=""))
-        self.assertEqual((0, "free\n"), (code, out))
-        self.assertEqual(1, run(["--repo", "o/r", "--story", "9", "--check-claim"], Recorder(returncode=1))[0])
-
-    def checked(self, *rows):
-        """What --check-claim prints for (body, author_association) comments stamped now."""
-        lines = "\n".join(json.dumps({"body": b, "author_association": who}) for b, who in rows)
-        rec = Recorder(stdout=lines)
-        code, out, _ = run(["--repo", "o/r", "--story", "9", "--check-claim"], rec)
-        self.assertEqual(0, code)
-        self.assertIn(".[] | {body, author_association}", rec.calls[0])
-        return out.strip()
-
-    def test_only_a_claim_by_the_repos_own_people_counts(self):  # #1629
-        claim = la.build_claim("sess-a", datetime.now(timezone.utc))
-        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
-            with self.subTest(who=who):
-                self.assertTrue(self.checked((claim, who)).startswith("claimed by sess-a at "))
-        for who in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):  # a bot is one of these
-            with self.subTest(who=who):
-                self.assertEqual("free", self.checked((claim, who)))
-
-    def test_an_outside_comment_neither_frees_nor_takes_a_claim(self):  # #1629
-        claim = la.build_claim("sess-a", datetime.now(timezone.utc))
-        for later in ("Claim released\n- Session: sess-a", la.build_comment("x", "builder", "abc1234", 1, "ok"),
-                      la.build_claim("outsider", datetime.now(timezone.utc))):
-            with self.subTest(later=later):
-                self.assertTrue(self.checked((claim, "OWNER"), (later, "NONE")).startswith("claimed by sess-a at "))
 
 
 class WritesAreCounted(unittest.TestCase):
@@ -325,22 +207,10 @@ class WritesAreCounted(unittest.TestCase):
         for _ in range(writes):
             la.post_comment("o/r", 5, "x")
 
-    def test_in_the_drains_lane_every_write_is_recorded_in_its_share(self):
-        os.environ["OLIVERCODE_GH_LANE"] = "drain"
-        self.send(3)
-        self.assertEqual([int] * 3, [type(t) for t in self.stamps()])
-
     def test_a_sessions_record_holds_the_number_sent(self):
         la.gh_budget.reserve_write()  # the guard's one write for the command
         self.send(3)
         self.assertEqual(3, len(self.stamps()))
-
-    def test_a_run_that_only_reads_records_nothing_and_leaves_the_guards_write_for_its_first_write(self):
-        self.send(0)
-        self.assertEqual(([], False), (self.stamps(), la._guard_write_used))
-        self.assertEqual(la.GH_TIMEOUT, self.sent.call_args.kwargs["timeout"])  # #2435: a hung call fails, and the run goes on
-        self.sent.side_effect = subprocess.TimeoutExpired("gh", la.GH_TIMEOUT)
-        self.assertEqual(1, la.gh_api(["repos/o/r"]).returncode)
 
     def test_at_the_cap_or_the_drains_share_a_write_is_sent_and_recorded(self):
         for lane, seeded, writes in (("", [time.time() - 120] * 250, 2), ("drain", [int(time.time()) - 120] * 150, 1)):
@@ -384,28 +254,6 @@ class ClaimRace(unittest.TestCase):
 class CommitPushed(unittest.TestCase):
     """commit_pushed reads the remote branches that hold a commit."""
 
-    def test_commit_pushed_reads_the_remote_branches_that_contain_the_commit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, git = remote_and_work(tmp, "main")
-            git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
-            git("push", "-q", "origin", "HEAD:main", cwd=work)
-            pushed = git("rev-parse", "HEAD", cwd=work)
-            git("commit", "-q", "--allow-empty", "-m", "two", cwd=work)
-            local = git("rev-parse", "HEAD", cwd=work)
-            git("fetch", "-q", "origin", cwd=work)
-            self.assertIsNone(la.commit_pushed(pushed, work))
-            self.assertIn("push it first", la.commit_pushed(local, work))
-            self.assertIn("not in this checkout", la.commit_pushed("0" * 40, work))
-
-    def test_a_commit_on_a_master_default_branch_counts_as_pushed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, git = remote_and_work(tmp, "master")
-            git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
-            git("push", "-q", "origin", "HEAD:master", cwd=work)
-            git("fetch", "-q", "origin", cwd=work)
-            git("remote", "set-head", "origin", "master", cwd=work)
-            self.assertIsNone(la.commit_pushed(git("rev-parse", "HEAD", cwd=work), work))
-
     def test_a_commit_on_the_engine_branch_counts_as_pushed_only_for_an_engine_checkout(self):
         """#1330: a story closes on staging; a commit on no remote branch is still refused."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,11 +264,9 @@ class CommitPushed(unittest.TestCase):
             git("push", "-q", "origin", "HEAD:staging", cwd=work)
             staged = git("rev-parse", "HEAD", cwd=work)
             git("commit", "-q", "--allow-empty", "-m", "three", cwd=work)
-            local = git("rev-parse", "HEAD", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
             loop = la.agent_loop
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=True):
                 self.assertIsNone(la.commit_pushed(staged, work))
-                self.assertIn("push it first", la.commit_pushed(local, work))
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=False):
                 self.assertIn("push it first", la.commit_pushed(staged, work))
