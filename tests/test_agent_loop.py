@@ -1072,8 +1072,7 @@ class TestLoop(unittest.TestCase):
                     "leaves the old one in place, is a finding that names both",
                     "An edit outside the story's Files area is a finding, unless its commit "
                     "message names the file "
-                    "and a scenario only it can meet",
-                    "or it only removes a function that a sweep.py --gate row quoted"):
+                    "and a scenario only it can meet"):
             self.assertIn(ask, agent_loop.REVIEW_BRIEF)
 
     def test_a_brief_swaps_the_question_and_skips_the_diff_it_does_not_name(self):

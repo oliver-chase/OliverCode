@@ -7,15 +7,6 @@
         "*"
       ],
       "command": "PYTHONPATH=scripts python3 -m lib.engine_only"
-    },
-    {
-      "name": "audit sweep",
-      "files": [
-        "*.py",
-        "*.sh",
-        "*.md"
-      ],
-      "command": "python3 skills/audit/scripts/sweep.py --gate"
     }
   ]
 }

@@ -1,13 +1,7 @@
 {
-  "_comment": "limit is the tracked-line ceiling outside tests, read by `olivercode limits check`. It only warns and changes by hand. stateEntries and stateBytes cap the OliverCode home (#997): `olivercode health` fails over either (bytes outside backups). stateLogBytes is the size `maintain --fix` cuts each log to. commentShare through docBytes are the lean code figures the owner set on 9 Dec, read by `cut_measure.py --style` (#2595): commentShare and testShare are fractions, lineWidth/fileLines are line counts and docBytes is a markdown file's byte ceiling. Edit any other number by hand to accept growth (scripts/lib/limits.py, scripts/lib/health_checks.py, scripts/lib/cmd_dispatch.py, skills/audit/scripts/cut_measure.py).",
+  "_comment": "limit is the tracked-line ceiling outside tests, read by `olivercode limits check`. It only warns and changes by hand. stateEntries and stateBytes cap the OliverCode home (#997): `olivercode health` fails over either (bytes outside backups). stateLogBytes is the size `maintain --fix` cuts each log to. Edit any other number by hand to accept growth (scripts/lib/limits.py, scripts/lib/health_checks.py).",
   "limit": 39024,
   "stateEntries": 80,
   "stateBytes": 52428800,
-  "stateLogBytes": 262144,
-  "commentShare": 0.03,
-  "storyNumbers": 0,
-  "lineWidth": 100,
-  "fileLines": 400,
-  "testShare": 1,
-  "docBytes": 10240
+  "stateLogBytes": 262144
 }

@@ -3,22 +3,20 @@
 
 Usage:
     sweep.py [repo]            # prints one `kind  file:line  detail` row per candidate
-    sweep.py --gate FILE...    # the commit gate: prints the rows the staged FILE... add, exits 1 when there are any
 Kinds:
     unused-def   a top-level function or class in non-test code that nothing else names
     test-only    a top-level function or class that only tests name
     unpassed-param  a parameter with a default that no call in the repo passes, on a function something calls
-    one-caller   a top-level function in non-test code with one call site, named in no test but its own
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
-    similar      a function five lines or more, 70% or more alike to one in another tracked .py file (the gate compares only the functions a commit adds or changes)
-    misplaced-test  a test class in test_<name>.py that names nothing <name>.py defines, or a test file that imports another test file (not gated)
-    unused-import  a name a .py file imports and never reads, bar __init__.py re-exports (not gated)
-    edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant (not gated)
-    pinned-literal  a test string equal to a constant of a module the test imports (not gated)
-    stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with (not gated)
-    repeat-call, raw-subprocess, fixed-branch, direct-config-read, example-drift, absent-text, untested-refusal  see sweep_rows.py (not gated)
+    similar      a function five lines or more, 70% or more alike to one in another tracked .py file
+    misplaced-test  a test class in test_<name>.py that names nothing <name>.py defines, or a test file that imports another test file
+    unused-import  a name a .py file imports and never reads, bar __init__.py re-exports
+    edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant
+    pinned-literal  a test string equal to a constant of a module the test imports
+    stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with
+    repeat-call, raw-subprocess, fixed-branch, direct-config-read, example-drift, absent-text, untested-refusal  see sweep_rows.py
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, or a long
                  function docs/LIMITS.json records with its reason; own section, never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
@@ -28,17 +26,13 @@ Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 
 import ast
 import collections
-import io
 import json
 import re
 import subprocess
 import sys
-import tarfile
-import tempfile
-import time
 from pathlib import Path
 
-from _fleet import accepted, git, is_test, quoted, read, tracked as git_tracked
+from _fleet import git, is_test, quoted, read, tracked as git_tracked
 from cut_measure import alike, functions
 import sweep_rows
 
@@ -220,7 +214,7 @@ def _passes(call, i, param):
 
 
 def call_rows(files, text, words, trees):
-    """unpassed-param and one-caller rows from the calls in every tracked .py file."""
+    """unpassed-param rows from the calls in every tracked .py file."""
     calls = collections.defaultdict(list)
     for rel, tree in trees.items():
         for name, fn, call in _sites(tree):
@@ -240,58 +234,21 @@ def call_rows(files, text, words, trees):
             for param, i in withdef:
                 if not any(_passes(c, i, param) for _, _, c in calls[fn.name]):
                     rows.append(("unpassed-param", f"{rel}:{fn.lineno}", f"{fn.name} {param}"))
-        for fn in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-            own = [s for s in calls[fn.name] if s[1] != fn.name and not is_test(s[0])]
-            stem = Path(rel).stem
-            others = [o for o in files if is_test(o) and Path(o).stem != f"test_{stem}" and fn.name in words[o]]
-            if fn.name in RUNTIME or fn.name.startswith("__") or len(own) != 1 or others:
-                continue
-            rows.append(("one-caller", f"{rel}:{fn.lineno}", f"{fn.name} called by {own[0][0]}:{own[0][1]}"))
     return rows
 
 
-def head_rows(repo):
-    """{(kind, file, detail)} of the sweep run on a copy of the HEAD tree: the rows a commit finds already there. Empty when there is no commit."""
-    done = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", "HEAD"], capture_output=True)
-    if done.returncode:
-        return set()
-    with tempfile.TemporaryDirectory() as d:
-        tarfile.open(fileobj=io.BytesIO(done.stdout)).extractall(d, filter="data")
-        return {(kind, where.rsplit(":", 1)[0], detail) for kind, where, detail in sweep(d)}
-
-
-def _source(text, name):
-    """The source of the top-level function or class `name` in `text`, or None."""
-    tree = _tree(text)
-    return None if tree is None else next((ast.get_source_segment(text, n) for n in tree.body
-                                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name), None)
-
-
-def moved_from(repo, rel, name):
-    """The other files that held the top-level function or class `name` at HEAD with the source it has in `rel` now: it moved unchanged."""
-    body = _source(read(repo, rel), name)
-    if body is None:
-        return []
-    found = git(repo, "grep", "-lE", rf"^(async[[:space:]]+)?(def|class)[[:space:]]+{name}([^[:alnum:]_]|$)", "HEAD", "--", "*.py")
-    olds = [line.split(":", 1)[1] for line in found.splitlines()]
-    return [o for o in olds if o != rel and _source(git(repo, "show", f"HEAD:{o}"), name) == body]
-
-
-def near_copies(repo, files, keep, changed=True):
+def near_copies(repo, files):
     """similar rows: a function five body lines or more, 70% or more alike to a function of that size in another tracked .py file, code or
-    test. With changed, only the functions the commit adds or changes in the files named; a function moved unchanged is in no other file."""
+    test."""
     funcs = {rel: [f for f in functions(read(repo, rel)) if len(f[1]) >= MIN_FUNC]
              for rel in tracked(repo) if rel.endswith(".py")}
     rows = []
     for rel in files:
         if rel not in funcs:
             continue
-        head = {(key.split(":")[0], tuple(x)) for key, x in functions(git(repo, "show", f"HEAD:{rel}"))} if changed else set()
         for key, x in funcs[rel]:
             name, line = key.split(":")
             where = f"{rel}:{line}"
-            if (name, tuple(x)) in head or ("similar", where) in keep or ("similar", rel) in keep:
-                continue
             for other in funcs:
                 if other == rel:
                     continue
@@ -324,39 +281,6 @@ def layout_rows(text, files, trees):
                  and getattr(n, "module", "") != "__future__" for a in n.names if a.name != "*"]
         rows += [("unused-import", f"{rel}:{line}", name) for line, name in bound if name not in read and not rel.endswith("__init__.py")]
     return rows
-
-
-def gate_rows(repo, files):
-    """The rows this commit adds on the files named: not already at HEAD, not accepted. A function moved unchanged from another file
-    keeps the rows it had there. Plus the similar rows of near_copies."""
-    keep, new, at_head = accepted(repo), [], None
-    for kind, where, detail in sweep(repo, similar=False):
-        rel = where.rsplit(":", 1)[0]
-        if kind in ("debt", "edge", "pinned-literal", "stale-name", "misplaced-test", "unused-import", *sweep_rows.KINDS) or rel not in files or (kind, where) in keep or (kind, rel) in keep:
-            continue
-        head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
-        name = detail.split()[0]
-        olds = moved_from(repo, rel, name) if kind in ("unused-def", "test-only", "unpassed-param", "one-caller") else []
-        if kind in ("unused-def", "test-only") and (olds or re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M)):
-            continue
-        if kind in ("unpassed-param", "one-caller", "duplicate-test", "no-assert"):
-            at_head = head_rows(repo) if at_head is None else at_head
-            if " called by " in detail:
-                key = detail.split(" called by ")[0]
-            else:
-                key = detail.split(" repeats ")[0]
-            if kind == "duplicate-test":
-                if any(k == kind and r == rel and d.split(" repeats ")[0] == key
-                       for k, r, d in at_head):
-                    continue
-            elif ((kind, rel, detail) in at_head or
-                  any(k == kind and f in olds and d.split(" called by ")[0] == key
-                      for k, f, d in at_head)):
-                continue
-        if kind == "orphan" and head:
-            continue
-        new.append((kind, where, detail))
-    return new + near_copies(repo, files, keep)
 
 
 def _py_def_rows(rel, text, files, words):
@@ -439,7 +363,7 @@ def sweep(repo, similar=True):
     rows = [r for rel in files for r in _file_rows(rel, text, files, words)]
     return (rows + call_rows(files, text, words, trees) + test_rows(text, set(files), trees) +
             guard_rows(text, files, trees) + stale_rows(repo, files, text) +
-            (near_copies(repo, files, set(), changed=False) if similar else []) +
+            (near_copies(repo, files) if similar else []) +
             layout_rows(text, files, trees) + sweep_rows.rows(files, text, trees))
 
 
@@ -448,15 +372,6 @@ def show(kind, where, detail):
 
 
 def main(argv):
-    if len(argv) > 1 and argv[1] == "--gate":
-        start = time.time()
-        rows = gate_rows(".", argv[2:])
-        for kind, where, detail in rows:
-            show(kind, where, detail)
-        if rows:
-            print("Fix: delete it, merge it into the test it repeats, give the test an assertion, or add 'Accepted: KIND WHERE - reason' to docs/AUDIT-ACCEPTED.md")
-        print(f"audit sweep: {len(rows)} rows in {time.time() - start:.1f}s")
-        return 1 if rows else 0
     repo = argv[1] if len(argv) > 1 else "."
     rows = sweep(repo)
     for kind, where, detail in rows:

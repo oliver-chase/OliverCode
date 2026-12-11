@@ -577,7 +577,6 @@ def reader_for(builder: str) -> str:
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file",
          "a block copied from another function",  # the six above the audit confirmed most
-         "a wrapper that returns one call", "a helper with one caller",
          "a docstring that repeats the function name", "a story number in code")  # docs/STYLE.md
 REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the test output below, and you may read and search the worktree. Check that the diff does what the "
                 "story's scenarios say, "
@@ -599,10 +598,7 @@ REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the tes
                 "unless the story's `Deletes:` line says why the old one stays. "
                 "An edit outside the story's Files area is a finding, "
                 "unless its commit message names the file and a scenario only it can meet, "
-                "which you judge against that scenario, "
-                "or it only removes a function that a sweep.py --gate row quoted in a "
-                "commit message names as similar to one the commit adds: "
-                "open both functions, and when the row holds, it is no finding. "
+                "which you judge against that scenario. "
                 "An edit to a test of a changed module, "
                 "or to a caller the change had to update, is no finding: "
                 "pass it and name it in your report. "

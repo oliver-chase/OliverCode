@@ -1,6 +1,5 @@
 import contextlib
 import io
-import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -65,34 +64,3 @@ class CutMeasureTest(unittest.TestCase):
             rows = cut_measure.module_rows(root, ["t1.py", "t2.py"])
         self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
 
-    def test_style_measures_each_baseline_measure_against_limits_json_and_lists_the_files_that_break_it(self):
-        limits = json.dumps({"commentShare": 0.1, "storyNumbers": 0, "lineWidth": 20,
-                              "functionLines": 2, "fileLines": 5, "testShare": 1, "docBytes": 1024})
-        root = git_repo({
-            "docs/LIMITS.json": limits,
-            "a.py": "# a comment about issue #42\ndef f():\n    x = 1\n    y = 2\n    z = 3\n    return x + y + z\n",
-            "b.py": 'def g():\n    """G."""\n    return f()\n',
-            "tests/test_a.py": "def test_f():\n    pass\n\n\ndef test_g():\n    pass\n\n\ndef test_h():\n    pass\n",
-            "docs/BIG.md": "x" * 2048,
-            "src/lib.rs": "/// Doubles a number.\n#[inline]\n"
-                          "pub const fn double(x: i32) -> i32 {\n    helper(x)\n}\n\n"
-                          "unsafe extern \"C\" fn helper(x: i32) -> i32 {\n    x * 2\n}\n",
-        })
-        rows = {name: (figure, limit, files) for name, figure, limit, files in cut_measure.style_rows(root)}
-        self.assertEqual(("10.5%", "10%", ["a.py", "b.py"]), rows["comment share"])
-        self.assertEqual((1, 0, ["a.py"]), rows["story numbers in code"])
-        self.assertEqual((1, 20, ["a.py"]), rows["line width"])
-        self.assertEqual((1, 4, ["a.py"]), rows["function length"])
-        self.assertEqual(("2/3", 5, ["a.py", "tests/test_a.py"]), rows["file length"])
-        self.assertEqual(("166.7%", "100%", ["tests/test_a.py"]), rows["test share"])
-        self.assertEqual(("2KB", "1KB", ["docs/BIG.md"]), rows["markdown bytes"])
-        density = [("function count", 4), ("lines per function", 3.5),
-                   ("one-statement functions", 3), ("wrappers that only return one call", 2),
-                   ("names called once", "2/4"),
-                   ("docstring lines", 2)]  # f, g, double, helper; no test file
-        self.assertEqual(density, [(name, rows[name][0]) for name, _ in density])
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            cut_measure.main(["cut_measure.py", "--style", str(root)])
-        self.assertIn("style\tcomment share\t10.5%\t10%\ta.py\tb.py", out.getvalue().splitlines())
-        self.assertIn("style\tfunction count\t4\t", out.getvalue().splitlines())

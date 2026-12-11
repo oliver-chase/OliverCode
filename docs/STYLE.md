@@ -1,10 +1,10 @@
 # Style
 
-A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code, and `python3 $OC/skills/audit/scripts/cut_measure.py --style <repo>` measures a repo.
+A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code.
 
 ## The practices
 
-- **One function holds one whole job.** Keep a job's steps together: past `functionLines` in `$OC/docs/LIMITS.json` a function is reviewed, not split, up to the cap of twice that. A helper with one caller that saves no repeated lines is inlined, and so is a wrapper that only returns another call
+- **One function holds one whole job.** Keep a job's steps together. No rule limits how long a function or file is, and a helper is neither required nor refused for how many call it
 - **Comments say only a non-obvious why**, such as the race a lock guards. A public item gets a one-line doc comment that adds to its name. No story numbers in code
 - **One error type per boundary, mapped once where it leaves.** Write no handler for a case that cannot happen, so a lock that cannot be poisoned in practice just unwraps
 - **Limits are named constants at the top of the module**, such as a TTL, a byte cap or an entry count
