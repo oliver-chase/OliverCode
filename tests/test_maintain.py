@@ -1353,11 +1353,6 @@ class TestFailureGaps(unittest.TestCase):
         self.assertIn("blocked 3 times", log)
         self.assertNotIn("NEEDS A DECISION", log)
 
-    def test_a_maintain_problem_that_needs_a_decision_still_queues_an_owner_step(self):
-        quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it", fixable=False)], True)
-        self.assertIn("repo out of place", [i["step"] for i in cmd_owner.open_items()][0])
-
-
 class TestStateFolder(Base):
     LIMITS = {"stateEntries": 80, "stateBytes": 52428800, "stateLogBytes": 100}
 

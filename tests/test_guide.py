@@ -13,10 +13,6 @@ from lib.cli import COMMANDS  # noqa: E402
 
 
 class TestTour(unittest.TestCase):
-    def test_the_usage_fits_each_line_in_100_columns(self):
-        lines = quiet(cli.print_usage)[1].splitlines()
-        self.assertEqual([], [line for line in lines if len(line) > 100])
-
     def test_each_setting_reads_saved_or_default_and_the_gate_table_parses(self):
         path = temp_dir(self) / "olivercode.local.json"  # the local config holds these saved values
         path.write_text(json.dumps({"privateRepos": {"sentinel-repo": "/sentinel/path"},

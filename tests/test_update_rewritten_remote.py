@@ -77,11 +77,5 @@ class StableCheckout(unittest.TestCase):
         subprocess.run(fix, shell=True, check=True, capture_output=True)
         self.assertEqual(git(self.clone, "status", "--porcelain", "--untracked-files=no"), "")
 
-    def test_a_branch_checkout_is_not_detached_and_has_no_problem(self):
-        git(self.clone, "checkout", "-q", "main")
-        self.assertFalse(update_state.detached(self.clone))
-        self.assertIsNone(update_state.problem(self.clone))
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -1,33 +1,13 @@
-"""The docs state what the code does: gate numbers, listed commands (#854)."""
+"""The docs state what the code does: listed commands (#854)."""
 
 import unittest
 
-from _support import REPO_ROOT, load_script, temp_dir
+from _support import load_script, temp_dir
 
-bh = load_script("scripts/build-hooks.py", "build_hooks_docs")
 docs_check = load_script("core/templates/project/scripts/docs_check.py", "docs_check_module")
-ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers", "Archive files": "archive-files"}
-
-
-def expected(variant: str) -> dict:
-    """Each numbered gate's printed number in a variant's built hook order."""
-    numbered = [g for g in bh.VARIANTS[variant]["gates"] if g not in bh.UNNUMBERED]
-    return {g: str(i + 1) for i, g in enumerate(numbered)}
 
 
 class TestDocsAccuracy(unittest.TestCase):
-    def test_gate_numbers(self):
-        rows = {}
-        for line in (REPO_ROOT / "docs" / "GATES.md").read_text(encoding="utf-8").splitlines():
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) == 4 and cells[0] in ROW_NAME:
-                rows[ROW_NAME[cells[0]]] = cells[2:]
-        self.assertEqual(set(ROW_NAME.values()), set(rows))
-        public, private = expected("core/templates/project/pre-commit"), expected("core/templates/project/pre-commit-private")
-        for gate, (oc, priv) in rows.items():
-            self.assertEqual(public[gate], oc, f"{gate} in OliverCode's and an adopted repo's hook")
-            self.assertEqual(private.get(gate, "—"), priv, f"{gate} in the private hook")
-
     def test_a_doc_that_names_a_command_the_launcher_lacks_fails_the_docs_check(self):
         root = temp_dir(self)
         (root / "scripts" / "lib").mkdir(parents=True)

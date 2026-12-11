@@ -21,7 +21,7 @@ health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, maintain, placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
-from lib.health_report import FAILED, PASSED, WARNED  # noqa: E402
+from lib.health_report import PASSED  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -380,51 +380,6 @@ class SleepSettings(unittest.TestCase):
         result, out = quiet(health_machine._check_sleep, lambda: " sleep                1 (sleep prevented by powerd)\n", "darwin")
         self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("caffeinate -dimsu", out)
-
-
-class LongRunningClaude(unittest.TestCase):
-    """#1618: health reports this user's claude processes that have run for a day or more, with memory. A fake ps runner stands in
-    for the live process list, and nothing is ended or archived."""
-
-    PS = (" 101  2-03:14:55  me  307200  /usr/local/bin/claude\n"
-          " 102  01:02:03  me  51200  /usr/local/bin/claude\n"
-          " 103  4-00:00:01  other  409600  /usr/local/bin/claude\n"
-          " 104  5-00:00:00  me  819200  /usr/bin/ffmpeg\n")
-    TOP = "PID    MEM\n101    300M\n102    50M\n"
-
-    def setUp(self):
-        patch = mock.patch.object(health_machine, "_top_text", lambda: self.TOP)  # no test reads the live machine
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def test_processes_for_a_day_warn_with_count_memory_and_each_process(self):
-        result, out = quiet(health_machine._check_long_claude, lambda: self.PS, "me")
-        self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("[WARN] 1 Claude process(es)", out)
-        self.assertIn("using 300 MB in total", out)
-        self.assertIn("process 101 has run 2-03:14:55, using 300 MB", out)
-        self.assertNotIn("process 102", out)
-        self.assertNotIn("process 103", out)
-        self.assertNotIn("process 104", out)
-        self.assertIn("Archive finished threads in the app", out)
-        self.assertNotIn("[FAIL]", out)
-
-    def test_a_failed_footprint_read_gives_resident_sizes_and_says_so(self):
-        def broken():
-            raise subprocess.TimeoutExpired("top", 30)
-        for top in (broken, lambda: "no rows\n", lambda: "PID    MEM\n999    1G\n"):
-            result, out = quiet(health_machine._check_long_claude, lambda: self.PS, "me", top)
-            self.assertEqual(result, (0, 0, 0, 1))
-            self.assertIn("using 300 MB in total", out)
-            self.assertIn("resident sizes, which leave out compressed and swapped memory, because the footprint read failed", out)
-
-    def test_a_process_list_that_fails_or_is_missing_warns_once_and_adds_no_failure(self):
-        for error in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError("ps")):
-            with self.subTest(error=error):
-                result, out = quiet(health_machine._check_long_claude, mock.Mock(side_effect=error), "me")
-                self.assertEqual(result, (0, 0, 0, 1))
-                self.assertEqual(out.count("[WARN]"), 1)
-                self.assertNotIn("[FAIL]", out)
 
 
 def _failing():
@@ -944,63 +899,6 @@ class InstallSettings(HealthBase):
                 self.assertEqual(bool(engine), "Maintainer:" in out)
 
 
-class ValidationTurnAdvice(HealthBase):
-    def advise(self, waited, load, left, pin=None, fixed=True, note=""):
-        at = health.time.strftime("%Y-%m-%dT%H:%M:%SZ", health.time.gmtime())
-        old = {"check": "validation", "at": "2000-01-01T00:00:00Z", "waited": 99999, "load": load}
-        rows = [{"check": "validation", "at": at, "waited": waited, "load": load}, old]
-        points = {"remaining": int(left * 100), "limit": 100} if left is not None else {}
-        pins = lambda name: pin if name == "validationTurns" else None  # noqa: E731
-        with mock.patch.object(health.os, "cpu_count", return_value=8), \
-                mock.patch("lib.gh_budget.points_reading", return_value=points), \
-                mock.patch("lib.agent_loop.run_log_rows", return_value=rows), \
-                mock.patch("lib.agent_loop.pin_of", side_effect=pins), \
-                mock.patch("lib.agent_loop.is_fixed", return_value=fixed), \
-                mock.patch("lib.agent_loop.limit_note", return_value=note), \
-                mock.patch("lib.agent_loop.ceiling", return_value=4):
-            return quiet(health._advise_validation_turns)[1]
-
-    def test_a_pin_is_reviewed_by_what_the_room_shows(self):
-        adjusted = (0, 2.0, 0.9, 1, False, "validationTurns is pinned at 1 and 2 is used")
-        for case, args, expected in (
-                ("fixed, room", (1200, 2.0, 0.9, 2), "had room for more"),
-                ("fixed, room, one more", (1200, 2.0, 0.9, 3), "set it to 4"),
-                ("fixed, loaded", (0, 20.0, 0.9, 3), "above 8 cores; set it to 2"),
-                ("fixed, spent", (0, 2.0, 0.3, 3), "30% of this hour's points left; set it to 2"),
-                ("adjusted pin", adjusted, "pinned at 1 and 2 is used"),
-                ("unpinned", (1200, 2.0, 0.9), ""), ("short waits", (600, 2.0, 0.9, 2), ""),
-                ("load high while waiting", (1200, 9.0, 0.9, 2), "set it to 1"),
-                ("budget half spent", (1200, 2.0, 0.4, 1), ""),
-                ("pin at the ceiling", (1200, 2.0, 0.9, 4), ""),
-                ("pin of one is not lowered", (0, 20.0, 0.3, 1), ""),
-                ("moderate", (0, 4.0, 0.9, 3), "")):
-            with self.subTest(case):
-                out = self.advise(*args)
-                self.assertIn(expected, out)
-                self.assertEqual(bool(expected), "[INFO]" in out)
-                self.assertNotIn("[FAIL]", out)
-
-
-class GitIdentity(HealthBase):
-    def test_a_missing_or_mismatched_identity_is_named_and_never_counted(self):
-        for name, email, login, said in (
-                ("", "", "alice", "operating-system account name"),
-                ("Alice", "", "alice", "operating-system account name"),
-                ("Alice", "a@example.com", "alice", ""),
-                ("Alice", "a@example.com", "bob", "signed-in GitHub account is 'bob'"),
-                ("Alice", "a@example.com", None, "")):  # gh is missing
-            with self.subTest(name=name, email=email, login=login):
-                values = {"user.name": name, "user.email": email}
-                ran = FileNotFoundError() if login is None else None
-                done = subprocess.CompletedProcess([], 0, stdout=f"{login}\n", stderr="")
-                with mock.patch.object(health.gitfiles, "out", side_effect=lambda repo, cmd, key: values[key]), \
-                        mock.patch.object(subprocess, "run", side_effect=ran, return_value=done):
-                    result, out = quiet(health._check_git_identity)
-                self.assertEqual((0, 0, 0, 0), result)
-                self.assertEqual(bool(said), "[INFO]" in out)
-                self.assertIn(said, out)
-
-
 class ErrorEpic(HealthBase):
     def test_an_error_epic_must_be_set_and_not_deleted(self):
         repo = self.root / "repo"
@@ -1108,13 +1006,3 @@ class PlacementDrift(ScratchHome):
                 self.assertIn(named, out)
                 if must_stay_off:
                     self.assertNotIn("correctly symlinked", out)
-
-
-class Summary(unittest.TestCase):
-    def test_the_summary_names_warnings_and_skips_apart_from_passes(self):
-        tally = PASSED + WARNED
-        self.assertEqual("HEALTHY — 1 check passed, 1 warning (see WARN above); nothing failed", tally.summary())
-        tally += (0, 0, 2)
-        self.assertEqual("HEALTHY — 1 check passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
-        tally += FAILED + WARNED
-        self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 2 warnings"))

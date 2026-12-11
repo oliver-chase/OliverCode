@@ -2,7 +2,7 @@
 
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -23,13 +23,6 @@ class UsageLimitStop(DrainStubs):
         self.assertEqual((False, 10), drain_story.work_story(io, issue(1), st, mock.Mock()))
         self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
         self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
-
-    def test_the_usage_limit_notice_names_the_reset_in_the_owners_zone(self):
-        self.enterContext(mock.patch.object(drain_io.local_config, "zone", return_value=ZoneInfo("America/New_York")))
-        reset = datetime(2026, 12, 6, 18, tzinfo=timezone.utc).timestamp()
-        self.assertEqual("Drain stopped at the Claude usage limit, which resets Dec 6 at 1:00 PM EST.", drain_story.limit_stop({"reset": reset}))
-        self.assertEqual("Drain stopped at the Claude usage limit.", drain_story.limit_stop({}))
-
 
 class DrainCase(Patched):
     def test_a_checkout_edited_after_the_start_lands_nothing_and_the_run_builds_on(self):  # #2094

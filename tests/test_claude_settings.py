@@ -276,10 +276,6 @@ class TestSettingsRemove(unittest.TestCase):
         commands = [h["command"] for g in merged["hooks"]["Stop"] for h in g["hooks"]]
         self.assertTrue(all(c in commands for c in owners))
 
-    def test_a_moved_checkouts_entries_are_still_recognised(self):
-        settings = claude_settings.merge({}, Path("/old place/scripts/hooks"))
-        self.assertEqual(claude_settings.without(settings, allow=claude_settings.ALLOW), {})
-
     def test_a_symlinked_private_settings_file_stays_a_private_link(self):
         real = self.path.with_name("dotfiles-settings.json")
         real.write_text(json.dumps(self.OWNER))

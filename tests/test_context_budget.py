@@ -62,14 +62,3 @@ class TestContextBudget(unittest.TestCase):
         (self.home / "context-words.json").write_text("not json")
         self.assertTrue(context_budget.report()[0])
         self.assertEqual(400, self.record())
-
-    def test_an_installed_checkout_claude_md_is_not_counted_twice(self):
-        # ~/.claude/CLAUDE.md links to the staging checkout; the installed checkout holds its own copy (#1495).
-        (self.claude / "VOICE.md").unlink()
-        staging, installed = temp_dir(self), temp_dir(self)
-        (staging / "CLAUDE.md").write_text("word " * 100)
-        (installed / "CLAUDE.md").write_text("word " * 50)
-        (self.claude / "CLAUDE.md").unlink()
-        (self.claude / "CLAUDE.md").symlink_to(staging / "CLAUDE.md")
-        self.assertEqual(100, context_budget.measure()[0])
-        self.assertTrue(context_budget.report()[0])

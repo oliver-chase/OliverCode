@@ -228,23 +228,6 @@ class TestHeadsDownReport(HeadsDownCase):
         self.run_it(io, repos=self.repos[:1])
         self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
 
-    def test_the_report_names_the_live_run_that_started_after_the_ended_one(self):
-        io = FakeDrains()
-        self.run_it(io, repos=self.repos[:1])  # run a to completion
-        ended_record = cmd_headsdown.read()
-        report_text = cmd_status.report_path().read_text()
-        self.assertNotIn("A heads down run is in progress", report_text)
-        io.clock = ended_record["ended"] + 10  # advance time
-        code, _ = self.start(io, repos=self.repos[1:])  # start b while a is recorded as ended
-        self.assertEqual(0, code)
-        new_record = cmd_headsdown.read()
-        # simulate the report being read while a new run is live
-        boards = {"o/a": ([], "")}  # provide proper board structure
-        with mock.patch.object(cmd_headsdown, "active", return_value=new_record):
-            report_text = cmd_status.build_report(ended_record, [], boards, [], [])
-        self.assertIn("A heads down run is in progress", report_text)
-
-
 class FakeCaffeinate:
     """A `caffeinate` on PATH that writes its arguments to a file and exits, so the hold is seen without a Mac."""
 

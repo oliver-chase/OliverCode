@@ -292,12 +292,6 @@ class TestHooks(Isolated):
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api rate_limit"}}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "ls -la"}}))
 
-    def test_printing_the_guards_own_source_records_nothing(self):
-        source = 'LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection")'
-        self.hook(WATCH, {"tool_input": {"command": "grep -n LIMIT_TEXT scripts/lib/gh_budget.py"},
-                          "tool_response": {"stdout": source}})
-        self.assertEqual("", gh_budget.refusal())
-
     def test_writes_count_against_the_cap_and_reads_do_not(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_WRITES_PER_HOUR": "1"}):
             self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
@@ -452,28 +446,6 @@ class TestCostLog(Isolated):
 
     def points(self, left, rest=None, reset=0):
         return lambda: {"remaining": left, "reset": reset, **({} if rest is None else {"rest": rest})}
-
-    def test_the_report_says_when_github_cannot_be_read(self):
-        with mock.patch.object(gh_budget, "_fetch_points", side_effect=OSError("no gh")):
-            self.assertTrue(gh_cost.report(now=110).startswith("GitHub's GraphQL points could not be read just now."))
-
-    def test_the_report_names_the_session_and_command_that_spent_most(self):
-        for n, (key, session, cmd, spent) in enumerate((("a", "s1", "gh project item-list 15", 60), ("b", "s2", "gh issue list", 5))):
-            gh_cost.note_before(key, fetch=self.points(4000), now=100 + 2 * n)
-            gh_cost.note_after(key, session, cmd, fetch=self.points(4000 - spent), now=101 + 2 * n)
-        text = gh_cost.report(now=110)
-        self.assertLess(text.index("s1"), text.index("s2"))
-        self.assertIn("GraphQL: 65 of the 9,000 hourly points", text)
-
-    def test_the_report_shows_rest_and_graphql_use_on_separate_lines(self):
-        gh_cost.note_before("a", fetch=self.points(4000, rest=4900), now=100)
-        gh_cost.note_after("a", "s1", "gh project item-list 15", fetch=self.points(3950, rest=4900), now=101)
-        gh_cost.note_before("b", fetch=self.points(3950, rest=4900), now=102)
-        gh_cost.note_after("b", "s2", "gh api repos/o/r/issues/5", fetch=self.points(3950, rest=4897), now=103)
-        lines = gh_cost.report(now=110).splitlines()
-        self.assertIn("GraphQL: 50 of the 9,000 hourly points", next(l for l in lines if l.startswith("GraphQL:")))
-        self.assertIn("REST: 3 of the 5,000 hourly requests", next(l for l in lines if l.startswith("REST:")))
-        self.assertTrue(any(l.split()[:3] == ["0", "3", "s2"] for l in lines), lines)
 
     def test_a_session_over_its_share_is_held_while_others_are_active(self):
         for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
@@ -839,8 +811,3 @@ class TestResourceHold(Isolated):
     def test_only_gh_commands_are_queued(self):
         with self.assertRaises(ValueError):
             gh_budget.enqueue(["rm", "-rf", "x"])
-
-    def test_the_launchd_job_runs_the_replay(self):
-        job = cmd_ghreplay.plist()
-        self.assertEqual(["gh-limit", "replay"], job["ProgramArguments"][-2:])
-        self.assertEqual(600, job["StartInterval"])

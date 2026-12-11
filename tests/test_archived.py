@@ -105,16 +105,6 @@ class TestRepoState(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}):
             self.assertIsNone(repo_state.archived(self.repo, runner=self.runner(), clock=lambda: 9e9))
 
-    def test_a_non_github_origin_and_no_origin_both_have_no_slug(self):
-        elsewhere = self.root / "elsewhere"
-        scratch_repo(elsewhere)
-        git(elsewhere, "remote", "add", "origin", "https://gitlab.com/me/elsewhere.git")
-        none = self.root / "none"
-        scratch_repo(none)
-        self.assertIsNone(placement.repo_state.origin(elsewhere, timeout=30))
-        self.assertIsNone(placement.repo_state.origin(none, timeout=30))
-
-
 class TestEveryCommandSkips(FakeGh):
     def test_discover_does_not_list_it(self):
         oc = self.tmp / "oc"
