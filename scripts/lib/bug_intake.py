@@ -10,9 +10,9 @@ from pathlib import Path
 
 from lib import agent_loop, cmd_owner, failure_log, open_issues, slowdowns as slow_check  # the alias: bug_speed defines slowdowns()
 from lib.bug_speed import (
-    SLOW_RUNS, close_recovered, queue_slowdown, scheduled_task, slow_validation, slowdown_task, slowdowns, speed_story_text, task_slowdowns,
+    close_recovered, queue_slowdown, scheduled_task, slowdown_task, slowdowns, task_slowdowns,
 )
-from lib.intake import api_json, engine_checkout, epic_of, epic_state, failed_ci_run, file_story, gh_api, public_text, refused, signature, story_card
+from lib.intake import api_json, engine_checkout, epic_of, failed_ci_run, file_story, gh_api, public_text, refused, signature
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
 
 
@@ -161,9 +161,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     A rise is read once until it recovers, never reopens a story and is never held: its one owner line carries the proposed fix and the story, or why
     none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read.
     A scheduled task's rise is read once across all repos and files no story: its line carries the proposed fix and says why.
-    Last, a repo whose validation runs past its budget (slow_validation) gets one speed story for that budget, with no reader. None is filed while
-    the slowdown check has an open story for its test run. Each such run prints one line: on stderr with the reason when the story could not be filed, and
-    nothing is recorded, so a later run tries again. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
+    A slow test run is one such rise, so the slowdown rule of slowdowns.py is the only one that says validation is slower than usual. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
@@ -180,7 +178,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     if refused(slug, root, gh, asked):
         return 0
     rows = agent_loop.run_log_rows()
-    over = slow_validation(root, rows)
     branch = agent_loop.default_branch(root)
     opened = open_issues.fetch(slug)
     data = read_seen()
@@ -261,9 +258,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             if why is None:
                 created, entry["story"], entry["filed_on"] = True, story["story"], story["filed_on"]
                 if where == root:
-                    open_numbers.add(entry["story"])  # it covers a speed story in this same run
+                    open_numbers.add(entry["story"])  # a later rise this run finds it open
                 else:
-                    entry["repo"] = str(where)  # its number is that repo's, which the speed story's check reads
+                    entry["repo"] = str(where)  # its number is that repo's, so later runs read its state there
                 outcome = f"Filed as story {'' if where == root else agent_loop.origin_of(where)}#{story['story']}."
             else:
                 entry["not_filed"] = why  # no body is kept, so the held loop never files it after the line has said why
@@ -274,43 +271,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         seen[c["sig"]] = entry
         return created
 
-    def speed_story() -> bool:
-        """File the speed story OVER asks for, once for this repo and budget, and print one line. True when it was filed."""
-        sig, rise = f"speed:{slug.lower()}:{over['budget']:g}", f"slowdown:{slug.lower()}:test run"
-        said = (f"{over['repo']} validation is slow: its last {SLOW_RUNS} counted runs took at least {min(over['times'])}s against a {over['budget']}s budget. "
-                f"The slowest part is {next(iter(over['slowest']), 'not recorded')}.")
-        covered = sig in seen or any(f"({mark})" in str(i.get("body") or "") for i in opened or [] for mark in (sig, rise))
-        why = "GitHub could not be read" if opened is None else None
-        earlier = seen.get(rise, {})
-        if not covered and not why and earlier.get("story"):
-            if "repo" not in earlier:
-                covered = earlier["story"] in open_numbers
-            else:  # filed in OliverCode's origin, whose open issues were not listed
-                state = epic_state(agent_loop.origin_of(Path(earlier["repo"])), earlier["story"], gh)
-                covered = state == "open"
-                if state == "unreadable":
-                    why = "the slowdown check's story could not be read"
-        if covered:
-            say(said)
-            return False
-        if not why:
-            title, body = speed_story_text(over, root, sig)
-            card = {"priority": "P1", "size": "S", **story_card(cfg)}
-            entry = {"verdict": "speed", "repo": str(root), "title": title, "body": body, "fields": card}
-            if problems := check_body(body, files=False, root=root, fit=True, new=True):
-                why = format_failure(problems)
-            else:
-                why = file_entry(entry, quiet=True)
-            if why is None:
-                seen[sig] = entry
-                say(f"{said} Filed as speed story #{entry['story']}.")
-                return True
-        print(f"{said} No speed story was filed: {why or 'its errorEpic could not be read'}.", file=sys.stderr)
-        return False
-
     if opened is None:  # GitHub is held or unreadable, so the next run reads again
-        if over:
-            speed_story()
         return 0
     new = 0
     try:
@@ -390,8 +351,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                     continue
                 entry.update(drafted)
                 new += file_entry(entry) is None
-        if over:  # after the rises, so a story the slowdown check just filed covers it
-            new += speed_story()
     finally:
         try:
             failure_log.write_private(seen_path(), json.dumps(data, indent=1))

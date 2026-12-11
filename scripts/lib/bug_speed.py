@@ -1,10 +1,8 @@
-"""Rise and speed helpers of bug intake: a slowdown in a repo's run log, a scheduled task's rise, and the speed story for a slow validation."""
+"""Rise helpers of bug intake: a slowdown in a repo's run log and a scheduled task's rise. slowdowns.py decides what slower than usual is."""
 
 from __future__ import annotations
 
 import datetime
-import json
-import math
 import statistics
 import time
 from pathlib import Path
@@ -12,18 +10,11 @@ from pathlib import Path
 from lib import agent_loop, cmd_owner, failure_log, gitfiles, smoke_runner
 from lib import slowdowns as slow_check  # the alias: this module defines slowdowns()
 from lib.intake import landing
-from lib.local_config import OC_ROOT, backlog_config, claude_dir, local_time
+from lib.local_config import OC_ROOT, claude_dir, local_time
 
 
-VALIDATION_CODE = [f"scripts/lib/{n}.py" for n in
-                   ("smoke_runner", "validate_gates", "validated", "agent_loop", "cmd_land")]
-SLOWEST_MODULES = 5  # the saved test modules a speed story and the reader of a test run rise are given
-
-
-VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds and no usual time is measured
-VALIDATION_FLOOR = 60  # seconds, the least a measured budget may be
-SLOW_RUNS = 3  # the newest counted drain validations that must each run past the budget before a repo is reported slow
-USUAL_RUNS = 10  # counted drain validations that measure a repo's usual time on this computer
+SLOWEST_MODULES = 5  # the saved test modules the reader of a test run rise are given
+VALIDATION_BUDGET = 300  # seconds, the longest cmd_land lets one validation take
 
 
 def counted_validations(rows: list[dict], name: str, slug: str, timed: bool = False) -> list:
@@ -58,74 +49,6 @@ def slowest_modules(root: Path) -> list[str]:
     """Up to SLOWEST_MODULES of the test runner's saved timings of ROOT, slowest first, each as "name at 1.0s"."""
     ranked = sorted(smoke_runner.load_timings(root).items(), key=lambda item: -item[1])[:SLOWEST_MODULES]
     return [f"{module} at {seconds:.1f}s" for module, seconds in ranked]
-
-
-def validation_budget(root: Path, cfg: dict, counted: list[int]) -> tuple[float, str]:
-    """(budget, where it came from) for ROOT: the backlog config's validationBudgetSeconds, else a
-    margin over the usual time, rounded up and kept between VALIDATION_FLOOR and VALIDATION_BUDGET,
-    else VALIDATION_BUDGET. slow_validation calls this. The usual time is kept in bug-seen.json
-    under "usual": the lower of the recorded one and the median of the newest USUAL_RUNS counted
-    validations, so it only tightens; None until a record or USUAL_RUNS counted validations."""
-    budget = cfg.get("validationBudgetSeconds")
-    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0:
-        return budget, "validationBudgetSeconds in the backlog config"
-    from lib import bug_intake  # local import: bug_intake loads this module
-    data = bug_intake.read_seen()
-    usual = data.setdefault("usual", {}).get(root.name)
-    if len(counted) >= USUAL_RUNS:
-        median = round(statistics.median(counted[-USUAL_RUNS:]))
-        if usual is None or median < usual:
-            usual = data["usual"][root.name] = median
-            failure_log.write_private(bug_intake.seen_path(), json.dumps(data, indent=1))
-    if usual is None:
-        return VALIDATION_BUDGET, "the default; validationBudgetSeconds in the backlog config overrides it"
-    budget = min(VALIDATION_BUDGET, max(VALIDATION_FLOOR, math.ceil(usual * 1.25 / 10) * 10))
-    return budget, f"1.25 times the usual {usual}s on this computer; validationBudgetSeconds in the backlog config overrides it"
-
-
-def slow_validation(root: Path, rows: list[dict]) -> dict | None:
-    """{"repo", "times", "budget", "budget_from", "slowest"} when each of ROOT's newest SLOW_RUNS
-    counted drain validations ran past its budget, else None. `times` are those SLOW_RUNS, oldest
-    first, `budget_from` is validation_budget's source and `slowest` is slowest_modules. It reads
-    ROWS (the run log) and the repo's files, and it makes no model call."""
-    try:
-        cfg = backlog_config(root)
-    except (OSError, ValueError):
-        return None
-    slug = f"{cfg.get('repoOwner')}/{cfg.get('repoName')}"
-    counted = counted_validations(rows, root.name, slug)
-    budget, source = validation_budget(root, cfg, counted)
-    newest = counted[-SLOW_RUNS:]
-    if len(newest) < SLOW_RUNS or min(newest) <= budget:
-        return None
-    return {"repo": root.name, "times": newest, "budget": budget, "budget_from": source, "slowest": slowest_modules(root)}
-
-
-def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
-    """(title, body) of the speed story for SLOW, a slow_validation result, written with no model call. It has no Files area line, so the drain
-    names its files, and its epic is #0 until it is filed."""
-    from lib import cmd_fleet  # local import: cmd_fleet loads the modules that import this one
-    name, budget = slow["repo"], f"{slow['budget']:g}"
-    older = cmd_fleet.runner_state(OC_ROOT, root) == "older"
-    facts = [f"Budget: {budget}s, from {slow['budget_from']}.",
-             f"The newest {SLOW_RUNS} counted drain validations, oldest first: {', '.join(f'{s}s' for s in slow['times'])}.",
-             f"Slowest test modules the test runner saved: {', '.join(slow['slowest']) or 'none recorded'}."]
-    if older:
-        facts.append(f"{cmd_fleet.RUNNER} is an older copy of OliverCode's test runner.")
-    body = (f"**As the owner**, I want {name}'s validation to run faster, so that test time comes down.\n\n"
-            "```gherkin\nFeature: Faster validation\n  Scenario: The slow parts run faster\n"
-            f"    Given each of the newest {SLOW_RUNS} drain validations ran past the {budget} second budget\n"
-            f"    When the slowest modules{' and the older test runner copy' if older else ''} named below are made to run faster\n"
-            "    Then the validation time is recorded before and after the change\n"
-            "    And every test and assertion is kept\n"
-            "    And closing the story does not require reaching the budget\n```\n\n" + "\n".join(facts) + "\n\n" +
-            "Existing coverage checked: bug intake found no open speed story and no open slowdown story for this test run. "
-            "Second opinion skipped: bug intake wrote this from the run log with no model call.\n\n"
-            "Fit: the smallest change that speeds up the parts named, in the code that exists.\n\n"
-            "Repeatable: yes, once for each repo and budget.\n\n"
-            "Left out: the test modules the run log does not name, because the budget breach comes from the slowest ones.\n\n"
-            f"Epic: #0\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\nFound by bug intake ({sig}).\n")
-    return f"Speed up {name} validation, which runs past its {budget}s budget"[:120], body
 
 
 def repo_rows(rows: list[dict], slug: str) -> list[dict]:
@@ -285,37 +208,8 @@ def run_pace(landed: int, began: float) -> dict:
     return pace
 
 
-def _fall(rows: list[dict], name: str) -> list[str]:
-    """How the last day's runs of repo NAME are slower than the 7 days before: median full-run
-    seconds over 1.5 times, or landings per hour under two thirds."""
-    day, week = _since(86400), _since(8 * 86400)
-    ends = [r for r in rows if r.get("stage") == "run-end" and r.get("repo") == name
-            and r.get("landed") and r.get("at", "") >= week]
-    said = []
-    for key, what, low, high in (("smokeSeconds", "median test seconds", 0, 1.5),
-                                 ("perHour", "landings per hour", 2 / 3, float("inf"))):
-        now = [r[key] for r in ends if key in r and r["at"] >= day]
-        was = [r[key] for r in ends if key in r and r["at"] < day]
-        if now and was:
-            new, old = statistics.median(now), statistics.median(was)
-            if not old * low <= new <= old * high:
-                said.append(f"{what} {old:g} before, {new:g} now")
-    return said
-
-
-def pace_said(root: Path, pace: dict) -> str:
-    """The closing line's pace figures. A slower day also gets one owner line naming both figures
-    and the validation commits of that day."""
-    try:
-        if said := _fall(agent_loop.run_log_rows(), root.name):
-            commits = gitfiles.out(root, "log", "--since=1 day ago", "--format=%h %s", "--",
-                                   *VALIDATION_CODE)
-            changed = "; ".join(commits.splitlines()[:5]) or "none"
-            cmd_owner.add("bug-intake", f"The drain of {root.name} slowed: {', '.join(said)}. "
-                          f"Validation code changed in the last day: {changed}",
-                          extra={"slowdown": True}, key=f"drain-pace-{root.name}")
-    except Exception:  # noqa: BLE001 -- as above
-        pass
+def pace_said(pace: dict) -> str:
+    """The closing line's pace figures, or "" when the run measured no test seconds."""
     if "smokeSeconds" not in pace:
         return ""
     return (f" Pace: {pace['perHour']:g} landings per hour, tests {pace['smokeSeconds']:g}s on "

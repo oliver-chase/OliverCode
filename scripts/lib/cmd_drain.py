@@ -757,7 +757,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
-            ended += bug_speed.pace_said(repo, pace)
+            ended += bug_speed.pace_said(pace)
             skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
             if not state.get("handed"):  # the drain on the new code tells the owner when it ends
                 drain_io.notify(f"{ended}{skipped_summary(skipped, repo.name)}")
