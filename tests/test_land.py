@@ -962,6 +962,10 @@ class TestStorySizeGate(Base):
         refused = land_gate.growth(self.wt, "origin/main", "main", "")
         self.assertIn("adds 33 net line(s), tests included", refused)
         self.assertEqual(0, land_gate.small_growth(self.wt, "main", ""))
+        git(self.wt, "commit", "-q", "--amend", "-m", "Grow more (#9)", "-m",
+            "Adds: about 33 lines")
+        # the commit's own line counts
+        self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", ""))
 
     def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):
         self.body = ("Files area: new.py\nCreates: new.py\n"
