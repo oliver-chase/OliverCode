@@ -70,7 +70,7 @@ class TestPlacementDrift(ScratchHome):
     def test_no_claude_skills_folder_is_a_warning(self):
         (passed, failed, skipped, warned), out = self.drift()
         self.assertEqual((passed, failed, skipped, warned), (0, 0, 0, 1))
-        self.assertIn("~/.claude/skills/ not present", out)
+        self.assertIn("~/.claude/skills/ is not present", out)
 
     def test_a_checkout_nothing_links_to_is_a_warning_and_not_drift(self):
         self.skills.mkdir(parents=True)
