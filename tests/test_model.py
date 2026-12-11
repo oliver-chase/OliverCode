@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import model  # noqa: E402
@@ -24,7 +24,7 @@ class TestRunCli(unittest.TestCase):
     def call(self, stdout=REPLY, code=0, **kw):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")
         with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run:
-            out = model.run_cli("task", str(self.home), session="s1", **kw)
+            out = model.run_cli("task", kw.pop("cwd", str(self.home)), session="s1", **kw)
         return run, out
 
     def test_the_reply_session_and_tokens_come_back_in_the_result(self):
@@ -52,6 +52,21 @@ class TestRunCli(unittest.TestCase):
             self.assertEqual((True, True, False), (fence["sandbox"]["enabled"], fence["sandbox"]["failIfUnavailable"], fence["sandbox"]["allowUnsandboxedCommands"]))
             self.assertTrue(fence["permissions"]["blockWritesOutsideWorkingDirectories"])
             self.assertIn("Read(~/.ssh/**)", fence["permissions"]["deny"])
+
+    def test_a_linked_worktree_may_write_its_git_folder_and_the_main_repos_objects_and_refs_but_not_hooks_or_config(self):
+        main = scratch_repo(self.home / "main")
+        git(main, "commit", "-q", "--allow-empty", "-m", "x")
+        os.rename(main / ".git", main / ".git.nosync")  # the layout of a repo in a synced folder: .git is a link to .git.nosync
+        os.symlink(".git.nosync", main / ".git")
+        work = self.home / "work"
+        git(main, "worktree", "add", "-q", "-b", "story/1", str(work))
+        fence = lambda folder: json.loads(self.argv(cwd=folder)[self.argv(cwd=folder).index("--settings") + 1])["sandbox"]
+        allowed = fence(str(work))["filesystem"]["allowWrite"]
+        common = (main / ".git.nosync").resolve()
+        self.assertIn(str(common / "objects"), allowed)
+        self.assertIn(str(common / "refs"), allowed)
+        self.assertFalse({str(common / "hooks"), str(common / "config"), str(common)} & set(allowed))
+        self.assertNotIn("filesystem", fence(str(main)))  # a main checkout gets no extra path
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]

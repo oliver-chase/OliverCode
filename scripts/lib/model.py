@@ -38,6 +38,18 @@ FENCE = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandbox
 OWNER_SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")
 
 
+def worktree_writes(cwd: str) -> list[str]:
+    """What a sandboxed commit in a linked worktree writes beyond its folder: the worktree's own git folder and the main repo's objects, refs, logs and
+    packed-refs. The main repo's hooks and config stay closed. [] for a folder that is no linked worktree, or when git cannot say."""
+    def where(flag):
+        ran = subprocess.run(["git", "-C", cwd, "rev-parse", flag], capture_output=True, text=True)
+        return (Path(cwd) / ran.stdout.strip()).resolve() if ran.returncode == 0 and ran.stdout.strip() else None
+    own, common = where("--absolute-git-dir"), where("--git-common-dir")
+    if not own or not common or own == common:
+        return []
+    return [str(p) for p in (own, common / "objects", common / "refs", common / "logs", common / "packed-refs")]
+
+
 STDERR_TAIL = 800  # characters of the CLI's stderr a result keeps (#877)
 
 
@@ -104,7 +116,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
     if project:
         argv += ["--setting-sources", "project,local"]
-    argv += ["--settings", json.dumps({**FENCE, **(json.loads(project_settings()) if project else {})})]
+    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": writes}}} if (writes := worktree_writes(cwd)) else FENCE
+    argv += ["--settings", json.dumps({**fence, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
     if system:
