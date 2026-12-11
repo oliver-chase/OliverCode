@@ -543,7 +543,7 @@ def _converge_local_config() -> list[str]:
                 kept.append(item)
         if len(kept) < len(value):
             data[key] = kept
-            lines.append(f"[DEDUPED] {key}: named more than once, now listed once each ({len(value) - len(kept)} repeat(s) dropped)")
+            lines.append(f"[DEDUPED] {key}: listed once (repeats: {len(value) - len(kept)})")
     if not lines:
         return warnings
     backups = failure_log.home() / "backups"

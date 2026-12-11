@@ -41,15 +41,15 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
     """
     print("\nSkill links:")
     if skills_root is None:
-        print("  [INFO] no skills folder set for this machine (skillsRoot) — not checked")
+        print("  [INFO] no skills folder set for this machine (skillsRoot), so none was checked.")
         return 0, 0, 0
     target_dir = _claude_dir() / "skills"
 
     if not skills_root.is_dir():
-        print(f"  [WARN] skills folder {skills_root} not found — skipping")
+        print(f"  [WARN] skills folder {skills_root} was not found, so none was checked.")
         return 0, 0, 0, 1
     if not target_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ not present — skipping")
+        print("  [WARN] ~/.claude/skills/ is not present, so no link was checked.")
         return 0, 0, 0, 1
 
     non_skill_dirs = {"docs"}
@@ -64,7 +64,7 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
     declared.sort()
 
     if not declared:
-        print(f"  [WARN] {skills_root} holds no skill with a SKILL.md — skipping")
+        print(f"  [WARN] {skills_root} holds no skill with a SKILL.md to check.")
         return 0, 0, 0, 1
 
     passed = failed = 0
@@ -74,7 +74,7 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
         link = target_dir / name
         state = states[name]
         if state == "absent":
-            print(f"  [FAIL] {name}: not linked into ~/.claude/skills/ — invisible to the Skill tool")
+            print(f"  [FAIL] {name}: not linked into ~/.claude/skills/, so it is hidden.")
             failed += 1
         elif state == "broken":
             print(f"  [FAIL] {name}: symlink is broken (points at {link.readlink()})")
@@ -103,7 +103,8 @@ def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> tuple[i
     """Report a copy that lacks the current shared text, as (failed, warned): a warning for an older release, a failure for an edit."""
     old = _older_release(oc_root, name, (root / "docs" / name).read_bytes())
     what = "holds an older release of the shared text" if old else "changes the shared text"
-    print(f"  [{'WARN' if old else 'FAIL'}] {root.name}/docs/{name} {what} — copy it from {source} and keep its own sections after it")
+    print(f"  [{'WARN' if old else 'FAIL'}] {root.name}/docs/{name} {what}. "
+          f"Copy it from {source} and keep its own sections after it.")
     return int(not old), int(old)
 
 
@@ -121,10 +122,11 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, ...]:
     print("\nVoice copies:")
     canonical = oc_root / "docs" / "VOICE.md"
     if not canonical.is_file():
-        print("  [FAIL] docs/VOICE.md missing — CLAUDE.md imports it through ~/.claude/VOICE.md")
+        print("  [FAIL] docs/VOICE.md is missing. "
+              "CLAUDE.md imports it through ~/.claude/VOICE.md.")
         return 0, 1, 0
     if not skills_dir.is_dir():
-        print("  [INFO] ~/.claude/skills/ not present — not checked")
+        print("  [INFO] ~/.claude/skills/ is not present, so no copy was checked.")
         return 0, 0, 0
     suites = set()
     all_roots = set()
@@ -138,7 +140,7 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, ...]:
             if (root / "docs" / "VOICE.md").is_file():
                 suites.add(root)
     if not suites:
-        print("  [INFO] no installed suite ships docs/VOICE.md — not checked")
+        print("  [INFO] no installed suite ships a docs/VOICE.md to check.")
         return 0, 0, 0
     passed = failed = warned = 0
     text = canonical.read_bytes()
@@ -176,7 +178,7 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, ...]:
     # GTM and vendor content -- only the symlinked half is checkable from here.
     claude_skills_dir = _claude_dir() / "skills"
     if not claude_skills_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ not present — skipping")
+        print("  [WARN] ~/.claude/skills/ is not present, so no link was checked.")
         warned += 1
     else:
         skills_dir = oc_root / "skills"
@@ -193,7 +195,7 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, ...]:
             # OliverCode (fresh clone, fork, or scratch copy). That's a valid state, not
             # drift, because a stranger's fresh clone must report HEALTHY.
             print(f"  [WARN] this checkout is not the machine's installed OliverCode "
-                  f"(no ~/.claude/skills/ symlinks point here) — to install, see docs/SETUP.md")
+                  "(no ~/.claude/skills/ symlinks point here). To install, see docs/SETUP.md.")
             warned += 1
         elif missing:
             print(f"  [FAIL] not symlinked at ~/.claude/skills/: {', '.join(missing)}")
@@ -398,23 +400,21 @@ def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
             continue
         cfg = backlog_config(repo)
         epic = cfg.get("errorEpic")
+        src = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
+        fix = f"Set errorEpic to an open epic's issue number in {src}."
         if not isinstance(epic, int):
-            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
-            print(f"  [FAIL] {repo.name} has no errorEpic set — add the errorEpic key to {config_file}")
+            print(f"  [FAIL] {repo.name} has no errorEpic set. {fix}")
             failed += 1
             continue
-
         result = epic_of(repo, OC_ROOT, asked={})
         if result is None:
-            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
-            print(f"  [FAIL] {repo.name}'s errorEpic #{epic} could not be checked — set the errorEpic key to an open epic's issue number in {config_file}")
+            print(f"  [FAIL] {repo.name}'s errorEpic #{epic} could not be checked. {fix}")
             failed += 1
         elif result[2] == "deleted":
-            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
-            print(f"  [FAIL] {repo.name}'s errorEpic #{result[1]} is deleted — set the errorEpic key to an open epic's issue number in {config_file}")
+            print(f"  [FAIL] {repo.name}'s errorEpic #{result[1]} is deleted. {fix}")
             failed += 1
         elif result[2] not in ("open", "closed"):
-            print(f"  [INFO] {repo.name}'s errorEpic #{result[1]} could not be read — skipping")
+            print(f"  [INFO] {repo.name}'s errorEpic #{result[1]} could not be read.")
         else:
             print(f"  [OK] {repo.name}'s errorEpic #{result[1]} exists")
             passed += 1

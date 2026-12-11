@@ -110,7 +110,7 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
     if bool(tab.strip()) != bool(after.strip()):
         raise ValueError("a prepared step carries its tab and what happens after submit together")
     if tab.strip() and (command.strip() or error.strip()):
-        raise ValueError("a prepared step is the tab and the after-submit line, not a command and error")
+        raise ValueError("a prepared step takes only the tab and the after-submit line")
     if not tab.strip() and bool(command.strip()) != bool(error.strip()):
         raise ValueError("a step carries the command tried and its error together")
     with failure_log.locked(path()):  # the next id and the append are one step, so two writers never share an id
