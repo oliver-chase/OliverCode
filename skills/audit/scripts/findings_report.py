@@ -21,9 +21,12 @@ def _row(lens, priority, ids, where, defect, evidence, fix, issue):
             f"{fix} | {issue} |")
 
 
-def _unproven_row(f):
-    """The Findings row of an unproven finding: its blocker where the priority goes, and no
-    issue."""
+def _unfiled_row(f):
+    """The Findings row of a finding with no issue: a note, or an unproven one with its blocker
+    where the priority goes."""
+    if f["verdict"]["status"] == "confirmed":
+        return _row(f["lens"], f["priority"], f["id"], ", ".join(f["where"]), f["defect"],
+                    f["evidence"], f["fix"], "Note, not filed")
     where, defect = findings._cell(", ".join(f["where"])), findings._cell(f["defect"])
     return (f"| {f['lens'].capitalize()} | Unproven, no priority | {f['id']} | {where} | "
             f"{defect} | Blocker: {findings._cell(f['verdict']['blocker'])} | | |")
@@ -67,7 +70,7 @@ def _clean_rows(target, chunks):
 
 def _ready(led, session):
     """The checks report and report --full share: the coordinator, the cross pass, a verdict on
-    each finding, an issue on each confirmed one."""
+    each finding, an issue on each confirmed P0 or P1. A P2 note needs none."""
     findings._owner(led, session)
     if not led["cross"]:
         raise findings.Refused("the cross-cutting pass has not run. Fix: run cross first")
@@ -76,7 +79,8 @@ def _ready(led, session):
         raise findings.Refused(f"findings with no verdict: {', '.join(unjudged)}. "
                                "Fix: a fresh reader confirms, rejects or marks each one unproven")
     unfiled = [f["id"] for f in led["findings"]
-               if f["verdict"]["status"] == "confirmed" and not f["issue"]]
+               if f["verdict"]["status"] == "confirmed" and f["priority"] != "P2"
+               and not f["issue"]]
     if unfiled:
         raise findings.Refused(f"findings with no issue: {', '.join(unfiled)}. Fix: file each one")
 
@@ -91,8 +95,9 @@ def report(led, session):
     lines = list(TABLE_HEAD)
     for f in order:
         lines.append(_row(f["lens"], f["priority"], f["id"], ", ".join(f["where"]),
-                          f["defect"], f["evidence"], f["fix"], f"#{f['issue']}"))
-    lines += [_unproven_row(f) for f in unproven]
+                          f["defect"], f["evidence"], f["fix"], f"#{f['issue']}")
+                     if f["issue"] else _unfiled_row(f))
+    lines += [_unfiled_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
     lines += [row for lens, row in _clean_rows(led["target"], led["chunks"]).items()
               if lens not in seen]
@@ -135,7 +140,7 @@ def brief(led, session, epic):
     return "\n".join(lines)
 
 
-def _findings_lines_full(prose, by_issue, unproven, target, led):
+def _findings_lines_full(prose, by_issue, unfiled, target, led):
     """The Findings section for each lens: prose, table with issues and unproven findings."""
     findings_lines = []
     clean = _clean_rows(target, led["chunks"])
@@ -151,15 +156,15 @@ def _findings_lines_full(prose, by_issue, unproven, target, led):
                                  "; ".join(f["defect"] for f in mine),
                                  "; ".join(f["evidence"] for f in mine),
                                  "; ".join(f["fix"] for f in mine), f"#{issue}"))
-        rows += [_unproven_row(f) for f in unproven if f["lens"] == lens]
+        rows += [_unfiled_row(f) for f in unfiled if f["lens"] == lens]
         if len(rows) == 2 and lens in clean:
             rows.append(clean[lens])
         findings_lines += rows
     return findings_lines
 
 
-def _board_and_coverage(by_issue, unproven, state):
-    """Build board and coverage tables from issues and unproven findings."""
+def _board_and_coverage(by_issue, unfiled, state):
+    """Build board and coverage tables from issues and unfiled findings."""
     board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
@@ -169,10 +174,13 @@ def _board_and_coverage(by_issue, unproven, state):
         board.append(f"| #{issue} | {defect} | {pri} | {size} | {status} |")
         claims = ", ".join(f.get("claim") or f["id"] for f in fs)
         coverage.append(f"| #{issue} | {findings._cell(claims)} | {status} |")
-    for f in unproven:
-        claim = f.get("claim") or f["id"]
-        blocker = findings._cell(f["verdict"]["blocker"])
-        coverage.append(f"| {findings._cell(claim)} | Unproven: {blocker} | unproven, not filed |")
+    for f in unfiled:
+        claim = findings._cell(f.get("claim") or f["id"])
+        if f["verdict"]["status"] == "confirmed":
+            coverage.append(f"| {claim} | Note | not filed |")
+        else:
+            blocker = findings._cell(f["verdict"]["blocker"])
+            coverage.append(f"| {claim} | Unproven: {blocker} | unproven, not filed |")
     return board, coverage
 
 
@@ -198,9 +206,10 @@ def report_full(led, session, prose, target):
              else "Closed, not planned" if x["state"] == "CLOSED" else "Open" for x in issues}
     by_issue = {f["issue"]: [x for x in led["findings"] if x["issue"] == f["issue"]]
                 for f in led["findings"] if f["issue"]}
-    unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
-    findings_lines = _findings_lines_full(prose, by_issue, unproven, target, led)
-    board, coverage = _board_and_coverage(by_issue, unproven, state)
+    unfiled = [f for f in led["findings"]
+               if not f["issue"] and f["verdict"]["status"] != "rejected"]
+    findings_lines = _findings_lines_full(prose, by_issue, unfiled, target, led)
+    board, coverage = _board_and_coverage(by_issue, unfiled, state)
     findings_text = "\n".join(findings_lines).strip()
     board_text = "\n".join(board)
     coverage_text = "\n".join(coverage)

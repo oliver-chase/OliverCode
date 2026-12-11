@@ -10,7 +10,6 @@ Kinds:
     unpassed-param  a parameter with a default that no call in the repo passes, on a function something calls
     one-caller   a top-level function in non-test code with one call site, named in no test but its own
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
-    oversized    a tracked code file over the fileLines limit in docs/LIMITS.json (default 400)
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
     similar      a function five lines or more, 70% or more alike to one in another tracked .py file (the gate compares only the functions a commit adds or changes)
@@ -61,18 +60,6 @@ DISPATCH = re.compile(r'cmd == "([\w-]+)"')
 
 def tracked(repo):
     return [f for f in git_tracked(repo) if Path(f).suffix in TEXT]
-
-
-def _read_file_lines(repo):
-    """The fileLines limit from docs/LIMITS.json, or 400 when it is missing or unreadable."""
-    text = read(repo, LIMITS_FILE)
-    if not text:
-        return 400
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return 400
-    return data.get("fileLines", 400) if isinstance(data, dict) else 400
 
 
 def _can_fail(fn):
@@ -343,7 +330,6 @@ def gate_rows(repo, files):
     """The rows this commit adds on the files named: not already at HEAD, not accepted. A function moved unchanged from another file
     keeps the rows it had there. Plus the similar rows of near_copies."""
     keep, new, at_head = accepted(repo), [], None
-    file_limit = _read_file_lines(repo)
     for kind, where, detail in sweep(repo, similar=False):
         rel = where.rsplit(":", 1)[0]
         if kind in ("debt", "edge", "pinned-literal", "stale-name", "misplaced-test", "unused-import", *sweep_rows.KINDS) or rel not in files or (kind, where) in keep or (kind, rel) in keep:
@@ -368,8 +354,6 @@ def gate_rows(repo, files):
                       for k, f, d in at_head)):
                 continue
         if kind == "orphan" and head:
-            continue
-        if kind == "oversized" and head.count("\n") > file_limit:
             continue
         new.append((kind, where, detail))
     return new + near_copies(repo, files, keep)
@@ -423,26 +407,23 @@ def _orphan_rows(rel, text, files):
     return []
 
 
-def _size_debt_rows(rel, text, file_limit):
-    """oversized and debt rows for one file."""
+def _debt_rows(rel, text):
+    """The debt rows of one file."""
     rows = []
-    n = text[rel].count("\n")
-    if n > file_limit:
-        rows.append(("oversized", f"{rel}:1", f"{n} lines"))
     for m in SHORTCUT.finditer(text[rel]):
         line = text[rel].count("\n", 0, m.start()) + 1
         rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
     return rows
 
 
-def _file_rows(rel, text, files, words, file_limit):
-    """unused-def, test-only, orphan, oversized and debt rows for one file."""
+def _file_rows(rel, text, files, words):
+    """unused-def, test-only, orphan and debt rows for one file."""
     rows = []
     if Path(rel).suffix == ".py" and not is_test(rel):
         rows.extend(_py_def_rows(rel, text, files, words))
     rows.extend(_orphan_rows(rel, text, files))
     if Path(rel).suffix in CODE and not is_test(rel):
-        rows.extend(_size_debt_rows(rel, text, file_limit))
+        rows.extend(_debt_rows(rel, text))
     if rel == "docs/LIMITS.json":
         rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, "
                      f"because {row['because']}")
@@ -455,8 +436,7 @@ def sweep(repo, similar=True):
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
     trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
-    file_limit = _read_file_lines(repo)
-    rows = [r for rel in files for r in _file_rows(rel, text, files, words, file_limit)]
+    rows = [r for rel in files for r in _file_rows(rel, text, files, words)]
     return (rows + call_rows(files, text, words, trees) + test_rows(text, set(files), trees) +
             guard_rows(text, files, trees) + stale_rows(repo, files, text) +
             (near_copies(repo, files, set(), changed=False) if similar else []) +

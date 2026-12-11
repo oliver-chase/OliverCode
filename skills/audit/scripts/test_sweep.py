@@ -78,7 +78,7 @@ class SweepRowsTest(unittest.TestCase):
 
 
 class SweepTest(unittest.TestCase):
-    def test_flags_unused_and_test_only_and_oversized(self):
+    def test_flags_unused_and_test_only_and_no_length_row(self):
         root = git_repo({
             "scripts/lib/a.py": "def used():\n    pass\n\ndef dead():\n    pass\n\ndef only_tested():\n    pass\n",
             "scripts/lib/b.py": "from a import used\nused()\n" + "x = 1\n" * 401,
@@ -89,7 +89,7 @@ class SweepTest(unittest.TestCase):
         self.assertIn(("unused-def", "dead"), rows)
         self.assertIn(("test-only", "only_tested"), rows)
         self.assertNotIn(("unused-def", "used"), rows)
-        self.assertTrue(any(k == "oversized" for k, _, _ in found))
+        self.assertNotIn("oversized", {k for k, _ in rows})  # length is never a row
 
     def test_a_def_named_only_in_prose_or_async_is_still_flagged(self):
         root = git_repo({"scripts/lib/m.py": "def helper_in_docs():\n    pass\n\nasync def run_loop():\n    pass\n",
@@ -164,14 +164,6 @@ class SweepTest(unittest.TestCase):
                           ("debt", "scripts/lib/a.py:1", "500 rows, move to sqlite")],
                          sorted(r for r in rows if r[0] == "debt"))
         self.assertEqual([], [r for r in rows if r[0] != "debt" and r[1] == "scripts/lib/a.py:1"])
-
-    def test_oversized_respects_fileLines_limit_from_docs_LIMITS_json(self):
-        root = git_repo({
-            "scripts/lib/a.py": "x = 1\n" * 50,
-            "docs/LIMITS.json": json.dumps({"fileLines": 30}),
-        })
-        found = sweep.sweep(root)
-        self.assertTrue(any(k == "oversized" for k, _, _ in found))
 
 
 class GateTest(unittest.TestCase):

@@ -24,29 +24,12 @@ def _clean(text):
 
 
 def group(found):
-    """Confirmed findings to stories: one top folder and one lens each, at most 5 files and 9
-    findings per story. A P0 or P1 finding, or one whose fix splits a file, is its own story, so
-    a safety fix or a split never waits on small fixes beside it.
-    shortcut: the word split also matches a fix that splits a string, upgrade when a fix names
-    its file apart from its words"""
-    by = {}
-    for f in sorted((f for f in found if (f["verdict"] or {}).get("status") == "confirmed"
-                     and not f["issue"]),
-                    key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
-        alone = f["priority"] in ("P0", "P1") or re.search(r"\bsplit", f["fix"], re.I)
-        by.setdefault((_folder(f), f["lens"], f["id"] if alone else ""), []).append(f)
-    stories = []
-    for fs in by.values():
-        cur, files = [], []
-        for f in fs:
-            fl = list(dict.fromkeys(findings._path(w) for w in f["where"]))
-            merged = files + [x for x in fl if x not in files]
-            if cur and (len(merged) > 5 or len(cur) >= 9):
-                stories.append((cur, files)); cur, merged = [], fl
-            cur.append(f); files = merged
-        if cur:
-            stories.append((cur, files))
-    return stories
+    """Each confirmed P0 or P1 finding with no issue is its own story, with the files it names.
+    A P2 finding is a note: the report holds it and its area's rewrite answers it."""
+    broken = sorted((f for f in found if (f["verdict"] or {}).get("status") == "confirmed"
+                     and not f["issue"] and f["priority"] != "P2"),
+                    key=lambda f: (_folder(f), f["lens"], int(f["id"][1:])))
+    return [([f], list(dict.fromkeys(findings._path(w) for w in f["where"]))) for f in broken]
 
 
 def _folder(f):
@@ -60,11 +43,9 @@ def _size_pri(cur):
     return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S" if len(cur) <= 3 else "M"
 
 
-def body(epic, cur, files, near=(), new=(), lens=None):
+def body(epic, cur, files, near=(), new=()):
     """The story body. `near` names the open stories sharing a file, as Related, not blockers.
-    `new` names the files it creates. `lens` marks a breach cut_measure.py's style check files
-    directly: the coverage line names it and that no reader or verifier ran, since the measure
-    alone proves the breach."""
+    `new` names the files it creates."""
     pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
     gone = dict.fromkeys(dup for x in cur if x.get("lens") == "test necessity"
@@ -83,10 +64,7 @@ def body(epic, cur, files, near=(), new=(), lens=None):
            f"{'that file' if len(new) == 1 else 'those files'}." if new
            else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
     creates = f"Creates: {', '.join(new)}\n" if new else ""
-    coverage = (f"cut_measure.py --style flags this breach directly under the {lens} lens, so no "
-                f"reader or verifier was spent on it. second opinion skipped: the measure is "
-                f"deterministic and reproducible" if lens else
-                f"the audit verified each defect by running it or reading the code "
+    coverage = (f"the audit verified each defect by running it or reading the code "
                 f"(findings {', '.join(f['id'] for f in cur)}); "
                 f"{checked}. second opinion skipped: the verifier's run is the second reading")
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, "
@@ -182,7 +160,7 @@ def _file(repo, target, title, text):
     return int(number)
 
 
-def _file_each(led, path, config, repo, epic, plan, dry_run, lens, mark):
+def _file_each(led, path, config, repo, epic, plan, dry_run, mark):
     """File each (group, files) pair in plan under epic: a format, repo and fit check, then a
     dry-run print or a post followed by mark(group, number). A failure partway still reaches
     _batch, so filed stories keep their board fields. Returns the filed (number, priority, size)
@@ -196,7 +174,7 @@ def _file_each(led, path, config, repo, epic, plan, dry_run, lens, mark):
                 pri, size = _size_pri(cur)
                 target = epic if dry_run else _epic_for(led, path, repo, epic, pri, size, opened)
                 text = Path(tmp) / "story.md"
-                _check(led, config, repo, text, cur, files, title, target, lens)
+                _check(led, config, repo, text, cur, files, title, target)
                 ids = ", ".join(f["id"] for f in cur)
                 if dry_run:
                     print(f"{ids} | {_folder(cur[0])} | {title} | {pri} | {size} | "
@@ -224,7 +202,7 @@ def stories(path, led, session, epic, dry_run=False):
         for f in cur:
             findings.file_issue(led, session, f["id"], number)
 
-    filed, t0 = _file_each(led, path, config, repo, epic, plan, dry_run, None, mark)
+    filed, t0 = _file_each(led, path, config, repo, epic, plan, dry_run, mark)
     _summary("stories", len(plan), filed, sum(len(cur) for cur, _ in plan), dry_run, t0)
     return len(plan)
 
@@ -255,15 +233,15 @@ def _summary(label, n, filed, grouped, dry_run, t0, unit="findings"):
     print(f"{label}: {n} {verb}, {grouped} {unit}, {time.perf_counter() - t0:.2f}s")
 
 
-def _check(led, config, repo, text, cur, files, title, target, lens=None):
+def _check(led, config, repo, text, cur, files, title, target):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises."""
     named = sorted({p for f in cur for p in FILE_NAME.findall(f["fix"])})
     all_files = list(dict.fromkeys(files + named))
     new = [f for f in all_files if not (Path(led["target"]) / f).exists()]
-    text.write_text(body(target, cur, all_files, new=new, lens=lens), encoding="utf-8")
+    text.write_text(body(target, cur, all_files, new=new), encoding="utf-8")
     near = _near(text, title, led["target"])
     if near:
-        text.write_text(body(target, cur, all_files, near, new, lens=lens), encoding="utf-8")
+        text.write_text(body(target, cur, all_files, near, new), encoding="utf-8")
     _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text),
            "--title", title, "--new"], f"{title}: story format", led["target"])
     _gate([sys.executable, str(findings.ROOT / "scripts/lib/repo_name_guard.py"),
@@ -295,49 +273,3 @@ def _batch(config, led, filed, opened, failed):
             print(f"REFUSED: {msg}", file=sys.stderr)
         else:
             raise findings.Refused(msg)
-
-
-LEAN_LENS = "lean baseline"
-
-
-def style_groups(target, filed):
-    """Every breach cut_measure.py --style lists against docs/LIMITS.json, as story groups of at
-    most 5 files each, one group per folder and measure. A file:measure pair already a key of
-    `filed` is skipped, so a later run does not refile a breach it already holds a story for."""
-    script = findings.ROOT / "skills/audit/scripts/cut_measure.py"
-    out = findings.run([sys.executable, str(script), "--style", target]).stdout
-    by, n = {}, 0
-    for p in (line.split("\t") for line in out.splitlines()):
-        if p[0] != "style":
-            continue
-        measure, figure, limit, files = p[1], p[2], p[3], p[4:]
-        for f in files:
-            key = f"{f}|{measure}"
-            if key in filed:
-                continue
-            n += 1
-            row = {"id": f"S{n}", "key": key, "where": [f], "priority": "P2",
-                   "defect": f"{f} breaks the {measure} baseline: "
-                             f"{figure} against the limit {limit}",
-                   "evidence": f"cut_measure.py --style {target} lists {f} under {measure}",
-                   "fix": f"bring {f} under the {measure} limit of {limit}"}
-            by.setdefault((_folder(row), measure), []).append(row)
-    return [rows[i:i + 5] for rows in by.values() for i in range(0, len(rows), 5)]
-
-
-def style_stories(path, led, session, epic, dry_run=False):
-    """File every cut_measure.py --style breach as its own story, grouped by folder and measure
-    under the lean baseline lens: the measure alone proves the breach, so no reader or verifier is
-    spent on it. A breach already filed stays a key of led["lean"], so a later run skips it."""
-    config, repo = _preflight_common(led, session, epic)
-    filed_map = led.setdefault("lean", {})
-    groups = style_groups(led["target"], filed_map)
-    plan = [(cur, [r["where"][0] for r in cur]) for cur in groups]
-
-    def mark(cur, number):
-        for r in cur:
-            filed_map[r["key"]] = number
-
-    filed, t0 = _file_each(led, path, config, repo, epic, plan, dry_run, LEAN_LENS, mark)
-    _summary("style", len(groups), filed, sum(len(cur) for cur in groups), dry_run, t0, "breaches")
-    return len(groups)

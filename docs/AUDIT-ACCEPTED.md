@@ -8,8 +8,6 @@ Accepted: history-secret 1-commits - the one commit is a made-up test fixture fo
 ## Runner feature sizes (#1843)
 
 Owner answer, 1 December: keep all four features (usage report, heads down runs, rewrite of stopped stories, bug intake). Reason: the owner uses heads down runs and wants speed and cost comparisons, and the other two keep drains moving and turn failures into stories without the owner. No removal stories filed.
-Accepted: oversized skills/audit/scripts/findings.py:1 - kept as one ledger module; splitting it is out of scope
-Accepted: oversized skills/audit/scripts/sweep.py:1 - one sweep whose kinds share one pass over the tracked files; splitting it is a story of its own
 Accepted: one-caller skills/audit/scripts/sweep.py - _can_fail, test_rows, _sites, _passes, call_rows, head_rows, moved_from and near_copies are named steps of one sweep and its gate, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/sweep_rows.py - _helpers, _calls_helper, call_shape_rows, config_rows and weak_test_rows are named steps of one rows call, kept apart so no function grows past reading
 Accepted: one-caller scripts/lib/repo_checks.py - _added_lines, _py_spans, _braced_spans and _style_rows are named steps of staged_style, kept apart so no function grows past the 40-line limit the gate enforces
@@ -20,14 +18,11 @@ Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and similar_rows are named steps of cut_measure's main, each with its own docstring and a direct test in test_cut_measure.py, kept apart so main reads as a list of rows
 Accepted: one-caller scripts/lib/bug_speed.py:58 - validation_budget is the one budget every reader calls; it had one caller, slow_validation, before the split too, and the split changed its file (#2432)
-Accepted: oversized scripts/lib/health_checks.py:1 - extends health_checks with the errorEpic check; each check is a named step of the health command with its own docstring, kept in one module (#2570)
-Accepted: oversized scripts/lib/intake.py:1 - blocker_edit sits beside BLOCKED_BY and named_blockers, so the Blocked by line is read and edited in one module; splitting intake is a story of its own
 Accepted: one-caller scripts/lib/settle_stopped.py - fix_removes and judge_story are named steps of settle, kept apart so settle stays under the 80-line cap the style gate enforces
 
 ## The cmd_drain split (#2434)
 
 These rows were already at HEAD in scripts/lib/cmd_drain.py and tests/test_drain.py. The split moved them to new files, so the gate reads them as new.
-Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and stays whole; splitting Io is a story of its own
 Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_gap are named steps of file_gaps, each with its own docstring, kept apart so file_gaps does not grow past reading
 Accepted: one-caller scripts/lib/intake.py - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 Accepted: one-caller scripts/lib/intake.py - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
@@ -57,7 +52,6 @@ Accepted: unpassed-param scripts/lib/update_state.py:147 - command_update oc_roo
 Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stable-tag step of _update, kept apart so _update reads as a list of steps
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
 
-Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)
 Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is the Maintainer section of the health run, kept apart so it reads one canary result
 Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
 
@@ -71,7 +65,6 @@ Accepted: one-caller skills/backlog/scripts/complete_story.py - log_landed_build
 Accepted: one-caller scripts/lib/settle_groom.py - groom_move, groom_block, groom_unblock and groom_duplicate are called by apply_ops, due by pending and remember by groom, named steps of groom, which was 76 lines and must stay under the 40-line limit the gate enforces (#2659)
 Accepted: one-caller scripts/lib/settle_groom.py - apply_ops is the operations step of groom, and pending is its gate and state step, kept apart so groom stays under the 40-line limit the gate enforces (#2659)
 Accepted: one-caller scripts/lib/drain_story.py - policy_stopped, _precheck, _audit_note, _rounds, _no_restart, _outcome, _met, _unproven, _held, _refused, _limited, _done and _unlanded are named steps of _work_story, kept apart so no function grows past the 40-line limit the gate enforces (#2677)
-Accepted: oversized scripts/lib/drain_story.py:1 - one story's build, land and close; the helpers of the _work_story split stay with it, since that story adds no file, and splitting the module is a story of its own (#2677)
 Accepted: one-caller scripts/lib/cmd_repo.py - _report_rules, _sort_skills, _make_dirs, _hook_losses, _drop_unwanted, _stamp_entry, _stamp_templates, _stamp_policy and _summary are named steps of _report_claude_dir and command_bootstrap, kept apart so each stays under the 40-line limit the gate enforces (#2675)
 Accepted: one-caller scripts/lib/repo_gates.py - shipped_hook is the history read behind _hook_losses in cmd_repo.py, kept here because it reads git history and runs only in adopt and maintenance, not in the hook (#2675)
 
@@ -80,8 +73,6 @@ Accepted: one-caller scripts/lib/repo_gates.py - shipped_hook is the history rea
 Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a configuration getter for the audit reader limit, kept with other configuration getters like max_helpers and max_builders in local_config (#2753)
 
 ## Test file lengths (#2722)
-Accepted: oversized tests/test_drain_io.py:1 - the story's Fit adds no file, and a split would make the commit gate read its moved lines as new, over the width and story-number rules (#2722)
-Accepted: oversized tests/test_gh_budget.py:1 - the same: one isolated base serves its budget, hook and replay tests, and a split adds files (#2722)
 Accepted: one-caller scripts/lib/limits.py - size_refusal is the size rule, kept beside net_lines and the ceiling it guards.
 Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so _restart_note stays within the 40-line limit and a test can see it is skipped (#2655)
 
@@ -101,7 +92,6 @@ Accepted: one-caller scripts/lib/cmd_headsdown.py - _add_to_live is the step tha
 Accepted: one-caller scripts/lib/run_lock.py - hand_off writes the run lock record, which only run_lock does, beside acquire, beat and release
 Accepted: one-caller scripts/lib/maintain.py - check_temporary is one step of the list _run calls, like each other check_ step, and merging it into _run would pass the 40-line limit the gate enforces
 Accepted: one-caller scripts/lib/validated.py - the story puts only_drain_landings in validated.py, beside the pass record it reads, apart from its one caller in drain_io.py
-Accepted: oversized scripts/lib/smoke_runner.py:1 - olivercode sync-hooks copies this one stdlib-only file into other repos, so the slot pool cannot move to a second module (#2817)
 Accepted: similar scripts/lib/smoke_runner.py - busy_cores reads the load and repo_checks._lines counts newlines; they share only a try/except shape (#2817)
 
 ## Stash step (#2785)
@@ -126,6 +116,5 @@ Accepted: one-caller scripts/hooks/status_hint.py - _thread_note and _restart_no
 Accepted: one-caller scripts/lib/agent_loop.py - _reader_call is a step of review, kept apart so it stays under the 40-line limit the gate enforces (#2671)
 Accepted: one-caller scripts/lib/backlog_setup.py - the _run_setup and error_epic_step stages and the helpers those stages call are named steps of setup, kept apart so each stays under the 40-line limit the gate enforces (#2671)
 Accepted: one-caller scripts/lib/bug_intake.py - the stages split from bugs and report_slowdown are named steps of one intake run, kept apart so each stays under the 40-line limit the gate enforces (#2671)
-Accepted: oversized scripts/lib/bug_intake.py:1 - one intake run; the stages of the bugs split stay with it, since that story adds no file, and splitting the module is a story of its own (#2671)
 Accepted: one-caller skills/audit/scripts/change_check.py:21 - the test calls change_rows directly
 Accepted: one-caller skills/audit/scripts/change_check.py:49 - split out to keep change_rows short

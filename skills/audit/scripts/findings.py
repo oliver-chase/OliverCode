@@ -13,14 +13,13 @@ Usage:
     findings.py LEDGER report --session S                  # one Findings table in one priority order
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
-    findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
-    findings.py LEDGER style --epic N --session S [--dry-run]  # file each --style breach, no reader
+    findings.py LEDGER stories --epic N --session S [--dry-run]      # file each P0 or P1 as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
         # the report, delete ledger if --final
 
 LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
 Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the
-coordinator named at start runs cross, file, verdicts, stories, style and report. Cross waits only
+coordinator named at start runs cross, file, verdicts, stories and report. Cross waits only
 for a chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait
 on a later, still-reading batch. The report --full prints the report and optionally
 deletes the ledger.
@@ -361,9 +360,9 @@ def _ledger_cmd(path, led, cmd, opts, flags):
               f"{counts['unproven']} unproven, {counts['rejected']} rejected "
               f"({remembered} remembered), "
               f"{time.perf_counter() - t0:.2f}s")
-    elif cmd in ("stories", "style"):
-        file = findings_stories.stories if cmd == "stories" else findings_stories.style_stories
-        file(path, led, opts.get("session", ""), opts.get("epic", ""), dry_run="--dry-run" in flags)
+    elif cmd == "stories":
+        findings_stories.stories(path, led, opts.get("session", ""), opts.get("epic", ""),
+                                 dry_run="--dry-run" in flags)
 
 
 def main(argv):
@@ -382,7 +381,7 @@ def main(argv):
         led = load(path)
         if cmd == "report":
             return _report_cli(path, led, opts, flags)
-        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories", "style"):
+        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories"):
             print(__doc__.strip())
             return 2
         _ledger_cmd(path, led, cmd, opts, flags)

@@ -74,7 +74,7 @@ def rows_without_issue(lines):
             continue
         if i + 1 < len(lines) and SEPARATOR.match(lines[i + 1].strip()):
             continue  # a table header
-        if ISSUE.search(s) or "nothing found" in s.lower() or "unproven" in s.lower():
+        if ISSUE.search(s) or re.search("nothing found|unproven|not filed", s, re.I):
             continue
         bad.append(s)
     return bad
@@ -159,11 +159,12 @@ def check(text, repo=None):
     problems.extend(check_lenses(section))
     for key in (found[3], found[4], found[8], found[9]):
         for row in rows_without_issue(parts.get(key or "", [])):
-            problems.append(f"row with no issue number: {row[:90]}. Fix: file it and cite #number")
+            problems.append(f"row with no issue number: {row[:90]}. "
+                            "Fix: cite its #number, or write not filed")
     problems.extend(why_problems(parts.get(found[6] or "", [])))
     cov = parts.get(found[8] or "", [])
-    if found[8] and not any(ISSUE.search(l) for l in cov):
-        problems.append("coverage lists no issue numbers. Fix: list every finding with its issue")
+    if found[8] and not any(ISSUE.search(l) or "not filed" in l for l in cov):
+        problems.append("coverage lists nothing. Fix: list each finding's issue or not filed")
     last = "\n".join(parts.get(found[7] or "", []))
     unknown_rx = r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b"
     if found[7] and not re.search(unknown_rx, last, re.I):
