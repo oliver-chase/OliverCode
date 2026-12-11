@@ -360,6 +360,25 @@ class DrainCase(Patched):
             out = self.run_drain(io)[1]
         self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
 
+    def test_spend_cap_stops_starting_new_stories(self):  # #2907
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)
+        io.builds = {1: [{"done": True, "cost_usd": 15.0}], 2: [{"done": False, "reason": "x"}]}
+        build = io.build
+
+        def spend(i, wt, note):
+            agent_loop.append_run_log({"story": f"story-{i['number']}", "round": 1, "cost_usd": 15.0, "slug": "o/r",
+                                       "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+            return build(i, wt, note)
+
+        io.build = spend
+        st = state()
+        st["spend"] = {"repos": [{"slug": "o/r"}], "cap": 15.0, "spent": 0.0, "start": int(time.time()) - 60, "partial": False}
+        st["counted"] = set()
+        _, out, _ = self.run_drain(io, st)
+        self.assertEqual([1], io.started)
+        self.assertIn("cap was reached", out.lower())
+
     def test_a_story_whose_rounds_changed_nothing_waits_for_the_owner_with_the_builders_reply(self):  # #1531
         idle = {"done": False, "stuck": True, "idle": True, "reason": "Stuck: rounds 1 and 2 changed nothing.", "summary": "I cannot meet scenario 2."}
         for builds in ([idle], [{"done": False, "reason": "claude exited 1"}, idle]):

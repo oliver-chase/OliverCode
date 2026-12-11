@@ -396,10 +396,12 @@ class Retention(Case):
     LOG = "line\n" * (storage.REPO_LOG_BYTES // 5 + 300)  # more than the cut keeps
 
     def retain(self, fix):
-        return storage.prune(fix, self.tmp / "land", self.tmp / "trees", [self.repo])
+        return storage.prune(fix, self.land, self.tmp / "trees", [self.repo])
 
     def setUp(self):
         super().setUp()
+        self.land = self.tmp / "land"
+        self.land.mkdir()
         self.repo = scratch_repo(self.tmp / "shop", branch="main")
         self.file(self.repo / ".gitignore", "*.log\n")
         retention = {"retention": [{"path": "data/clips/work", "days": 7}]}
@@ -433,6 +435,24 @@ class Retention(Case):
         self.assertEqual((storage.STORAGE_STEP, False), (problem.step, problem.fixed))
         self.assertTrue(problem.text.startswith("shop: "))
         self.assertEqual((True, size), (clip.exists(), log.stat().st_size))
+
+    def test_retention_refuses_a_path_at_the_repo_root_outside_it_or_under_git(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        for path in (".", str(outside), ".git/objects"):
+            with self.subTest(path):
+                retention = {"retention": [{"path": path, "days": 7}]}
+                self.file(self.repo / "docs" / "backlog-config.json", json.dumps(retention))
+                problems = self.retain(True)
+                self.assertTrue(any("not a folder of the repo" in p.text for p in problems))
+
+    def test_old_locks_and_handover_files_in_land_are_removed(self):
+        left = [self.file(self.land / "land-shop-1.lock", "x"), self.file(self.land / "handover-123.md", "data"),
+                self.file(self.land / "lead-out-1.txt", "output")]
+        self.later(15)
+        problems = storage.prune(True, self.land, self.tmp / "trees")
+        self.assertTrue(any("lock, handover or lead" in p.text for p in problems))
+        self.assertFalse(any(p.exists() for p in left))
 
 
 class DailyRun(Case):

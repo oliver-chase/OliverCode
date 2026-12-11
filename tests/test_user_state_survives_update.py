@@ -29,6 +29,11 @@ class WithIgnore(Checkout):
 
 
 class SettingsHaveOnePerUserHome(WithIgnore):
+    def test_every_per_user_file_is_ignored_in_gitignore(self):
+        gitignore_content = (REPO_ROOT / ".gitignore").read_text()
+        for rel in USER_FILES:
+            self.assertIn(rel, gitignore_content, f"{rel} is not in .gitignore")
+
     def test_every_per_user_file_is_ignored_and_untracked_in_this_checkout(self):
         for rel in USER_FILES:
             ignored = subprocess.run(["git", "-C", str(self.clone), "check-ignore", "-q", "--no-index", rel])

@@ -161,6 +161,28 @@ class ValidatedPush(unittest.TestCase):
         self.assertEqual(self.push("trunk").returncode, 0)
 
 
+class FullValidationConditions(unittest.TestCase):
+    """validated.touching: each condition that forces every test to run, not only the one the suite already covers (#2907)."""
+
+    def setUp(self):
+        self.repo = scratch_repo(temp_dir(self, "validated-touching-"))
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "test_a.py").write_text("import a\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_a_deleted_file_runs_every_test(self):
+        git(self.repo, "rm", "-q", "tests/test_a.py")
+        self.assertIsNone(validated.touching(self.repo))
+
+    def test_a_risky_path_runs_every_test(self):
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "validate.sh").write_text("echo ok\n")
+        git(self.repo, "add", "scripts/validate.sh")
+        self.assertIsNone(validated.touching(self.repo))
+
+
 class Record(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "validated-rec-")

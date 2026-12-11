@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts', 'lib'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..', 'tests'))
@@ -39,3 +40,22 @@ class LoadGuardTest(unittest.TestCase):
                 del os.environ['AUDIT_READER_LIMIT']
             import importlib
             importlib.reload(local_config)
+
+    def test_audit_reader_limit_is_applied_in_main(self):
+        from io import StringIO
+        import importlib
+        orig = os.environ.get('AUDIT_READER_LIMIT')
+        try:
+            os.environ['AUDIT_READER_LIMIT'] = '3'
+            importlib.reload(load_guard)
+            captured = StringIO()
+            with mock.patch.object(os, 'getloadavg', return_value=(2, 2, 2)), mock.patch.object(sys, 'stdout', captured):
+                result = load_guard.main()
+            self.assertEqual(0, result)
+            self.assertIn("readers: 3", captured.getvalue())
+        finally:
+            if orig:
+                os.environ['AUDIT_READER_LIMIT'] = orig
+            elif 'AUDIT_READER_LIMIT' in os.environ:
+                del os.environ['AUDIT_READER_LIMIT']
+            importlib.reload(load_guard)

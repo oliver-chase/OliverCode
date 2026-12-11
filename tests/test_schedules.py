@@ -57,7 +57,7 @@ class Schedules(unittest.TestCase):
     def test_a_quoted_path_is_read_whole(self):
         cases = [("Run `~/Notes (old)/a.py` now.", "Notes (old)/a.py"),
                  ('Read "~/café menu/b.md" first.', "café menu/b.md"),
-                 ("Open `~/Kiana's Files/c.md` next.", "Kiana's Files/c.md"),
+                 ("Open `~/User's Files/c.md` next.", "User's Files/c.md"),
                  ("Run `~/Notes Vault/scripts/refresh.py` each morning.", "Notes Vault/scripts/refresh.py"),
                  ("Glob `~/Notes/*.py` here.", None)]
         for text, rel in cases:
@@ -65,7 +65,7 @@ class Schedules(unittest.TestCase):
                 self.assertEqual(schedules.paths_in(text, self.tmp), [str(self.tmp / rel)] if rel else [])
 
     def test_launchd_paths_are_read_whole(self):
-        names = ["01 - Skills", "Kiana's Files", "café menu", "Notes (old)", "Q1, 2026", "A & B", "two  spaces",
+        names = ["01 - Skills", "User's Files", "café menu", "Notes (old)", "Q1, 2026", "A & B", "two  spaces",
                  "Library/Mobile Documents/com~apple~CloudDocs"]
         for i, name in enumerate(names):
             (self.tmp / name).mkdir(parents=True)
