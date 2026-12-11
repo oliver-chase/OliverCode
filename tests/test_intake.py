@@ -30,15 +30,12 @@ def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: s
         (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
                                                               "completedTurns": 1}))
         if used is not None:
-            reply(projects / f"{session}.jsonl", f"m-{session}", used, model)
-
-
-def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5"):
-    """Add one assistant reply of TOKENS input tokens to the transcript at PATH."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
-                             "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
+            transcript = projects / f"{session}.jsonl"
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            message = {"id": f"m-{session}", "model": model, "usage": {"input_tokens": used}}
+            entry = {"type": "assistant", "timestamp": "2026-11-20T00:00:00Z", "message": message}
+            with transcript.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry) + "\n")
 
 
 def _cap_spent():
