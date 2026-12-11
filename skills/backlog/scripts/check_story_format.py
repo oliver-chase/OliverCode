@@ -365,12 +365,6 @@ def main(argv=None):
         return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
     problems += name_problems(body, slug, root)
-    for start, reads, form in (("Adds:", limits.ADDS, "Adds: about N lines"),
-                               ("Long function:", limits.LONG_FUNCTION,
-                                "Long function: NAME, about N lines, because REASON")):
-        problems += [(f'"{start}" line "{line.strip()}" is not in the form the gates read',
-                      f"write it as `{form}`") for line in body.splitlines()
-                     if re.match(rf"\W*{start}", line, re.I) and not reads.match(line)]
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):
             problems += [(f"Reverses #{n}", f"add `Reverses #{n}:` with the figure #{n} "

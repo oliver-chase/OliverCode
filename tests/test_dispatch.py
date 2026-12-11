@@ -76,15 +76,12 @@ class TestFileExcerpts(unittest.TestCase):
         repo = self.make_repo()
         (repo / "docs").mkdir()
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
-        sizes = '{"lineWidth": 100, "functionLines": 40}'
-        (repo / "docs" / "LIMITS.json").write_text(sizes, encoding="utf-8")
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py scripts/wide.sh"
         out = cmd_dispatch.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
         self.assertIn("scripts/user.py:3", out)
         self.assertNotIn("def other", out)
         self.assertIn("| scripts | The helper scripts |", out)  # the folder's map row beside the code (#2450)
-        self.assertIn("lineWidth 100, functionLines 40", out)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
         with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:
@@ -104,7 +101,7 @@ class TestBriefRules(unittest.TestCase):
         brief = cmd_dispatch.headless_brief(77, STORY)
         for phrase in ("a line starting `Run output:` with the real output of the story's own test run",
                        "Never use `gh issue` or `gh project`", "Land lean, per $OC/docs/STYLE.md",
-                       "Code comments hold no story numbers; added lines stay within lineWidth"):
+                       "Code comments hold no story numbers"):
             self.assertIn(phrase, brief)
         self.assertNotIn("/comments", brief)
 

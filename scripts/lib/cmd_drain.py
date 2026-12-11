@@ -29,7 +29,7 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 from lib import placement
 from lib.placement import config as placement_config
 
-_FIX = "validate-failed|cut-grew|unplanned-file|unproven-test"
+_FIX = "validate-failed|unplanned-file|unproven-test"
 REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
 
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless

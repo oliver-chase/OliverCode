@@ -182,33 +182,6 @@ class TestRealIo(unittest.TestCase):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
                 self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
-        body = "Adds: about 4 lines"
-        for net, small in ((29, True), (30, False)):
-            with self.subTest("the rule", net=net), \
-                    mock.patch.object(drain_io.cmd_land.gitfiles, "out", return_value="abc"), \
-                    mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
-                    mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net):
-                grown = drain_io.land_gate.small_growth(Path("/wt"), "main", body)
-                self.assertEqual(net if small else 0, grown)
-        for body, net, declared in (("", 25, True), ("", 26, False),
-                                    ("Deletes: scripts/a.py", 8, False)):
-            with self.subTest("growth past the Adds line", body=body, net=net), \
-                    mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
-                    mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net), \
-                    mock.patch.object(drain_io.Io, "declare") as declare, \
-                    mock.patch.object(drain_io.Io, "branch", return_value="staging"), \
-                    mock.patch.object(drain_io.land_gate, "small_growth",
-                                      wraps=drain_io.land_gate.small_growth) as grew, \
-                    mock.patch.object(drain_io.Io, "comment") as comment:
-                sessions, out = self.read_commit(TWO_TESTS, body=body)
-                line = f"Adds: about {net} lines"
-                self.assertEqual([mock.call(7, [line])] if declared else [], declare.call_args_list)
-                self.assertEqual(declared, out["done"])
-                self.assertEqual("staging", grew.call_args.args[1])  # the landing branch
-                if declared:
-                    self.assertIn(line, comment.call_args.args[1])
-                else:  # the builder gets its fix round
-                    self.assertEqual("cut-grew", out["refused"].partition("\n")[0])
 
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
@@ -565,7 +538,7 @@ class TestRealIo(unittest.TestCase):
         log = temp_dir(self) / "land-r-7.log"
         rows = (("weakened-test", f"$ git rebase\n{weak}\nRESULT weakened-test\n", "Backlog", weak),
                 ("rebase-conflict", "$ git rebase origin/main\nCONFLICT (content): a.py\n$ git rebase --abort\nRESULT rebase-conflict\n", "Backlog", "CONFLICT (content): a.py"),
-                ("cut-grew", "Refused: 71.\nRESULT cut-grew\n", "Backlog", "Refused: 71."),
+                ("unplanned-file", "Refused: 71.\nRESULT unplanned-file\n", "Backlog", "Refused: 71."),
                 ("unplanned-file", "Refused: a\nRESULT unplanned-file\n", "Backlog", "Refused: a"),
                 ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Ready", ""),
                 ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Ready", ""),
@@ -1311,11 +1284,6 @@ class DrainCase(Patched):
                 body = calls[0][-1].removeprefix("body=")
                 self.assertEqual(["a.py", added] if added else ["a.py"], cmd_drain.intake.files_area(body))
                 self.assertEqual(2 if added else 1, len(calls))  # the body edit, then the comment naming the file
-        calls.clear()
-        sized = story + "Adds: about 4 lines"
-        with mock.patch.object(drain_io.cmd_land, "story_body", return_value=sized):
-            io.declare(7, ["Adds: about 29 lines"])
-        self.assertEqual(["29"], drain_io.limits.ADDS.findall(calls[0][-1].removeprefix("body=")))
 
     def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
         repo = temp_dir(self)

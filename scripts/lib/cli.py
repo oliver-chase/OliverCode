@@ -123,8 +123,8 @@ COMMANDS = [
      "while main keeps moving), then fast-forward a clean main checkout and delete the story's"
      " worktree, local branch and remote branch. Work that does not land stays in its worktree"
      " with no pushed branch. The log is ~/.olivercode/land/land-REPO-N.log and ends RESULT "
-     "pushed SHA, or a refusal word such as dirty-worktree, no-validate or cut-grew"),
-    ("olivercode promote", "Move the owner's staging branch to main: with no drain running, no open P0 story, every changed file read by the audit, the tracked lines within the open epic's size goal, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, and tag main's old head archive/main-DATE and fast-forward main to it so every story keeps its commit, then label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were"),
+     "pushed SHA, or a refusal word such as dirty-worktree or no-validate"),
+    ("olivercode promote", "Move the owner's staging branch to main: with no drain running, no open P0 story, every changed file read by the audit, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, and tag main's old head archive/main-DATE and fast-forward main to it so every story keeps its commit, then label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were"),
     ("olivercode guide [NAME | tour | skills | design]", "Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives. tour lists every feature and setting, skills the phrases that load each skill and design how to link your design file"),
 ]
 

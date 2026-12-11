@@ -297,18 +297,6 @@ class NamesAnotherRepo(unittest.TestCase):
             self.assertEqual(sf.name_problems(body, "o/OliverCode", None), [])
 
 
-class SizeDeclarationLines(unittest.TestCase):
-    """The filing check names an `Adds:` or `Long function:` line the gates cannot read."""
-
-    def test_only_a_line_in_the_read_form_passes(self):
-        long = "Long function: check_body, about 90 lines"
-        for line, named in (("Adds: about 2,500 lines.", False), ("Adds: 200 lines", True),
-                            (f"{long}, because it is one pass.", False), (f"{long}.", True)):
-            with self.subTest(line=line):
-                done = run_check(body("story-good.body") + f"\n{line}\n")
-                self.assertEqual(named, "the gates read" in done.stdout)
-
-
 class FitNamesCode(unittest.TestCase):
     """#2363: a Fit line that says it extends or reuses code names the file or function, or a Creates line and why no file fits."""
 

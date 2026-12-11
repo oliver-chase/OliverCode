@@ -86,18 +86,6 @@ class CheckRepo(ScratchCheck):
                 self.assertEqual(1, result.returncode)
                 self.assertIn(named, result.stdout)
 
-    def test_a_typescript_file_over_400_lines_fails_unless_it_is_a_test_file(self):
-        self.add("edge.ts", "x\n" * 400)
-        self.add("big.ts", "x\n" * 401)
-        self.add("big.test.ts", "x\n" * 900)
-        done = self.run_check()
-        self.assertEqual(1, done.returncode)
-        self.assertIn("big.ts has 401 lines (limit 400)", done.stdout)
-        self.assertNotIn("edge.ts", done.stdout)
-        self.assertNotIn("big.test.ts", done.stdout)
-        self.add("docs/LIMITS.json", '{"fileLines": 399}')
-        self.assertIn("edge.ts has 400 lines (limit 399)", self.run_check().stdout)
-
 
 class UnknownOption(unittest.TestCase):
     def test_an_unknown_flag_exits_2_with_usage_and_runs_no_validation(self):

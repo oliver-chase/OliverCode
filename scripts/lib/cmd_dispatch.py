@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, limits, local_config
+from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local_config
 from lib import repo_checks
 from lib.local_config import OC_ROOT
 
@@ -45,7 +45,7 @@ remove
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 - Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
-- Code comments hold no story numbers; added lines stay within lineWidth in docs/LIMITS.json
+- Code comments hold no story numbers
 {check}- Report the branch, the commits, and anything you skipped or did not check, with its risk
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
@@ -157,9 +157,8 @@ def modules(created: list[str], repo) -> list[str]:
 
 
 def file_excerpts(body: str, repo) -> str:
-    """The brief's repo facts: named code, map rows and size limits, or ''."""
+    """The brief's repo facts: named code and map rows, or ''."""
     repo, parts, total, out = Path(repo), [], 0, ""
-    declared = limits.read_limits(repo)
     for rel in intake.files_area(body):
         if not rel.endswith(repo_checks.STYLE_SUFFIXES):
             continue
@@ -182,8 +181,6 @@ def file_excerpts(body: str, repo) -> str:
         sections.append(f"Code the story names:\n\n{out}")
     if rows:
         sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
-    if sizes := [f"{k} {declared[k]}" for k in ("lineWidth", "functionLines") if k in declared]:
-        sections.append(f"Limits in docs/LIMITS.json: {', '.join(sizes)}.\n")
     return "\n".join(sections)
 
 

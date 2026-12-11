@@ -104,19 +104,12 @@ def _syntax_error(path: Path) -> bool:
 
 def quality(dir_: str) -> int:
     print("=== validate: checking code quality ===")
-    files = tracked(dir_, "*.ts", "*.tsx", "*.py")
+    files = tracked(dir_, "*.py")
     if files is None:
         print(f"  [SKIP] {dir_} is not a git repository")
         return 0
-    from lib import limits, quality_checks
-    issues, most = 0, limits.read_limits(Path(dir_)).get("fileLines", 400)
-    for rel in files:
-        if not rel.endswith((".ts", ".tsx")) or re.search(r"\.test\.", rel):
-            continue
-        n = _lines(Path(dir_) / rel)
-        if n > most:
-            print(f"  [FAIL] {dir_}/{rel} has {n} lines (limit {most})")
-            issues += 1
+    from lib import quality_checks
+    issues = 0
     for rel in files:
         if rel.endswith(".py") and _syntax_error(Path(dir_) / rel):
             print(f"  [FAIL] syntax error in {dir_}/{rel}")

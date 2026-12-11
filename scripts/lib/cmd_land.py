@@ -4,9 +4,7 @@ It squashes a branch of several commits into one whose message is the first comm
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
 squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
-`RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits
-grow the files it names, or, where docs/LIMITS.json holds a ceiling, a story whose net lines pass
-its `Adds: about N lines` line; growth without one only warns),
+`RESULT no-validate` (no validation command),
 `RESULT unplanned-file` (an added file no
 Creates line names, other than
 the test file of a created module), `RESULT unproven-test` (an added test that passes on the base,
@@ -261,9 +259,7 @@ def squash(wt: Path, story: str, log) -> bool:
     story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
     that ends in (#N), or else the first one, with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
     when its subject ends in (#N), the form placement's landing_sha reads, and else gains the
-    number and keeps its body, or, holding several, any round's own `Adds:` line, so growth's
-    read of HEAD's body still finds it once the rest is dropped. Returns False when the squash
-    failed."""
+    number and keeps its body. Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
     alone = len(commits) == 1
@@ -274,12 +270,7 @@ def squash(wt: Path, story: str, log) -> bool:
     title = re.sub(r"\s*\(#\d+\)\s*$", "", own).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
-    if alone:
-        body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip()
-    else:
-        log_range = gitfiles.run(wt, "log", "--reverse", "--format=%B", f"{upstream}..HEAD").stdout
-        added = limits.ADDS.search(log_range)
-        body = added[0].strip() if added else ""
+    body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip() if alone else ""
     made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})", *(["-m", body] if body else []))
     new = made.stdout.strip()
     if made.returncode or not new or gitfiles.run(wt, "reset", "--soft", new).returncode:
@@ -523,15 +514,11 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                        f"The Files area is {', '.join(area)}.", told, log)
     refused, gone = land_gate.weakening(wt, since, body)
     for word, check in (("weakened-test", lambda: refused),
-                        ("cut-grew", lambda: land_gate.growth(wt, since, base, body)),
                         ("unplanned-file", lambda: area and unplanned(wt, since, body)),
                         ("unproven-test", lambda: unproven(wt, since, body))):
         if text := check():
             log.write(text + "\n")
             raise _Stop(word)
-    if warned := limits.size_warning(wt, since, body):
-        log.write(warned + "\n")
-    limits.record_long_functions(wt, since, body)
     if gone:
         names = ", ".join(gone)
         log.write(f"Removed tests that story #{story} names: {names}.\n")
@@ -582,13 +569,10 @@ def stack(items: list[tuple[Path, str]]) -> bool:
             for wt, story in items:
                 first = gitfiles.run(wt, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
                 head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
-                before = gitfiles.run(scratch, "rev-parse", "HEAD").stdout.strip()
                 if not first or not head or gitfiles.run(scratch, "cherry-pick", f"{first}..{head}").returncode:
                     gitfiles.run(scratch, "cherry-pick", "--abort")
                     print(f"Story #{story} does not stack on the others, so it lands alone.")
                     continue
-                # the tree this story's own land will make
-                limits.record_long_functions(scratch, before, story_body(wt, story) or "")
                 trees.append(gitfiles.run(scratch, "rev-parse", "HEAD^{tree}").stdout.strip())
             if len(trees) < 2:
                 return False
@@ -773,31 +757,20 @@ def _unread(wt: Path) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _size_goal(issues: list) -> int | None:
-    """The line limit in an open epic's `Size goal: at most N lines`, else None. An epic carries the epic label or a `Work type: Epic` line (#2456)."""
-    epics = [i.get("body") or "" for i in issues
-             if re.search(r"Work type:\s*Epic\b", i.get("body") or "") or any((l.get("name") if isinstance(l, dict) else l) == "epic" for l in i.get("labels") or [])]
-    m = re.search(r"Size goal:\s*at most ([\d,]+) lines", "\n".join(epics))
-    return int(m.group(1).replace(",", "")) if m else None
-
-
-def _size_refusal(wt: Path, issues: list) -> str:
-    """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures."""
+def _audit_coverage(wt: Path) -> str:
+    """The refusal when the audit has not read every changed file, else a line with the tracked line count."""
     unread = _unread(wt)
     if unread is None:
         return "Refused: the audit ledger could not be read, so nothing was promoted."
     if unread:
         return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
-    lines, goal = limits.line_totals(wt)[0], _size_goal(issues)
-    if goal is not None and lines > goal:
-        return f"Refused: the tracked files hold {lines} lines, over the epic's goal of {goal}, so nothing was promoted."
-    return f"No file is unread since it changed, and the tracked files hold {lines} lines" + (f", within the epic's goal of {goal}." if goal is not None else ".")
+    return f"No file is unread since it changed, and the tracked files hold {limits.line_totals(wt)[0]} lines."
 
 
 def promote(repo: Path) -> int:
     """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within bug_speed.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse runs before the push, so a
-    refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, on tracked lines over the open epic's size goal, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
+    refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
     if not staging or not agent_loop.is_engine_repo(repo):
         print("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
@@ -817,7 +790,7 @@ def promote(repo: Path) -> int:
         print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
     head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
-    issues = open_issues.fetch(slug) if slug else None  # one read serves the P0 check and the size goal (#2472)
+    issues = open_issues.fetch(slug) if slug else None  # the P0 check reads it
     why = _p0_refusal(issues) or _ci_refusal(slug, head)
     if why:
         print(why)
@@ -830,7 +803,7 @@ def promote(repo: Path) -> int:
                 print("Refused: a worktree for the promotion could not be made.")
                 return 1
             link_venv(repo, wt)
-            audited = _size_refusal(wt, issues)
+            audited = _audit_coverage(wt)
             print(audited)
             if audited.startswith("Refused"):
                 return 1

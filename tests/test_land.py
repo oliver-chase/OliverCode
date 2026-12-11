@@ -154,7 +154,7 @@ class TestLandSquash(Base):
         git(self.wt, "commit", "-q", "--amend", "-m", "Other story (#907)")
         (self.wt / "c.txt").write_text("c")
         git(self.wt, "add", ".")
-        git(self.wt, "commit", "-q", "-m", "fix up c", "-m", "Adds: about 5 lines")
+        git(self.wt, "commit", "-q", "-m", "fix up c")
         (self.wt / "d.txt").write_text("d")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
         self.landed()
@@ -162,10 +162,6 @@ class TestLandSquash(Base):
                           git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
         for name in ("b", "c", "d"):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
-        # an earlier round's own Adds line survives the squash, so a land-time read still finds it
-        self.assertEqual("Add d (#9)\n\nAdds: about 5 lines\n\n",
-                          git(self.main, "log", "-1", "--format=%B", "origin/main").stdout)
-
     def conflicting_commits(self):
         """The story's first commit and main both rewrite a.txt."""
         (self.wt / "a.txt").write_text("story")
@@ -915,57 +911,6 @@ class TestGuide(unittest.TestCase):
 """
 NAMED_TEST = GUIDE_TESTS[GUIDE_TESTS.index("    def test_the_guide_names"):GUIDE_TESTS.index("    def test_the_guide_opens")]
 OPENS_ASSERTS = "        self.assertTrue(True)\n        self.assertIsNone(None)\n"
-
-
-class TestStorySizeGate(Base):
-    """Net lines past an `Adds:` line are refused, growth with none is warned, and a landing leaves
-    the ceiling alone."""
-
-    def setUp(self):
-        super().setUp()
-        git(self.wt, "reset", "-q", "--hard", "origin/main")
-        self.put("docs/LIMITS.json", json.dumps({"limit": 100}))
-        self.push()
-
-    def ceiling(self) -> dict:
-        return json.loads(git(self.main, "show", "origin/main:docs/LIMITS.json").stdout)
-
-    def commit(self, text: str):
-        self.put("new.py", text)
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change (#9)")
-
-    def test_growth_past_the_declared_lines_is_refused(self):
-        self.commit("a\nb\nc\n")
-        # a 1-line overage lands: small_growth's leniency, the same a build is let pass
-        for line in ("", "Adds: about 2 lines", "Adds: about 3 lines"):
-            with self.subTest(line=line):
-                self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", line))
-        self.put("more.py", "\n".join(str(n) for n in range(30)) + "\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow more (#9)")
-        refused = land_gate.growth(self.wt, "origin/main", "main", "Adds: about 2 lines")
-        self.assertIn("31 over its `Adds: about 2 lines`", refused)
-        self.put("docs/LIMITS.json", json.dumps({"limit": 100, "noGrowth": True}))
-        refused = land_gate.growth(self.wt, "origin/main", "main", "")
-        self.assertIn("adds 33 net line(s), tests included", refused)
-        self.assertEqual(0, land_gate.small_growth(self.wt, "main", ""))
-        git(self.wt, "commit", "-q", "--amend", "-m", "Grow more (#9)", "-m",
-            "Adds: about 33 lines")
-        # the commit's own line counts
-        self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", ""))
-        # a later round's commit, holding no Adds line itself, still finds an earlier one's
-        git(self.wt, "commit", "-q", "--allow-empty", "-m", "Fix review note (#9)")
-        self.assertEqual("", land_gate.growth(self.wt, "origin/main", "main", ""))
-
-    def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):
-        self.body = ("Files area: new.py\nCreates: new.py\n"
-                     "Long function: f, about 90 lines, because one pass.")
-        self.commit("a\nb\nc\n")
-        self.assertIn("adds 3 net line(s)", limits.size_warning(self.wt, "origin/main", self.body))
-        self.assertEqual("", limits.size_warning(self.wt, "origin/main", "Adds: about 1 lines"))
-        self.landed()
-        self.assertEqual(100, self.ceiling()["limit"])
-        self.assertEqual({"f": {"lines": 90, "because": "one pass."}},
-                         self.ceiling()["longFunctions"])
 
 
 class TestUnplannedFile(Base):
@@ -1734,7 +1679,7 @@ class TestStoryReads(Base):
 
 
 class TestLandDecisions(Plain):
-    """Decisions that read no repository: claims, the venv link, the REST read and the size goal."""
+    """Decisions that read no repository: claims, the venv link, the REST read."""
 
     def test_only_one_of_several_simultaneous_claims_wins(self):
         lock = self.root / "race.lock"
@@ -1777,13 +1722,6 @@ class TestLandDecisions(Plain):
                 mock.patch.object(cmd_land.subprocess, "run") as run:
             REAL_STORY_COMMENT(self.wt, "9", "Landing refused.", set(), io.StringIO())
         self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9/comments", "-f", "body=Landing refused."], run.call_args.args[0])
-
-    def test_the_size_goal_comes_from_an_epic_by_label_or_work_type(self):  # #2456
-        story = {"body": "Work type: Story.\nSize goal: at most 5 lines", "labels": []}
-        for issues, goal in (([story], None), ([story, {"body": "Work type: Epic\nSize goal: at most 66,000 lines", "labels": []}], 66000),
-                             ([{"body": "Size goal: at most 7 lines", "labels": [{"name": "epic"}]}], 7)):
-            with self.subTest(goal=goal):
-                self.assertEqual(goal, cmd_land._size_goal(issues))
 
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
@@ -1913,7 +1851,7 @@ class PromoteBase(Base):
         git(self.main, "push", "-q", "origin", "stg:staging")
         self.results, self.labels, self.runs, self.refused = [True], [], [], set()
         self.open = []  # the open stories (#2184)
-        self.unread, self.goal = 0, None  # the audit ledger's unread count and the epic's size goal (#2089)
+        self.unread = 0  # the audit ledger's unread count (#2089)
 
         def validate(wt, started=None):
             if started:
@@ -1938,7 +1876,6 @@ class PromoteBase(Base):
                   mock.patch.object(cmd_land, "_story_slug", return_value="o/r"),
                   mock.patch.object(cmd_land.open_issues, "fetch", side_effect=lambda slug: self.open),
                   mock.patch.object(cmd_land, "_unread", side_effect=lambda wt: self.unread),
-                  mock.patch.object(cmd_land, "_size_goal", side_effect=lambda issues: self.goal),
                   mock.patch.object(cmd_land, "_rehearse_upgrade", side_effect=lambda *a: self.rehearsal(*a)),
                   mock.patch.object(cmd_land.subprocess, "run", side_effect=run)):
             p.start(); self.addCleanup(p.stop)
@@ -1971,8 +1908,7 @@ class TestPromote(PromoteBase):
         self.assertEqual(["Story 5 (#5)", "Story 6 (#6)"], git(self.main, "log", "--reverse", "--format=%s", "-2", "origin/main").stdout.splitlines())
         self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
         self.assertEqual([stg], self.runs)  # one validation, and none of main
-        self.assertEqual(1, cmd_land.open_issues.fetch.call_count)  # one read serves the P0 check and the size goal (#2472)
-        cmd_land._size_goal.assert_called_once_with(self.open)
+        self.assertEqual(1, cmd_land.open_issues.fetch.call_count)
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
         self.assertIn("2 stories carry on-main.", out)
         self.assertFalse(self.queue().exists())
@@ -2059,23 +1995,17 @@ class TestPromote(PromoteBase):
         self.assertIn("took 301 seconds, over the 300-second limit", out)
         self.assertEqual(([stg], main, []), (self.runs, self.sha("origin/main"), self.labels))
 
-    def test_promote_reports_audit_coverage_and_size_against_the_goal(self):  # #2089
-        (self.main / "tests").mkdir(exist_ok=True)
-        (self.main / "tests" / "test_a.py").write_text("x\n" * 5)  # promote leaves test lines out of its count, as limits check does (#2472)
-        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "A test"); git(self.main, "push", "-q", "origin", "stg:staging")
+    def test_promote_reports_audit_coverage(self):  # #2089
         main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
-        for unread, goal, code, said in ((3, None, 1, "3 files changed since the audit read them"), (0, 0, 1, "lines, over the epic's goal of 0"),
-                                         (None, None, 1, "the audit ledger could not be read"),
-                                         (0, lines, 0, f"within the epic's goal of {lines}")):  # a goal equal to the lines passes; the last row moves main, so it runs last
-            with self.subTest(unread=unread, goal=goal):
-                self.unread, self.goal, self.results = unread, goal, [True]
+        for unread, code, said in ((3, 1, "audit_ledger.py --pending"), (None, 1, "the audit ledger could not be read"),
+                                   (0, 0, f"hold {lines} lines")):  # the last row moves main, so it runs last
+            with self.subTest(unread=unread):
+                self.unread, self.results = unread, [True]
                 got, out = self.promote()
                 self.assertEqual(code, got, out)
                 self.assertIn(said, out)
-                self.assertIn(f"hold {lines} lines" if unread == 0 else said, out)
                 if code:
                     self.assertEqual(main, self.sha("origin/main"))
-                    self.assertIn({3: "audit_ledger.py --pending", 0: "lines"}.get(unread, "nothing was promoted"), out)
 
     def test_a_wait_for_a_turn_is_not_timed(self):
         now = [0]

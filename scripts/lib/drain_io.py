@@ -18,7 +18,7 @@ from functools import partial
 from pathlib import Path
 
 from lib import (agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log,
-                 gh_budget, gitfiles, intake, land_gate, limits, local_config, maintain_state,
+                 gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
                  model, policy, run_lock, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
@@ -646,7 +646,6 @@ class Io:
             area = intake.files_area(body)
             for word, refusal in (
                     ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
-                    ("cut-grew", lambda: land_gate.growth(worktree, since, self.branch(), body)),
                     ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)),
                     ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
                 if text := refusal():
@@ -657,12 +656,6 @@ class Io:
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
-        if (out.get("done") and (body := cmd_land.story_body(worktree, str(n))) is not None
-                and (net := land_gate.small_growth(worktree, self.branch(), body))):
-            line = f"Adds: about {net} lines"  # declared now, so no landing slot is refused
-            self.declare(n, [line])
-            self.comment(n, f"The drain set `{line}` on this story, since its commit adds {net} "
-                            "net line(s) outside tests, a small growth past what it declared.")
         return out
 
     def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
@@ -789,7 +782,7 @@ class Io:
                     pass
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
-            parked = ("weakened-test", "rebase-conflict", "cut-grew", "unplanned-file")
+            parked = ("weakened-test", "rebase-conflict", "unplanned-file")
             if word in parked:  # a rebuild meets these again, so after one fix round: Backlog
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if line.startswith("Refused:")]
@@ -798,16 +791,14 @@ class Io:
         return out.returncode == 0, (out.stdout + out.stderr).strip()[-300:]
 
     def declare(self, n: int, lines: list[str]) -> None:
-        """Append the builder's Removes lines to story n's body, so the landing reads them. An Adds
-        line replaces the old one, since the landing reads the first. A test file they name that the
-        Files area leaves out joins that line in the same edit and a comment names it; any other
+        """Append the builder's Removes lines to story n's body, so the landing reads them. A test
+        file they name that the Files area leaves out joins that line in the same edit and a
+        comment names it; any other
         file stays out, since the Files area bounds what the story changes."""
         body = cmd_land.story_body(self.repo, str(n))
         if not lines or body is None:
             return
         said = "\n".join(lines)
-        if limits.ADDS.search(said):
-            body = "\n".join(row for row in body.splitlines() if not limits.ADDS.match(row))
         area = intake.AREA.search(body)
         tests = intake.removed_tests(said) + intake.removed_assertions(said)
         tests += intake.named_tests(intake.PINS, said)
@@ -903,7 +894,7 @@ class Io:
             return
         told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"
         epic = backlog_config(self.repo).get("errorEpic")
-        body = f"{told}\nAdds: about 20 lines" + (f"\nEpic: #{epic}" if epic else "")
+        body = told + (f"\nEpic: #{epic}" if epic else "")
         if number := intake.file_story(
                 self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
                 lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):

@@ -17,12 +17,6 @@ from lib import failure_log, gitfiles
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
 USAGE = "Usage: olivercode limits check [--root DIR]"
-ADDS = re.compile(r"^\W*Adds:\s*about\s+([\d,]+)\s+lines?\b", re.I | re.M)
-LONG_FUNCTION = re.compile(
-    r"^\W*Long function:\s*([\w.]+)\s*,\s*about\s+([\d,]+)\s+lines?\s*,\s*because\s+(\S.*)",
-    re.I | re.M)
-
-
 def line_totals(root: Path) -> tuple[int, int]:
     """The text lines at HEAD outside test files, then the test lines: the count limits check prints and promote's size gate measures (#2472).
     The limits file and the generated changelog are left out: they are not the weight."""
@@ -38,59 +32,6 @@ def line_totals(root: Path) -> tuple[int, int]:
 def read_limits(root: Path) -> dict:
     """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
     return failure_log.read_json(root / LIMITS_FILE)
-
-
-def net_lines(root: Path, since: str, tests: bool = False) -> int:
-    """The lines HEAD adds since `since`, less those it removes, outside the files line_totals
-    leaves out. Test files count only with `tests`."""
-    diff = gitfiles.out(root, "diff", "--no-renames", "--numstat", since, "HEAD", timeout=60)
-    rows = (line.split("\t") for line in diff.splitlines())
-    return sum(int(a) - int(d) for a, d, p in rows
-               if a.isdigit() and d.isdigit() and p not in (LIMITS_FILE, "CHANGELOG.md")
-               and (tests or not TEST_FILE.search(p)))
-
-
-def size_refusal(root: Path, since: str, body: str) -> str:
-    """The refusal of a story whose net lines pass its `Adds: about N lines` line, in a repo with a
-    ceiling. A repo whose ceiling file sets `noGrowth` allows a story with no such line no net
-    lines, tests included. Else ""."""
-    declared, data = ADDS.search(body or ""), read_limits(root)
-    if not isinstance(data.get("limit"), int) or not (declared or data.get("noGrowth")):
-        return ""
-    net = net_lines(root, since, tests=not declared)
-    budget = int(declared[1].replace(",", "")) if declared else 0
-    if net <= budget:
-        return ""
-    if not declared:
-        return (f"Refused: this commit adds {net} net line(s), tests included, with no "
-                "`Adds: about N lines` line, so nothing landed. Delete what it makes unneeded.")
-    return (f"Refused: this commit adds {net} net line(s) outside tests and {net - budget} over "
-            f"its `Adds: about {budget} lines`, so nothing landed.")
-
-
-def size_warning(root: Path, since: str, body: str) -> str:
-    """The warning for a story that adds lines with no `Adds:` line, in a repo with a ceiling. Else
-    ""."""
-    if ADDS.search(body or "") or not isinstance(read_limits(root).get("limit"), int):
-        return ""
-    net = net_lines(root, since)
-    return (f"Warning: this commit adds {net} net line(s) outside tests with no "
-            "`Adds: about N lines` line.") if net > 0 else ""
-
-
-def record_long_functions(root: Path, since: str, body: str) -> None:
-    """Amend HEAD with the story's `Long function:` lines, for the style gate and the audit. A HEAD
-    with no commit beyond `since` is left alone, since an amend would rewrite the base's own
-    commit."""
-    long = {name: {"lines": int(n.replace(",", "")), "because": why.strip()}
-            for name, n, why in LONG_FUNCTION.findall(body or "")}
-    data = read_limits(root)
-    if not long or not data or not gitfiles.out(root, "rev-list", f"{since}..HEAD").strip():
-        return
-    data["longFunctions"] = {**data.get("longFunctions", {}), **long}
-    (root / LIMITS_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    if gitfiles.out(root, "status", "--porcelain", "--", LIMITS_FILE).strip():
-        gitfiles.out(root, "commit", "-q", "--amend", "--no-edit", "--", LIMITS_FILE, check=True)
 
 
 def check(root: Path) -> list[str]:

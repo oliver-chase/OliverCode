@@ -73,7 +73,6 @@ Accepted: one-caller scripts/lib/repo_gates.py - shipped_hook is the history rea
 Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a configuration getter for the audit reader limit, kept with other configuration getters like max_helpers and max_builders in local_config (#2753)
 
 ## Test file lengths (#2722)
-Accepted: one-caller scripts/lib/limits.py - size_refusal is the size rule, kept beside net_lines and the ceiling it guards.
 Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so _restart_note stays within the 40-line limit and a test can see it is skipped (#2655)
 
 ## Split findings.py (#2708)
@@ -118,3 +117,4 @@ Accepted: one-caller scripts/lib/backlog_setup.py - the _run_setup and error_epi
 Accepted: one-caller scripts/lib/bug_intake.py - the stages split from bugs and report_slowdown are named steps of one intake run, kept apart so each stays under the 40-line limit the gate enforces (#2671)
 Accepted: one-caller skills/audit/scripts/change_check.py:21 - the test calls change_rows directly
 Accepted: one-caller skills/audit/scripts/change_check.py:49 - split out to keep change_rows short
+Accepted: one-caller scripts/lib/cmd_land.py - _audit_coverage keeps the audit ledger refusal apart from promote, which already runs past one screen

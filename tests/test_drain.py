@@ -185,7 +185,7 @@ class DrainCase(Patched):
         self.assertEqual([1], io.released)
 
     def test_a_story_in_a_batch_fails_its_own_landing_and_only_it_returns_to_ready(self):  # #1317, #1515
-        for result in ("validate-failed", "cut-grew", "unplanned-file", "unproven-test"):  # #2426, #2444, #2446: each stop gets one retry
+        for result in ("validate-failed", "unplanned-file", "unproven-test"):  # #2426, #2444, #2446: each stop gets one retry
             with self.subTest(result):
                 io = FakeIo([issue(1), issue(2)], cap=2)
                 real_land = io.land
@@ -221,7 +221,7 @@ class DrainCase(Patched):
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
-        for word, ways in (("weakened-test", drain_story.WAYS_OUT), ("cut-grew", drain_story.AGAIN)):  # #2447: the gate names the check that refused
+        for word, ways in (("weakened-test", drain_story.WAYS_OUT), ("unplanned-file", drain_story.AGAIN)):  # #2447: the gate names the check that refused
             with self.subTest(word):
                 io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": f"{word}\n\n{weak}", "reason": weak}] * 2})
                 io.land = lambda wt, n: self.fail("a refused commit reached the landing")
@@ -1542,7 +1542,7 @@ class LandingDrought(DrainStubs):
         return drain_io.Io(Path("/x/r"), "o/r")
 
     def test_one_refusal_on_two_stories_files_one_p0_unless_an_open_story_names_it(self):
-        named = {**issue(7, "Fix cut-grew."), "author_association": "OWNER"}
+        named = {**issue(7, "Fix unplanned-file."), "author_association": "OWNER"}
         for open_stories, filed, epic in (([], 1, 5), ([], 1, None), ([named], 0, 5)):
             filing = mock.patch.object(drain_io.intake, "file_story", return_value=9)
             reading = mock.patch.object(drain_io, "fetch_open", return_value=open_stories)
@@ -1551,24 +1551,24 @@ class LandingDrought(DrainStubs):
                 (self.home / "run-log.jsonl").unlink(missing_ok=True)
                 io, told = self.io(), []
                 io.comment, io.send_cards = lambda n, body: told.append((n, body)), lambda: None
-                quiet(io.stopped, 1, "Landing refused: cut-grew")
-                quiet(io.stopped, 1, "Landing refused: cut-grew")  # one story twice is no repeat
+                quiet(io.stopped, 1, "Landing refused: unplanned-file")
+                quiet(io.stopped, 1, "Landing refused: unplanned-file")  # one story twice is no repeat
                 self.assertEqual([], told)
-                quiet(io.stopped, 2, f"Drain blocked: {drain_io.REFUSED} cut-grew")
+                quiet(io.stopped, 2, f"Drain blocked: {drain_io.REFUSED} unplanned-file")
                 self.assertEqual(filed, file_story.call_count)
-                line = ("RESULT cut-grew refused #1 and #2 at landing within 2 hours: "
+                line = ("RESULT unplanned-file refused #1 and #2 at landing within 2 hours: "
                         "filed #9 to fix it.")
                 self.assertEqual([(1, line), (2, line)][:2 * filed], told)
                 if filed:
                     body = file_story.call_args.args[3]
-                    self.assertIn("RESULT cut-grew refused #1 and #2", body)
+                    self.assertIn("RESULT unplanned-file refused #1 and #2", body)
                     self.assertEqual(bool(epic), "Epic:" in body)
 
     def test_a_beat_says_once_what_held_each_story_after_30_minutes_with_no_landing(self):
         io = self.io()
         io.dry, io.ready, io.hold_since = float("-inf"), [1, 3], time.monotonic()
         at = {"slug": "o/r", "at": drain_io.failure_log.stamp()}
-        refused = {"story": "story-4", "stage": "stopped", "reason": "Landing refused: cut-grew"}
+        refused = {"story": "story-4", "stage": "stopped", "reason": "Landing refused: unplanned-file"}
         for row in ({"check": "validation", "story": "story-2", "waited": 720},
                     {"story": "story-2-review", "round": 1}, refused):
             agent_loop.append_run_log({**row, **at})
@@ -1578,7 +1578,7 @@ class LandingDrought(DrainStubs):
             _, out = quiet(io.beat, [2])
             self.assertEqual("No story has landed for 30 minutes while Ready stories wait: "
                              f"#1 {load}; #2 a review round, a validation wait; "
-                             f"#3 {load}; #4 refused for cut-grew.", out.strip())
+                             f"#3 {load}; #4 refused for unplanned-file.", out.strip())
             self.assertEqual("", quiet(io.beat, [2])[1])
             io.dry = float("-inf")
             agent_loop.append_run_log({"story": "story-5", "stage": "landed", **at})
