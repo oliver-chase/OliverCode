@@ -20,6 +20,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from lib import failure_log
+
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
 # OPERANDS the positional arguments (a duration) that sit between the wrapper and its command.
@@ -644,7 +646,7 @@ def headless_download(command: str) -> Decision | None:
     """In a headless session, deny a curl or wget that names a host outside ALLOWED_HOSTS or whose host cannot be
     read, so text that steers a build cannot make it fetch from anywhere. Only the process environment says the
     session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
-    if not os.environ.get("OLIVERCODE_HEADLESS"):
+    if not failure_log.headless():
         return None
     commands = list(commands_with_env(command, spell=True))
     assigned = [w for _, env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
@@ -735,7 +737,7 @@ def _headless_worktree_rm(rest: list[str]) -> bool:
     """True for `git rm` in a headless session whose paths all stay inside the working folder, since git restores
     every tracked file it removes. -C or -c, an absolute, home or parent path and a variable keep the ask. Only the
     process environment counts, so a prefix on the command cannot grant itself the exemption."""
-    if not os.environ.get("OLIVERCODE_HEADLESS") or any(w in ("-C", "-c") for w in rest):
+    if not failure_log.headless() or any(w in ("-C", "-c") for w in rest):
         return False
     paths = [w for w in rest[rest.index("rm") + 1:] if not w.startswith("-")]
     return all(not (p.startswith(("/", "~")) or "$" in p or ".." in Path(p).parts) for p in paths)
@@ -756,6 +758,5 @@ def _subcommand(name: str, rest: list[str]) -> str:
 
 def log_block(decision: Decision, repo: str, command: str = "") -> None:
     """Write the decision to the failure log, in the format failure_log.record writes: the rule, then ` | ` and the first 120 characters of the command (#1473)."""
-    from lib import failure_log
     cmd = " ".join(command.split())[:120]
     failure_log.record("policy", f"{decision.kind} {decision.rule}" + (f" | {cmd}" if cmd else ""), repo)

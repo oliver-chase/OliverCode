@@ -102,7 +102,7 @@ class CommitMsgCase(unittest.TestCase):
 
     def hook(self, *args, **env):
         """Run the installed hook as git does; a refusal the test wants is not the owner's log."""
-        env = {**git_env(), "OLIVERCODE_FAILURE_LOG": str(self.repo / "failures.log"), **env}
+        env = {**git_env(), "OLIVERCODE_FAILURE_LOG": str(self.repo / "failures.log"), "OLIVERCODE_ROOT": str(REPO_ROOT), **env}
         done = subprocess.run(["bash", str(self.repo / ".githooks" / "commit-msg"), *args],
                               cwd=self.repo, env=env, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr

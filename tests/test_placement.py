@@ -310,7 +310,7 @@ class TestGuardScript(unittest.TestCase):
     def test_a_wrapped_clone_worktree_repo_create_or_scratch_write_is_refused(self):
         folder = temp_dir(self, resolve=True)
         for command in ("if true; then git clone https://github.com/o/r.git; fi", "function f { git worktree add /tmp/x -b x; }",
-                        "{ gh repo create --source=.; }", "for x in 1; do touch tmp-x; done", "{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
+                        "{ gh repo create --source=.; }", "g'i't clone https://github.com/o/r.git", "git wor''ktree add /tmp/x -b x", "for x in 1; do touch tmp-x; done", "{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
             self.assertIn("deny", self.run_guard(command, folder)[1], command)
 
 

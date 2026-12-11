@@ -110,7 +110,19 @@ fi
 # before the hook sees the message, and with -m it keeps them, and a trailer such as Co-Authored-By is never a bullet.
 VOICE_BREAKS=""
 if [ -f "$(git rev-parse --show-toplevel)/docs/VOICE.md" ]; then
-VOICE_BREAKS="$(printf '%s\n' "$MESSAGE" | grep -nE '^[[:space:]]*[-*][[:space:]]+.*[^.]\.$|rather than|instead of|it is not about|[Ll]ess [^.]{1,40}, more |[Nn]ot [^.]{1,60} but |, not (a|an|the) ' || true)"
+VOICE_BREAKS="$(printf '%s\n' "$MESSAGE" | grep -nE '^[[:space:]]*[-*][[:space:]]+.*[^.]\.$' || true)"
+# The contrast pattern lives once, in the audit skill's fleet_check.py, which the framework's own checkout holds: a repo that cannot reach it skips this half.
+FLEET_DIR="${OLIVERCODE_ROOT:-$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)}/skills/audit/scripts"
+if [ -f "$FLEET_DIR/fleet_check.py" ] && command -v python3 >/dev/null 2>&1; then
+  VOICE_BREAKS="$VOICE_BREAKS$(printf '%s\n' "$MESSAGE" | python3 -c '
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from fleet_check import CONTRAST, QUOTED
+for n, line in enumerate(sys.stdin, 1):
+    if CONTRAST.search(QUOTED.sub("", line)):
+        print(f"{n}:{line.rstrip()}")
+' "$FLEET_DIR" 2>/dev/null || true)"
+fi
 fi
 if [ -n "$VOICE_BREAKS" ]; then
   echo "[commit-msg] WARNING: the message may break the voice rules (docs/VOICE.md). This never blocks the commit:"

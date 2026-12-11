@@ -19,17 +19,12 @@ from lib import placement_gate, policy  # noqa: E402
 
 
 def reason(command: str, cwd: Path, request: Callable[[], str] = lambda: "") -> str:
-    scratch = ">" in command or any(w in command for w in ("touch", "tee", "cp", "mv", "mkdir"))
-    clone = "git" in command and ("clone" in command or "worktree" in command)
-    create = "gh" in command and "create" in command
-    if not (clone or create or scratch):
-        return ""
     try:
         for words in policy.lex(policy.read_line(command, bodies=True)):
             words = policy.unwrap(words)[1]  # the command that runs, so `echo git clone x` names no clone
-            why = (placement_gate.violation(words, cwd) if clone and words[:1] == ["git"] else "") or (
-                placement_gate.repo_create_violation(words, cwd) if create and words[:1] == ["gh"] else "")
-            why = why or (placement_gate.scratch_violation(words, cwd, request=request) if scratch else "")
+            why = (placement_gate.violation(words, cwd) if words[:1] == ["git"] else "") or (
+                placement_gate.repo_create_violation(words, cwd) if words[:1] == ["gh"] else "")
+            why = why or placement_gate.scratch_violation(words, cwd, request=request)
             if why:
                 return why
     except ValueError:
