@@ -29,7 +29,7 @@ import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import failure_log, local_config, main_checkout, policy  # noqa: E402
+from lib import failure_log, local_config, main_checkout, policy, usage_sessions  # noqa: E402
 
 # shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
 # silent for longer.
@@ -85,16 +85,14 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
     for path in [*own, transcript]:  # a helper's own starts are in its file, and the chat's file comes last so an end it records counts
         if not path.is_file():
             continue
-        with path.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    row = json.loads(line)
-                    process_table.track_agents(row, agents, launched)
-                    if row.get("type") == "user" and isinstance(row["message"]["content"], list):
-                        for block in row["message"]["content"]:
-                            allowed.pop(block.get("tool_use_id"), None)
-                except (ValueError, AttributeError, KeyError, TypeError):  # a line still being written, or of another shape
-                    continue
+        for row in usage_sessions.rows(path):
+            try:
+                process_table.track_agents(row, agents, launched)
+                if row.get("type") == "user" and isinstance(row["message"]["content"], list):
+                    for block in row["message"]["content"]:
+                        allowed.pop(block.get("tool_use_id"), None)
+            except (AttributeError, KeyError, TypeError):  # a row of another shape
+                continue
     now = time.time()
     wrote = {p.stem.removeprefix("agent-"): at for p, at in own.items()}
     for call in [c for c, start in allowed.items() if now - max(start["at"], *wrote.values(), 0) >= HELPER_QUIET]:

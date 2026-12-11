@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib import usage_sessions  # noqa: E402
 
 AGENT_TOOLS = {"Agent", "Task"}
 FAMILIES = ("opus", "haiku", "fable")
@@ -51,14 +55,7 @@ def owner_text(entry) -> str:
 
 def owner_messages(transcript: str) -> list[str]:
     """The owner's typed messages in this session, oldest first."""
-    messages = []
-    with Path(transcript).open(encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            try:
-                messages.append(owner_text(json.loads(raw)))
-            except json.JSONDecodeError:
-                continue
-    return [m for m in messages if m]
+    return [m for m in map(owner_text, usage_sessions.rows(Path(transcript))) if m]
 
 
 def _owner_named(data: dict, family: str) -> bool:

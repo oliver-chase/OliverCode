@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib import cmd_owner, cmd_status, failure_log, gh_budget  # noqa: E402
+from lib import cmd_owner, cmd_status, failure_log, gh_budget, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
@@ -180,14 +180,13 @@ def main() -> int:
     if session and from_owner(str(data.get("prompt") or "")):  # a headless chat's lines wait for the next prompt a person types (#2577)
         count, first = 0, None
         try:
-            with open(str(data.get("transcript_path") or ""), encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if first is None and '"timestamp"' in line:
-                        try:
-                            first = datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00")).timestamp()
-                        except (ValueError, KeyError, TypeError, AttributeError):
-                            pass
-                    count += '"compact_boundary"' in line and '"auto"' in line
+            for row in usage_sessions.rows(Path(str(data.get("transcript_path") or ""))):
+                if first is None and "timestamp" in row:
+                    try:
+                        first = usage_sessions.iso_epoch(row["timestamp"])
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                count += row.get("subtype") == "compact_boundary" and (row.get("compactMetadata") or {}).get("trigger") == "auto"
         except OSError:
             pass
         age = now - first if first else 0

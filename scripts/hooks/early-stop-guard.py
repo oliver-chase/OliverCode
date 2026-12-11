@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_guard import owner_text  # noqa: E402
+from lib import usage_sessions  # noqa: E402
 
 PROMISE_RE = re.compile(
     r"\b(I'?ll|I will|let me|next,? I|now I'?ll)\b[^.]{0,60}"
@@ -73,23 +74,6 @@ def _ask_text(block: dict) -> str | None:
     return None
 
 
-READ_BLOCK = 1 << 16
-
-
-def _reversed_lines(f):
-    """The file's lines, last first, read from the end in blocks."""
-    f.seek(0, os.SEEK_END)
-    pos, rest = f.tell(), b""
-    while pos > 0:
-        step = min(READ_BLOCK, pos)
-        pos -= step
-        f.seek(pos)
-        lines = (f.read(step) + rest).split(b"\n")
-        rest = lines.pop(0)
-        yield from reversed(lines)
-    yield rest
-
-
 def _current_turn(transcript_path: Path) -> list[dict] | None:
     """The transcript entries since the owner's last message, last first.
 
@@ -97,20 +81,10 @@ def _current_turn(transcript_path: Path) -> list[dict] | None:
     last message. Reading it from the start cost over a second on a long session."""
     turn: list[dict] = []
     try:
-        with transcript_path.open("rb") as f:
-            for raw in _reversed_lines(f):
-                raw = raw.strip()
-                if not raw:
-                    continue
-                try:
-                    obj = json.loads(raw)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                if owner_text(obj):
-                    break
-                turn.append(obj)
+        for obj in usage_sessions.rows(transcript_path, newest_first=True):
+            if owner_text(obj):
+                break
+            turn.append(obj)
     except OSError:
         return None
     return turn
@@ -167,15 +141,10 @@ def _is_safe_path(path_str: str) -> bool:
 
 def _transcript_blocks(transcript_path: Path):
     """Every content block of the session's transcript, in order."""
-    with transcript_path.open("rb") as f:
-        for raw in f:
-            try:
-                msg = json.loads(raw)
-                msg = msg.get("message", msg)
-                blocks = msg.get("content")
-            except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
-                continue
-            yield from (x for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
+    for row in usage_sessions.rows(transcript_path):
+        blocks = row.get("message", row)
+        blocks = blocks.get("content") if isinstance(blocks, dict) else None
+        yield from (x for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
 
 
 def _refused_calls(transcript_path: Path) -> list[str] | None:

@@ -46,6 +46,34 @@ def price(message: dict) -> float | None:
     return (used["input"] * into + used["output"] * out + used["cache_read"] * read + writes * into) / 1_000_000
 
 
+READ_BLOCK = 1 << 16
+
+
+def _reversed_lines(f):
+    f.seek(0, os.SEEK_END)
+    pos, rest = f.tell(), b""
+    while pos > 0:
+        step = min(READ_BLOCK, pos)
+        pos -= step
+        f.seek(pos)
+        lines = (f.read(step) + rest).split(b"\n")
+        rest = lines.pop(0)
+        yield from reversed(lines)
+    yield rest
+
+
+def rows(path: Path, newest_first: bool = False):
+    """Each JSON object line of a transcript, in order or newest first; a line still being written or of another shape is skipped. Raises OSError."""
+    with path.open("rb") as f:
+        for raw in _reversed_lines(f) if newest_first else f:
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
 def messages(path: Path):
     """(time in epoch seconds, message, the folder it ran in) for each assistant line of a transcript that records usage, read a line at a time. Raises OSError."""
     with path.open(encoding="utf-8", errors="replace") as fh:
