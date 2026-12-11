@@ -137,7 +137,7 @@ def finished_lane(cfg):
 
 def item_id(cfg, story, runner):
     """The story's project item id, read through REST (the core budget), so only the Status write spends GraphQL."""
-    owner, number, repo = cfg["projectOwner"], cfg["projectNumber"], f"{cfg['repoOwner']}/{cfg['repoName']}"
+    owner, number, repo = cfg["projectOwner"], cfg["projectNumber"], repo_name_guard.own_repo(cfg)
     for kind in ("users", "orgs"):
         done = runner(["-H", "X-GitHub-Api-Version: 2022-11-28", f"{kind}/{owner}/projectsV2/{number}/items?per_page=100",
                        "--paginate", "--jq", ITEM_JQ])
@@ -175,7 +175,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     try:
         with open(args.config, encoding="utf-8") as h:
             cfg = json.load(h)
-        repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
+        repo = repo_name_guard.own_repo(cfg)
         finished_lane(cfg)  # a config with no finished lane stops here, before any read
     except (OSError, ValueError, KeyError) as exc:
         print(f"complete_story: cannot read the config: {exc}", file=err)
@@ -262,7 +262,7 @@ def close(cfg, number, name, evidence, runner, out, err):
     """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. `name` is how each line
     names the issue. A failed card write joins the shared gh queue, and an archived card is settled. Returns 0 when the issue closed,
     else 1."""
-    repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    repo = repo_name_guard.own_repo(cfg)
     status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
     reason = repo_name_guard.refusal(evidence) if repo_name_guard.is_olivercode(repo) else ""
@@ -339,7 +339,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr
     failures = (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError)
-    repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    repo = repo_name_guard.own_repo(cfg)
     try:
         if held := gh_budget.refusal("rest"):
             raise RuntimeError(held)

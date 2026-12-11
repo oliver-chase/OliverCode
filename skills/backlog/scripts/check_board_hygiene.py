@@ -25,6 +25,7 @@ import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import complete_story as cs  # noqa: E402
 from lib import backlog_setup, cmd_dispatch, gh_budget  # noqa: E402
+from lib.repo_name_guard import own_repo  # noqa: E402  the shared OWNER/NAME builder
 from log_action import gh_api  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
@@ -118,11 +119,6 @@ def status_drift(items, states, repo, finished):
     cards = {c["number"]: i.get("status") for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
     return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add") for n, s in sorted(states.items())
             if (s == "CLOSED" and n in cards and cards[n] != finished) or (s == "OPEN" and (n not in cards or cards[n] == finished))]
-
-
-def own_repo(config):
-    """OWNER/NAME of the config's own repo."""
-    return f"{config['repoOwner']}/{config['repoName']}"
 
 
 def check_status_drift(items, config, finished="Complete"):

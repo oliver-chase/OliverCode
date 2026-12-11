@@ -304,7 +304,7 @@ def repo_of(config):
     """(slug, root) of the repo `config` names, else (None, the current checkout's top)."""
     if config:
         cfg = json.loads(Path(config).read_text(encoding="utf-8"))
-        return f"{cfg['repoOwner']}/{cfg['repoName']}", Path(config).resolve().parent.parent
+        return repo_name_guard.own_repo(cfg), Path(config).resolve().parent.parent
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     return None, (top.stdout.strip() or None) if top.returncode == 0 else None
 

@@ -33,6 +33,11 @@ def is_olivercode(repo: str) -> bool:
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
 
 
+def own_repo(config: dict) -> str:
+    """OWNER/NAME of the config's own repo."""
+    return f"{config['repoOwner']}/{config['repoName']}"
+
+
 def others(repo: str) -> list[str]:
     """The names `repo` (OWNER/NAME) may not write: the fleet's and OliverCode's, but its own."""
     own = repo.rsplit("/", 1)[-1].lower()

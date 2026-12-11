@@ -229,7 +229,7 @@ def config_repo(config, problems):
         return ""
     try:
         data = json.loads(Path(config).read_text(encoding="utf-8"))
-        return f"{data['repoOwner']}/{data['repoName']}"
+        return repo_name_guard.own_repo(data)
     except (OSError, KeyError, ValueError) as exc:
         problems.append(f"cannot read the repo from {config}: {exc}")
         return ""
