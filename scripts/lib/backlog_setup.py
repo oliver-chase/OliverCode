@@ -259,6 +259,17 @@ def _queue_epic_card(api: Api, config: dict | None, number: int, out) -> None:
             f"{outcome}")
 
 
+def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out) -> None:
+    """Step 5: GitHub deletes a merged pull request's branch (#2855). A failure is said and, like the error epic's, stops no setup."""
+    try:
+        on = board_api.delete_on_merge(owner, repo, apply, api.runner)
+    except ValueError as exc:
+        out(f"Delete branch after merge was not checked or changed: {exc}. Run backlog-setup again.")
+        return
+    if on is False:
+        changes.append("turn on delete branch after merge")
+
+
 def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=print) -> int:
     """Plan, and with `apply` carry out, one repo's board setup. Returns the exit status."""
     try:
@@ -347,7 +358,7 @@ def _hook_step(target: Path, oc_root: Path, apply: bool, changes: list[str]) -> 
 
 def _report_step(owner: str, board: dict | None, baseline, target: Path, cfg_path: Path,
                  hooks: Path, apply: bool, changes: list[str], out) -> int:
-    """Step 5: the board against the baseline, the changes and the next steps.
+    """Step 6: the board against the baseline, the changes and the next steps.
     Returns the exit status."""
     verdict = 0
     if apply and board:
@@ -438,6 +449,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     config = _config_step(api, target, owner, repo, board, config, cfg_path, rel_cfg, apply,
                           changes, out)
     hooks = _hook_step(target, oc_root, apply, changes)
+    _merge_step(api, owner, repo, apply, changes, out)
     return _report_step(owner, board, baseline, target, cfg_path, hooks, apply, changes, out)
 
 

@@ -43,7 +43,7 @@ REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the r
 STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks")
 # run only on this machine's own config
-MACHINE_STEPS = ("temporary", "checkout", "outsiders", "pull requests", "queues", "gaps", "state",
+MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
@@ -712,6 +712,26 @@ def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
     return [Problem(HELD_STEP, f"{p.text.removesuffix(' (run with --fix)')}. {TURN_ON}") for p in repo_repair.check(cfg, False)]
 
 
+def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855).
+    Without it, name each one and write nothing."""
+    from lib import board_api, health_standards
+    found = []
+    for path in repo_repair.adopted(cfg):
+        slug = repo_state.origin(path)
+        if not slug or "delete-on-merge" in health_standards.contract_exceptions(path):
+            continue
+        try:
+            if board_api.delete_on_merge(*slug.split("/"), apply=fix) is False:
+                said = "turned on delete branch after merge" if fix else "delete branch after merge is off (run with --fix)"
+                found.append(Problem("delete-on-merge", f"{slug}: {said}", fixable=True, fixed=fix))
+        except ValueError as error:
+            found.append(Problem("delete-on-merge", f"{slug} was not checked or changed: {error}", fixable=True, unread=True))
+            if gh_budget.refusal("rest"):  # a hold answers every later repo the same way
+                break
+    return found
+
+
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
@@ -857,7 +877,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
-               *check_epics(cfg, fix), *check_outsiders(fix),
+               *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
                *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]

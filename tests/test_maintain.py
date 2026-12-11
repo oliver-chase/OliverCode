@@ -101,6 +101,20 @@ class TestMemory(Base):
         self.assertIn("editor (process 50)", out)
         self.assertEqual([], cmd_owner.open_items())
 
+    def test_the_merge_setting_is_written_only_with_fix(self):  # #2855
+        calls = []
+
+        def gh(args, stdin=None):
+            calls.append(args)
+            return 0, "false\n", ""
+
+        with mock.patch.object(maintain.repo_repair, "adopted", return_value=[self.root]), \
+                mock.patch.object(maintain.repo_state, "origin", return_value="acme/widgets"), mock.patch("lib.board_api.default_runner", gh):
+            self.assertFalse(maintain.check_merge_setting(self.cfg, False)[0].fixed)
+            self.assertFalse([a for a in calls if "PATCH" in a])
+            self.assertTrue(maintain.check_merge_setting(self.cfg, True)[0].fixed)
+        self.assertEqual(1, len([a for a in calls if "PATCH" in a]))
+
     def test_one_restart_line_is_open_while_a_restart_is_required_and_closes_when_it_is_clear(self):  # #2157
         maintain.sync_restart("A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB")
         maintain.sync_restart("A restart of the computer is required: x holds 5.1 GB, swap 2.9 GB")

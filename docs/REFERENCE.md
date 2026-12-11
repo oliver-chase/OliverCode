@@ -53,6 +53,7 @@ What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT
 - **run folders**: folders a crashed run left are removed
 - **temporary**: the undo command of each `temporary` record whose condition is met runs from the OliverCode root, and the record is removed. A failed undo keeps the record and adds one owner queue line
 - **checkout**: a clean OliverCode checkout is fast-forwarded to `origin/main`
+- **delete-on-merge**: an adopted repo with a GitHub origin that keeps merged branches has delete branch after merge turned on, whatever `dailyRepoChanges` says
 - **update**: when the branch the OliverCode checkout tracks has new commits and no drain or landing runs, `olivercode update` pulls and installs them. A refused update is one owner queue line with the computer and the fix
 
 ## What daily maintenance removes and reports

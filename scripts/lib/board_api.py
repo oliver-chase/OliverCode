@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 
+from lib import gh_budget
 from lib.local_config import OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
@@ -103,6 +104,29 @@ def create_labels(api: Api, slug: str, labels) -> None:
         code, out, err = api.runner(["label", "create", name, "--repo", slug, "--color", color, "--description", description, "--force"], None)
         if code != 0:
             raise SetupError(f"gh could not create the label {name} in {slug}: {(err or out).strip() or 'no output'}")
+
+
+def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> bool | None:
+    """Whether GitHub already deletes a merged pull request's branch, turning that on first with `apply` (#2855). None when this account
+    cannot see the setting. Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
+    def call(*args) -> str:
+        if why := gh_budget.refusal("rest") or ("-X" in args and gh_budget.reserve_write()):
+            raise ValueError(why)
+        code, out, err = (runner or default_runner)(["api", f"repos/{owner}/{name}", *args], None)
+        if code:
+            if gh_budget.is_limit(err):
+                gh_budget.note_limit(who="delete-on-merge", resources=gh_budget.limit_resources("gh", err))
+            raise ValueError(err.strip() or "gh api gave no setting")
+        return out.strip()
+
+    state = call("--jq", ".delete_branch_on_merge")
+    if state == "null":
+        return None
+    if state not in ("true", "false"):
+        raise ValueError("gh api gave no setting")
+    if state == "false" and apply:
+        call("-X", "PATCH", "-F", "delete_branch_on_merge=true")
+    return state == "true"
 
 
 FIELDS_QUERY = """query($p:ID!){node(id:$p){... on ProjectV2{id title number

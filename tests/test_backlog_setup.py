@@ -42,6 +42,7 @@ class FakeGitHub:
         self.push = True
         self.rest_fails = False
         self.create_fails = False
+        self.deletes_merged = False
 
     def uid(self, prefix):
         return f"{prefix}{next(self.counter):04d}"
@@ -114,6 +115,12 @@ class FakeGitHub:
             return 0, json.dumps({"number": self.add_issue(body["title"], body["body"])}), ""
         if self.rest_fails:
             return 1, "", "HTTP 503: unavailable"
+        if "PATCH" in args:
+            self.writes.append("delete_branch_on_merge")
+            self.deletes_merged = True
+            return 0, "{}", ""
+        if "--jq" in args:
+            return 0, "true\n" if self.deletes_merged else "false\n", ""
         path = args[-1]
         if path.startswith("repos/") and "/issues" not in path:
             return 0, json.dumps({"permissions": {"push": self.push}}), ""
@@ -208,7 +215,7 @@ class SetupCase(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
         self.fake = FakeGitHub()
         # The card send checks GitHub's saved rate reading; no test reads the live one.
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"})
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0", "OLIVERCODE_HOME": str(self.tmp / "home")})  # its own write budget
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -265,6 +272,7 @@ class TestNewRepo(SetupCase):
         self.assertIn("widgets", self.text)
         self.assertIn("create the error epic 'Epic: Errors and repairs' in acme/widgets", self.text)
         self.assertIn("--apply", self.text)
+        self.assertIn("turn on delete branch after merge", self.text)
 
     def test_apply_builds_everything_and_the_baseline_passes(self):
         self.assertEqual(0, self.run_setup())
@@ -275,6 +283,7 @@ class TestNewRepo(SetupCase):
         self.assertEqual(["Backlog", "Ready", "In Progress", "QA", "Complete"], [o["name"] for o in status["options"]])
         self.assert_config_matches_board(project)
         self.assertIn("The board matches", self.text)
+        self.assertTrue(self.fake.deletes_merged)
 
     def test_apply_installs_the_hook(self):
         self.run_setup()

@@ -314,7 +314,7 @@ def _read_github(stop: dict, requirement: str, read) -> Gap | None:
 def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     """The board and delete-on-merge gaps of one repo, each read from GitHub now (#1834). It only reads: the owner changes a board
     with `olivercode backlog-setup` and a setting with the command the gap names, and no repair story is filed for either."""
-    from lib import backlog_setup
+    from lib import backlog_setup, board_api
     from lib.local_config import backlog_config, has_backlog_config
 
     def board() -> Gap | None:
@@ -326,11 +326,10 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
         return Gap("board", "; ".join(problems), f"olivercode backlog-setup {shlex.quote(str(repo))} --apply", ())
 
     def merge(owner: str, name: str) -> Gap | None:
-        done = subprocess.run(["gh", "api", f"repos/{owner}/{name}", "--jq", ".delete_branch_on_merge"],
-                              capture_output=True, text=True, timeout=30)
-        if done.returncode or done.stdout.strip() not in ("true", "false"):
-            raise ValueError(done.stderr.strip() or "gh api gave no setting")
-        if done.stdout.strip() == "true":
+        on = board_api.delete_on_merge(owner, name)
+        if on is None:
+            raise ValueError("gh api gave no setting")
+        if on:
             return None
         return Gap("delete-on-merge", "GitHub keeps the branch of a merged pull request", f"gh repo edit {owner}/{name} --delete-branch-on-merge", ())
 
