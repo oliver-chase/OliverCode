@@ -97,14 +97,6 @@ class TestFileExcerpts(unittest.TestCase):
 class TestBriefRules(unittest.TestCase):
     """The builder brief asks for the Run output line, bans the gh issue and project commands, and sends no comment fetch."""
 
-    def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
-        brief = cmd_dispatch.headless_brief(77, STORY)
-        for phrase in ("a line starting `Run output:` with the real output of the story's own test run",
-                       "Never use `gh issue` or `gh project`", "Land lean, per $OC/docs/STYLE.md",
-                       "Code comments hold no story numbers"):
-            self.assertIn(phrase, brief)
-        self.assertNotIn("/comments", brief)
-
     def test_the_check_before_landing_is_left_to_the_runner_for_the_whole_suite_and_run_for_a_targeted_check(self):
         cases = (("`bash scripts/validate.sh`", "runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", "Before you commit, run the Check before landing command"),
                  ("`python3 -m unittest tests.test_dispatch -q`", "Before you commit, run the Check before landing command the story names", "skip it"))

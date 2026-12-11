@@ -36,12 +36,10 @@ in the shared code its callers use, after reading them
 prints once; it refuses nothing
 - Extend the function or file the story names, and add no module, command, file or config the story does not ask for
 - Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
-- Test each behavior once: where an existing test reaches it, add the assertion or a subTest row to that test and write no new test function. Where an assertion already proves a scenario, add no test and name that assertion in your summary
-- A scenario that changes a message or a document or removes code is proven by a command's real \
-output, such as a search that finds no trace, so write no test for it. A story that only \
-deletes, merges or audits adds no test, and its report needs only that search plus the passing \
-suite. Write a test only for logic a later change could break, and delete the tests of code you \
-remove
+- {tests} Delete the tests of code you remove, and prove a changed message, document or removal \
+with a command's real output
+- For a rewrite story, first read the area's history (`git log --stat -- FILES`), list what each \
+commit added in code and tests, then write each behavior once as one design
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 - Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
@@ -91,7 +89,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    rules = HEADLESS_RULES.format(measure=MEASURE, bloat="; ".join(agent_loop.BLOAT), n=n,
+    rules = HEADLESS_RULES.format(measure=MEASURE, tests=agent_loop.TEST_RULE, bloat="; ".join(agent_loop.BLOAT), n=n,
                                   model=model, check=check_rule(body))
     added = extras + chr(10) if extras else ""
     text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"

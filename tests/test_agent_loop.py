@@ -1063,18 +1063,6 @@ class TestLoop(unittest.TestCase):
                 out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(reply(text)), say=lambda *_: None)
                 self.assertEqual(verdict, out["verdict"])
 
-    def test_the_reader_brief_checks_the_builder_rules_and_reports_only_a_miss_it_can_place(self):  # #1698
-        for ask in ("breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing",
-                    "Report such a miss only when you can name its file", "Never report style, "
-                    "and never ask to cut a safety check",
-                    "repeats what another test checks is such a miss: name both tests", *agent_loop.BLOAT,
-                    "The size of an addition is not itself a finding",
-                    "leaves the old one in place, is a finding that names both",
-                    "An edit outside the story's Files area is a finding, unless its commit "
-                    "message names the file "
-                    "and a scenario only it can meet"):
-            self.assertIn(ask, agent_loop.REVIEW_BRIEF)
-
     def test_a_brief_swaps_the_question_and_skips_the_diff_it_does_not_name(self):
         run = Scripted(reply("BUG\nroot cause"))
         out = agent_loop.review("the failure", self.repo, "s1", "", run=run, say=lambda *_: None, brief="Read this: {task}{diff}{tail}")

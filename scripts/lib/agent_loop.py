@@ -59,14 +59,16 @@ READER = "sonnet"  # the least capable model that reads a commit: no story is re
 RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py")  # landing, claims, gates and the loop itself
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget", "gh_cost"))  # they decide what a guard allows
+TEST_RULE = ("Add no test unless the change fixes a real bug or guards against lost data or money, a "
+             "leaked secret, a wrong push, spend past a cap or a refusal that must hold; then add the "
+             "case to the test that already covers the function, as an assertion or a table row.")
 SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "every wait re-reads the whole context. "
           "Before you commit, run the test files that name a function you changed, found by grep, "
           "and fix any failure; never the whole suite, which the landing runs. "
           "Find the test that covers a change"
           " with a `grep` of each changed function's name across the test files, "
-          "and edit it only when the behavior changes. Most changes add no test: add a case "
-          "only for a real bug or a risk of lost data, money, secrets or wrong pushes. "
+          "and edit it only when the behavior changes. " + TEST_RULE + " "
           "Run affected unittest files together, in parallel, from the repo root: "
           f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. "
           "Commit by explicit path and stop: the runner runs the repo's validation and lands the commit, so run neither. A refused call says why: "
@@ -608,8 +610,9 @@ REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the tes
                 "A scenario about wording or a removal that the commit proves with a live "
                 "command, "
                 "such as a search that finds no trace, needs no test, "
-                "so do not report the missing test; "
-                "still report a logic scenario no test covers. "
+                "so do not report the missing test. "
+                "The builder's test rule: " + TEST_RULE + " An added test the rule does not call "
+                "for is a finding, and a missing one is a finding only where the rule calls for it. "
                 "Never report style, and never ask to cut a safety check. "
                 "When the diff alone cannot settle a point, such as whether a "
                 "helper it calls exists, open the file and check: "
