@@ -132,7 +132,7 @@ class CompleteStory(unittest.TestCase):
                     self.assertIn("not on origin/main", cs.unlanded(7, tmp))
                     git("update-ref", "-d", ref)
 
-    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=()):
+    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=(), issue_state="open "):
         calls = []
 
         def runner(args):
@@ -148,6 +148,8 @@ class CompleteStory(unittest.TestCase):
                 text = json.dumps([comments if isinstance(comments, list) else json.loads((FIX / comments).read_text())])
             elif ".body" in args:
                 text = Path(BODY).read_text()
+            elif any(a.startswith("repos/o/r/issues/54") and "--jq" in args for a in args):
+                text = issue_state
             elif "-i" in args:
                 text = board_page(*[(99, "PVTI_other"), (54, items)] if items else [])
             return subprocess.CompletedProcess([], 0, text, "")
@@ -290,6 +292,10 @@ class CompleteStory(unittest.TestCase):
         code, text, calls = self.run_it("builder-only.json", items=None)
         self.assertEqual(code, 1)
         self.assertIn("not on the project board", text)
+        self.assertEqual([], writes(calls))
+        code, text, calls = self.run_it("builder-only.json", items=None, issue_state="closed completed")  # a first close archived the card
+        self.assertEqual(0, code)
+        self.assertIn("already closed", text)
         self.assertEqual([], writes(calls))
 
     def test_an_epic_with_every_sub_issue_closed_closes_with_no_builder_entry(self):

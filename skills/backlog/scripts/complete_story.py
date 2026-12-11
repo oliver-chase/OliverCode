@@ -264,6 +264,10 @@ def close(cfg, number, name, evidence, runner, out, err):
     try:
         item = item_id(cfg, number, runner)
         if not item:
+            state = call(runner, [f"repos/{repo}/issues/{number}", "--jq", '.state + " " + (.state_reason // "")']).strip()
+            if state == "closed completed":  # a first close archived the card, so a second one has nothing left to write
+                print(f"{name} is already closed", file=out)
+                return 0
             print(f"complete_story: cannot find {name} on the board: {name} is not on the project board, so nothing changed", file=out)
             return 1
     except (RuntimeError, ValueError, KeyError) as exc:
