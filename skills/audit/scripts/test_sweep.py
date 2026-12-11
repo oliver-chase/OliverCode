@@ -165,6 +165,14 @@ class SweepTest(unittest.TestCase):
                          sorted(r for r in rows if r[0] == "debt"))
         self.assertEqual([], [r for r in rows if r[0] != "debt" and r[1] == "scripts/lib/a.py:1"])
 
+    def test_oversized_respects_fileLines_limit_from_docs_LIMITS_json(self):
+        root = git_repo({
+            "scripts/lib/a.py": "x = 1\n" * 50,
+            "docs/LIMITS.json": json.dumps({"fileLines": 30}),
+        })
+        found = sweep.sweep(root)
+        self.assertTrue(any(k == "oversized" for k, _, _ in found))
+
 
 class GateTest(unittest.TestCase):
     def test_a_commit_added_row_is_refused_until_it_is_committed(self):
