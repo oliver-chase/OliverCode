@@ -37,6 +37,7 @@ BUILD = f"""Your stage is the build.
 - Give anything new a caller and remove what is now dead. Update only the documents the change makes wrong; it needs no new document, link or docstring the code does not need
 - Never trim input validation, security or error handling that prevents data loss, and fix a bug in the shared code its callers use
 - Clean up scratch with a temporary directory the test removes itself, or `git rm` by named path, never `rm -rf`
+- The fence refuses every write to a `.git/config` or `.git/hooks`, so a test that makes a scratch git repo fails in it with `Operation not permitted`. Run the tests that can run and commit; the report names each test that could not run, and the landing validates the commit outside the fence
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`
 - For L or XL work, state a short plan first
 - Avoid: {"; ".join(BLOAT)}
