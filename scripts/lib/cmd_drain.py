@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, failure_log
+from lib import agent_loop, backlog_setup, bug_speed, cli, cmd_dispatch, drain_io, failure_log
 from lib import gh_budget, intake, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
@@ -678,7 +678,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_on_term)} if on_main else {}
     if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays
         previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
-    code, state, ran, restart = 0, new_state(), False, False
+    code, state, ran, restart, began = 0, new_state(), False, False, time.time()
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it
     state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
     state["blocked"], state["texts"] = list(state["carried"]), dict(state["carried"])
@@ -729,7 +729,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 why = f"{state['capped']} {why}".rstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
-            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
+            pace = bug_speed.run_pace(len(state["closed"]), began)
+            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
+                                landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
@@ -747,6 +749,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
+            ended += bug_speed.pace_said(repo, pace)
             skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
             if not state.get("handed"):  # the drain on the new code tells the owner when it ends
                 drain_io.notify(f"{ended}{skipped_summary(skipped, repo.name)}")

@@ -107,3 +107,6 @@ Accepted: similar scripts/lib/smoke_runner.py - busy_cores reads the load and re
 ## Stash step (#2785)
 
 Accepted: one-caller scripts/lib/maintain.py - check_stashes is one maintain step beside check_branches and check_icloud, each called only by _run
+Accepted: one-caller scripts/lib/bug_speed.py - _fall keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)
+Accepted: one-caller scripts/lib/bug_speed.py - pace_said keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)
+Accepted: one-caller scripts/lib/bug_speed.py - run_pace keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)

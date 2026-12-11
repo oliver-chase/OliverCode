@@ -6,14 +6,17 @@ import datetime
 import json
 import math
 import statistics
+import time
 from pathlib import Path
 
-from lib import cmd_owner, failure_log, gitfiles, smoke_runner
+from lib import agent_loop, cmd_owner, failure_log, gitfiles, smoke_runner
 from lib import slowdowns as slow_check  # the alias: this module defines slowdowns()
 from lib.intake import landing
 from lib.local_config import OC_ROOT, backlog_config, claude_dir, local_time
 
 
+VALIDATION_CODE = [f"scripts/lib/{n}.py" for n in
+                   ("smoke_runner", "validate_gates", "validated", "agent_loop", "cmd_land")]
 SLOWEST_MODULES = 5  # the saved test modules a speed story and the reader of a test run rise are given
 
 
@@ -253,3 +256,65 @@ def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: st
     subject = f"scheduled task {series['task']}" if "task" in series else slug
     step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
     cmd_owner.add("bug-intake", step, extra={"slowdown": True}, key=series["sig"])
+
+
+def _since(seconds: float) -> str:
+    """The run log stamp `seconds` before now."""
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)
+    return then.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_pace(landed: int, began: float) -> dict:
+    """The landings per hour of the run that began at `began`, and the median seconds and test
+    processes of its full test runs (at least half the most tests any of them ran). A figure with
+    no run is left out, and {} when the run log cannot be read."""
+    seconds = max(time.time() - began, 60)
+    try:
+        start = _since(seconds)
+        runs = [r for r in agent_loop.run_log_rows() if r.get("check") == "validation"
+                and r.get("at", "") >= start and r.get("exit") == 0 and r.get("tests")]
+    except Exception:  # noqa: BLE001 -- a figure never hides the run's end
+        return {}
+    pace: dict = {"perHour": round(landed * 3600 / seconds, 1)}
+    full = [r for r in runs if r["tests"] * 2 >= max(x["tests"] for x in runs)]
+    for key, field in (("smokeSeconds", "seconds"), ("processes", "processes")):
+        if values := [r[field] for r in full if r.get(field)]:
+            pace[key] = statistics.median(values)
+    return pace
+
+
+def _fall(rows: list[dict], name: str) -> list[str]:
+    """How the last day's runs of repo NAME are slower than the 7 days before: median full-run
+    seconds over 1.5 times, or landings per hour under two thirds."""
+    day, week = _since(86400), _since(8 * 86400)
+    ends = [r for r in rows if r.get("stage") == "run-end" and r.get("repo") == name
+            and r.get("landed") and r.get("at", "") >= week]
+    said = []
+    for key, what, low, high in (("smokeSeconds", "median test seconds", 0, 1.5),
+                                 ("perHour", "landings per hour", 2 / 3, float("inf"))):
+        now = [r[key] for r in ends if key in r and r["at"] >= day]
+        was = [r[key] for r in ends if key in r and r["at"] < day]
+        if now and was:
+            new, old = statistics.median(now), statistics.median(was)
+            if not old * low <= new <= old * high:
+                said.append(f"{what} {old:g} before, {new:g} now")
+    return said
+
+
+def pace_said(root: Path, pace: dict) -> str:
+    """The closing line's pace figures. A slower day also gets one owner line naming both figures
+    and the validation commits of that day."""
+    try:
+        if said := _fall(agent_loop.run_log_rows(), root.name):
+            commits = gitfiles.out(root, "log", "--since=1 day ago", "--format=%h %s", "--",
+                                   *VALIDATION_CODE)
+            changed = "; ".join(commits.splitlines()[:5]) or "none"
+            cmd_owner.add("bug-intake", f"The drain of {root.name} slowed: {', '.join(said)}. "
+                          f"Validation code changed in the last day: {changed}",
+                          extra={"slowdown": True}, key=f"drain-pace-{root.name}")
+    except Exception:  # noqa: BLE001 -- as above
+        pass
+    if "smokeSeconds" not in pace:
+        return ""
+    return (f" Pace: {pace['perHour']:g} landings per hour, tests {pace['smokeSeconds']:g}s on "
+            f"{pace.get('processes', 0):g} processes.")
