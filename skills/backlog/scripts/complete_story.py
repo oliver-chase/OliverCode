@@ -21,11 +21,11 @@ from lib import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import cmd_dispatch, placement  # noqa: E402
+import board_rest  # noqa: E402
 import log_action  # noqa: E402
 from live_check import _git, installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate, and its git runner the close reuses
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
-ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
         "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}} "
         "archiveProjectV2Item(input:{projectId:$p,itemId:$i}){item{id}}}")  # the move and the archive in one call, one write
@@ -137,21 +137,13 @@ def finished_lane(cfg):
 
 def item_id(cfg, story, runner):
     """The story's project item id, read through REST (the core budget), so only the Status write spends GraphQL."""
-    owner, number, repo = cfg["projectOwner"], cfg["projectNumber"], repo_name_guard.own_repo(cfg)
-    for kind in ("users", "orgs"):
-        done = runner(["-H", "X-GitHub-Api-Version: 2022-11-28", f"{kind}/{owner}/projectsV2/{number}/items?per_page=100",
-                       "--paginate", "--jq", ITEM_JQ])
-        for line in done.stdout.splitlines():  # a paged read that broke partway still printed its early pages
-            try:
-                row = json.loads(line) if line.strip() else {}
-            except ValueError:
-                break
-            if row.get("number") == story and (not row["repo"] or row["repo"].endswith("/" + repo)):
-                return row["id"]
-        if done.returncode == 0:
-            return None
-    # REST could not read the whole board (a later page failed): the one-issue GraphQL lookup costs one call
-    owner_name, name = cfg["repoOwner"], cfg["repoName"]
+    number, owner_name, name = cfg["projectNumber"], cfg["repoOwner"], cfg["repoName"]
+    read = lambda a: None if (done := runner(a[1:])).returncode else done.stdout
+    items = board_rest.project_items(cfg, read)
+    if items is not None:
+        return next((i["id"] for i in items if i["content"]["number"] == story
+                     and i["content"].get("repository", f"/{name}").endswith("/" + name)), None)
+    # REST could not read the whole board: the one-issue GraphQL lookup costs one call
     query = (f'{{ repository(owner: "{owner_name}", name: "{name}") {{ issue(number: {story}) '
              "{ projectItems(first: 5) { nodes { id project { number } } } } } }")
     data = json.loads(call(runner, ["graphql", "-f", f"query={query}"]))

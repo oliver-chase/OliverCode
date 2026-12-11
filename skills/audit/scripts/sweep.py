@@ -80,8 +80,7 @@ def _can_fail(fn):
     def walk(node, in_except):
         for ch in ast.iter_child_nodes(node):
             bad = in_except or isinstance(ch, ast.ExceptHandler)
-            callee = ch.func if isinstance(ch, ast.Call) else None
-            name = callee.attr if isinstance(callee, ast.Attribute) else callee.id if isinstance(callee, ast.Name) else ""
+            name = sweep_rows._name(ch) if isinstance(ch, ast.Call) else ""
             if (not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises")) or walk(ch, bad):
                 return True
         return False
@@ -223,8 +222,7 @@ def _sites(node, fn="<module>"):
     """Every call under node as (called name, enclosing function, Call)."""
     for ch in ast.iter_child_nodes(node):
         if isinstance(ch, ast.Call):
-            f = ch.func
-            yield (f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""), fn, ch
+            yield sweep_rows._name(ch), fn, ch
         yield from _sites(ch, ch.name if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
 
 
@@ -244,7 +242,7 @@ def call_rows(files, text, words, trees):
     for rel, tree in trees.items():
         if is_test(rel):
             continue
-        for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        for fn in sweep_rows._defs(tree):
             if fn.name in RUNTIME or fn.name.startswith("__") or not calls[fn.name]:
                 continue
             a = fn.args

@@ -51,10 +51,3 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 ## Filing
 
 Build a ledger first: one row per finding and per "Simplify" item (each cut), each with its issue number, before the report goes out. One epic named for the result, such as "Every job has one home", that lists the cut stories and carries no bare line figure. File each cut as a story that names the files and callers, describes the behavior that must keep working, and gives a re-runnable command that shows the state before and after the cut. One story per cut, or bundle small cuts of one kind into one story. Each holds at most 5 files and names the open stories that share one (`SKILL.md` step 6). Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go. The audit posts the size reached against the goal as a comment on the epic.
-
-## Chunked commands
-
-A chunked audit runs its ledger through these commands, none with a model call. Each prints its counts and seconds.
-
-- `python3 $OC/skills/audit/scripts/findings.py LEDGER report --brief --session S --epic N`: prints the verifier's brief that each fresh reader gets with its claim: the repeat rule with the epic's issue range, the owner-held kinds, the reading-only rule and the filed list
-- `python3 $OC/skills/audit/scripts/findings.py LEDGER verdicts --from FILE --claims DIR --session S`: reads `ID | status | P | what I ran | smallest fix` lines, where each ID carries its batch (`B2-R1`), with each claim in `DIR/ID.txt`, and records each verdict from a fresh reader. Run it once per wave, with that wave's verdicts in one FILE, before the next wave starts

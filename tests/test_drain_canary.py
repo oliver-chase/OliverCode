@@ -59,9 +59,11 @@ with open(path + ".lock", "w") as lock:
     if target == "repos/{slug}":
         out = json.dumps({{"permissions": {{"push": True}}}})
     elif target == "graphql" or "/projectsV2/" in target and target.endswith("/fields"):
-        out = "{{}}"
+        out = "{{}}" if target == "graphql" else ""
     elif "/projectsV2/" in target:
-        out = json.dumps({{"number": issue["number"], "id": "PVTI_canary", "repo": "https://api.github.com/repos/{slug}"}})
+        url = "https://api.github.com/repos/{slug}"
+        card = {{"number": issue["number"], "repository_url": url}}
+        out = "HTTP/2 200\\n\\n" + json.dumps([{{"node_id": "PVTI_canary", "content": card}}])
     elif target.endswith("/sub_issues"):
         out = ""  # the story is no epic
     elif re.fullmatch(r"repos/[^/]+/[^/]+/issues", target):

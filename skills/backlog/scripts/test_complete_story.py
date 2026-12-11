@@ -37,6 +37,13 @@ def own_origin(case, origin=("o", "r")):
     """Every config's checkout reads as having ORIGIN, the repo the test configs name."""
     case.enterContext(unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=origin))
 
+def board_page(*cards):
+    """One REST page of the board, each card as (story number, item id)."""
+    repo = "https://api.github.com/repos/o/r"
+    page = [{"node_id": i, "content": {"number": n, "repository_url": repo}} for n, i in cards]
+    return "HTTP/2 200\n\n" + json.dumps(page)
+
+
 
 class CompleteStory(unittest.TestCase):
     """complete_story.py closes a story on its builder entry and pushed commits, through a fake gh runner."""
@@ -141,10 +148,8 @@ class CompleteStory(unittest.TestCase):
                 text = json.dumps([comments if isinstance(comments, list) else json.loads((FIX / comments).read_text())])
             elif ".body" in args:
                 text = Path(BODY).read_text()
-            elif any("projectsV2" in a for a in args):
-                text = "\n".join(json.dumps(r) for r in (
-                    [{"number": 99, "id": "PVTI_other", "repo": ""}, {"number": 54, "id": items, "repo": "https://api.github.com/repos/o/r"}]
-                    if items else []))
+            elif "-i" in args:
+                text = board_page(*[(99, "PVTI_other"), (54, items)] if items else [])
             return subprocess.CompletedProcess([], 0, text, "")
         # A real text stream, as sys.stdout is from the command line.
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -331,8 +336,8 @@ class CompleteStory(unittest.TestCase):
         # The REST read fails partway and never reaches story 54, so its card comes from GraphQL (#1304).
         def runner(args):
             calls.append(args)
-            if any("projectsV2" in a for a in args):
-                return subprocess.CompletedProcess([], 1, json.dumps({"number": 99, "id": "PVTI_other", "repo": ""}) + "\n", "unexpected end of JSON input")
+            if "-i" in args:
+                return subprocess.CompletedProcess([], 1, "", "unexpected end of JSON input")
             if "graphql" in args and any("projectItems" in a for a in args):
                 nodes = [{"id": "PVTI_x", "project": {"number": 7}}, {"id": "PVTI_card", "project": {"number": 1}}] if found else []
                 return subprocess.CompletedProcess([], 0, json.dumps({"data": {"repository": {"issue": {"projectItems": {"nodes": nodes}}}}}), "")
@@ -393,8 +398,9 @@ class CloseEpics(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, json.dumps([self.comments.get(number, [])]), "")
         elif ".body" in args:
             return subprocess.CompletedProcess([], 0, self.issues.get(number, {}).get("body", ""), "")
-        elif any("projectsV2" in a for a in args):
-            rows = [{"number": n, "id": f"PVTI_{n}", "repo": ""} for n in self.subs]
+        elif "-i" in args:
+            text = board_page(*((n, f"PVTI_{n}") for n in self.subs))
+            return subprocess.CompletedProcess([], 0, text, "")
         elif "state=closed" in args:
             self.issues.pop(number, None)  # a closed issue leaves the open list, and its parent counts it as closed
             for pairs in self.subs.values():

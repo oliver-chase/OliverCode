@@ -44,8 +44,8 @@ def close(body, root):
             text = json.dumps([[{"body": BUILDER, "author_association": "OWNER"}]])
         elif ".body" in args:
             text = body
-        elif any("projectsV2" in a for a in args):
-            text = json.dumps({"number": 54, "id": "PVTI_1", "repo": ""})
+        elif "-i" in args:
+            text = "HTTP/2 200\n\n" + json.dumps([{"node_id": "PVTI_1", "content": {"number": 54}}])
         return subprocess.CompletedProcess([], 0, text, "")
     out = io.StringIO()
     code = complete_story.main(["--story", "54", "--config", str(config), "--evidence", "done"], runner=runner, out=out,

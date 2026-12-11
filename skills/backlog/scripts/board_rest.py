@@ -23,7 +23,7 @@ def shape(item: dict) -> dict:
     """One REST board item as `gh project item-list --format json` spells it: a field is keyed by its name with a
     lower-case first letter, and `content.repository` is `owner/name`."""
     content = item.get("content") or {}
-    out = {"title": content.get("title"),
+    out = {"id": item.get("node_id"), "title": content.get("title"),
            "content": {"number": content.get("number"), "title": content.get("title"), "type": item.get("content_type")}}
     # The Title and Repository fields break the REST items endpoint, so both come from the content.
     repo = (content.get("repository") or {}).get("full_name") or "/".join((content.get("repository_url") or "").split("/")[-2:])
