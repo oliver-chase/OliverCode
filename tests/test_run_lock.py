@@ -11,7 +11,7 @@ from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, run_lock  # noqa: E402
-from _drain_case import FakeIo  # noqa: E402
+from _drain_case import FakeIo, issue  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
@@ -29,15 +29,22 @@ class LockCase(HomeCase):
 class TestRunLock(LockCase):
     def test_a_long_build_beats_the_held_lock_each_interval(self):  # #2048
         self.acquire("drain r", 111)
-        beaten = threading.Event()
-        with run_lock.Heartbeat("o/r", 111, every=0.01, clock=lambda: NOW + 60, also=beaten.set):
+        beaten, calls = threading.Event(), []
+
+        def also():  # a claim refresh that fails once never ends the beats of a run waiting to validate
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError("unreadable")
+            beaten.set()
+
+        with run_lock.Heartbeat("o/r", 111, every=0.01, clock=lambda: NOW + 60, also=also):
             self.assertTrue(beaten.wait(5))
         self.assertEqual(NOW + 60, run_lock.active("o/r", NOW + 61, lambda p: True)["beat"])
 
     def test_a_run_whose_code_moved_hands_over_and_its_builders_count_until_it_exits(self):
         self.acquire("drain r", 111)
         run_lock.beat("o/r", 111, NOW + 5, [42, 43])
-        run_lock.hand_off("o/r", 111)
+        run_lock.hand_off("o/r", 111, [41, 42, 43])  # 41 is built and waits to validate
         # the new run takes the lock at once
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 10))
         alive = lambda p: self.alive.get(p, False)  # noqa: E731
@@ -48,9 +55,15 @@ class TestRunLock(LockCase):
         self.alive[111] = False  # a finisher that died counts nothing
         self.assertEqual({}, run_lock.finisher("o/r", alive))
         self.alive[111] = True
+        run_lock.release("o/r", 222)  # the new run ends first, and a third one starts
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 30))
+        io = FakeIo([issue(41), issue(44)])
+        with mock.patch.object(run_lock, "pid_alive", alive):
+            quiet(cmd_drain.drain, io, cmd_drain.new_state(), say=lambda text: None)
+        self.assertEqual([44], io.started)
         run_lock.release("o/r", 111)  # the old run ends and its record goes
         self.assertEqual({}, run_lock.finisher("o/r", alive))
-        self.assertEqual(222, run_lock.active("o/r", NOW + 22, alive)["pid"])
+        self.assertEqual(222, run_lock.active("o/r", NOW + 31, alive)["pid"])
 
     def test_a_second_run_starts_no_builder_and_its_stories_join_the_queue(self):
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 111))

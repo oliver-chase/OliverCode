@@ -352,7 +352,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if halted():  # the stories in flight finish, then the run ends
                 hand = getattr(io, "hand_off", None)
                 if state.get("moved") and running and hand and not state.get("handed"):
-                    state["handed"] = hand(state)  # the drain on the new code takes the free slots
+                    held = {i["number"] for i in running.values()} | set(committed) | set(state.get("waiting", ()))
+                    state["handed"] = hand(state, held)  # the drain on the new code takes the free slots
                 if running or landing:
                     step()
                     continue
@@ -400,6 +401,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     del state["carried"][n]
                     state["blocked"].remove(n)
             skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | set(state.get("waiting", ())) | {i["number"] for i in running.values()} | set(committed)
+            skip |= set(run_lock.finisher(io.slug).get("stories", ()))  # an earlier drain still holds these
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
                 kind, why = skip_reason(issue, io.repo)
@@ -699,7 +701,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         if not (taken := take_run(io, slug, f"drain {repo.name}")):
             return 1 if taken is None else 0
         ran = True
-        io.hand_off = lambda st: hand_off(argv, repo, slug, pid, st, spawn)
+        io.hand_off = lambda st, held: hand_off(argv, repo, slug, pid, st, spawn, held)
         with run_lock.Heartbeat(slug, pid, also=getattr(io, "refresh_claims", None)):
             code = drain(io, state, sleep=sleep)
             while code == 0 and run_lock.release(slug, pid):  # a story another thread queued as this run ended is worked before the lock goes
@@ -783,13 +785,13 @@ def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
     return detach([a for a in argv if a != "--foreground"], repo, spawn, env=env)
 
 
-def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn) -> bool:
+def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn, held=()) -> bool:
     """Let the drain on the new code take the lock and the free slots now, while this run
     finishes its builders. False while an earlier drain still finishes, since the lock
     counts one finishing drain's builders."""
     if run_lock.finisher(slug):
         return False
-    run_lock.hand_off(slug, pid)
+    run_lock.hand_off(slug, pid, held)
     agent_loop.log_stage(f"run-{repo.name}", repo.name, "handing-off",
                          reason=f"OliverCode moved to {state['moved'][:8]}, "
                                 "so a drain on the new code starts now.")

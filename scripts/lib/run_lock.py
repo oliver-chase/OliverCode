@@ -34,7 +34,11 @@ def _exclusive(slug: str):
 
 
 def _write(target: Path, rec: dict) -> None:
-    failure_log.write_private(target, json.dumps(rec))
+    """Save the record, and remove one with nothing left in it."""
+    if rec:
+        failure_log.write_private(target, json.dumps(rec))
+    else:
+        target.unlink(missing_ok=True)
 
 
 def pid_alive(pid: int) -> bool:
@@ -81,13 +85,16 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
 
 def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
     """Take the repo's lock. Returns (held, taken, why): `held` is the live holder's record when another run holds it, and then `want` is appended to its queue
-    and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, '')."""
+    and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, ''). A live run still finishing stays on the record."""
     pid = pid or os.getpid()
     with _exclusive(slug) as target:
         rec = failure_log.read_json(target)
+        kept = _finishing(rec, alive)
+        if set(rec) == {"finishing"}:  # no holder, only the run still finishing
+            rec = {}
         why = dead_reason(rec, now, alive)
         if rec and not why and rec.get("pid") != pid and rec.get("handing"):  # its code moved
-            old = {"pid": rec.get("pid"), "building": rec.get("building") or []}
+            old = {"pid": rec.get("pid"), "building": rec.get("building") or [], "stories": rec.get("stories") or []}
             _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [],
                             "queue": rec.get("queue") or [], "finishing": old})
             return {}, {}, ""
@@ -95,7 +102,7 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
             _write(target, rec)
             return rec, {}, ""
-        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": []})
+        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": [], **({"finishing": kept} if kept else {})})
         return {}, (rec if rec else {}), (why if rec else "")
 
 
@@ -124,27 +131,32 @@ def release(slug: str, pid: int) -> list[int]:
         if rec.get("pid") != pid:
             return []
         queued = list(rec.get("queue") or [])
-        if not queued:
-            target.unlink(missing_ok=True)
-        else:
+        if queued:
             rec["queue"] = []
-            _write(target, rec)
+        else:  # a run that handed over outlasts this one, so its stories stay on record
+            rec = {key: value for key, value in rec.items() if key == "finishing"}
+        _write(target, rec)
         return queued
 
 
-def hand_off(slug: str, pid: int) -> None:
-    """Let the next run take the lock while this one, the holder, finishes the builders it runs."""
+def hand_off(slug: str, pid: int, stories=()) -> None:
+    """Let the next run take the lock while this one, the holder, finishes `stories`, which no other run takes until it ends."""
     with _exclusive(slug) as target:
         rec = failure_log.read_json(target)
         if rec.get("pid") == pid:
-            _write(target, {**rec, "handing": True})
+            _write(target, {**rec, "handing": True, "stories": sorted(stories)})
 
 
 def finisher(slug: str, alive=None) -> dict:
     """The live run that handed this repo over and still finishes its stories, as
-    {"pid", "building"}, else {}."""
-    rec = failure_log.read_json(path(slug)).get("finishing") or {}
-    return rec if (alive or pid_alive)(rec.get("pid", 0)) else {}
+    {"pid", "building", "stories"}, else {}."""
+    return _finishing(failure_log.read_json(path(slug)), alive)
+
+
+def _finishing(rec: dict, alive=None) -> dict:
+    # its process alone says it lives: it beats no time of its own, however long it waits to validate
+    kept = rec.get("finishing") or {}
+    return kept if kept and (alive or pid_alive)(kept.get("pid", 0)) else {}
 
 
 def describe(rec: dict, now: float) -> str:
@@ -169,7 +181,7 @@ class Heartbeat:
                 beat(self.slug, self.pid, self.clock())
                 if self.also:
                     self.also()
-            except (OSError, RuntimeError):
+            except Exception:  # noqa: BLE001 -- a thread that ends here leaves a live run to read as dead
                 pass
 
     def __enter__(self):
