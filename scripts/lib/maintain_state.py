@@ -1,5 +1,5 @@
 """The state and temp sweep of `olivercode maintain`: free locks, dead job outputs, old markers and long logs in the OliverCode home,
-crashed run folders and old test leftovers in the temp folders. `clear_leftovers` runs the removals for a drain (#1712)."""
+crashed run folders, old test leftovers in the temp folders and stray files in the worktrees and work folders. `clear_leftovers` runs the removals for a drain (#1712)."""
 from __future__ import annotations
 
 import fcntl
@@ -20,7 +20,6 @@ def _gone(paths: list[Path], what: str) -> str:
     return f"{len(gone)} {what}: {names(gone)}" if gone else ""
 
 
-
 STATE_STEP = "state"
 RUN_STEP = "run folders"
 TEMP_SWEEP_STEP = "temp sweep"
@@ -32,6 +31,9 @@ MARK_DAYS = 30
 PREFIX = "com.olivercode."
 SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old is summed up and removed
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
+STRAY_FILE = re.compile(r"out-.*")
+STRAY_FOLDER = re.compile(r"scratch-.*")
+WORK_SECONDS = 7 * 86400  # nothing in the work folder changed for this long before a sweep removes it
 
 
 def _free_lock(path: Path, remove: bool) -> bool:
@@ -184,6 +186,18 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     """Each file or folder in `folders` that a test of OliverCode left: this user's, named olivercode-, words and 8 random characters, unchanged
     for 3 days and held by no process. With --fix each is removed and counted."""
     return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
+
+
+def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
+    folder (~/.olivercode/work) that nothing changed for 7 days. With --fix each is removed and named."""
+    work = Path(os.path.realpath(placement.work_dir()))
+
+    def ours(path: Path) -> bool:
+        if path.parent == work:
+            return unchanged_since(path, time.time() - WORK_SECONDS)
+        return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
+    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove_temp, TEMP_SWEEP_STEP)
 
 
 def clear_leftovers() -> list[Problem]:

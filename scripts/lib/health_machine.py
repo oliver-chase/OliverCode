@@ -1,7 +1,6 @@
 """Machine checks: the scheduled jobs, sleep settings, long Claude processes and memory pressure of this computer.
 
-`cmd_health.py`, drain and maintain import these names. Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
-"""
+Drain and maintain also read the process and memory functions here."""
 
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ import sys
 from pathlib import Path
 
 from lib import launchd
+from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
 from lib.health_standards import install_linked
 from lib.local_config import OC_ROOT
 
@@ -35,31 +35,26 @@ def job_lines() -> tuple[list[str], list[str]]:
     return missing, removed
 
 
-def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
-    """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an olivercode script that is gone. launchd keeps the job and it fails on
-    every run, so a worktree removed after its install turns the job off with no error (#1399). Only the first two arguments are
-    checked: they are the python and the script, and a later argument may be a path that never had to exist."""
+def _check_scheduled_jobs(agents: Path | None = None) -> Tally:
+    """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an
+    olivercode script that is gone: launchd keeps the job and it fails on every run, so a worktree removed after its install turns
+    the job off with no error (#1399). Only the first two arguments are checked: they are the python and the script, and a later
+    argument may be a path that never had to exist."""
     folder = agents or launchd.agents_dir()
     jobs = sorted(folder.glob("com.olivercode.*.plist"))
     missing, removed = job_lines()
     if not jobs and not missing and not removed:
-        return 0, 0, 0
-    gone = []
-    for plist_file in jobs:
-        args = launchd.job_arguments(plist_file)
-        gone += [(plist_file.stem, a) for a in args[:2] if isinstance(a, str) and not Path(a).exists()]
-    print("\nScheduled jobs:")
+        return NOTHING
+    gone = [(plist_file.stem, a) for plist_file in jobs for a in launchd.job_arguments(plist_file)[:2]
+            if isinstance(a, str) and not Path(a).exists()]
+    section("Scheduled jobs")
     for line in removed:
-        print(f"  [INFO] {line}")
+        info(line)
     if not gone and not missing:
-        print("  [OK] every OliverCode scheduled job runs a file that exists")
-        return 1, 0, 0
-    for line in missing:
-        print(f"  [FAIL] {line}")
-    for label, path in gone:
-        print(f"  [FAIL] {label} runs {path}, which does not exist. Reschedule the job from a checkout that exists, or remove it "
-              "with its unschedule command")
-    return 0, len(gone) + len(missing), 0
+        return ok("every OliverCode scheduled job runs a file that exists")
+    lines = missing + [f"{label} runs {path}, which does not exist. Reschedule the job from a checkout that exists, or remove it "
+                       "with its unschedule command" for label, path in gone]
+    return sum((fail(line) for line in lines), NOTHING)
 
 
 SLEEP_FIX = ("In System Settings, open Battery or Energy and turn off sleep on power adapter, "
@@ -83,26 +78,20 @@ def _pmset_text() -> str:
     return subprocess.run(["pmset", "-g"], capture_output=True, text=True, timeout=15).stdout
 
 
-def _check_sleep(runner=None, system: str | None = None) -> tuple[int, ...]:
+def _check_sleep(runner=None, system: str | None = None) -> Tally:
     """Warn, never fail, when a sleep setting would stop a session. Skips on a host that is not macOS.
 
     `runner` stands in for `pmset -g` in tests, so no check here reads the live machine.
     """
-    print("\nSleep settings:")
+    section("Sleep settings")
     if (system or sys.platform) != "darwin":
-        print("  [INFO] not macOS, so sleep settings were not checked")
-        return 0, 0, 0
+        return info("not macOS, so sleep settings were not checked")
     try:
         text = (runner or _pmset_text)()
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        print("  [WARN] pmset did not answer, so sleep settings were not checked")
-        return 0, 0, 0, 1
+        return warn("pmset did not answer, so sleep settings were not checked")
     warning = sleep_warning(text)
-    if warning:
-        print(f"  [WARN] {warning}")
-        return 0, 0, 0, 1
-    print("  [OK] no sleep setting would stop work")
-    return 1, 0, 0
+    return warn(warning) if warning else ok("no sleep setting would stop work")
 
 
 CLAUDE_PS_FIELDS = "pid=,etime=,user=,rss=,comm="
@@ -153,23 +142,21 @@ def footprints(runner=None) -> dict[int, int] | None:
     return {int(pid): int(float(n) * UNIT_KB[unit]) for pid, n, unit in TOP_ROW.findall(text)} or None
 
 
-def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[int, ...]:
+def _check_long_claude(runner=None, user: str | None = None, top=None) -> Tally:
     """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
     memory and each process id with its running time and memory. Memory is the footprint, or the resident size when that read
     fails, and the line says which (#1637). Ends no process and changes no thread (#1618).
 
     `runner` stands in for `ps` and `top` for `top` in tests, so no check here reads the live machine.
     """
-    print("\nClaude processes:")
+    section("Claude processes")
     try:
         text = (runner or _ps_text)()
     except (OSError, subprocess.SubprocessError):
-        print("  [WARN] the process list did not answer, so Claude processes were not checked")
-        return 0, 0, 0, 1
+        return warn("the process list did not answer, so Claude processes were not checked")
     found = long_claude_processes(text, user)
     if not found:
-        print("  [OK] no Claude process of yours has run for a day")
-        return 1, 0, 0
+        return ok("no Claude process of yours has run for a day")
     sizes = footprints(top)
     if sizes is not None and all(int(pid) in sizes for pid, _, _ in found):
         found = [(pid, etime, sizes[int(pid)]) for pid, etime, _ in found]
@@ -178,9 +165,8 @@ def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[
         measure = "Figures are resident sizes, which leave out compressed and swapped memory, because the footprint read failed"
     total = sum(kb for _, _, kb in found)
     rows = "\n    ".join(f"process {pid} has run {etime}, using {_memory(kb)}" for pid, etime, kb in found)
-    print(f"  [WARN] {len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. {measure}. "
-          f"Archive finished threads in the app to close them; OliverCode ends none of them.\n    {rows}")
-    return 0, 0, 0, 1
+    return warn(f"{len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. {measure}. "
+                f"Archive finished threads in the app to close them; OliverCode ends none of them.\n    {rows}")
 
 
 PRESSURE = {1: "normal", 2: "warning", 4: "critical"}  # kern.memorystatus_vm_pressure_level
@@ -362,16 +348,12 @@ def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> 
     return warnings, notes
 
 
-def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[int, ...]:
+def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -> Tally:
     """Warn, never fail, when macOS reports memory pressure or one process holds too much (`memory_report`, #1637)."""
-    print("\nComputer memory:")
+    section("Computer memory")
     if (system or sys.platform) != "darwin":
-        print("  [INFO] not macOS, so memory pressure was not checked")
-        return 0, 0, 0
+        return info("not macOS, so memory pressure was not checked")
     warnings, notes = memory_report(system, sysctl, top, ps)
-    for text in warnings + notes:
-        print(f"  [WARN] {text}")
     if warnings or notes:
-        return 0, 0, 0, len(warnings) + len(notes)
-    print("  [OK] memory pressure is normal and no process holds too much")
-    return 1, 0, 0
+        return sum((warn(text) for text in warnings + notes), NOTHING)
+    return ok("memory pressure is normal and no process holds too much")

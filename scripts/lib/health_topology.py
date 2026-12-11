@@ -1,10 +1,8 @@
-"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the commits this checkout is behind,
-the python3 and gh it runs with, and the PATH that reaches it.
+"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the python3 and gh this checkout runs with,
+and the PATH that reaches it.
 
 The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
-when that context is absent and a standalone clone stays HEALTHY. `cmd_health.py` imports them.
-Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a
-fourth value, for the tally.
+when that context is absent and a standalone clone stays HEALTHY.
 """
 
 from __future__ import annotations
@@ -16,7 +14,7 @@ from pathlib import Path
 
 from lib import gitfiles
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
-from lib.local_config import OC_ROOT, setting
+from lib.health_report import FAILED, NOTHING, PASSED, WARNED, Tally, fail, info, ok, section, warn
 from lib.local_config import claude_dir as _claude_dir
 
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024
@@ -26,50 +24,38 @@ def _gh_auth_status() -> subprocess.CompletedProcess:
     return subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=30)
 
 
-def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
-    """Every repo's origin must actually exist on the remote host.
-
-    A deleted or renamed remote is the failure mode with no local symptom at all:
-    committing keeps working, `git status` stays clean, and the work is simply not
+def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> Tally:
+    """Every repo's origin must exist on its host: a deleted or renamed remote has no local symptom, and the work is simply not
     backed up anywhere.
 
-    Only a host that answers and DENIES the repo counts as a FAIL. Two cases that
-    look similar are deliberately warnings instead:
-      - a network error means unverifiable, so it only warns
-      - no origin at all is a local-only repo, which is a legitimate state; a fresh
-        `git init` scratch repo has no remote and is not a governance failure
+    Only a host that answers and denies the repo fails. A network error is unverified, so it warns, and a repo with no origin is a
+    legitimate local-only repo.
     """
-    print("\nRemote reachability:")
-    passed = failed = warned = 0
+    section("Remote reachability")
+    total = NOTHING
+    passed = 0
 
-    def _origin(path: Path) -> str:
-        return gitfiles.out(path, "remote", "get-url", "origin").strip()
-
-    def _probe(args):
-        path, url = args
+    def _probe(path_url):
+        path, url = path_url
         try:
             return subprocess.run(["git", "-C", str(path), "ls-remote", "--exit-code", "-h", url], capture_output=True, text=True, timeout=25)
         except subprocess.TimeoutExpired:
             return None
 
     present = [(n, p) for n, p in repos if (p / ".git").exists()]
-    urls = {p: _origin(p) for _, p in present}
+    urls = {p: gitfiles.out(p, "remote", "get-url", "origin").strip() for _, p in present}
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=8) as pool:  # the probes wait on the network, so they run together
-        todo = [(n, p) for n, p in present if urls[p]]
-        probed = dict(zip([p for _, p in todo], pool.map(_probe, [(p, urls[p]) for _, p in todo])))
-    for name, path in repos:
-        if not (path / ".git").exists():
-            continue
+        todo = [p for _, p in present if urls[p]]
+        probed = dict(zip(todo, pool.map(_probe, [(p, urls[p]) for p in todo])))
+    for name, path in present:
         url = urls[path]
         if not url:
-            print(f"  [WARN] {name}: no origin remote — local only, nothing to verify")
-            warned += 1
+            total += warn(f"{name}: no origin remote — local only, nothing to verify")
             continue
         r = probed.get(path)
         if r is None:
-            print(f"  [WARN] {name}: remote check timed out — unverified")
-            warned += 1
+            total += warn(f"{name}: remote check timed out — unverified")
             continue
         err = (r.stderr or "").lower()
         if r.returncode == 0:
@@ -80,41 +66,31 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
             except (OSError, subprocess.SubprocessError):
                 signed_in = False
             if signed_in:
-                print(f"  [FAIL] {name}: origin does not exist ({url}) — this repo is not backed up")
-                failed += 1
+                total += fail(f"{name}: origin does not exist ({url}) — this repo is not backed up")
             else:  # a signed-out gh gets "not found" for a private repo too, so it is not proof (#1886)
-                print(f"  [WARN] {name}: origin not found ({url}) while gh is signed out — unverified")
-                warned += 1
+                total += warn(f"{name}: origin not found ({url}) while gh is signed out — unverified")
         elif "could not resolve host" in err or "network" in err or "timed out" in err:
-            print(f"  [WARN] {name}: host unreachable — unverified, so only a warning")
-            warned += 1
+            total += warn(f"{name}: host unreachable — unverified, so only a warning")
         else:
-            print(f"  [WARN] {name}: origin unverified ({err.strip().splitlines()[0][:70] if err.strip() else 'no detail'})")
-            warned += 1
-    if passed and not failed:
+            total += warn(f"{name}: origin unverified ({err.strip().splitlines()[0][:70] if err.strip() else 'no detail'})")
+    if passed and not total.failed:
         print(f"  [OK] {passed} remote(s) reachable")
-    elif not (passed or failed or warned):
-        print("  [WARN] no repo with a remote to check — skipping")
-        warned = 1
-    return passed, failed, 0, warned
+    elif not (passed or total.failed or total.warned):
+        total = warn("no repo with a remote to check — skipping")
+    return total + Tally(passed=passed)
 
 
-def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
-    """No tracked file may exceed GitHub's 100MB per-file hard limit.
-
-    Over that, the push is rejected outright -- and if the file is already in
-    history, no amount of deleting it from the tree fixes the push. Catching it at
-    the tracked-file stage is the only cheap moment.
-    """
-    print("\nTracked file sizes:")
-    passed = failed = warned = 0
+def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> Tally:
+    """No tracked file may exceed GitHub's 100MB per-file limit: the push is rejected, and once the file is in history, deleting it
+    from the tree does not fix the push."""
+    section("Tracked file sizes")
+    total = NOTHING
     for name, path in repos:
         if not (path / ".git").exists():
             continue
         r = gitfiles.run(path, "-c", "core.quotepath=false", "ls-files", "-z")  # run, not tracked_files: a failed ls-files is a WARN row
         if r.returncode != 0:
-            print(f"  [WARN] {name}: git ls-files failed, so file sizes were not checked")
-            warned += 1
+            total += warn(f"{name}: git ls-files failed, so file sizes were not checked")
             continue
         over = []
         unreadable = False
@@ -126,65 +102,48 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
             except OSError:
                 print(f"  [WARN] {name}: cannot stat {rel}, so it is not in the size check")
                 unreadable = True
-                continue
         if over:
             for rel, size in over[:5]:
                 print(f"  [FAIL] {name}: {rel} is {size // (1024*1024)}MB — GitHub rejects over 100MB")
-            failed += 1
-        elif unreadable:  # one warning per repo, however many files it could not read
-            warned += 1
-        else:
-            passed += 1
-    if passed and not failed:
-        print(f"  [OK] {passed} repo(s) under the limit")
-    elif not (passed or failed or warned):
-        print("  [WARN] no git repo to check — skipping")
-        warned = 1
-    return passed, failed, 0, warned
+            total += FAILED
+        else:  # one warning per repo, however many files it could not read
+            total += WARNED if unreadable else PASSED
+    if total.passed and not total.failed:
+        print(f"  [OK] {total.passed} repo(s) under the limit")
+    elif total == NOTHING:
+        total = warn("no git repo to check — skipping")
+    return total
 
 
-def _check_python() -> tuple[int, int, int]:
-    """The `python3` a shell finds must meet MIN_PYTHON (lib/cli.py).
-
-    The hooks and gates run under that python3. An older one parses some of them and
-    fails on others, so a half-working harness looks like a healthy one.
-    """
-    print("\nPython:")
+def _check_python() -> Tally:
+    """The `python3` a shell finds must meet MIN_PYTHON (lib/cli.py): the hooks and gates run under it, and an older one parses some
+    of them and fails on others."""
+    section("Python")
     exe = shutil.which("python3")
     found = python_version(exe) if exe else None
     if found is None:
-        print(f"  [FAIL] python3 not found or not runnable. Need Python {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
-        return 0, 1, 0
+        return fail(f"python3 not found or not runnable. Need Python {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
     if found < MIN_PYTHON:
-        print(f"  [FAIL] python3 is {found[0]}.{found[1]} ({exe}), and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
-        return 0, 1, 0
-    print(f"  [OK] python3 is {found[0]}.{found[1]}, at or above the minimum {MIN_PYTHON_TEXT}")
-    return 1, 0, 0
+        return fail(f"python3 is {found[0]}.{found[1]} ({exe}), and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
+    return ok(f"python3 is {found[0]}.{found[1]}, at or above the minimum {MIN_PYTHON_TEXT}")
 
 
-def _check_gh_version(problem=gh_problem) -> tuple[int, int, int]:
+def _check_gh_version(problem=gh_problem) -> Tally:
     """The `gh` a shell finds must meet MIN_GH, because the commands that read issues and comments page the REST API with `--paginate --slurp`."""
-    print("\nGitHub CLI version:")
+    section("GitHub CLI version")
     old = problem()
-    if old:
-        print(f"  [FAIL] {old}")
-        return 0, 1, 0
-    print("  [OK] gh is new enough, or not installed (its own check reports that)")
-    return 1, 0, 0
+    return fail(old) if old else ok("gh is new enough, or not installed (its own check reports that)")
 
 
-def _check_gh_auth(runner=None) -> tuple[int, ...]:
+def _check_gh_auth(runner=None) -> Tally:
     """`gh` must be signed in, because the backlog skill and the board checks all run through it.
 
     Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh
-    are both warnings. The signed-out row names the fix. `runner` stands in for
-    `gh auth status` in tests, so no check here makes a live call.
+    are both warnings. `runner` stands in for `gh auth status` in tests.
     """
-    print("\nGitHub CLI:")
+    section("GitHub CLI")
     state, line = _gh_verdict(runner)
-    label, counts = {"ok": ("OK", (1, 0, 0)), "short": ("FAIL", (0, 1, 0))}.get(state, ("WARN", (0, 0, 0, 1)))
-    print(f"  [{label}] {line}")
-    return counts
+    return {"ok": ok, "short": fail}.get(state, warn)(line)
 
 
 def _gh_verdict(runner=None) -> tuple[str, str]:
@@ -211,55 +170,23 @@ def gh_ready() -> str:
     return "" if state in ("ok", "no_scopes") else line
 
 
-def _check_path_checkout(claude_md: Path | None = None) -> tuple[int, int, int]:
+def _check_path_checkout(claude_md: Path | None = None) -> Tally:
     """The `olivercode` first on PATH must run the checkout that ~/.claude/CLAUDE.md links to.
 
     Two checkouts on PATH run two versions of the code, so a test of one is a run of the other.
     No CLAUDE.md link or no `olivercode` on PATH is a skip; the activation and launcher checks report those.
     """
     claude_md = claude_md or _claude_dir() / "CLAUDE.md"
-    print("\nOne active checkout:")
+    section("One active checkout")
     first = shutil.which("olivercode")
     if not claude_md.is_symlink() or not claude_md.exists() or not first:
-        print("  [INFO] no CLAUDE.md link or no olivercode on PATH — not checked")
-        return 0, 0, 0
+        return info("no CLAUDE.md link or no olivercode on PATH — not checked")
     real = Path(first).resolve()
     if real.name != "olivercode" or real.parent.name != "scripts":
-        print(f"  [INFO] `olivercode` on PATH is {first}, which is not a checkout launcher — not checked")
-        return 0, 0, 0
+        return info(f"`olivercode` on PATH is {first}, which is not a checkout launcher — not checked")
     linked = claude_md.resolve().parent
     runs = real.parent.parent
     if linked == runs:
-        print(f"  [OK] `olivercode` on PATH runs the checkout CLAUDE.md links to: {linked}")
-        return 1, 0, 0
-    print(f"  [FAIL] `olivercode` on PATH runs {runs}, but ~/.claude/CLAUDE.md links to {linked}, so tests run one version and the session runs another. "
+        return ok(f"`olivercode` on PATH runs the checkout CLAUDE.md links to: {linked}")
+    return fail(f"`olivercode` on PATH runs {runs}, but ~/.claude/CLAUDE.md links to {linked}, so tests run one version and the session runs another. "
           f"Put {linked / 'scripts'} before {runs / 'scripts'} on PATH, or remove {runs / 'scripts'} from PATH")
-    return 0, 1, 0
-
-
-def main_checkout_exists(root: Path) -> bool:
-    """True when a checkout of the repo at `root` has main checked out, the users' view."""
-    trees = gitfiles.out(root, "worktree", "list", "--porcelain").splitlines()
-    return "branch refs/heads/main" in trees
-
-
-def _check_maintainer(landing: tuple[int, ...]) -> tuple[int, ...]:
-    """The Maintainer section: each check a maintainer needs, OK or with its fix. `landing` is the
-    canary's result, added to the tally unchanged. A user's install has no section."""
-    if not setting("engineBranch"):
-        return landing
-    print("\nMaintainer:")
-    here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    fix = "run `olivercode install --maintainer`"
-    rows = [
-        (setting("engineBranch") == "staging", "engineBranch is staging", fix),
-        (here == "staging", "this checkout is on staging", fix),
-        (main_checkout_exists(OC_ROOT), "a main checkout holds the users' view", fix),
-        (bool(landing[0]), "the canary landing passes", "file the story the landing line names"),
-    ]
-    for ok, what, how in rows:
-        print(f"  [OK] {what}" if ok else f"  [FAIL] {what} is not met: {how}")
-    bad = sum(not ok for ok, *_ in rows[:3])
-    print("  [INFO] this computer is a maintainer" if all(r[0] for r in rows)
-          else "  [INFO] this computer is set up as a maintainer, but a check above fails")
-    return landing[0] + 3 - bad, bad, landing[2]

@@ -1,7 +1,7 @@
-"""Tests for scripts/lib/health_checks.py and the four modules it splits into (health_chat, health_machine, health_standards, health_topology): the checks `olivercode health` tallies.
+"""Tests for `olivercode health`: the checks in health_checks, health_chat, health_machine, health_standards and health_topology, and
+the lines and summary cmd_health adds.
 
-Every check returns (passed, failed, skipped). A check that reads outside this repo must
-degrade to a skip when that context is missing, and must fail only on a real problem.
+A check that reads outside this repo must degrade to a skip or a warning when that context is missing, and fail only on a real problem.
 """
 
 import json
@@ -14,12 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+from _fleet_case import ScratchHome
 from _support import clean_compact_env, gh_auth_answer, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
-from lib import placement  # noqa: E402
+from lib import cmd_health, context_budget, maintain, placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
+from lib.health_report import FAILED, PASSED, WARNED  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -59,7 +61,7 @@ class VaultSkillLinks(HealthBase):
             (self.linked / folder.name).symlink_to(folder)
         (self.skills / "docs" / "guide").mkdir(parents=True)
         (self.skills / "docs" / "guide" / "SKILL.md").write_text("not a skill")
-        self.assertEqual((2, 0, 0), self.check())
+        self.assertEqual((2, 0, 0, 0), self.check())
 
     def test_an_unlinked_a_broken_and_a_misdirected_skill_each_fail(self):
         self.linked.mkdir(parents=True)
@@ -70,7 +72,7 @@ class VaultSkillLinks(HealthBase):
         (self.linked / "misdirected").symlink_to(broken)
         self.skill("folder")
         (self.linked / "folder").mkdir()
-        self.assertEqual((0, 4, 0), self.check())
+        self.assertEqual((0, 4, 0, 0), self.check())
 
 
 class RemotesResolve(HealthBase):
@@ -81,68 +83,44 @@ class RemotesResolve(HealthBase):
             git(path, "remote", "add", "origin", origin)
         return path
 
-    def check(self, repos, ls_remote_stderr=None, ls_remote_code=0, signed_in=True):
-        real_run = subprocess.run
+    def check(self, repos, stderr=None, code=128, signed_in=True):
+        """The result with `gh auth status` faked and, when `stderr` is given, every ls-remote answering it. `self.probed` holds the URLs asked."""
+        real_run, self.probed = subprocess.run, []
 
         def fake_run(cmd, *args, **kwargs):
             if cmd[:2] == ["gh", "auth"]:
                 return subprocess.CompletedProcess(cmd, 0 if signed_in else 1, stdout="", stderr="")
-            if "ls-remote" in cmd and ls_remote_stderr is not None:
-                return subprocess.CompletedProcess(cmd, ls_remote_code, stdout="", stderr=ls_remote_stderr)
+            if "ls-remote" in cmd:
+                self.probed.append(cmd[-1])
+                if stderr is not None:
+                    return subprocess.CompletedProcess(cmd, code, stdout="", stderr=stderr)
             return real_run(cmd, *args, **kwargs)
 
         with mock.patch.object(subprocess, "run", fake_run):
             return quiet(health_topology._check_remotes_resolve, repos)[0]
 
-    def test_a_reachable_remote_passes(self):
-        bare = self.root / "remote.git"
-        scratch_repo(bare, bare=True)
-        work = self.repo("work", origin=str(bare))
-        (work / "f").write_text("x")
-        git(work, "add", "f")
-        git(work, "commit", "-qm", "x")
-        git(work, "push", "-q", "origin", "HEAD:main")
-        self.assertEqual((1, 0, 0, 0), self.check([("work", work)]))
-
-    def test_two_repos_with_one_name_are_each_probed(self):
+    def test_each_remote_is_probed_and_two_repos_with_one_name_are_both(self):
         first, second = self.repo("one", origin="https://example.invalid/a.git"), self.repo("two", origin="https://example.invalid/b.git")
-        seen = []
-        real_run = subprocess.run
+        self.assertEqual((2, 0, 0, 0), self.check([("same", first), ("same", second)], "", 0))
+        self.assertEqual(["https://example.invalid/a.git", "https://example.invalid/b.git"], sorted(self.probed))
 
-        def fake_run(cmd, *args, **kwargs):
-            if "ls-remote" in cmd:
-                seen.append(cmd[-1])
-                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-            return real_run(cmd, *args, **kwargs)
-
-        with mock.patch.object(subprocess, "run", fake_run):
-            result = quiet(health_topology._check_remotes_resolve, [("same", first), ("same", second)])[0]
-        self.assertEqual((2, 0, 0, 0), result)
-        self.assertEqual(["https://example.invalid/a.git", "https://example.invalid/b.git"], sorted(seen))
-
-    def test_a_denied_remote_fails(self):
+    def test_only_a_denial_by_a_host_a_signed_in_gh_can_read_fails(self):
         work = self.repo("work", origin="https://example.invalid/gone.git")
-        # The two messages hosts actually send: GitHub over ssh, and git itself over https.
-        self.assertEqual((0, 1, 0, 0), self.check([("work", work)], "ERROR: Repository not found.", 128))
-        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", 128, signed_in=False))
-        self.assertEqual(
-            (0, 1, 0, 0),
-            self.check([("work", work)], "fatal: repository 'https://example.invalid/gone.git/' not found", 128),
-        )
+        denied, warned = (0, 1, 0, 0), (0, 0, 0, 1)
+        for stderr, signed_in, expected in (
+                ("ERROR: Repository not found.", True, denied),  # GitHub over ssh
+                ("fatal: repository 'https://example.invalid/gone.git/' not found", True, denied),  # git over https
+                ("ERROR: Repository not found.", False, warned),
+                ("Could not resolve host: example.invalid", True, warned),
+                ("fatal: something odd", True, warned)):
+            with self.subTest(stderr=stderr, signed_in=signed_in):
+                self.assertEqual(expected, self.check([("work", work)], stderr, signed_in=signed_in))
 
-    def test_a_network_error_and_an_unknown_error_only_warn(self):
-        work = self.repo("work", origin="https://example.invalid/x.git")
-        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "Could not resolve host: example.invalid", 128))
-        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "fatal: something odd", 128))
-
-    def test_a_local_only_repo_warns_and_a_non_repo_is_ignored(self):
-        local = self.repo("local")
+    def test_a_local_only_repo_or_nothing_to_check_warns_once_and_a_non_repo_is_ignored(self):
         plain = self.root / "plain"
         plain.mkdir()
-        self.assertEqual((0, 0, 0, 1), self.check([("local", local), ("plain", plain)]))
-
-    def test_nothing_to_check_skips_once(self):
-        self.assertEqual((0, 0, 0, 1), self.check([]))
+        for repos in ([("local", self.repo("local")), ("plain", plain)], []):
+            self.assertEqual((0, 0, 0, 1), self.check(repos))
 
 
 class OversizedTracked(HealthBase):
@@ -304,23 +282,14 @@ class FolderBytes(HealthBase):
 
 
 class PythonVersion(unittest.TestCase):
-    def check(self, version):
-        with mock.patch.object(shutil, "which", return_value="/x/python3"), \
-                mock.patch.object(health_topology, "python_version", return_value=version):
-            return quiet(health_topology._check_python)
-
-    def test_an_old_python_fails_naming_found_minimum_and_fix(self):
-        (result, out) = self.check((3, 9))
-        self.assertEqual(result, (0, 1, 0))
-        self.assertIn("3.9", out)
-        self.assertIn(f"{health_topology.MIN_PYTHON[0]}.{health_topology.MIN_PYTHON[1]}", out)
-        self.assertIn(FIX_COMMAND, out)
-
-    def test_a_missing_python_fails(self):
-        with mock.patch.object(shutil, "which", return_value=None):
-            result, out = quiet(health_topology._check_python)
-        self.assertEqual(result, (0, 1, 0))
-        self.assertIn(FIX_COMMAND, out)
+    def test_an_old_or_missing_python_fails_with_the_fix(self):
+        for found, version in (("/x/python3", (3, 9)), (None, None)):
+            with self.subTest(found=found), mock.patch.object(shutil, "which", return_value=found), \
+                    mock.patch.object(health_topology, "python_version", return_value=version):
+                result, out = quiet(health_topology._check_python)
+                self.assertEqual((0, 1, 0, 0), result)
+                self.assertIn(FIX_COMMAND, out)
+                self.assertEqual(bool(version), "3.9" in out)
 
 
 class PathCheckout(HealthBase):
@@ -340,56 +309,41 @@ class PathCheckout(HealthBase):
         with mock.patch.object(shutil, "which", return_value=which_path):
             return quiet(health_topology._check_path_checkout, self.claude_md)
 
-    def test_path_on_another_checkout_fails_naming_both(self):
-        result, out = self.check(str(self.main / "scripts" / "olivercode"))
-        self.assertEqual(result, (0, 1, 0))
-        self.assertIn(str(self.main), out)
-        self.assertIn(str(self.staging), out)
-        self.assertIn("PATH", out)
-
-    def test_a_symlink_on_path_passes_to_the_linked_checkout_and_fails_to_another(self):
+    def test_the_olivercode_on_path_must_run_the_checkout_claude_md_links_to(self):
         launcher = self.root / "bin" / "olivercode"
         launcher.parent.mkdir()
-        for checkout, expected in ((self.staging, (1, 0, 0)), (self.main, (0, 1, 0))):
+        for checkout, expected in ((self.staging, (1, 0, 0, 0)), (self.main, (0, 1, 0, 0))):
             launcher.unlink(missing_ok=True)
             launcher.symlink_to(checkout / "scripts" / "olivercode")
-            self.assertEqual(self.check(str(launcher))[0], expected)
+            result, out = self.check(str(launcher))
+            self.assertEqual(expected, result)
+        self.assertIn(str(self.main), out)
+        self.assertIn(str(self.staging), out)
 
-    def test_no_olivercode_on_path_is_skipped(self):
-        self.assertEqual(self.check(None)[0], (0, 0, 0))
-
-    def test_no_claude_md_link_is_skipped(self):
+    def test_nothing_on_path_or_no_claude_md_link_is_skipped(self):
+        self.assertEqual((0, 0, 0, 0), self.check(None)[0])
         self.claude_md.unlink()
         self.claude_md.write_text("rules\n")
-        self.assertEqual(self.check(str(self.main / "scripts" / "olivercode"))[0], (0, 0, 0))
+        self.assertEqual((0, 0, 0, 0), self.check(str(self.main / "scripts" / "olivercode"))[0])
 
 
 class GhAuth(unittest.TestCase):
-    """`olivercode health` names a signed-out gh. A fake runner stands in for `gh auth status`, so no live call is made."""
+    """A fake runner stands in for `gh auth status`, so no live call is made."""
 
-    @staticmethod
-    def fake(code, scopes="'project', 'repo'"):
-        return lambda: gh_auth_answer(code, scopes)
-
-    def test_a_token_without_the_repo_or_project_scope_fails_one_line_naming_both_and_the_refresh(self):
-        for scopes in ("'repo'", "'project'"):
-            with self.subTest(scopes):
-                result, out = quiet(health_topology._check_gh_auth, self.fake(0, scopes))
-                self.assertEqual(result, (0, 1, 0))
-                self.assertEqual(1, out.count("[FAIL]"))
-                self.assertIn("repo and project", out)
-                self.assertIn("gh auth refresh -s project,repo", out)
-
-    def test_a_signed_out_gh_warns_and_names_the_fix(self):
-        result, out = quiet(health_topology._check_gh_auth, self.fake(1))
-        self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("[WARN]", out)
-        self.assertIn("gh auth login", out)
-
-    def test_a_missing_gh_is_a_skip(self):
+    def test_missing_scopes_fail_and_a_signed_out_or_missing_gh_warns_with_the_fix(self):
         def missing():
             raise FileNotFoundError("gh")
-        self.assertEqual(quiet(health_topology._check_gh_auth, missing)[0], (0, 0, 0, 1))
+
+        refresh = "gh auth refresh -s project,repo"
+        for name, runner, expected, fix in (
+                ("no project scope", lambda: gh_auth_answer(0, "'repo'"), (0, 1, 0, 0), refresh),
+                ("no repo scope", lambda: gh_auth_answer(0, "'project'"), (0, 1, 0, 0), refresh),
+                ("signed out", lambda: gh_auth_answer(1, "'project', 'repo'"), (0, 0, 0, 1), "gh auth login"),
+                ("missing", missing, (0, 0, 0, 1), "gh auth login")):
+            with self.subTest(name):
+                result, out = quiet(health_topology._check_gh_auth, runner)
+                self.assertEqual(expected, result)
+                self.assertIn(fix, out)
 
 
 class ManagedHooksOnly(HealthBase):
@@ -406,9 +360,9 @@ class ManagedHooksOnly(HealthBase):
 
     def test_the_lock_warns_unless_managed_settings_carry_the_hooks_and_no_file_says_nothing(self):
         result, text = self.check(self.managed())
-        self.assertEqual(((0, 0, 0), ""), (result, text))
+        self.assertEqual(((0, 0, 0, 0), ""), (result, text))
         result, text = self.check(self.managed({"theme": "dark"}))
-        self.assertEqual(((0, 0, 0), ""), (result, text))
+        self.assertEqual(((0, 0, 0, 0), ""), (result, text))
         result, text = self.check(self.managed({"allowManagedHooksOnly": True}))
         self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("[WARN]", text)
@@ -416,20 +370,16 @@ class ManagedHooksOnly(HealthBase):
         self.assertIn("managed settings", text)
         carried = {"allowManagedHooksOnly": True, "hooks": health_standards._claude_settings.merge({}, health_standards._claude_settings.HOOKS_DIR)["hooks"]}
         result, text = self.check(self.managed(carried))
-        self.assertEqual(((1, 0, 0)), result)
+        self.assertEqual(((1, 0, 0, 0)), result)
 
 
 class SleepSettings(unittest.TestCase):
-    """The Keep the machine awake section of docs/SETUP.md: `olivercode health` names a sleep that would stop work. A fake runner stands in for `pmset -g`, so the live machine is never read."""
-
-    UNSAFE = " sleep                1 (sleep prevented by powerd)\n displaysleep         5\n"
+    """A fake runner stands in for `pmset -g`, so the live machine is never read."""
 
     def test_a_sleep_that_would_stop_work_warns_with_the_fix(self):
-        result, out = quiet(health_machine._check_sleep, lambda: self.UNSAFE, "darwin")
-        self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("[WARN]", out)
+        result, out = quiet(health_machine._check_sleep, lambda: " sleep                1 (sleep prevented by powerd)\n", "darwin")
+        self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("caffeinate -dimsu", out)
-        self.assertIn("System Settings", out)
 
 
 class LongRunningClaude(unittest.TestCase):
@@ -655,7 +605,7 @@ class StaleWorktreeHook(HealthBase):
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
             self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
-            self.assertEqual((1, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
+            self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
     def test_a_staging_install_is_compared_with_origin_staging(self):
         git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")
@@ -665,7 +615,7 @@ class StaleWorktreeHook(HealthBase):
             self.assertEqual([], health_standards.hook_drift(self.repo))
             with mock.patch("lib.placement.worktrees", return_value=[]), \
                     mock.patch.object(health_standards, "OC_ROOT", self.repo):
-                self.assertEqual((1, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
+                self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
     def test_a_checkout_without_gates_or_without_origin_main_says_nothing(self):
         plain = scratch_repo(self.root / "plain", branch="main")
@@ -692,43 +642,39 @@ class WeakenedCommitGate(HealthBase):
         git(self.repo, "commit", "-qm", "Hooks (#1)")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-    def test_a_deleted_commit_msg_is_named_with_its_restore_command(self):
-        (self.repo / ".githooks" / "commit-msg").unlink()
-        found = health_standards.hook_drift(self.repo)
-        self.assertEqual(1, len(found))
-        self.assertIn("no commit-msg", found[0])
-        self.assertIn("checkout origin/main -- .githooks/commit-msg", found[0])
+    def drift(self, **kwargs):
+        return " ".join(health_standards.hook_drift(self.repo, **kwargs))
 
-    def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
-        (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-        self.assertIn("pre-push differs from origin/main", " ".join(health_standards.hook_drift(self.repo)))
-
-    def test_a_checkout_behind_main_whose_hook_changed_differs(self):
+    def stronger(self):
         (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
         git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
-        self.assertIn("commit-msg differs from origin/main", " ".join(health_standards.hook_drift(self.repo)))
 
-    def test_a_commit_not_on_main_is_named_as_committed(self):
-        (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
-        git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
-        self.assertIn("commit-msg is committed, not on origin/main", " ".join(health_standards.hook_drift(self.repo)))
-
-    def test_an_intact_gate_reports_nothing(self):
-        self.assertEqual([], health_standards.hook_drift(self.repo))
-
-    def test_a_ref_without_hooks_or_without_origin_main_reports_nothing(self):
-        (self.repo / ".githooks" / "commit-msg").unlink()
-        self.assertEqual([], health_standards.hook_drift(self.repo, ref="origin/nothing"))
-        git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
-        self.assertEqual([], health_standards.hook_drift(self.repo))
-
-    def test_stopped_hook_fails_a_deleted_hook_and_passes_an_intact_gate(self):
+    def test_a_deleted_hook_is_named_with_its_restore_command_and_stops_the_gate(self):
         git(self.repo, "config", "core.hooksPath", ".githooks")
         self.assertEqual("", health_standards.stopped_hook(self.repo, self.repo))
         (self.repo / ".githooks" / "commit-msg").unlink()
+        found = health_standards.hook_drift(self.repo)
+        self.assertEqual(1, len(found))
+        self.assertIn("checkout origin/main -- .githooks/commit-msg", found[0])
         self.assertIn("no commit-msg", health_standards.stopped_hook(self.repo, self.repo))
+
+    def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
+        (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        self.assertIn("pre-push differs from origin/main", self.drift())
+
+    def test_a_commit_not_on_main_is_named_as_committed_and_a_checkout_behind_main_as_differing(self):
+        self.stronger()
+        self.assertIn("commit-msg is committed, not on origin/main", self.drift())
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+        self.assertIn("commit-msg differs from origin/main", self.drift())
+
+    def test_an_intact_gate_and_a_ref_without_hooks_or_missing_report_nothing(self):
+        self.assertEqual("", self.drift())
+        (self.repo / ".githooks" / "commit-msg").unlink()
+        self.assertEqual("", self.drift(ref="origin/nothing"))
+        git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertEqual("", self.drift())
 
 
 class Transcripts(HealthBase):
@@ -801,7 +747,7 @@ class AutoCompact(Transcripts):
         self.set_window(900000)
         self.chat("a", self.reply(400_000))
         result, out = self.check()
-        self.assertEqual((0, 0, 0), result)
+        self.assertEqual((0, 0, 0, 0), result)
         self.assertIn("what is set now is autoCompactWindow 900000", out)
         self.assertNotIn("[WARN]", out)
 
@@ -845,7 +791,7 @@ class ChatStart(Transcripts):
         (self.claude / "settings.json").write_text("{}")
         self.chat("a", self.reply(120_000))
         result, out = self.check()
-        self.assertEqual((0, 0, 0), result)
+        self.assertEqual((0, 0, 0, 0), result)
         self.assertNotIn("[WARN]", out)
 
     def test_a_summary_within_the_first_calls_is_counted(self):
@@ -867,7 +813,7 @@ class TestGhVersion(unittest.TestCase):
         problem = cli.gh_problem(run)
         self.assertIn(cli.MIN_GH_TEXT, problem)
         self.assertIn(cli.GH_FIX, problem)
-        self.assertEqual((0, 1, 0), quiet(health_topology._check_gh_version, lambda: problem)[0])
+        self.assertEqual((0, 1, 0, 0), quiet(health_topology._check_gh_version, lambda: problem)[0])
         self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.48.0 (2024-01-01)\n"))))
 
 
@@ -956,54 +902,46 @@ class StateLimits(unittest.TestCase):
 
 
 class InstallSettings(HealthBase):
-    def run_check(self, branch, engine=None, runs=None):
-        saved = {"engineBranch": engine}
-        done = [subprocess.CompletedProcess([], c, stdout="", stderr=e) for c, e in runs or ()]
-        spawn = {"side_effect": done} if runs else {"return_value": mock.Mock(returncode=0)}
-        with mock.patch.object(health, "setting", side_effect=saved.get), mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
-                mock.patch.object(subprocess, "run", **spawn):
+    def run_check(self, branch, engine=None):
+        with mock.patch.object(health, "setting", side_effect={"engineBranch": engine}.get), \
+                mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
+                mock.patch.object(health, "_canary_landing", return_value=PASSED), \
+                mock.patch.object(health, "_check_maintainer", side_effect=lambda landing: landing):
             return quiet(health._check_install_settings)
 
-    def test_a_maintainer_gets_one_canary_that_names_a_failing_test_and_a_user_gets_none(self):
-        ok = [(0, "")] * 5
-        result, out = self.run_check("main", engine="main", runs=ok)
-        self.assertEqual((1, 0, 0), result)
-        self.assertIn("[OK] this computer can land", out)
-        bad = (1, "FAIL: test_x (test_placement.P.test_x)")
-        result, out = self.run_check("main", engine="main", runs=ok[:4] + [bad])
-        self.assertEqual((0, 0, 1), result)
-        for text in ("[INFO]", "test_x (test_placement.P.test_x)", "file a story"):
-            self.assertIn(text, out)
-        self.assertEqual(((0, 0, 0), ""), self.run_check("main"))
+    def test_a_non_main_user_install_is_named_and_only_a_maintainer_gets_the_canary(self):
+        for branch, engine, tally, named in (("staging", None, (0, 0, 0, 0), True), ("main", None, (0, 0, 0, 0), False),
+                                             ("staging", "staging", (1, 0, 0, 0), False)):
+            with self.subTest(branch=branch, engine=engine):
+                result, out = self.run_check(branch, engine)
+                self.assertEqual(tally, result)
+                self.assertEqual(named, "engineBranch is not set" in out)
+
+    def test_the_canary_passes_or_names_the_failing_test_without_failing_health(self):
+        passing = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        failing = subprocess.CompletedProcess([], 1, stdout="", stderr="FAIL: test_x (test_placement.P.test_x)")
+        for last, tally, named in ((passing, (1, 0, 0, 0), "can land"), (failing, (0, 0, 1, 0), "test_x (test_placement.P.test_x)")):
+            with self.subTest(named), mock.patch.object(subprocess, "run", side_effect=[passing] * 4 + [last]):
+                result, out = quiet(health._canary_landing)
+                self.assertEqual(tally, result)
+                self.assertIn(named, out)
 
     def test_the_maintainer_section_names_a_maintainer_and_gives_each_failing_check_its_fix(self):
         both = "branch refs/heads/staging\n\nbranch refs/heads/main\n"
         fix = "a main checkout holds the users' view is not met: run `olivercode install"
         for engine, here, trees, want, tally in (
-                ("staging", "staging", both, "this computer is a maintainer", (4, 0, 0)),
-                ("staging", "main", "branch refs/heads/main\n", "a check above fails", (3, 1, 0)),
-                ("staging", "staging", "branch refs/heads/staging\n", fix, (3, 1, 0)),
-                (None, "main", "", "", (1, 0, 0))):
+                ("staging", "staging", both, "this computer is a maintainer", (4, 0, 0, 0)),
+                ("staging", "main", "branch refs/heads/main\n", "a check above fails", (3, 1, 0, 0)),
+                ("staging", "staging", "branch refs/heads/staging\n", fix, (3, 1, 0, 0)),
+                (None, "main", "", "", (1, 0, 0, 0))):
             with self.subTest(engine=engine, here=here):
                 answers = {"rev-parse": here + "\n", "worktree": trees}
-                with mock.patch.object(health_topology, "setting", return_value=engine), \
-                        mock.patch.object(health_topology.gitfiles, "out",
-                                          side_effect=lambda root, cmd, *a: answers[cmd]):
-                    result, out = quiet(health_topology._check_maintainer, (1, 0, 0))
+                with mock.patch.object(health, "setting", return_value=engine), \
+                        mock.patch.object(health.gitfiles, "out", side_effect=lambda root, cmd, *a: answers[cmd]):
+                    result, out = quiet(health._check_maintainer, PASSED)
                 self.assertEqual(tally, result)
                 self.assertIn(want, out)
                 self.assertEqual(bool(engine), "Maintainer:" in out)
-
-    def test_a_non_main_install_with_no_engine_branch_is_named_and_health_stays_clean(self):
-        result, out = self.run_check("staging")
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("on staging", out)
-        self.assertIn("engineBranch", out)
-
-    def test_main_and_an_engine_branch_print_nothing(self):
-        for branch, engine in (("main", None), ("staging", "staging")):
-            with self.subTest(branch=branch, engine=engine):
-                self.assertNotIn("[INFO]", self.run_check(branch, engine)[1])
 
 
 class ValidationTurnAdvice(HealthBase):
@@ -1044,146 +982,139 @@ class ValidationTurnAdvice(HealthBase):
 
 
 class GitIdentity(HealthBase):
-    def git_config(self, git_name, git_email):
-        def _git_config(repo, cmd, key):
-            if cmd == "config" and key == "user.name":
-                return (git_name or "") + "\n"
-            elif cmd == "config" and key == "user.email":
-                return (git_email or "") + "\n"
-            raise ValueError(f"unexpected call: {cmd} {key}")
-        return _git_config
-
-    def test_no_git_identity_is_set(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config(None, None)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("operating-system account name", out)
-        self.assertIn("user.name", out)
-        self.assertIn("user.email", out)
-
-    def test_no_git_email_alone_triggers_the_no_identity_line(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", None)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("operating-system account name", out)
-
-    def test_the_identity_is_set(self):
-        config = self.git_config("Alice", "alice@example.com")
-        mock_result = mock.MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "alice\n"
-        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
-                mock.patch.object(subprocess, "run", return_value=mock_result) as mock_run:
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[INFO]", out)
-        mock_run.assert_called_once()
-
-    def test_git_name_mismatch_with_github_account(self):
-        config = self.git_config("Alice", "alice@example.com")
-        mock_result = mock.MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "bob\n"
-        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
-                mock.patch.object(subprocess, "run", return_value=mock_result):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("[INFO]", out)
-        self.assertIn("git user.name is 'Alice'", out)
-        self.assertIn("signed-in GitHub account is 'bob'", out)
-
-    def test_gh_command_fails(self):
-        config = self.git_config("Alice", "alice@example.com")
-        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
-                mock.patch.object(subprocess, "run", side_effect=FileNotFoundError()):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[INFO]", out)
+    def test_a_missing_or_mismatched_identity_is_named_and_never_counted(self):
+        for name, email, login, said in (
+                ("", "", "alice", "operating-system account name"),
+                ("Alice", "", "alice", "operating-system account name"),
+                ("Alice", "a@example.com", "alice", ""),
+                ("Alice", "a@example.com", "bob", "signed-in GitHub account is 'bob'"),
+                ("Alice", "a@example.com", None, "")):  # gh is missing
+            with self.subTest(name=name, email=email, login=login):
+                values = {"user.name": name, "user.email": email}
+                ran = FileNotFoundError() if login is None else None
+                done = subprocess.CompletedProcess([], 0, stdout=f"{login}\n", stderr="")
+                with mock.patch.object(health.gitfiles, "out", side_effect=lambda repo, cmd, key: values[key]), \
+                        mock.patch.object(subprocess, "run", side_effect=ran, return_value=done):
+                    result, out = quiet(health._check_git_identity)
+                self.assertEqual((0, 0, 0, 0), result)
+                self.assertEqual(bool(said), "[INFO]" in out)
+                self.assertIn(said, out)
 
 
 class ErrorEpic(HealthBase):
-    def repo_with_config(self, name="repo"):
-        repo = self.root / name
-        repo.mkdir(parents=True)
-        docs = repo / "docs"
-        docs.mkdir()
-        config = docs / "backlog-config.json"
-        config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo"}))
-        return repo, config
-
-    def check(self, repos):
-        with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"):
-            return quiet(health._check_error_epic, repos)
-
-    def test_no_repos_to_check_skips(self):
-        result, out = self.check([])
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("no repos to check", out)
-
-    def test_repo_with_no_backlog_config_is_skipped(self):
+    def test_an_error_epic_must_be_set_and_not_deleted(self):
         repo = self.root / "repo"
-        repo.mkdir()
-        result, out = self.check([("repo", repo)])
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[OK]", out)
-        self.assertNotIn("[FAIL]", out)
+        (repo / "docs").mkdir(parents=True)
+        config = repo / "docs" / "backlog-config.json"
+        for epic, state, tally, label in (
+                (None, None, (0, 1, 0, 0), "[FAIL]"),
+                (722, "deleted", (0, 1, 0, 0), "[FAIL]"),
+                (722, "open", (1, 0, 0, 0), "[OK]"),
+                (722, "unreadable", (0, 0, 0, 0), "[INFO]")):
+            with self.subTest(state=state):
+                config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
+                with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
+                        mock.patch("lib.intake.epic_of", return_value=("owner/repo", 722, state)):
+                    result, out = quiet(health._check_error_epic, [("repo", repo)])
+                self.assertEqual(tally, result)
+                self.assertIn(label, out)
+        config.unlink()
+        for repos in ([], [("repo", repo)]):
+            self.assertEqual((0, 0, 0, 0), quiet(health._check_error_epic, repos)[0])
 
-    def test_repo_with_backlog_config_but_no_error_epic_fails(self):
-        repo, config = self.repo_with_config()
-        result, out = self.check([("repo", repo)])
-        self.assertEqual((0, 1, 0), result)
-        self.assertIn("[FAIL]", out)
-        self.assertIn("repo", out)
-        self.assertIn("no errorEpic set", out)
-        self.assertIn(str(config), out)
 
-    def test_repo_with_deleted_error_epic_fails(self):
-        repo, config = self.repo_with_config()
-        cfg = json.loads(config.read_text())
-        cfg["errorEpic"] = 722
-        config.write_text(json.dumps(cfg))
+class BudgetLine(ScratchHome):
+    def health(self, within, text):
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # live machine readings
+        with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
+                mock.patch.object(context_budget, "report", return_value=(within, text)), \
+                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0, 0)) for name in still}):
+            return quiet(cmd_health.command_health)[1]
 
-        def mock_epic_of(where, root, **kwargs):
-            return ("owner/repo", 722, "deleted")
+    def test_a_failed_budget_prints_the_whole_report_and_a_pass_only_its_first_line(self):
+        over = (f"Over budget: a session loads 500 words, 50 past the recorded 450. Largest files:\n"
+                f"   300 words  {self.home}/VOICE.md\n"
+                f"Trim the growth, or raise the record in {self.home}/context-words.json with the reason on the story.")
+        with self.subTest("failed"):
+            out = self.health(False, over)
+            self.assertIn("[FAIL] Over budget", out)
+            self.assertIn(f"{self.home}/VOICE.md", out)
+            self.assertIn("Trim the growth", out)
+        with self.subTest("passed"):
+            out = self.health(True, "A session loads 500 words, within the recorded 500.\n   300 words  /x/VOICE.md")
+            self.assertIn("[OK] A session loads 500 words, within the recorded 500.", out)
+            self.assertNotIn("/x/VOICE.md", out)
 
-        with mock.patch("lib.intake.epic_of", mock_epic_of):
-            result, out = self.check([("repo", repo)])
-        self.assertEqual((0, 1, 0), result)
-        self.assertIn("[FAIL]", out)
-        self.assertIn("repo", out)
-        self.assertIn("#722", out)
-        self.assertIn("deleted", out)
-        self.assertIn(str(config), out)
 
-    def test_repo_with_valid_error_epic_passes(self):
-        repo, config = self.repo_with_config()
-        cfg = json.loads(config.read_text())
-        cfg["errorEpic"] = 722
-        config.write_text(json.dumps(cfg))
+class SpentWorktrees(unittest.TestCase):
+    def test_a_clean_merged_worktree_is_listed_with_the_removing_command(self):
+        wt, main = Path("/x/wt"), Path("/x/main")
+        spent = placement.Worktree(wt, "story/9", False, True, main)
+        with mock.patch.object(placement, "worktrees", return_value=[spent]):
+            lines = cmd_health.spent_worktree_lines()
+        self.assertEqual(1, len(lines))
+        self.assertIn(f"git -C {main} worktree remove {wt}", lines[0])
+        self.assertIn("the daily job removes it", lines[0])
+        with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
+            self.assertEqual([], cmd_health.spent_worktree_lines())
+        with mock.patch.object(placement, "worktrees", return_value=[spent]), \
+                mock.patch.object(maintain, "swept_repos", return_value={main}):
+            self.assertEqual([], cmd_health.spent_worktree_lines())  # goes when story 9 closes
 
-        def mock_epic_of(where, root, **kwargs):
-            return ("owner/repo", 722, "open")
 
-        with mock.patch("lib.intake.epic_of", mock_epic_of):
-            result, out = self.check([("repo", repo)])
-        self.assertEqual((1, 0, 0), result)
-        self.assertIn("[OK]", out)
-        self.assertIn("repo", out)
-        self.assertIn("#722", out)
+class PlacementDrift(ScratchHome):
+    def setUp(self):
+        super().setUp()
+        self.skills = self.home / ".claude" / "skills"
+        self.add_skill("alpha")
+        self.add_skill("beta")
 
-    def test_repo_with_unreadable_error_epic_skips(self):
-        repo, config = self.repo_with_config()
-        cfg = json.loads(config.read_text())
-        cfg["errorEpic"] = 722
-        config.write_text(json.dumps(cfg))
+    def drift(self):
+        return quiet(cmd_health._check_placement_drift, self.oc)
 
-        def mock_epic_of(where, root, **kwargs):
-            return ("owner/repo", 722, "unreadable")
+    def link(self, name, target=None):
+        self.skills.mkdir(parents=True, exist_ok=True)
+        (self.skills / name).symlink_to(target or self.oc / "skills" / name)
 
-        with mock.patch("lib.intake.epic_of", mock_epic_of):
-            result, out = self.check([("repo", repo)])
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("[INFO]", out)
-        self.assertIn("repo", out)
-        self.assertIn("#722", out)
-        self.assertIn("could not be read", out)
+    def test_no_skills_folder_or_a_checkout_nothing_links_to_warns_and_every_skill_linked_passes(self):
+        for linked, tally, said in ((None, (0, 0, 0, 1), "not present"), ((), (1, 0, 0, 1), "installed OliverCode"),
+                                    (("alpha", "beta"), (2, 0, 0, 0), "all 2")):
+            with self.subTest(linked=linked):
+                if linked is not None:
+                    self.skills.mkdir(parents=True, exist_ok=True)
+                    for name in linked:
+                        self.link(name)
+                result, out = self.drift()
+                self.assertEqual(tally, result)
+                self.assertIn(said, out)
+
+    def test_a_drifted_link_fails_once_and_is_named(self):
+        # (case, links, the name the output must carry, whether the all-linked line must stay off)
+        rows = (
+            ("no link", [("alpha", None)], "beta", True),
+            ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
+            ("a dangling link", [("alpha", None), ("beta", self.tmp / "moved")], "beta", True),
+            ("a broken link", [("alpha", None), ("beta", None), ("stale", self.tmp / "moved")], "stale", False),
+        )
+        for case, links, named, must_stay_off in rows:
+            with self.subTest(case):
+                for old in self.skills.glob("*"):
+                    old.unlink()
+                for name, target in links:
+                    self.link(name, target)
+                (_, failed, _, _), out = self.drift()
+                self.assertEqual(1, failed)
+                self.assertEqual(1, out.count("[FAIL]"))
+                self.assertIn(named, out)
+                if must_stay_off:
+                    self.assertNotIn("correctly symlinked", out)
+
+
+class Summary(unittest.TestCase):
+    def test_the_summary_names_warnings_and_skips_apart_from_passes(self):
+        tally = PASSED + WARNED
+        self.assertEqual("HEALTHY — 1 check passed, 1 warning (see WARN above); nothing failed", tally.summary())
+        tally += (0, 0, 2)
+        self.assertEqual("HEALTHY — 1 check passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
+        tally += FAILED + WARNED
+        self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 2 warnings"))

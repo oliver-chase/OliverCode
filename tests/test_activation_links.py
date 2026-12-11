@@ -26,7 +26,7 @@ class TestActivationLinks(unittest.TestCase):
         (claude / "CLAUDE.md").symlink_to(target)
         (claude / "VOICE.md").symlink_to(target)
         (result, _) = self.run_check(claude)
-        self.assertEqual(result, (2, 0, 0))
+        self.assertEqual(result, (2, 0, 0, 0))
 
     def test_broken_skill_link_fails(self):
         claude = temp_dir(self)

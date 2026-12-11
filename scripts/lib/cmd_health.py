@@ -1,11 +1,9 @@
-"""Launcher command `health`: checks on this machine's setup."""
+"""Launcher command `health`: checks on this machine's setup, in the order they print."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from lib import claude_settings as _claude_settings
-from lib import launcher as _launcher
 from lib.health_checks import (
     _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder,
     _check_temp_folder, _check_error_epic, _check_git_identity, role_line,
@@ -13,7 +11,8 @@ from lib.health_checks import (
 from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
-from lib.health_standards import _check_managed_hooks_only, _check_standards, _check_worktree_hooks, install_linked
+from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
+from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
     _check_gh_auth, _check_gh_version, _check_oversized_tracked,
     _check_path_checkout, _check_python, _check_remotes_resolve,
@@ -32,178 +31,97 @@ def spent_worktree_lines() -> list[str]:
             for w in placement.worktrees() if w.merged and not w.dirty | placement.sweeps(w, ours)]
 
 
-class _HealthTally:
-    """Accumulates health-check results.
+def _check_checkouts(repos: list[Path]) -> Tally:
+    """Each checkout whose lag behind main only the owner can clear."""
+    from lib import main_checkout
+    section("Checkouts and queues")
+    return sum((warn(line) for repo in repos for line in main_checkout.drift(repo)), NOTHING)
 
-    WARN does not fail the run: a standalone clone missing local-only context
-    (control plane, private repos) must still exit 0 (see docs/SETUP.md).
 
-    WARN and a skipped check are counted apart from OK, so the summary claims only the checks that verified
-    something, names each warning as a warning, and a skipped check never reads as a pass.
-    """
+def _check_placement() -> Tally:
+    """Every repo, worktree and backup under repoRoot (lib/placement.py), and no spent worktree left over."""
+    section("Placement (repoRoot)")
+    stray = [fail(f"{f.kind} out of place: {f.path}. {f.fix}") for f in placement.findings()]
+    total = sum(stray, NOTHING) if stray else ok("every repo, worktree and backup is under repoRoot")
+    spent = [warn(line) for line in spent_worktree_lines()]
+    return total + (sum(spent, NOTHING) if spent else ok("no spent worktrees wait for removal"))
 
-    def __init__(self) -> None:
-        self.passed = 0
-        self.warned = 0
-        self.skipped = 0
-        self.failed = 0
 
-    def ok(self, msg: str) -> None:
-        print(f"  [OK] {msg}")
-        self.passed += 1
+def _check_policy_and_budget() -> Tally:
+    """OliverCode's permission policy (each adopted repo's is a repo standard) and the context budget a session loads."""
+    from lib import context_budget, policy
+    section("Policy and context budget")
+    if (OC_ROOT / policy.POLICY_FILE).is_file():
+        total = ok("OliverCode has a permission policy")
+    else:
+        total = warn(f"OliverCode has no permission policy, so no command or path is limited. Run `olivercode policy init {OC_ROOT}` for the default")
+    within, text = context_budget.report()  # a session in ~/Desktop/Claude: no repo CLAUDE.md is loaded (#1495)
+    return total + (ok(text.splitlines()[0]) if within else fail(text))  # a failure names the largest files and the trim
 
-    def warn(self, msg: str) -> None:
-        print(f"  [WARN] {msg}")
-        self.warned += 1
 
-    def fail(self, msg: str) -> None:
-        print(f"  [FAIL] {msg}")
-        self.failed += 1
-
-    def add(self, passed: int, failed: int, skipped: int = 0, warned: int = 0) -> None:
-        self.passed += passed
-        self.failed += failed
-        self.skipped += skipped
-        self.warned += warned
-
-    def summary(self) -> str:
-        """One line that never overstates what was checked."""
-        notes = ([f"{self.warned} warning{'s' if self.warned != 1 else ''} (see WARN above)"] if self.warned else [])
-        if self.skipped:
-            notes.append(f"{self.skipped} skipped for missing context")
-        if self.failed:
-            return f"UNHEALTHY — {self.failed} failed, {self.passed} passed" + "".join(f", {note}" for note in notes)
-        check_word = "check" if self.passed == 1 else "checks"
-        if notes:
-            joined = ", ".join(notes)
-            return f"HEALTHY — {self.passed} {check_word} passed, {joined}; nothing failed"
-        return f"HEALTHY — {self.passed} {check_word} passed"
+def _check_schedules() -> Tally:
+    """Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py)."""
+    from lib import schedules
+    section("Schedules")
+    found, count = schedules.check()
+    if not found:
+        return ok(f"{count} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")
+    return sum(((fail if f.level == "FAIL" else warn)(f"{f.task}: {f.text}") for f in found), NOTHING)
 
 
 def command_health(daily_run: bool = False) -> int:
-    """Run health checks on this machine's setup: Claude Code hooks, placement, policy, memory, activation links, schedules and remotes.
-    The daily run passes `daily_run`: maintain's own steps already report the memory pressure and the state folder, so health skips
-    the pressure reading and names no command for the state folder."""
+    """Run every check on this machine's setup and print one summary; 1 when a check failed. The daily run passes `daily_run`:
+    maintain's own steps already report the memory pressure and the state folder, so health skips the pressure reading and names
+    no command for the state folder."""
     print("OliverCode Health Check")
     print("=" * 40)
-    print(f"  [INFO] {role_line()}")
-    t = _HealthTally()
+    info(role_line())
+    private = _private_repos()
 
-    t.add(*_check_python())
-    t.add(*_check_path_checkout(_claude_dir() / "CLAUDE.md"))
-    t.add(*_check_gh_version())
-    t.add(*_check_gh_auth())
-    t.add(*_check_sleep())
+    total = NOTHING
+    total += _check_python()
+    total += _check_path_checkout(_claude_dir() / "CLAUDE.md")
+    total += _check_gh_version()
+    total += _check_gh_auth()
+    total += _check_sleep()
+    total += _check_claude_hooks(_claude_dir())
+    total += _check_managed_hooks_only()
+    total += _check_auto_compact(_claude_dir())
+    total += _check_chat_start(_claude_dir())
+    total += _check_scheduled_jobs()
+    total += _check_checkouts([OC_ROOT, *private.values()])
+    # Reads outside OC_ROOT warn and never fail when that context is absent, so a standalone clone stays healthy.
+    total += _check_placement_drift(OC_ROOT)
+    total += _check_placement()
+    total += _check_worktree_hooks()
+    total += _check_policy_and_budget()
 
-    # Claude Code hooks. Only a machine where install linked this checkout is expected
-    # to carry them; a fresh clone or CI runner has not installed, which is a warning, not a fail.
-    print("\nClaude Code hooks:")
-    # A registered hook whose script is gone is reported whether or not install linked this checkout (#1270).
-    gone = _claude_settings.dead(_claude_dir() / "settings.json")
-    if gone:
-        t.fail(f"~/.claude/settings.json runs {len(gone)} hook script(s) that do not exist: "
-               f"{', '.join(gone)} — run `olivercode install`")
-    if not install_linked(OC_ROOT):
-        t.warn("install has not linked this checkout on this machine — hooks not checked")
-    else:
-        lacking = _claude_settings.missing(_claude_dir() / "settings.json")
-        if lacking:
-            t.fail(f"~/.claude/settings.json lacks {', '.join(lacking)} for this checkout — run `olivercode install`")
-        else:
-            t.ok(f"all {len(_claude_settings.MANAGED)} OliverCode hooks are in ~/.claude/settings.json")
-        no_allow = _claude_settings.missing_allow(_claude_dir() / "settings.json")
-        if no_allow:
-            t.fail(f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`")
-        else:
-            t.ok("permissions.allow holds the tools a session needs")
-        gap = _launcher.launcher_problem(OC_ROOT)
-        if gap:
-            t.fail(gap)
-        else:
-            t.ok("`olivercode` runs from a new shell")
-    t.add(*_check_managed_hooks_only())
-    t.add(*_check_auto_compact(_claude_dir()))
-    t.add(*_check_chat_start(_claude_dir()))
-    t.add(*_check_scheduled_jobs())
+    section("Memory, standards and state")
+    total += _check_memory(OC_ROOT)
+    total += _check_memory_link(OC_ROOT)
+    total += _check_clean_clone_suite()
+    total += _check_install_settings()
+    total += _check_git_identity()
+    total += _check_error_epic([(OC_ROOT.name, OC_ROOT), *private.items()])
+    total += _check_standards(OC_ROOT, private)
+    total += _check_state_folder(hint=not daily_run)
+    total += _check_temp_folder()
 
-    print("\nCheckouts and queues:")
-    from lib import main_checkout
-    for repo in [OC_ROOT, *_private_repos().values()]:
-        for line in main_checkout.drift(repo):
-            t.warn(line)
+    section("Activation links")
+    total += _check_activation_links(_claude_dir())
+    total += _check_vault_skill_links(_skills_root(), OC_ROOT / "skills")
+    total += _check_voice_copies(OC_ROOT, _claude_dir() / "skills")
 
-    # Placement drift (spec: docs/RULES.md "Skill placement").
-    # Everything here reads OUTSIDE OC_ROOT (private repos), so it
-    # must degrade to WARN, never FAIL, when that context isn't present — a standalone
-    # clone with no private repos around it is still a valid, healthy checkout.
-    t.add(*_check_placement_drift(OC_ROOT))
-
-    # Placement: every repo, worktree and backup under repoRoot (lib/placement.py).
-    print("\nPlacement (repoRoot):")
-    stray = placement.findings()
-    for f in stray:
-        t.fail(f"{f.kind} out of place: {f.path}. {f.fix}")
-    if not stray:
-        t.ok("every repo, worktree and backup is under repoRoot")
-    spent = spent_worktree_lines()
-    for line in spent:
-        t.warn(line)
-    if not spent:
-        t.ok("no spent worktrees wait for removal")
-    t.add(*_check_worktree_hooks())
-
-    # Permission policy and the context budget (lib/policy.py, lib/context_budget.py).
-    print("\nPolicy and context budget:")
-    from lib import context_budget, policy
-    if (OC_ROOT / policy.POLICY_FILE).is_file():  # each adopted repo's policy is a repo standard, checked below
-        t.ok("OliverCode has a permission policy")
-    else:
-        t.warn(f"OliverCode has no permission policy, so no command or path is limited. Run `olivercode policy init {OC_ROOT}` for the default")
-    within, text = context_budget.report()  # a session in ~/Desktop/Claude: no repo CLAUDE.md is loaded (#1495)
-    t.ok(text.splitlines()[0]) if within else t.fail(text)  # a failure names the largest files and the trim
-
-    # Topology. The gates cover what goes INTO a commit; these cover whether the
-    # pieces are still wired together and recoverable. See health_checks.py for the
-    # failure classes.
-    print("\nMemory, standards and state:")
-    t.add(*_check_memory(OC_ROOT))
-    t.add(*_check_memory_link(OC_ROOT))
-    t.add(*_check_clean_clone_suite())
-    t.add(*_check_install_settings())
-    t.add(*_check_git_identity())
-    backlog_repos = [(OC_ROOT.name, OC_ROOT)]
-    backlog_repos.extend((n, p) for n, p in _private_repos().items())
-    t.add(*_check_error_epic(backlog_repos))
-    t.add(*_check_standards(OC_ROOT, _private_repos()))
-    t.add(*_check_state_folder(hint=not daily_run))
-    t.add(*_check_temp_folder())
-
-    print("\nActivation links:")
-    t.add(*_check_activation_links(_claude_dir()))
-    t.add(*_check_vault_skill_links(_skills_root(), OC_ROOT / "skills"))
-    t.add(*_check_voice_copies(OC_ROOT, _claude_dir() / "skills"))
-
-    # Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py).
-    print("\nSchedules:")
-    from lib import schedules
-    found, count = schedules.check()
-    for f in found:
-        (t.fail if f.level == "FAIL" else t.warn)(f"{f.task}: {f.text}")
-    if not found:
-        t.ok(f"{count} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")
-
-    # Claude processes of this user that have run for a day or more (#1618), then low memory and any process over the limit (#1637). Reads only; ends nothing.
-    t.add(*_check_long_claude())
+    total += _check_schedules()
+    total += _check_long_claude()
     if not daily_run:  # check_memory reads the same pressure in the daily run, once
-        t.add(*_check_pressure())
+        total += _check_pressure()
 
-    # Repos to check for remote reachability and oversized files: the private repos,
-    # and this framework repo.
-    topo_repos: list[tuple[str, Path]] = [(n, p) for n, p in _private_repos().items() if (p / ".git").exists() and not _repo_state.skipped(n, p)]
-    topo_repos.append((OC_ROOT.name, OC_ROOT))
-    t.add(*_check_oversized_tracked(topo_repos))
-    t.add(*_check_remotes_resolve(topo_repos))
+    repos = [(n, p) for n, p in private.items() if (p / ".git").exists() and not _repo_state.skipped(n, p)]
+    repos.append((OC_ROOT.name, OC_ROOT))
+    total += _check_oversized_tracked(repos)
+    total += _check_remotes_resolve(repos)
 
     print(f"\n{'=' * 40}")
-    print(t.summary())
-    return 1 if t.failed else 0
+    print(total.summary())
+    return 1 if total.failed else 0

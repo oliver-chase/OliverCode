@@ -322,7 +322,7 @@ class TestMissingJobs(unittest.TestCase):
         self.assertNotIn("\n", note)
         self.assertEqual(note, session_check.payload([note], [note])["systemMessage"])
         result, out = quiet(health_machine._check_scheduled_jobs, temp_dir(self))
-        self.assertEqual((0, 1, 0), result)
+        self.assertEqual((0, 1, 0, 0), result)
         self.assertIn(f"[FAIL] {note[:-1]}", out)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual([], session_check.job_notes())
@@ -330,7 +330,7 @@ class TestMissingJobs(unittest.TestCase):
     def test_loaded_jobs_and_a_machine_with_none_scheduled_print_nothing(self):
         session_check = self.run_with({"com.olivercode.gh-replay", "com.olivercode.maintain"})
         self.assertEqual([], session_check.job_notes())
-        self.assertEqual(((0, 0, 0), ""), quiet(health_machine._check_scheduled_jobs, temp_dir(self)))
+        self.assertEqual(((0, 0, 0, 0), ""), quiet(health_machine._check_scheduled_jobs, temp_dir(self)))
         with mock.patch.object(cmd_install, "real_home", return_value=False), mock.patch.object(launchd, "loaded") as asked:
             self.assertEqual([], session_check.job_notes())
         asked.assert_not_called()

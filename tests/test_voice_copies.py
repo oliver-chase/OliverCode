@@ -55,19 +55,19 @@ class TestVoiceCopies(unittest.TestCase):
         self.assertIn("older release", out)
 
     def test_suite_without_copy_is_not_checked(self):
-        self.assertEqual(self.check(), (0, 0, 0))
+        self.assertEqual(self.check(), (0, 0, 0, 0))
 
     def test_a_missing_canonical_voice_fails(self):
         (self.oc / "docs" / "VOICE.md").unlink()
         (self.suite / "docs" / "VOICE.md").write_text("voice\n")
-        self.assertEqual(self.check(), (0, 1, 0))
+        self.assertEqual(self.check(), (0, 1, 0, 0))
         (self.suite / "docs" / "VOICE.md").unlink()
-        self.assertEqual(self.check(), (0, 1, 0))
+        self.assertEqual(self.check(), (0, 1, 0, 0))
 
     def test_olivercodes_own_skills_are_not_a_suite(self):
         (self.oc / "skills" / "own").mkdir(parents=True)
         (self.skills / "own").symlink_to(self.oc / "skills" / "own")
-        self.assertEqual(self.check(), (0, 0, 0))
+        self.assertEqual(self.check(), (0, 0, 0, 0))
 
     def test_a_broken_link_into_a_drifted_suite_is_not_checked(self):
         stale = self.tmp / "stale-suite"
@@ -75,7 +75,7 @@ class TestVoiceCopies(unittest.TestCase):
         (stale / "docs" / "VOICE.md").write_text("old voice\n")
         (stale / "skills").mkdir()
         (self.skills / "gone").symlink_to(stale / "skills" / "gone")
-        self.assertEqual(self.check(), (0, 0, 0))
+        self.assertEqual(self.check(), (0, 0, 0, 0))
 
     def test_the_users_design_file_is_kept_or_changed_by_the_suite_copy(self):
         own = self.tmp / "mine.md"
@@ -96,4 +96,4 @@ class TestVoiceCopies(unittest.TestCase):
         (home / "skills" / "local-skill").mkdir(parents=True)
         (home / "docs").mkdir()
         (home / "docs" / "VOICE.md").write_text("old voice\n")
-        self.assertEqual(self.check(home / "skills"), (0, 0, 0))
+        self.assertEqual(self.check(home / "skills"), (0, 0, 0, 0))

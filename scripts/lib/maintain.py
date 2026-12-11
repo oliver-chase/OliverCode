@@ -21,15 +21,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
+from lib.health_report import Tally
 from lib import gh_budget
 from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
-from lib.storage import STORAGE_STEP, Problem, remove_temp, sweep, unchanged_since
-from lib.maintain_state import (TEMP_SWEEP_STEP, _free_lock, _gone, _is_old, check_run_folders,
-                                check_state)
+from lib.storage import STORAGE_STEP, Problem
+from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
@@ -434,7 +434,7 @@ def check_health(daily: dict | None = None, cfg: placement.Config | None = None)
     if building:  # the landing check's gates and tests would take the builders' cores
         # shortcut: health has no canary switch, so swap the check; add one for a 2nd caller
         from unittest import mock
-        skip = mock.patch("lib.cmd_health._check_install_settings", return_value=(0, 0, 0))
+        skip = mock.patch("lib.cmd_health._check_install_settings", return_value=Tally())
         names = ", ".join(building)
         print(f"maintain: health's gate and test runs skipped while a run builds in {names}")
     with contextlib.redirect_stdout(out), skip:
@@ -478,25 +478,6 @@ def _stray_processes(ps_text: str, own_pid: int) -> list[str]:
     return [f"process {pid} ({comm}) owned by {user} has run {etime.split('-')[0]} day(s)"
             for pid, etime, _, comm in health_machine.old_processes(ps_text, user)
             if pid != str(own_pid) and comm in STRAY_COMMANDS]
-
-
-STRAY_FILE = re.compile(r"out-.*")
-STRAY_FOLDER = re.compile(r"scratch-.*")
-
-
-WORK_SECONDS = 7 * 86400  # nothing in the work folder changed for this long before a sweep removes it
-
-
-def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
-    folder (~/.olivercode/work) that nothing changed for 7 days. With --fix each is removed and named."""
-    work = Path(os.path.realpath(placement.work_dir()))
-
-    def ours(path: Path) -> bool:
-        if path.parent == work:
-            return unchanged_since(path, time.time() - WORK_SECONDS)
-        return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
-    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove_temp, TEMP_SWEEP_STEP)
 
 
 def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tasks_dir: Path | None = None, today: str | None = None) -> list[Problem]:
@@ -582,7 +563,6 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
 def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
     """Health's memory warnings. With `before`, the pressure read before the fixes, at warning or worse, also what `steps` ended or removed
     and the pressure and swap before and after them."""
-    from lib import health_machine
     after = health_machine.memory_pressure() if before else None  # read first, so it is the closest to the steps
     found = [Problem("memory", text) for text in health_machine.memory_report()[0]]
     if before and (before[0] or 0) >= health_machine.LOW:
@@ -868,7 +848,6 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
-    from lib import health_machine
     before = health_machine.memory_pressure() if fix and fleet is None else None
     start = ""
     if fix and fleet is None:

@@ -1,7 +1,4 @@
-"""Chat-size checks: the auto-compact window, how large chats start and get, and the memory files every chat loads.
-
-`cmd_health.py` and install import these names. Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
-"""
+"""Chat-size checks: the auto-compact window, how large chats start and get, and the memory files every chat loads."""
 
 from __future__ import annotations
 
@@ -15,6 +12,7 @@ from pathlib import Path
 
 from lib import claude_settings as _claude_settings
 from lib import failure_log
+from lib.health_report import NOTHING, Tally, info, ok, section, warn, fail
 from lib.health_standards import MANAGED_SETTINGS
 from lib.usage_sessions import TOKENS
 
@@ -182,82 +180,73 @@ def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
     return sorted(names)
 
 
-def _check_chat_start(claude_dir: Path, since: float | None = None) -> tuple[int, ...]:
+def _check_chat_start(claude_dir: Path, since: float | None = None) -> Tally:
     """The median tokens a recent chat starts at, and a warning when it passes START_SHARE of the compact point, with the tool servers
     that load with it (#1756). Prints counts and server names, never chat text."""
     starts, early = _chat_starts(claude_dir / "projects", time.time() - START_WINDOW if since is None else since)
-    print("\nChat starts:")
+    section("Chat starts")
     if not starts:
-        print(f"  [INFO] no starting size is measured yet: no local chat in the last {START_WINDOW // 86400} days")
-        return 0, 0, 0
+        return info(f"no starting size is measured yet: no local chat in the last {START_WINDOW // 86400} days")
     median = int(statistics.median(size for size, _ in starts))
-    print(f"  [INFO] the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")
+    info(f"the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")
     if early:
-        print(f"  [INFO] {early} chat(s) summarized within their first {EARLY_CALLS} calls")
+        info(f"{early} chat(s) summarized within their first {EARLY_CALLS} calls")
     point = _compact_point(claude_dir)
     if point is None:
-        return 0, 0, 0
+        return NOTHING
     if median <= START_SHARE * point:
-        print(f"  [OK] the median start is under {START_SHARE:.0%} of the {point:,}-token auto-compact point")
-        return 1, 0, 0
+        return ok(f"the median start is under {START_SHARE:.0%} of the {point:,}-token auto-compact point")
     servers = _tool_servers(claude_dir, {cwd for _, cwd in starts if cwd})
-    print(f"  [WARN] the median chat starts at {median:,} tokens, past {START_SHARE:.0%} of the {point:,}-token auto-compact point, "
-          f"so it is summarized soon after it starts. Tool servers it connects: {', '.join(servers) or 'none found'}. "
-          "To turn one off for a chat, run `/mcp` in that chat and disable it there")
-    return 0, 0, 0, 1
+    return warn(f"the median chat starts at {median:,} tokens, past {START_SHARE:.0%} of the {point:,}-token auto-compact point, "
+                f"so it is summarized soon after it starts. Tool servers it connects: {', '.join(servers) or 'none found'}. "
+                "To turn one off for a chat, run `/mcp` in that chat and disable it there")
 
 
-def _check_auto_compact(claude_dir: Path) -> tuple[int, ...]:
+def _check_auto_compact(claude_dir: Path) -> Tally:
     """Once install set the auto-compact window: whether a chat has been summarized since, and a warning that counts the chats that
     passed LARGE_CONTEXT with no summary (#1749). Prints counts, never chat text. A lower window warns with its fix (#1816)."""
     low = low_window(claude_dir)
-    if low is not None:
-        print("\nChat summaries:")
-        print(f"  [WARN] {low_window_note(low)}")
-        return 0, 0, 0, 1
     record = auto_compact_record()
-    if not record:
-        return 0, 0, 0
-    print("\nChat summaries:")
+    if low is None and not record:
+        return NOTHING
+    section("Chat summaries")
+    if low is not None:
+        return warn(low_window_note(low))
     mine = f"{AUTO_COMPACT_KEY} {record['window']}"
     try:
         choices = compaction_choices(claude_dir)
     except (OSError, ValueError):
-        print("  [WARN] ~/.claude/settings.json cannot be read, so chat summaries were not checked")
-        return 0, 0, 0, 1
+        return warn("~/.claude/settings.json cannot be read, so chat summaries were not checked")
     if choices != [mine]:  # shortcut: one model's own window stops the check for every model; count by model when users set them
-        print(f"  [INFO] install set {mine}, and what is set now is {', '.join(choices) or 'no window'}, so chat summaries are not checked")
-        return 0, 0, 0
+        return info(f"install set {mine}, and what is set now is {', '.join(choices) or 'no window'}, so chat summaries are not checked")
     summarized, over = _chat_summaries(claude_dir / "projects", record["at"])
     since = f"since install set {mine} on {date.fromtimestamp(record['at'])}"
     if summarized:
         print(f"  [OK] {summarized} chat(s) summarized automatically {since}")
     elif over:
-        print(f"  [INFO] no chat has been summarized early {since}")
+        info(f"no chat has been summarized early {since}")
     else:
-        print(f"  [INFO] no chat has grown long enough to be summarized yet {since}")
+        info(f"no chat has grown long enough to be summarized yet {since}")
     if over:
         print(f"  [WARN] {over} chat(s) passed {LARGE_CONTEXT:,} tokens {since} with no summary. A chat that was already running may need a restart")
-    return int(bool(summarized) and not over), 0, 0, int(bool(over))
+    return Tally(passed=int(bool(summarized) and not over), warned=int(bool(over)))
 
 
-def _check_memory_link(oc_root: Path) -> tuple[int, ...]:
+def _check_memory_link(oc_root: Path) -> Tally:
     """A checkout with no memory or state folder, while the main checkout of its repo has one, names the gap and the command that links it (#1575)."""
     from lib import placement
 
     main = placement.main_checkout(oc_root)
     gaps = [name for name in ("state", ".claude-optimization/memory") if main and (main / name).is_dir() and not (oc_root / name).exists() and not (oc_root / name).is_symlink()]
     if not gaps:
-        print("  [OK] memory and state folders are linked or not needed here")
-        return 1, 0, 0
-    print(f"  [WARN] {', '.join(gaps)} is missing from {oc_root} and the main checkout {main} holds it (nothing was copied). Run `olivercode install` from this checkout to link it")
-    return 0, 0, 0, 1
+        return ok("memory and state folders are linked or not needed here")
+    return warn(f"{', '.join(gaps)} is missing from {oc_root} and the main checkout {main} holds it (nothing was copied). Run `olivercode install` from this checkout to link it")
 
 
 MEMORY_WORDS = 5000  # the budget for all memory files together, in words
 
 
-def _check_memory(oc_root: Path) -> tuple[int, ...]:
+def _check_memory(oc_root: Path) -> Tally:
     """The memory files stay within MEMORY_WORDS words, and an entry that names a gone path is stale.
 
     Stale entries are listed and never deleted: the owner decides what to drop.
@@ -265,18 +254,14 @@ def _check_memory(oc_root: Path) -> tuple[int, ...]:
     folder = oc_root / ".claude-optimization" / "memory"
     files = sorted(folder.glob("*.md")) if folder.is_dir() else []
     if not files:
-        print("  [INFO] no memory files on this machine, so memory is not checked")
-        return 0, 0, 0
-    passed = failed = warned = 0
+        return info("no memory files on this machine, so memory is not checked")
     words = {f.name: len(f.read_text(encoding="utf-8").split()) for f in files}
     total = sum(words.values())
     if total > MEMORY_WORDS:
-        failed += 1
         largest = ", ".join(f"{n} ({w})" for n, w in sorted(words.items(), key=lambda x: -x[1])[:3])
-        print(f"  [FAIL] memory holds {total} words, over the {MEMORY_WORDS} budget by {total - MEMORY_WORDS}. Largest: {largest}")
+        size = fail(f"memory holds {total} words, over the {MEMORY_WORDS} budget by {total - MEMORY_WORDS}. Largest: {largest}")
     else:
-        passed += 1
-        print(f"  [OK] memory holds {total} words of {MEMORY_WORDS}")
+        size = ok(f"memory holds {total} words of {MEMORY_WORDS}")
     stale = []
     for f in files:
         for ref in sorted(set(re.findall(r"`([~\w./-]+/[\w./-]+|[\w-]+\.(?:md|py|sh|json))`", f.read_text(encoding="utf-8")))):
@@ -284,12 +269,9 @@ def _check_memory(oc_root: Path) -> tuple[int, ...]:
             candidates = [Path(ref).expanduser()] if ref.startswith("~") else [base / ref for base in (oc_root, Path.home())]
             if not any(c.exists() for c in candidates):
                 stale.append(f"{f.name}: {ref}")
-    if stale:
-        warned += 1
-        print("  [WARN] stale memory entries name a path that is gone from here (nothing was deleted):")
-        for line in stale[:10]:
-            print(f"         {line}")
-    else:
-        passed += 1
-        print("  [OK] no memory entry names a missing path")
-    return passed, failed, 0, warned
+    if not stale:
+        return size + ok("no memory entry names a missing path")
+    named = warn("stale memory entries name a path that is gone from here (nothing was deleted):")
+    for line in stale[:10]:
+        print(f"         {line}")
+    return size + named

@@ -122,7 +122,7 @@ class InstallAsksNothing(unittest.TestCase):
         self.config.write_text(json.dumps({"engineBranch": "staging"}))
         # install runs for REPO_ROOT, not the module's OC_ROOT; the canary has its own test
         with mock.patch.object(cmd_install, "OC_ROOT", self.root / "module-checkout"), \
-                mock.patch.object(cmd_install, "_check_install_settings", return_value=(0, 0, 0)):
+                mock.patch.object(cmd_install, "_check_install_settings", return_value=(0, 0, 0, 0)):
             self.install()
         self.board.assert_called_once_with([("OliverCode", REPO_ROOT)])
 
@@ -274,7 +274,7 @@ class MemoryFromMainCheckout(unittest.TestCase):
         self.assertIn("`olivercode install`", out)
         cmd_install._inherit_memory(self.wt, self.claude)
         result, out = quiet(health_chat._check_memory_link, self.wt)
-        self.assertEqual((1, 0, 0), result)
+        self.assertEqual((1, 0, 0, 0), result)
         self.assertNotIn("[WARN]", out)
 
 

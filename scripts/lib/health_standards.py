@@ -1,7 +1,4 @@
-"""Standards checks: the commit hooks each repo runs and the docs/CONTRACT.md requirements an adopted repo misses.
-
-`cmd_health.py` imports these names. Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
-"""
+"""Standards checks: the Claude Code hooks, the commit hooks each repo runs and the docs/CONTRACT.md requirements an adopted repo misses."""
 
 from __future__ import annotations
 
@@ -15,15 +12,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
+from lib import launcher as _launcher
 from lib import failure_log, gitfiles, repo_gates, repo_state
 from lib.cmd_repo import wanted
+from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 
 
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
 
 
-def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[int, ...]:
+def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> Tally:
     """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
 
     Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
@@ -31,16 +30,14 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
     one or a lock that is off says nothing.
     """
     if failure_log.read_json(managed_path).get("allowManagedHooksOnly") is not True:
-        return 0, 0, 0
+        return NOTHING
     lacking = _claude_settings.missing(managed_path)
-    print("\nManaged hooks lock:")
+    section("Managed hooks lock")
     if not lacking:
-        print("  [OK] managed settings lock hooks and carry all OliverCode hooks")
-        return 1, 0, 0
-    print(f"  [WARN] {managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
-          f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
-          "since a user cannot lift the lock")
-    return 0, 0, 0, 1
+        return ok("managed settings lock hooks and carry all OliverCode hooks")
+    return warn(f"{managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
+                f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
+                "since a user cannot lift the lock")
 
 
 # The sources a worktree's commit hooks are built from. A worktree builds them from its own branch, so they are older than
@@ -82,23 +79,19 @@ def stale_hook_text(path, why: str) -> str:
             "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
 
-def _check_worktree_hooks() -> tuple[int, ...]:
+def _check_worktree_hooks() -> Tally:
     """Warn on each linked worktree whose commit hooks predate origin/main, and name it with its fix (#902). It warns because every hook change
     leaves each older branch behind on a correct machine. A worktree with no gates says nothing."""
     from lib import placement
     stale = stale_worktree_hooks(placement.worktrees())
-    print("\nWorktree hooks:")
+    section("Worktree hooks")
     if not stale:
         base = install_base(OC_ROOT)
         if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", base, timeout=30).returncode:
             # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
-            print(f"  [WARN] {base} is not in this checkout, so hooks were not compared with it")
-            return 0, 0, 0, 1
-        print(f"  [OK] every worktree's commit hooks are current with {base}")
-        return 1, 0, 0
-    for path, why in stale:
-        print(f"  [WARN] {stale_hook_text(path, why)}")
-    return 0, 0, 0, len(stale)
+            return warn(f"{base} is not in this checkout, so hooks were not compared with it")
+        return ok(f"every worktree's commit hooks are current with {base}")
+    return sum((warn(stale_hook_text(path, why)) for path, why in stale), NOTHING)
 
 
 COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
@@ -148,6 +141,27 @@ def install_linked(oc_root: Path) -> bool:
     """True when ~/.claude/CLAUDE.md links to this checkout, so install ran on this machine."""
     claude_md = _claude_dir() / "CLAUDE.md"
     return claude_md.is_symlink() and claude_md.resolve() == (oc_root / "CLAUDE.md").resolve()
+
+
+def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> Tally:
+    """The Claude Code hooks, permissions and launcher. Only a machine where install linked this checkout is expected to carry them:
+    a fresh clone or CI runner has not installed, which is a warning, not a fail. A registered hook whose script is gone is
+    reported either way (#1270)."""
+    section("Claude Code hooks")
+    settings = claude_dir / "settings.json"
+    total = NOTHING
+    if gone := _claude_settings.dead(settings):
+        total += fail(f"~/.claude/settings.json runs {len(gone)} hook script(s) that do not exist: {', '.join(gone)} — run `olivercode install`")
+    if not install_linked(oc_root):
+        return total + warn("install has not linked this checkout on this machine — hooks not checked")
+    lacking = _claude_settings.missing(settings)
+    total += (fail(f"~/.claude/settings.json lacks {', '.join(lacking)} for this checkout — run `olivercode install`") if lacking
+              else ok(f"all {len(_claude_settings.MANAGED)} OliverCode hooks are in ~/.claude/settings.json"))
+    no_allow = _claude_settings.missing_allow(settings)
+    total += (fail(f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`") if no_allow
+              else ok("permissions.allow holds the tools a session needs"))
+    gap = _launcher.launcher_problem(oc_root)
+    return total + (fail(gap) if gap else ok("`olivercode` runs from a new shell"))
 
 
 # Each credential path git must ignore, with the .gitignore pattern the fix adds for it.
@@ -329,7 +343,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     return [gap for gap in gaps if gap is not None]
 
 
-def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]:
+def _check_standards(oc_root: Path, private: dict[str, Path]) -> Tally:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
     An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
@@ -339,12 +353,10 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
     from lib import cmd_fleet, cmd_repo, gh_budget, placement
     from lib.backlog_setup import origin_owner_name
 
-    print("\nRepo standards (docs/CONTRACT.md):")
+    section("Repo standards (docs/CONTRACT.md)")
     linked = install_linked(oc_root)
-    passed = failed = 0
-    warned = int(not linked)
-    if not linked:
-        print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
+    total = NOTHING if linked else warn("install has not linked this checkout on this machine, so commit hooks are not checked")
+    clean = 0
     github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
     templates = repo_gates.hook_templates(oc_root) if linked else None
     listed = {path.resolve() for path in private.values()}
@@ -358,7 +370,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
             if placement.belongs_to_other_device(name, repo_state.origin(path)):
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file():
-                print(f"  [INFO] {name}: no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked")
+                info(f"{name}: no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked")
                 continue
             if repo_state.skipped(name, path):
                 continue
@@ -380,14 +392,12 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
                 current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
                 gaps.append(("hooks", why, fix, current))
         granted = contract_exceptions(path)
-        for requirement, why, fix, warn in gaps:
+        for requirement, why, fix, warning in gaps:
             if requirement in granted:
                 print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
                 continue
-            print(f"  [{'WARN' if warn else 'FAIL'}] {name}: {requirement}: {why}. Fix: {fix}")
-            warned += warn
-            failed += not warn
-        passed += all(requirement in granted for requirement, *_ in gaps)  # a repo whose gaps are all excepted passes
-    if passed and not failed:
-        print(f"  [OK] {passed} repo(s) miss no standard that health checks")
-    return passed, failed, 0, warned
+            total += (warn if warning else fail)(f"{name}: {requirement}: {why}. Fix: {fix}")
+        clean += all(requirement in granted for requirement, *_ in gaps)  # a repo whose gaps are all excepted passes
+    if clean and not total.failed:
+        print(f"  [OK] {clean} repo(s) miss no standard that health checks")
+    return total + Tally(passed=clean)

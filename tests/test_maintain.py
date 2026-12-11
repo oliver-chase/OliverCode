@@ -134,7 +134,7 @@ class TestMemory(Base):
             self.assertEqual([], maintain.run(False, health=False))
 
     def test_the_daily_run_with_its_health_run_calls_memory_report_once(self):
-        others = {n: mock.Mock(return_value=(0, 0, 0)) for n in dir(cmd_health) if n.startswith("_check_") and n != "_check_pressure"}
+        others = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in dir(cmd_health) if n.startswith("_check_") and n != "_check_pressure"}
         with mock.patch.multiple(cmd_health, **others), mock.patch.object(health_machine, "memory_report", return_value=([], [])) as report:
             maintain.check_health()
             maintain.check_memory()
@@ -144,7 +144,7 @@ class TestMemory(Base):
         for building in (False, True):
             with self.subTest(building=building):
                 names = [n for n in dir(cmd_health) if n.startswith("_check_")]
-                others = {n: mock.Mock(return_value=(0, 0, 0)) for n in names}
+                others = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in names}
                 if building:
                     maintain.run_lock.acquire("o/app", "heads down", time.time())
                 with mock.patch.multiple(cmd_health, **others):
@@ -288,27 +288,19 @@ class TestTemporary(Base):
 
 
 class TestHooksPath(Base):
-    def repo(self):
+    def test_only_an_absolute_hooks_path_is_reported_and_fix_resets_it(self):
         repo = scratch_repo(self.root / "app")
         (repo / ".githooks").mkdir()
         (repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\n")
         (repo / ".githooks" / "pre-commit").chmod(0o755)
-        return repo
-
-    def test_an_absolute_hooks_path_is_reported_and_reset_by_fix(self):
-        repo = self.repo()
-        git(repo, "config", "core.hooksPath", str(repo / ".githooks"))
-        found = maintain.check_hooks_path(self.cfg, fix=False)
-        self.assertEqual(["hookspath"], [p.step for p in found])
-        self.assertFalse(found[0].fixed)
-        maintain.check_hooks_path(self.cfg, fix=True)
-        self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
-
-    def test_the_relative_value_and_an_unset_path_report_nothing(self):
-        repo = self.repo()
         self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
         git(repo, "config", "core.hooksPath", ".githooks")
         self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
+        git(repo, "config", "core.hooksPath", str(repo / ".githooks"))
+        found = maintain.check_hooks_path(self.cfg, fix=False)
+        self.assertEqual([("hookspath", False)], [(p.step, p.fixed) for p in found])
+        maintain.check_hooks_path(self.cfg, fix=True)
+        self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
 
 
 class TestLinks(Base):
@@ -681,7 +673,7 @@ class TestCleanCloneSuite(unittest.TestCase):
         with mock.patch.object(maintain, "run_clean_clone_suite") as run:
             self.assertEqual([], maintain.check_suite(True, record=self.record))
         run.assert_not_called()
-        self.assertEqual(((0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
+        self.assertEqual(((0, 0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
 
     def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
         self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
@@ -725,11 +717,11 @@ class TestCleanCloneSuite(unittest.TestCase):
         old["at"] -= 2 * 86400 + 60  # a minute past two days
         near["at"] -= 2 * 86400 - 60  # a minute inside two days
         cases = (
-            ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0), ("[FAIL]", "test_maintain, test_policy")),
-            ("a record a minute past two days", old, "", (0, 1, 0), ("2.0 days ago",)),
-            ("a record a minute inside two days", near, "", (1, 0, 0), ("[OK]",)),
-            ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1), ("[INFO]", "aaaaaaaa")),
-            ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0), ("[OK]",)),
+            ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0, 0), ("[FAIL]", "test_maintain, test_policy")),
+            ("a record a minute past two days", old, "", (0, 1, 0, 0), ("2.0 days ago",)),
+            ("a record a minute inside two days", near, "", (1, 0, 0, 0), ("[OK]",)),
+            ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1, 0), ("[INFO]", "aaaaaaaa")),
+            ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0, 0), ("[OK]",)),
         )
         for name, record, head, result, words in cases:
             with self.subTest(name):
@@ -1465,8 +1457,8 @@ class TestStateFolder(Base):
         with contextlib.redirect_stdout(out):
             over = health_checks._check_state_folder(self.home, {**self.LIMITS, "stateEntries": 2})
             under = health_checks._check_state_folder(self.home, self.LIMITS)
-        self.assertEqual((0, 1, 0), over)
-        self.assertEqual((1, 0, 0), under)
+        self.assertEqual((0, 1, 0, 0), over)
+        self.assertEqual((1, 0, 0, 0), under)
         self.assertIn("[FAIL]", out.getvalue())
         self.assertIn("maintain --fix", out.getvalue())
         daily = quiet(health_checks._check_state_folder, self.home, {**self.LIMITS, "stateEntries": 2}, False)[1]
@@ -1696,7 +1688,7 @@ class TestHealthStep(Base):
         started(self, mock.patch.object(health_machine.launchd, "loaded", lambda label: True))  # no launchctl: every job counts as loaded
         # live readings of /tmp and each origin, which no assertion here reads
         names = ("_check_temp_folder", "_check_remotes_resolve")
-        stubs = {n: mock.Mock(return_value=(0, 0, 0)) for n in names}
+        stubs = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in names}
         started(self, mock.patch.multiple(cmd_health, **stubs))
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
@@ -1719,19 +1711,17 @@ class TestHealthStep(Base):
 
 
 class TestQueues(Base):
-    def test_the_queue_check_closes_resolved_denials_on_fix_and_files_nothing(self):
+    def test_the_queue_check_closes_resolved_denials_on_fix_only_files_nothing_and_names_a_failure(self):
         with mock.patch("lib.denials.close_resolved") as close, mock.patch("subprocess.run") as gh:
             self.assertEqual([], maintain.check_queues(False))
             close.assert_not_called()
             self.assertEqual([], maintain.check_queues(True))
-        close.assert_called_once_with()
+            close.assert_called_once_with()
+            close.side_effect = OSError("disk full")
+            [problem] = maintain.check_queues(True)
         gh.assert_not_called()
-
-    def test_the_queue_check_names_a_failure_and_does_not_raise(self):
-        with mock.patch("lib.denials.close_resolved", side_effect=OSError("disk full")):
-            found = maintain.check_queues(True)
-        self.assertEqual(["queues"], [p.step for p in found])
-        self.assertIn("disk full", found[0].text)
+        self.assertEqual(("queues", True), (problem.step, problem.unread))
+        self.assertIn("disk full", problem.text)
 
 
 if __name__ == "__main__":

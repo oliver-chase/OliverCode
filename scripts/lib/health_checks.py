@@ -1,8 +1,7 @@
-"""Health checks, run in order by cmd_health.py: skill and activation links, voice copies, placement, the clean-clone suite and the
-state and temp folders.
+"""Health checks of this install: skill and activation links, voice copies, placement drift, the clean-clone suite, the install's
+role, error epics, git identity, and the state and temp folders.
 
-`health_topology.py`, `health_standards.py`, `health_chat.py` and `health_machine.py` hold the other checks.
-Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
+cmd_health.py runs them in order. The other checks are in health_topology.py, health_standards.py, health_chat.py and health_machine.py.
 """
 
 from __future__ import annotations
@@ -23,73 +22,56 @@ from lib.local_config import OC_ROOT, design_file, setting
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
-from lib.health_topology import _check_maintainer
+from lib.health_report import NOTHING, PASSED, SKIPPED, Tally, fail, info, ok, section, warn
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
 
 
-def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> tuple[int, ...]:
-    """Every skill in this machine's skills folder must be symlinked into ~/.claude/skills/.
-
-    A skill under `oc_skills` (OliverCode's own folder) is left to the placement drift check,
-    so one bad link prints one FAIL.
-
-    A skill with no matching symlink is invisible to the Skill tool and nothing says
-    why. Walks nested skill folders, so a skill under any family subfolder is
-    still found. The folder comes from local_config; a machine
-    with none set has nothing to check here.
+def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> Tally:
+    """Every skill in this machine's skills folder must be symlinked into ~/.claude/skills/, or it is invisible to the Skill tool and
+    nothing says why. Nested family folders are walked. A skill under `oc_skills` (OliverCode's own folder) is left to the placement
+    drift check, so one bad link prints one FAIL.
     """
-    print("\nSkill links:")
+    section("Skill links")
     if skills_root is None:
-        print("  [INFO] no skills folder set for this machine (skillsRoot), so none was checked.")
-        return 0, 0, 0
+        return info("no skills folder set for this machine (skillsRoot), so none was checked.")
     target_dir = _claude_dir() / "skills"
-
     if not skills_root.is_dir():
-        print(f"  [WARN] skills folder {skills_root} was not found, so none was checked.")
-        return 0, 0, 0, 1
+        return warn(f"skills folder {skills_root} was not found, so none was checked.")
     if not target_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ not present, so no link was checked.")
-        return 0, 0, 0, 1
+        return warn("~/.claude/skills/ not present, so no link was checked.")
 
-    non_skill_dirs = {"docs"}
     declared = []
     for dirpath, dirnames, filenames in os.walk(skills_root):
-        dirnames[:] = [d for d in dirnames if d not in non_skill_dirs and not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if d != "docs" and not d.startswith(".")]
         if "SKILL.md" in filenames:
             declared.append(Path(dirpath))
             dirnames[:] = []
     if oc_skills is not None:
         declared = [d for d in declared if not d.resolve().is_relative_to(oc_skills.resolve())]
     declared.sort()
-
     if not declared:
-        print(f"  [WARN] {skills_root} holds no skill with a SKILL.md to check.")
-        return 0, 0, 0, 1
+        return warn(f"{skills_root} holds no skill with a SKILL.md to check.")
 
-    passed = failed = 0
+    total = NOTHING
     states = link_states({d.name: d for d in declared}, target_dir)
     for skill_dir in declared:
         name = skill_dir.name
         link = target_dir / name
         state = states[name]
         if state == "absent":
-            print(f"  [FAIL] {name}: not linked into ~/.claude/skills/, so it is hidden.")
-            failed += 1
+            total += fail(f"{name}: not linked into ~/.claude/skills/, so it is hidden.")
         elif state == "broken":
-            print(f"  [FAIL] {name}: symlink is broken (points at {link.readlink()})")
-            failed += 1
+            total += fail(f"{name}: symlink is broken (points at {link.readlink()})")
         elif state == "real":
-            print(f"  [FAIL] {name}: {link} is a folder, not a link")
-            failed += 1
+            total += fail(f"{name}: {link} is a folder, not a link")
         elif state == "elsewhere":
-            print(f"  [FAIL] {name}: linked to {link.resolve()}; expected {skill_dir}")
-            failed += 1
+            total += fail(f"{name}: linked to {link.resolve()}; expected {skill_dir}")
         else:
-            passed += 1
-    if passed and not failed:
-        print(f"  [OK] all {passed} skills from skillsRoot linked")
-    return passed, failed, 0
+            total += PASSED
+    if total.passed and not total.failed:
+        print(f"  [OK] all {total.passed} skills from skillsRoot linked")
+    return total
 
 
 def _older_release(oc_root: Path, name: str, copy: bytes) -> bool:
@@ -99,151 +81,103 @@ def _older_release(oc_root: Path, name: str, copy: bytes) -> bool:
     return any(text and copy.startswith(text) for text in shared)
 
 
-def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> tuple[int, int]:
-    """Report a copy that lacks the current shared text, as (failed, warned): a warning for an older release, a failure for an edit."""
+def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> Tally:
+    """Report a copy that lacks the current shared text: a warning for an older release, a failure for an edit."""
     old = _older_release(oc_root, name, (root / "docs" / name).read_bytes())
     what = "holds an older release of the shared text" if old else "changes the shared text"
-    print(f"  [{'WARN' if old else 'FAIL'}] {root.name}/docs/{name} {what}. "
-          f"Copy it from {source} and keep its own sections after it.")
-    return int(not old), int(old)
+    return (warn if old else fail)(f"{root.name}/docs/{name} {what}. Copy it from {source} and keep its own sections after it.")
 
 
-def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, ...]:
-    """A self-contained suite's docs/VOICE.md must start with this repo's docs/VOICE.md.
+def _check_voice_copies(oc_root: Path, skills_dir: Path) -> Tally:
+    """A self-contained suite's docs/VOICE.md and docs/DESIGN.md must start with this repo's shared text.
 
-    A suite may add its own sections after the shared text. Any edit to the shared text
-    fails, and a copy of an earlier release warns, since every change here leaves each copy behind.
-
-    A suite ships its own copy so it runs without OliverCode, and nothing else notices
-    when one copy is edited and the others are not. A suite is found from its skills
-    linked into ~/.claude/skills (<suite>/skills/<name>), so no machine path is
-    configured anywhere.
+    A suite may add its own sections after it. Any edit to the shared text fails, and a copy of an earlier release warns, since
+    every change here leaves each copy behind. A suite is found from its skills linked into ~/.claude/skills
+    (<suite>/skills/<name>), so no machine path is configured anywhere.
     """
-    print("\nVoice copies:")
+    section("Voice copies")
     canonical = oc_root / "docs" / "VOICE.md"
     if not canonical.is_file():
-        print("  [FAIL] docs/VOICE.md is missing. "
-              "CLAUDE.md imports it through ~/.claude/VOICE.md.")
-        return 0, 1, 0
+        return fail("docs/VOICE.md is missing. CLAUDE.md imports it through ~/.claude/VOICE.md.")
     if not skills_dir.is_dir():
-        print("  [INFO] ~/.claude/skills/ not present, so no copy was checked.")
-        return 0, 0, 0
-    suites = set()
-    all_roots = set()
-    for link in skills_dir.iterdir():
-        if not (link.is_symlink() and link.exists()):
-            continue
-        skill = link.resolve()
-        root = skill.parent.parent
-        if skill.parent.name == "skills" and root != oc_root.resolve():
-            all_roots.add(root)
-            if (root / "docs" / "VOICE.md").is_file():
-                suites.add(root)
+        return info("~/.claude/skills/ not present, so no copy was checked.")
+    roots = {link.resolve() for link in skills_dir.iterdir() if link.is_symlink() and link.exists()}
+    roots = {skill.parent.parent for skill in roots if skill.parent.name == "skills"} - {oc_root.resolve()}
+    suites = sorted(r for r in roots if (r / "docs" / "VOICE.md").is_file())
     if not suites:
-        print("  [INFO] no installed suite ships a docs/VOICE.md to check.")
-        return 0, 0, 0
-    passed = failed = warned = 0
+        return info("no installed suite ships a docs/VOICE.md to check.")
+    total = NOTHING
     text = canonical.read_bytes()
-    for root in sorted(suites):
+    for root in suites:
         if (root / "docs" / "VOICE.md").read_bytes().startswith(text):
-            print(f"  [OK] {root.name}/docs/VOICE.md keeps the shared text")
-            passed += 1
+            total += ok(f"{root.name}/docs/VOICE.md keeps the shared text")
         else:
-            bad, old = _copy_differs(oc_root, root, "VOICE.md", canonical)
-            failed, warned = failed + bad, warned + old
+            total += _copy_differs(oc_root, root, "VOICE.md", canonical)
     # A repo may follow the shipped DESIGN.md or the owner's own designFile (#995), so either one passes and a repo matching neither fails.
     sources = [c for c in (oc_root / "docs" / "DESIGN.md", design_file(oc_root)) if c.is_file()]
-    if sources:
-        for root in sorted(r for r in all_roots if (r / "docs" / "DESIGN.md").is_file()):
-            text = (root / "docs" / "DESIGN.md").read_bytes()
-            if any(text.startswith(source.read_bytes()) for source in sources):
-                print(f"  [OK] {root.name}/docs/DESIGN.md keeps the shared text")
-                passed += 1
-            else:
-                bad, old = _copy_differs(oc_root, root, "DESIGN.md", design_file(oc_root))
-                failed, warned = failed + bad, warned + old
-    return passed, failed, 0, warned
+    for root in sorted(r for r in roots if sources and (r / "docs" / "DESIGN.md").is_file()):
+        text = (root / "docs" / "DESIGN.md").read_bytes()
+        if any(text.startswith(source.read_bytes()) for source in sources):
+            total += ok(f"{root.name}/docs/DESIGN.md keeps the shared text")
+        else:
+            total += _copy_differs(oc_root, root, "DESIGN.md", design_file(oc_root))
+    return total
 
 
-def _check_placement_drift(oc_root: Path) -> tuple[int, ...]:
-    print("\nPlacement drift (docs/RULES.md):")
-    passed = 0
-    failed = 0
-    warned = 0
-
-    # (a)/(b) Every OliverCode skill must have a live, correctly-targeted symlink at
-    # ~/.claude/skills/<name> -- that's the mechanism making it invocable from any repo.
-    # ~/.claude/skills/ is a real directory (not one whole-directory symlink) holding a
-    # mix of individual symlinks (orchestration + personal) and real, untracked product/
-    # GTM and vendor content -- only the symlinked half is checkable from here.
+def _check_placement_drift(oc_root: Path) -> Tally:
+    """Every OliverCode skill has a correct symlink at ~/.claude/skills/<name>, which makes it invocable from any repo, and no link
+    there is broken. That folder also holds real vendor and product folders, so only the links are checked."""
+    section("Placement drift (docs/RULES.md)")
     claude_skills_dir = _claude_dir() / "skills"
     if not claude_skills_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ not present, so no link was checked.")
-        warned += 1
-    else:
-        skills_dir = oc_root / "skills"
-        oc_skill_names = [p.name for p in skill_dirs(skills_dir)] if skills_dir.is_dir() else []
-        states = link_states({n: skills_dir / n for n in oc_skill_names}, claude_skills_dir)
-        installed = [n for n, st in states.items() if st == "ok"]
-        missing = [n for n, st in states.items() if st in ("absent", "real")]
-        wrong_target = [n for n, st in states.items() if st == "elsewhere"]
-        if not oc_skill_names:
-            print(f"  [WARN] {skills_dir} holds no skill, so none is checked against ~/.claude/skills/")
-            warned += 1
-        elif not installed:
-            # Zero symlinks resolve into THIS checkout: it isn't the machine's installed
-            # OliverCode (fresh clone, fork, or scratch copy). That's a valid state, not
-            # drift, because a stranger's fresh clone must report HEALTHY.
-            print(f"  [WARN] this checkout is not the machine's installed OliverCode "
-                  "(no ~/.claude/skills/ symlinks point here). To install, see docs/SETUP.md.")
-            warned += 1
-        elif missing:
-            print(f"  [FAIL] not symlinked at ~/.claude/skills/: {', '.join(missing)}")
-            failed += 1
-        elif wrong_target:
-            print(f"  [FAIL] symlinked but pointing elsewhere: {', '.join(wrong_target)}")
-            failed += 1
-        elif "broken" not in states.values():
-            print(f"  [OK] all {len(oc_skill_names)} OliverCode skills correctly symlinked at ~/.claude/skills/")
-            passed += 1
-
-        broken = broken_links(claude_skills_dir)
-        if broken:
-            print(f"  [FAIL] broken symlinks in ~/.claude/skills/: {', '.join(broken)}")
-            failed += 1
-        else:
-            passed += 1
-
-    return passed, failed, 0, warned
+        return warn("~/.claude/skills/ not present, so no link was checked.")
+    total = NOTHING
+    skills_dir = oc_root / "skills"
+    names = [p.name for p in skill_dirs(skills_dir)] if skills_dir.is_dir() else []
+    states = link_states({n: skills_dir / n for n in names}, claude_skills_dir)
+    missing = [n for n, st in states.items() if st in ("absent", "real")]
+    wrong_target = [n for n, st in states.items() if st == "elsewhere"]
+    if not names:
+        total += warn(f"{skills_dir} holds no skill, so none is checked against ~/.claude/skills/")
+    elif "ok" not in states.values():
+        # No symlink resolves into this checkout, so it is not the machine's installed OliverCode (a fresh clone, fork or scratch
+        # copy). That is a valid state, because a stranger's fresh clone must report HEALTHY.
+        total += warn("this checkout is not the machine's installed OliverCode "
+                      "(no ~/.claude/skills/ symlinks point here). To install, see docs/SETUP.md.")
+    elif missing:
+        total += fail(f"not symlinked at ~/.claude/skills/: {', '.join(missing)}")
+    elif wrong_target:
+        total += fail(f"symlinked but pointing elsewhere: {', '.join(wrong_target)}")
+    elif "broken" not in states.values():
+        total += ok(f"all {len(names)} OliverCode skills correctly symlinked at ~/.claude/skills/")
+    if broken := broken_links(claude_skills_dir):
+        return total + fail(f"broken symlinks in ~/.claude/skills/: {', '.join(broken)}")
+    return total + PASSED
 
 
-def _check_activation_links(claude_dir: Path) -> tuple[int, ...]:
+def _check_activation_links(claude_dir: Path) -> Tally:
     """Every activation link in ~/.claude must resolve: CLAUDE.md, VOICE.md and each skill link.
 
     A link that points at a moved or deleted checkout loads nothing and says nothing, so the
     session runs without the rules. Install re-points them, so each failure prints that command.
     A machine where install never ran has no links, which is a skip.
     """
-    passed = failed = 0
     links = [claude_dir / "CLAUDE.md", claude_dir / "VOICE.md", claude_dir / "DESIGN.md"]
     skills = claude_dir / "skills"
     if skills.is_dir():
         links += sorted(p for p in skills.iterdir() if p.is_symlink())
     if not any(p.is_symlink() for p in links[:2]):
-        print("  [WARN] no activation links in ~/.claude, so install has not run here")
-        return 0, 0, 0, 1
-    for link in links:
-        if not link.is_symlink():
-            continue
+        return warn("no activation links in ~/.claude, so install has not run here")
+    total = NOTHING
+    for link in filter(Path.is_symlink, links):
         if link.exists():
-            passed += 1
+            total += PASSED
         else:
-            failed += 1
-            print(f"  [FAIL] {link} points at {os.readlink(link)}, which does not exist. "
-                  f"Run `olivercode install` from the OliverCode checkout to re-point it")
-    if not failed:
-        print(f"  [OK] all {passed} activation links resolve")
-    return passed, failed, 0
+            total += fail(f"{link} points at {os.readlink(link)}, which does not exist. "
+                          f"Run `olivercode install` from the OliverCode checkout to re-point it")
+    if not total.failed:
+        print(f"  [OK] all {total.passed} activation links resolve")
+    return total
 
 
 SUITE_STALE_DAYS = 2
@@ -261,58 +195,74 @@ def suite_record_path() -> Path:
     return failure_log.home() / "clean-clone-suite.json"
 
 
-def _check_clean_clone_suite(record: Path | None = None, now: float | None = None, head: str | None = None) -> tuple[int, int, int]:
+def _check_clean_clone_suite(record: Path | None = None, now: float | None = None, head: str | None = None) -> Tally:
     """The clean-clone suite must have passed on a commit within two days (#977). A failed record names its failing modules, and a
     stale one means the daily job has not run. A machine with no record yet is skipped, since the job has not run there. A record
     for a commit other than this checkout's says nothing about the installed version, so it is named and not counted (#1283).
     A user's install runs no suite, so it is asked for no result (#1596)."""
     if not setting("engineBranch"):
-        return 0, 0, 0
-    print("\nClean-clone suite:")
+        return NOTHING
+    section("Clean-clone suite")
     path = record or suite_record_path()
     if not path.is_file():
-        print("  [INFO] no clean-clone run recorded yet; the daily job runs it")
-        return 0, 0, 0
+        return info("no clean-clone run recorded yet; the daily job runs it")
     try:
         data = json.loads(path.read_text())
         if not isinstance(data, dict):
             raise ValueError("not an object")
     except (OSError, ValueError):
-        print(f"  [FAIL] {path} does not parse; run `olivercode maintain --fix` to rewrite it")
-        return 0, 1, 0
+        return fail(f"{path} does not parse; run `olivercode maintain --fix` to rewrite it")
     commit = data.get("commit") or "unknown"
     here = gitfiles.out(OC_ROOT, "rev-parse", "HEAD").strip() if head is None else head
     if here and commit != "unknown" and commit != here:
-        print(f"  [INFO] the saved clean-clone result is for commit {commit[:8]} and this checkout is at {here[:8]}, so it is not counted; the daily job records a new one")
-        return 0, 0, 1
+        info(f"the saved clean-clone result is for commit {commit[:8]} and this checkout is at {here[:8]}, so it is not counted; the daily job records a new one")
+        return SKIPPED
     if data.get("exit"):
-        print(f"  [FAIL] the clean-clone suite failed on commit {commit}: {', '.join(data.get('failed') or ['no module was named'])}")
-        return 0, 1, 0
+        return fail(f"the clean-clone suite failed on commit {commit}: {', '.join(data.get('failed') or ['no module was named'])}")
     age = ((time.time() if now is None else now) - data.get("at", 0)) / 86400
     if age > SUITE_STALE_DAYS:
-        print(f"  [FAIL] the clean-clone suite last ran {age:.1f} days ago on commit {commit}; run `olivercode maintain --fix` or check the daily job")
-        return 0, 1, 0
-    print(f"  [OK] the clean-clone suite passed on commit {commit}: {data.get('tests', 0)} tests, {age:.1f} days ago")
-    return 1, 0, 0
+        return fail(f"the clean-clone suite last ran {age:.1f} days ago on commit {commit}; run `olivercode maintain --fix` or check the daily job")
+    return ok(f"the clean-clone suite passed on commit {commit}: {data.get('tests', 0)} tests, {age:.1f} days ago")
 
 
-def _check_install_settings() -> tuple[int, int, int]:
-    """One INFO line for a setting that holds a drain back: an install on a branch other
-    than main with no engineBranch. It does not fail health, since a branch can be
-    deliberate; the line names the setting to change.
-    A maintainer then gets one canary landing check: the quick gates and a short test sample, so a
-    computer that cannot land says so in a minute. A failure is an INFO line naming the test, the
-    likely cause and the story to file, and health stays clean."""
-    here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    if here and here not in ("main", "HEAD") and not setting("engineBranch"):
-        print(f"  [INFO] this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")
+def main_checkout_exists(root: Path) -> bool:
+    """True when a checkout of the repo at `root` has main checked out, the users' view."""
+    return "branch refs/heads/main" in gitfiles.out(root, "worktree", "list", "--porcelain").splitlines()
+
+
+def _check_maintainer(landing: Tally) -> Tally:
+    """The Maintainer section: each check a maintainer needs, OK or with its fix. `landing` is the
+    canary's result, added to the tally unchanged. A user's install has no section."""
     if not setting("engineBranch"):
-        return 0, 0, 0
+        return landing
+    section("Maintainer")
+    here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    fix = "run `olivercode install --maintainer`"
+    rows = [
+        (setting("engineBranch") == "staging", "engineBranch is staging", fix),
+        (here == "staging", "this checkout is on staging", fix),
+        (main_checkout_exists(OC_ROOT), "a main checkout holds the users' view", fix),
+        (bool(landing[0]), "the canary landing passes", "file the story the landing line names"),
+    ]
+    marks = [ok(what) if met else fail(f"{what} is not met: {how}") for met, what, how in rows]
+    info("this computer is a maintainer" if all(r[0] for r in rows) else "this computer is set up as a maintainer, but a check above fails")
+    return sum(marks[:3], landing)  # the canary already counts itself
+
+
+def _check_install_settings() -> Tally:
+    """One INFO line for a setting that holds a drain back: an install on a branch other than main with no engineBranch. It does not
+    fail health, since a branch can be deliberate. A maintainer then gets the canary landing and the Maintainer section."""
+    if not setting("engineBranch"):
+        here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        if here and here not in ("main", "HEAD"):
+            info(f"this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")
+        return NOTHING
     return _check_maintainer(_canary_landing())
 
 
-def _canary_landing() -> tuple[int, int, int]:
-    """The quick gates and a short test sample: a computer that cannot land says so."""
+def _canary_landing() -> Tally:
+    """The quick gates and a short test sample, so a computer that cannot land says so in a minute. A failure is an INFO line naming
+    the test, the likely cause and the story to file, and health stays clean."""
     validate = str(OC_ROOT / "scripts/validate.sh")
     gates = ("bloat", "quality", "refs", "docs")
     # shortcut: two modules that failed alone on one computer, swap in the next that does
@@ -325,19 +275,15 @@ def _canary_landing() -> tuple[int, int, int]:
         except (OSError, subprocess.TimeoutExpired):
             done = subprocess.CompletedProcess(cmd, 1, "", "")
         if done.returncode:
-            text = done.stdout + done.stderr
-            failing = re.findall(r"^(?:FAIL|ERROR): (\S+ \(\S+\))", text, re.M)
+            failing = re.findall(r"^(?:FAIL|ERROR): (\S+ \(\S+\))", done.stdout + done.stderr, re.M)
             what = ", ".join(failing) or f"the {name} gate"
-            print(f"  [INFO] this computer cannot land: {what} fails here. The likely cause "
-                  f"is a path, setting or tool that differs on this computer; "
-                  f"file a story to fix {what}")
-            return 0, 0, 1
-    print(f"  [OK] this computer can land: the {', '.join(gates)} gates "
-          f"and {', '.join(sample)} pass")
-    return 1, 0, 0
+            info(f"this computer cannot land: {what} fails here. The likely cause is a path, setting or tool that differs on this "
+                 f"computer; file a story to fix {what}")
+            return SKIPPED
+    return ok(f"this computer can land: the {', '.join(gates)} gates and {', '.join(sample)} pass")
 
 
-def _check_health_settings() -> tuple[int, int, int]:
+def _check_health_settings() -> Tally:
     """The install settings lines, then the validation advice, which only health prints."""
     result = _check_install_settings()
     _advise_validation_turns()
@@ -382,46 +328,34 @@ def _advise_validation_turns() -> None:
                   f"in 7 days and the load stayed under {cores} cores; set it to {pin + 1}")
 
 
-def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
-    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs.
-
-    Checks each repo's errorEpic: if set, verify it exists and is open or closed. If deleted or unset,
-    prints a failing line naming the repo, the epic number, and the config file to fix."""
+def _check_error_epic(repos: list[tuple[str, Path]]) -> Tally:
+    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs. A failing line names
+    the repo, the epic number and the config file to fix."""
     from lib.intake import epic_of  # noqa: PLC0415
 
-    print("\nBacklog error epics:")
+    section("Backlog error epics")
     if not repos:
-        print("  [INFO] no repos to check for error epics")
-        return 0, 0, 0
-
-    passed = failed = 0
-    for name, repo in repos:
+        return info("no repos to check for error epics")
+    total = NOTHING
+    for _, repo in repos:
         if not has_backlog_config(repo):
             continue
-        cfg = backlog_config(repo)
-        epic = cfg.get("errorEpic")
+        epic = backlog_config(repo).get("errorEpic")
         src = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
         fix = f"Set errorEpic to an open epic's issue number in {src}."
         if not isinstance(epic, int):
-            print(f"  [FAIL] {repo.name} has no errorEpic set. {fix}")
-            failed += 1
+            total += fail(f"{repo.name} has no errorEpic set. {fix}")
             continue
         result = epic_of(repo, OC_ROOT, asked={})
         if result is None:
-            print(f"  [FAIL] {repo.name}'s errorEpic #{epic} could not be checked. {fix}")
-            failed += 1
+            total += fail(f"{repo.name}'s errorEpic #{epic} could not be checked. {fix}")
         elif result[2] == "deleted":
-            print(f"  [FAIL] {repo.name}'s errorEpic #{result[1]} is deleted. {fix}")
-            failed += 1
+            total += fail(f"{repo.name}'s errorEpic #{result[1]} is deleted. {fix}")
         elif result[2] not in ("open", "closed"):
-            print(f"  [INFO] {repo.name}'s errorEpic #{result[1]} could not be read.")
+            info(f"{repo.name}'s errorEpic #{result[1]} could not be read.")
         else:
-            print(f"  [OK] {repo.name}'s errorEpic #{result[1]} exists")
-            passed += 1
-
-    if not failed and passed:
-        return passed, 0, 0
-    return passed, failed, 0
+            total += ok(f"{repo.name}'s errorEpic #{result[1]} exists")
+    return total
 
 
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
@@ -453,10 +387,10 @@ def folder_bytes(home: Path) -> int:
     return total
 
 
-def _check_state_folder(home: Path | None = None, limits: dict | None = None, hint: bool = True) -> tuple[int, int, int]:
+def _check_state_folder(home: Path | None = None, limits: dict | None = None, hint: bool = True) -> Tally:
     """The OliverCode home holds no more entries or bytes than docs/LIMITS.json allows (#997). Over a limit it fails and names the
     nightly job, `maintain --fix`, which clears the locks, dead output and oversized logs that grow the folder. The daily run is that job, so it passes `hint` False."""
-    print("\nState folder:")
+    section("State folder")
     home = home or failure_log.home()
     limits = state_limits() if limits is None else limits
     entries = len(list(home.iterdir())) if home.is_dir() else 0
@@ -468,21 +402,19 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
     if limits["stateBytes"] is not None and size > limits["stateBytes"]:
         over.append(f"{size / MIB:.1f} MB against a limit of {limits['stateBytes'] / MIB:.1f} MB")
     if over:
-        print(f"  [FAIL] {text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
-              + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))
-        return 0, 1, 0
-    print(f"  [OK] {text}, within the limit in docs/LIMITS.json")
-    return 1, 0, 0
+        return fail(f"{text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
+                    + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))
+    return ok(f"{text}, within the limit in docs/LIMITS.json")
 
 
 # shortcut: 3 s may miss a slow index, upgrade to an mdutil check if clean runs are wrong
 SPOTLIGHT_WAIT = 3  # seconds a probe file has to appear in Spotlight
 
 
-def _check_temp_folder(*bases: str) -> tuple[int, ...]:
+def _check_temp_folder(*bases: str) -> Tally:
     """The entries and bytes of /tmp, which holds the run folders, and of the user temp folder, one line each with its most common name prefixes.
     Over run_scope's TEMP_ENTRIES or TEMP_BYTES a line warns. `bases` names other folders to read (#1617, #1638)."""
-    print("\nTemp folders:")
+    section("Temp folders")
     folders = {os.path.realpath(f): f for f in bases or (run_scope.BASE, run_scope.user_temp())}.values()  # off macOS both can be one folder
     warned = 0
     for where in folders:
@@ -491,10 +423,10 @@ def _check_temp_folder(*bases: str) -> tuple[int, ...]:
         text = f"{TEMP_LINE}{where} holds {entries} entries and {size / GIB:.1f} GB; most common prefixes: {common}"
         if entries > run_scope.TEMP_ENTRIES or size > run_scope.TEMP_BYTES:
             warned += 1
-            print(f"  [WARN] {text}, past {run_scope.TEMP_ENTRIES} entries or {run_scope.TEMP_BYTES // GIB} GB. `olivercode maintain --fix` removes "
-                  "old run folders and old test leftovers, and the other entries are yours to clear")
+            warn(f"{text}, past {run_scope.TEMP_ENTRIES} entries or {run_scope.TEMP_BYTES // GIB} GB. `olivercode maintain --fix` removes "
+                 "old run folders and old test leftovers, and the other entries are yours to clear")
         else:
-            print(f"  [OK] {text}")
+            ok(text)
     if not bases and sys.platform == "darwin" and (tree := placement.config().worktrees).is_dir():
         # Spotlight finding a probe file here means it indexes the run folders and adds load
         probe, end = tree / f"oc-spotlight-probe-{uuid.uuid4().hex}", time.time() + SPOTLIGHT_WAIT
@@ -508,42 +440,25 @@ def _check_temp_folder(*bases: str) -> tuple[int, ...]:
             probe.unlink(missing_ok=True)
         if hit:
             warned += 1
-            print(f"  [WARN] Spotlight indexes {tree}. In System Settings, Spotlight, "
-                  "Search Privacy, add the Developer folder")
-    return len(folders) - warned, 0, 0, warned
+            warn(f"Spotlight indexes {tree}. In System Settings, Spotlight, Search Privacy, add the Developer folder")
+    return Tally(passed=len(folders) - warned, warned=warned)
 
 
-def _check_git_identity() -> tuple[int, int, int]:
-    """The git user.name and user.email must be set, and the name should match GitHub.
-
-    Reads only the OliverCode checkout's identity, not each managed repo's local user.name.
+def _check_git_identity() -> Tally:
+    """The git user.name and user.email must be set, and the name should match GitHub. It only informs, and reads the OliverCode
+    checkout's identity alone.
     shortcut: OliverCode identity only, upgrade to check managed repos if needed.
     """
-    print("\nGit identity:")
+    section("Git identity")
     git_name = gitfiles.out(OC_ROOT, "config", "user.name").strip()
     git_email = gitfiles.out(OC_ROOT, "config", "user.email").strip()
     if not git_name or not git_email:
-        print("  [INFO] commits will fall back to the operating-system account name; "
-              "set both git config user.name and user.email")
-        return 0, 0, 0
-
-    github_login = None
+        return info("commits will fall back to the operating-system account name; set both git config user.name and user.email")
     try:
-        result = subprocess.run(
-            ["gh", "api", "user", "--jq", ".login"],
-            capture_output=True, text=True, timeout=5)
-        if result.returncode == 0:
-            github_login = result.stdout.strip()
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        pass
-
-    if github_login is None:
-        return 0, 0, 0
-
-    if git_name.lower() != github_login.lower():
-        msg = (f"  [INFO] git user.name is '{git_name}' but the signed-in GitHub "
-               f"account is '{github_login}'; set git config user.name to match")
-        print(msg)
-        return 0, 0, 0
-
-    return 0, 0, 0
+        result = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return NOTHING
+    login = result.stdout.strip()
+    if result.returncode == 0 and git_name.lower() != login.lower():
+        info(f"git user.name is '{git_name}' but the signed-in GitHub account is '{login}'; set git config user.name to match")
+    return NOTHING

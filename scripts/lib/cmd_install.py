@@ -25,8 +25,7 @@ from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
-from lib.health_checks import _check_install_settings, role_line
-from lib.health_topology import main_checkout_exists
+from lib.health_checks import _check_install_settings, main_checkout_exists, role_line
 from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs

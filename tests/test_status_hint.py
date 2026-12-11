@@ -275,7 +275,7 @@ class HandedBack(unittest.TestCase):
         self.assertIn(self.line(8), first)
         self.assertEqual({"marks"}, set(os.listdir(self.tmp)) - before)
         limits = {"stateEntries": len(before) + 1, "stateBytes": None, "stateLogBytes": None}
-        self.assertEqual((1, 0, 0), quiet(health_checks._check_state_folder, self.tmp, limits)[0])
+        self.assertEqual((1, 0, 0, 0), quiet(health_checks._check_state_folder, self.tmp, limits)[0])
 
     def test_a_slowdown_line_is_said_once_with_its_figures_and_fix_and_names_no_handed_back_story(self):  # #1695
         step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."

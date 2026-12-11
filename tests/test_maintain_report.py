@@ -10,26 +10,22 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import git, quiet, scratch_repo
-from lib import cmd_owner, failure_log, health_checks, health_machine, health_standards, launchd, maintain, placement, repo_repair
+from lib.cli import MIN_PYTHON, python_version
+from lib import cmd_owner, failure_log, health_checks, health_machine, health_standards, launchd, maintain, maintain_state, placement, repo_repair
 
 
 class TestReport(Base):
-    def test_an_unfixable_problem_is_logged_and_the_exit_code_is_one(self):
-        problems = [maintain.Problem("placement", "repo out of place: /x. move it")]
-        self.assertEqual(quiet(maintain.report, problems, True)[0], 1)
-        self.assertEqual(failure_log.entries(), [])  # a health note is no gate block
-        notes = failure_log.log_path().with_name("health-notes.log").read_text()
-        self.assertIn("\tmaintain\tplacement: repo out of place", notes)
-        self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
-
-    def test_a_check_only_run_names_a_decision_and_asks_the_owner_nothing(self):  # #1840
-        problems = [maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")]
-        self.assertIn("[REPORTED] tidy: 1 worktree(s) stay", quiet(maintain.report, problems, False)[1])
-        self.assertEqual([], cmd_owner.open_items())
-
-    def test_everything_fixed_exits_zero_and_logs_no_failure(self):
+    def test_the_exit_code_and_what_is_logged_follow_whether_anything_is_left(self):
         self.assertEqual(quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[0], 0)
         self.assertEqual(failure_log.entries(), [])
+        kept = maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")
+        self.assertIn("[REPORTED] tidy: 1 worktree(s) stay", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
+        self.assertEqual([], cmd_owner.open_items())
+        self.assertEqual(quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it")], True)[0], 1)
+        notes = failure_log.log_path().with_name("health-notes.log").read_text()
+        self.assertIn("\tmaintain\tplacement: repo out of place", notes)
+        self.assertNotIn("placement", str(failure_log.entries()))  # a health note is no gate block
+        self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
 
 
 OUT = maintain.Problem("placement", "repo out of place: /x. move it")
@@ -77,11 +73,14 @@ class TestOwnerLines(Base):
             self.daily(real=("suite",))
         self.assertEqual([], self.lines())
 
-    def test_a_step_that_did_not_run_keeps_its_line(self):
+    def test_a_step_that_did_not_run_and_a_check_only_run_close_nothing(self):
         for step in ("checkout", "gaps", "outsiders", "health"):
             cmd_owner.add("maintain", f"maintain {step}: x")
         self.daily(cfg=self.cfg, with_health=False)  # a caller's own config runs none of this machine's steps, and health is off
         self.assertEqual(4, len(self.lines()))
+        cmd_owner.add("maintain", LINE)
+        self.daily(fix=False)
+        self.assertEqual(5, len(self.lines()))
 
     def test_a_step_that_reports_a_failed_read_keeps_its_lines(self):
         failed = OSError("disk full")
@@ -122,18 +121,16 @@ class TestOwnerLines(Base):
         self.daily()
         self.assertEqual([step for _, step in others], self.lines())
 
-    def test_check_only_closes_nothing(self):
-        cmd_owner.add("maintain", LINE)
-        self.daily(fix=False)
-        self.assertEqual([LINE], self.lines())
-
-    def test_an_answered_problem_is_queued_again_only_after_a_run_stopped_reporting_it(self):
+    def test_an_answered_problem_is_queued_again_only_after_a_run_stopped_reporting_it_and_an_unanswered_one_at_once(self):
         self.daily(placement=[OUT])
-        cmd_owner.close(1, answer="Leave it.")
+        cmd_owner.close(1)
+        self.daily(placement=[OUT])
+        self.assertEqual([LINE], self.lines())
+        cmd_owner.close(2, answer="Leave it.")
         self.daily(placement=[OUT])
         report = (self.home / "maintenance.log").read_text()
         self.assertEqual([], self.lines())
-        self.assertEqual(2, report.count(f"[NEEDS A DECISION] {OUT.step}: {OUT.text}"))
+        self.assertEqual(3, report.count(f"[NEEDS A DECISION] {OUT.step}: {OUT.text}"))
         self.daily(fix=False)
         self.daily(placement=[OUT])
         self.assertEqual([], self.lines())
@@ -141,13 +138,7 @@ class TestOwnerLines(Base):
         self.daily(placement=[OUT])
         self.daily(placement=[OUT])
         self.assertEqual([LINE], self.lines())
-        self.assertEqual(["Leave it."], [i["answer"] for i in cmd_owner.items() if i["status"] == "done"])
-
-    def test_a_line_closed_with_no_answer_is_queued_again(self):
-        self.daily(placement=[OUT])
-        cmd_owner.close(1)
-        self.daily(placement=[OUT])
-        self.assertEqual([LINE], self.lines())
+        self.assertEqual(["Leave it."], [i["answer"] for i in cmd_owner.items() if i.get("answer")])
 
     def test_a_list_is_named_on_one_line_and_a_secret_one_by_its_first_line(self):
         listed = maintain.Problem("tidy", "2 worktree(s) stay:\n    /a (dirty)\n    /b (dirty)")
@@ -250,14 +241,11 @@ class TestOwnerLines(Base):
 
 
 class TestSchedule(Base):
-    def test_the_job_runs_maintain_fix_daily(self):
-        job = maintain.plist()
+    def test_the_daily_job_runs_maintain_fix_on_a_python_at_the_minimum(self):
+        job = plistlib.loads(plistlib.dumps(maintain.plist()))
         self.assertEqual(job["ProgramArguments"][-2:], ["maintain", "--fix"])
         self.assertIn("StartCalendarInterval", job)
-        plistlib.loads(plistlib.dumps(job))
-        from lib.cli import MIN_PYTHON, python_version
-        exe = maintain.plist()["ProgramArguments"][0]
-        self.assertGreaterEqual(python_version(exe) or (0, 0), MIN_PYTHON)
+        self.assertGreaterEqual(python_version(job["ProgramArguments"][0]) or (0, 0), MIN_PYTHON)
 
     def test_an_old_python_is_swapped_for_a_newer_one_or_the_python3_on_path_when_none_exists(self):
         for newer, expected in (("/opt/homebrew/bin/python3.15", "/opt/homebrew/bin/python3.15"), (None, "/opt/x/bin/python3")):
@@ -302,16 +290,16 @@ class TestTidy(Base):
         later = time.time() + 4 * 86400  # ctime cannot be set back, so the clock moves on and out-new is touched after it
         with mock.patch.object(maintain.time, "time", return_value=later), mock.patch.object(placement, "work_dir", return_value=work):
             os.utime(folder / "out-new.txt", (later + 60, later + 60))
-            found = maintain.stray_worktree_files(self.cfg, True)
+            found = maintain_state.stray_worktree_files(self.cfg, True)
             self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])
         self.assertIn("scratch-a", found[0].text)
         self.assertIn("out-b.txt", found[0].text)
         self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
         with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 - 60), mock.patch.object(placement, "work_dir", return_value=work):
-            maintain.stray_worktree_files(self.cfg, True)
+            maintain_state.stray_worktree_files(self.cfg, True)
             self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])  # a minute short of 7 days: stays
         with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 + 60), mock.patch.object(placement, "work_dir", return_value=work):
-            self.assertIn("a.txt", maintain.stray_worktree_files(self.cfg, True)[0].text)  # a minute past: removed
+            self.assertIn("a.txt", maintain_state.stray_worktree_files(self.cfg, True)[0].text)  # a minute past: removed
         self.assertEqual([], list(work.iterdir()))
 
     def test_a_dirty_worktree_and_one_with_unpushed_commits_are_named_with_their_reason_and_never_removed(self):
