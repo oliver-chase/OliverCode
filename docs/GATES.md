@@ -1,6 +1,6 @@
 # Gates
 
-A failed gate blocks the commit. This review (#2835) judges each commit, push and landing gate below by what it has actually caught: counts come from `~/.olivercode/failures.log`, real catches only (test-fixture repos such as `tmp*` scratch checkouts and the professional-skill-suite harness excluded), over the one window the log covers on this machine, 2026-12-09T22:23Z to 2026-12-11T03:15Z. A chat-time guard such as Helper limit or Permission policy guards a tool call, not a commit, push or landing event, so it sits outside this review. Nothing below is removed; the owner picks next.
+A failed gate blocks the commit. A chat-time guard such as Helper limit or Permission policy guards a tool call, not a commit, push or landing event.
 
 The gates guard against honest mistakes and careless agents. A commit that rewrites the hooks in the same commit is out of scope, because git runs the hook from the working tree, and `olivercode health` catches a changed hook afterwards.
 
@@ -10,10 +10,10 @@ The gates guard against honest mistakes and careless agents. A commit that rewri
 
 - With no argument it runs the pre-commit gates, reference integrity (`scripts/lib/reference_check.py`), the docs check, the size warning (`olivercode limits check`, which never fails the run), the bloat and code quality checks, and the tests
 - Outside CI a low-risk change runs only the test files that name what it changed (`olivercode validated touching`). Every test runs for a removed file, an added line that deletes files or handles a secret, a change to validation, landing, hooks, install, maintain, shell or config files, code no test names, or `OLIVERCODE_FULL_SUITE=1`. CI always runs every test
-- `--tree` is the same as no argument, because the pre-commit gates always scan every tracked file; any other unknown option exits 2 and records nothing
+- `--tree` is the same as no argument: `validate.sh` runs the pre-commit gates over every tracked file, where a commit scans only the staged ones; any other unknown option exits 2 and records nothing
 - `--gate NAME` runs one gate alone, where `NAME` is one of the commit gates listed below
 - `--check-repo <dir>` runs the bloat and code quality checks on another checkout
-- `bash scripts/run-tests.sh` runs the test suite from a clean clone of HEAD under a temporary HOME. On record (#2835): bloat, code quality, references, docs and the size warning run only from `validate.sh` (`bash scripts/validate.sh --gate NAME`), and `build-hooks.py` wires `failure-log.sh`/`GATE_NAME` into the pre-commit, pre-push and commit-msg hooks only, so none of these five ever writes a row to `~/.olivercode/failures.log` — the same no-record gap this review names for Update, Live run and Daily record below. Judged on cost and what each guards instead, each run alone on this checkout: bloat (`repo_checks.py bloat()`, 38 lines of the shared 227-line file, archive-style directories, 0.2s) keep; code quality (`repo_checks.py quality()`, 20 lines of the same file, Python syntax errors and hardcoded main, 1.0s) keep; references (`reference_check.py`, 225 lines, broken markdown links and repo paths, 0.2s) keep; docs (`docs_check.py`, 125 lines, docs drift against code, 0.05s) keep; size warning (`limits.py`, 118 lines, never fails the run, 0.6s) keep — each costs under a second and together they are the only landing-time check on code the commit gates never scan.
+- `bash scripts/run-tests.sh` runs the test suite from a clean clone of HEAD under a temporary HOME.
 
 ### Throughput and the one entry point
 
@@ -39,7 +39,7 @@ Hook enforcement fails open: a repo with an unset or broken `core.hooksPath` run
 | Owner identifiers | A staged file that names an identifier the gate derives from git and config, described below. Markdown and tests are scanned. It names the file and line, and skips where nothing can be derived | 3 | 2 |
 | Archive files | Backup and temporary files with extensions `.bak`, `.tmp`, `.swp`, `.swo` or trailing `~`, typically editor artifacts that should not be committed. | 4 | 3 |
 
-`sync-hooks` deploys the hooks to every repo in `privateRepos` in `olivercode.local.json` and every adopted repo, a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, and sets their `core.hooksPath`. A repo in `privateRepos` gets `core/templates/project/pre-commit-private`. An adopted repo outside that list gets the variant its GitHub visibility names, and the public one when `gh` cannot read it. It writes nothing in a repo with its own hooks path, one `otherDeviceRepos` or `otherDeviceOwners` names or one GitHub archived, and names each as skipped. It does not touch OliverCode's own hook, which `install`, `bootstrap` and `validate.sh` build. `install` sets `core.hooksPath` in the OliverCode checkout when it is unset. On record: Secrets (`secrets.sh`, 41 lines, 1.6s run alone over this tree's 310 text files) caught 1 real row (642 more in the window are test fixtures exercising the pattern); PII (`pii.sh`, 112 lines, 0.8s) caught 4; Owner identifiers (`owner-identifiers.sh`, 120 lines, 0.4s) caught 1, ever, the thinnest record of the four; Archive files (`archive-files.sh`, 44 lines, under 0.01s) caught 77, and its lean-baseline half logs separately as "Code style" with 90 more. Keep all four — each runs in the one shared pass, so none costs anything to keep beyond what the others already pay for, and a leaked secret, address or identifier cannot be recovered once pushed.
+`sync-hooks` deploys the hooks to every repo in `privateRepos` in `olivercode.local.json` and every adopted repo, a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, and sets their `core.hooksPath`. A repo in `privateRepos` gets `core/templates/project/pre-commit-private`. An adopted repo outside that list gets the variant its GitHub visibility names, and the public one when `gh` cannot read it. It writes nothing in a repo with its own hooks path, one `otherDeviceRepos` or `otherDeviceOwners` names or one GitHub archived, and names each as skipped. It does not touch OliverCode's own hook, which `install`, `bootstrap` and `validate.sh` build. `install` sets `core.hooksPath` in the OliverCode checkout when it is unset.
 
 The private variant drops the PII gate because a private repo holds personal data by design. `build-hooks.py` generates the four templates; OliverCode's own hooks link to them, and it never builds a variant repo's hook.
 
@@ -79,7 +79,7 @@ Limits:
 - A commit that only deletes files from a skill is caught by validation, because the hook lists added and changed files
 - An absolute link, or one that leaves its skill folder, is not followed
 - `git commit --no-verify` skips it until the next validation, and a computer without the audit skill, such as another repo's CI runner, checks nothing
-- A repo with its own hooks, and one whose hooks `sync-hooks` keeps, gets the check when you add `python3 "$HOME/.claude/skills/audit/scripts/portability.py" --staged` to the executable `pre-commit.local` file its hook runs, where it reads the staged list on stdin, or pipe `git -c core.quotepath=off ls-files` into that command in the repo's validation. No hook check has to go. On record: `portability.py`, 400 lines, 0.3s run alone over the whole tree; logged together with the audit sweep and the engine-only check as "Repo-local gates", 89 real catches, the busiest named commit gate after Code style. Keep — folding three checks into one pass is for simplicity, not speed: portability costs 0.3s and engine-only about 4s, but audit sweep alone measured 45s over the whole tree (below), so the shared name hides which of the three is actually slow
+- A repo with its own hooks, and one whose hooks `sync-hooks` keeps, gets the check when you add `python3 "$HOME/.claude/skills/audit/scripts/portability.py" --staged` to the executable `pre-commit.local` file its hook runs, where it reads the staged list on stdin, or pipe `git -c core.quotepath=off ls-files` into that command in the repo's validation. No hook check has to go.
 
 ### Kept hooks
 
@@ -113,13 +113,13 @@ An org-owned repo shares its org name on purpose, so when `gh` reports the origi
 
 ### Repo-local hook
 
-A repo adds its own blocking checks in an executable `pre-commit.local` file beside the hook in `.githooks/`. `sync-hooks` never writes or overwrites that file. The private hook runs it after its numbered gates with the staged file list on stdin, and a non-zero exit blocks the commit.
+A repo adds its own blocking checks in an executable `pre-commit.local` file beside the hook in `.githooks/`. `sync-hooks` never writes or overwrites that file. Every hook variant runs it after its numbered gates with the staged file list on stdin, and a non-zero exit blocks the commit.
 
 A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name", "files": [globs], "command"}]}`. Every variant runs each check on the staged files that match its globs.
 
 ### Commit guard limits
 
-Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It reads a commit wrapped in `if`, `for`, `while`, `!`, braces or a function body, as every command guard does through the one reader in `scripts/lib/policy.py`. It cannot see a commit run through a variable, `xargs`, `find -exec`, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies. A `git -c alias.NAME=...` chain deeper than 200 expansions is refused, since the guard cannot follow it to its end. On record: 4 real catches, each a deliberate attempt to skip a gate. Keep — 290 lines for the highest-stakes kind of catch there is.
+Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It reads a commit wrapped in `if`, `for`, `while`, `!`, braces or a function body, as every command guard does through the one reader in `scripts/lib/policy.py`. It cannot see a commit run through a variable, `xargs`, `find -exec`, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies. A `git -c alias.NAME=...` chain deeper than 200 expansions is refused, since the guard cannot follow it to its end.
 
 ## Helper limit
 
@@ -193,7 +193,7 @@ Git shows a commit message only to the `commit-msg` hook, so these checks are a 
 | Closes card | Nothing: a message with `closes #N` moves no card and the story-exists check still reads N. GitHub closes the issue when the commit reaches the default branch |
 | Voice (warning) | In a repo that ships `docs/VOICE.md`, a bullet that ends in a period or a contrast phrase such as "rather than" or "instead of" prints a warning. It never blocks and is not counted as a finding |
 
-A repo opts out only when its owner commits a file named `commit-msg.optout` in the folder git reads hooks from. The file counts once HEAD holds it, and every commit it lets through prints that the check is off. On record: 55 real catches logged as "Commit message" for the whole gate; `commit-msg.sh` names one gate for all six checks above, so the catches cannot be split by row. Keep — 199 lines is what keeps every commit tied to a story.
+A repo opts out only when its owner commits a file named `commit-msg.optout` in the folder git reads hooks from. The file counts once HEAD holds it, and every commit it lets through prints that the check is off.
 
 ## Pre-push gates
 
@@ -207,7 +207,7 @@ Every repo that `sync-hooks` or `olivercode bootstrap` manages gets one pre-push
 | Personal address | In a public repo, a push of an unpublished commit that carries your personal address ("Personal addresses") |
 | Validated on record | A push to the default branch, `main` or `master`, whose tree has no passing full validation under 7 days old (`olivercode validated check`). `OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1` overrides it |
 
-The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/build-hooks.py` builds them into both the commit gate and the push hook. The pre-push hook also refuses a push of any branch other than the default (`ALLOW_BRANCH_PUSH=1` overrides one command). On record: `core/hooks/pre-push.sh`, 184 lines; 0 catches logged over the review window; `pre-push.sh` names no per-gate GATE_NAME, so even a catch would log only as "hook", and no "hook" row appears in the log at all. Keep — measured alone against this branch's 3 unpushed commits it ran in 0.14s, and this is the last stop before main for mistakes the gates above are built to catch first.
+The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/build-hooks.py` builds them into both the commit gate and the push hook. The pre-push hook also refuses a push of any branch other than the default (`ALLOW_BRANCH_PUSH=1` overrides one command).
 
 ## Writes in your own repo
 
@@ -215,11 +215,11 @@ Bug intake, the daily repair story, `olivercode land`, `drain`, the heads down r
 
 ## Engine-only check
 
-The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone free of personal files. The commit gate runs it through `docs/SUITE-CHECKS.json` and refuses a staged config, memory file, story, queue item or file that names another of the owner's repos in owner/name form (a bare word that equals a repo name passes), with a message that points at a private repo. Validation runs the same check on the whole checkout and fails with the file and the fix. On record: folded into the "Repo-local gates" count above, not separable. Keep — 67 lines, and the only thing stopping a personal config or story from leaking into a public clone
+The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone free of personal files. The commit gate runs it through `docs/SUITE-CHECKS.json` and refuses a staged config, memory file, story, queue item or file that names another of the owner's repos in owner/name form (a bare word that equals a repo name passes), with a message that points at a private repo. Validation runs the same check on the whole checkout and fails with the file and the fix.
 
 ## Rename check
 
-A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly", "renamed from", "was renamed" or "previously named", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`. On record: 54 lines, 0.04s run alone over this repo's tracked files; not logged — it runs at story close, not at commit. Keep — narrow and cheap, the only guard against a half-finished rename landing.
+A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly", "renamed from", "was renamed" or "previously named", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
 
 
 ## Before a release

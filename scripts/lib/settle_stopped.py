@@ -98,7 +98,7 @@ REMOVES_NAMED = re.compile(r"`((?:Removes (?:tests|assertions)): [^`]+)`")  # th
 
 def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     """The stopped rows a drain wrote for each story of the repo since the run started, oldest first, by story number.
-    shortcut: a `dispatch` of a story during the run writes the same rows and counts too; tell them apart once a row names its run."""
+    shortcut: a drain outside the run that stops the same story writes the same rows and counts too; tell them apart once a row names its run."""
     found: dict[int, list[dict]] = {}
     for row in agent_loop.run_log_rows():
         story = re.fullmatch(r"story-(\d+)", str(row.get("story")))

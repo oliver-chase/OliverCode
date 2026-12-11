@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
 
       # Health checks this machine's setup (hooks path, links, jobs), which a fresh runner never has, so CI runs
-      # validation only. validate.sh covers the pre-commit gates, gate incident records, reference
+      # validation only. validate.sh covers the pre-commit gates, reference
       # integrity, bloat, code quality and the smoke tests.
       - name: Validate gates over the whole tree
         run: bash scripts/validate.sh --tree

@@ -88,7 +88,7 @@ scripts/olivercode backlog-setup <repo> --apply
 
 ```bash
 git -C <repo> add -- <setup files>
-git -C <repo> commit -m "Set up OliverCode (#N)" -m "No test: setup files written by OliverCode" -- <setup files>
+git -C <repo> commit -m "Set up OliverCode (#N)" -- <setup files>
 git -C <repo> push -u origin HEAD
 ```
 

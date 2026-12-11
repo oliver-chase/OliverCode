@@ -55,7 +55,7 @@ COMMAND_SETS = (
     ("Build and deliver work",
      "drain · watch · speed · replay · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "owner · status"),
+    ("Keep track of work", "owner · status · report"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
 )
 # The scheduled jobs as the README names them: each key is the command `--schedule` goes on, and the value says what it does.

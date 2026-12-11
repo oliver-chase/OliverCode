@@ -1,4 +1,4 @@
-"""The one git helper every module calls (#1457), and the reader of `git ls-files` for the checks that list a repo's files."""
+"""The git helper the modules that run git share (#1457), and the reader of `git ls-files` for the checks that list a repo's files."""
 from __future__ import annotations
 
 import contextlib

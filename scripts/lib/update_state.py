@@ -1,7 +1,7 @@
 """The checks `olivercode update` makes before it pulls, and the update command that runs them. Each refusal names the one command that fixes it.
 
 Only a change to a tracked file makes the checkout dirty. A per-user file the checkout keeps untracked or ignored,
-such as olivercode.local.json or docs/LESSONS.jsonl, never blocks an update unless the release adds a file at the
+such as olivercode.local.json, never blocks an update unless the release adds a file at the
 same path. Every fix runs without write access to origin, so a user who cannot push is never told to push (#762).
 """
 

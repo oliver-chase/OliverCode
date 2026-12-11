@@ -7,7 +7,8 @@ missing part with its fix and exits 1 when any part is missing, 0 when the body 
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
 for the first time and requires a story's Repeatable and Left out lines. `--config` names the repo the story
-changes, which is the current directory's without it.
+changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
+change and a `Tests: none|add|change|new ...` line.
 """
 import argparse
 import json

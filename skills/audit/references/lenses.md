@@ -1,6 +1,6 @@
 # The twelve lenses
 
-Every route applies all twelve, except the leftovers route, which applies lenses 11 and 12 (`leftovers.md`). State each lens's result, including "checked, nothing found" with what was checked.
+Each route that loads this file applies all twelve, except the leftovers route, which applies lenses 11 and 12 (`leftovers.md`). State each lens's result, including "checked, nothing found" with what was checked.
 
 ## 1. Autonomy and user flow
 

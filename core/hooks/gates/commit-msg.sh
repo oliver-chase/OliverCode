@@ -12,7 +12,7 @@ fi
 OPTOUT_REL="$(cd "$HOOK_DIR" && pwd -P)"
 OPTOUT_REL="${OPTOUT_REL#"$(git rev-parse --show-toplevel 2>/dev/null)"/}/commit-msg.optout"
 if git cat-file -e "HEAD:$OPTOUT_REL" 2>/dev/null; then
-  echo "[commit-msg] Every commit-msg check is off (story, voice and test): $OPTOUT_REL is committed."
+  echo "[commit-msg] Every commit-msg check is off (story, co-author line and voice): $OPTOUT_REL is committed."
   exit 0
 fi
 
