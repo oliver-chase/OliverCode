@@ -1420,6 +1420,25 @@ class TestLoop(unittest.TestCase):
         (self.repo / "more.py").write_text("")
         self.assertTrue(loop("L", reply(), reply("PASS"), story="s3")["done"])
         self.assertEqual("Size: L.", calls[0][0], "a worktree that already holds code is not planned")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        count = []
+
+        def commit_each(prompt, cwd, **kw):
+            if kw["session"] == "s4-review":
+                return reply("PASS")
+            if kw.get("allowed_tools"):
+                return reply("Commit 1: a\nCommit 2: b")
+            git(self.repo, "commit", "-qm", "work", "--allow-empty")
+            count.append((prompt, kw["session"], kw["resume"]))
+            return reply()
+
+        with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
+            two = agent_loop.run_loop("Size: L.", self.repo, "s4", run=commit_each, check=lambda cwd: (True, ""), say=lambda *_: None)
+        self.assertEqual((True, 2, 2), (two["done"], two["rounds"], read.call_count), "one plan read, then one read after the last planned commit")
+        self.assertRegex(count[1][0], r"The commits so far:\n\w+ work")
+        self.assertEqual("", count[1][2], "each planned commit starts a fresh session")
 
     def test_a_failing_gate_starts_one_short_fix_session_with_the_story_the_diff_and_the_last_60_lines(self):
         run = Scripted(reply(session_id="c1"), reply(session_id="c2"), reply("PASS"))

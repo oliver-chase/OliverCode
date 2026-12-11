@@ -600,7 +600,7 @@ def review_brief(task: str, cwd: str | Path, finding: str) -> str:
 
 
 PLAN_ASK = ("This story is large, so plan it before any code is written. Read what you need, change nothing, and reply with a short plan: the commits in "
-            "order, each of which passes the tests on its own, and the tests the story needs.\n\nThe story:\n{task}")
+            "order, each on its own line starting `Commit 1:`, `Commit 2:` and so on, each of which passes the tests on its own, and the tests the story needs.\n\nThe story:\n{task}")
 PLAN_BRIEF = ("You are a fresh reader. You get the story and the builder's plan below, before any code is written, and you may read and search the worktree. "
               "Answer PASS on the first line when the plan delivers every scenario, each commit it names passes the tests on its own and it names the tests "
               "the story needs. Otherwise list each finding on its own line. " + VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe plan:\n{tail}")
@@ -1107,7 +1107,7 @@ def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: st
             post(findings)
     append_run_log({"story": session, "planned": True, "at": failure_log.stamp(),
                     **({"slug": STORY_SLUG[session]} if STORY_SLUG.get(session) else {})})
-    return {"prompt": prompt, "tokens": planned["tokens"]}
+    return {"prompt": prompt, "tokens": planned["tokens"], "commits": max(map(int, re.findall(r"(?m)^\W*Commit (\d+)\b", plan)), default=0)}
 
 
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
@@ -1133,6 +1133,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
     first_finding = held_at = ""  # the reader's findings that earned this build's one reader fix session, and the commit it held
+    commits, made = 0, 0  # commits the plan numbers, and the branch's commits when the last round ended
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
@@ -1146,7 +1147,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post)
             if "done" in planned:
                 return planned
-            prompt, tokens, unplanned = planned["prompt"], planned["tokens"], False
+            prompt, tokens, unplanned, commits = planned["prompt"], planned["tokens"], False, planned["commits"]
             continue  # the backstop is checked again before the first round
         n += 1
         if repo and n > 1:
@@ -1178,6 +1179,12 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if repo:
             log_stage(session, repo, "validating")
         passed, tail = check(cwd)
+        if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
+            made = int(ahead)
+            tell(f"Round {n}: commit {made} of {commits} planned passed. The next starts a fresh session.")
+            log = gitfiles.out(cwd, "log", "--oneline", f"origin/{default_branch(cwd)}..HEAD").strip()
+            prompt, claude_session = f"{prompt}\n\nThe commits so far:\n{log}\n\nBuild the next planned commit only.", ""
+            continue
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
