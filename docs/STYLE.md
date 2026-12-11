@@ -5,7 +5,6 @@ A lean codebase does the same job in far fewer lines. These practices come from 
 ## The practices
 
 - **One function holds one whole job.** Keep a job's steps together. No rule limits how long a function or file is, and a helper is neither required nor refused for how many call it
-- **A comment says only a non-obvious why**, such as the race a lock guards, and a doc comment is written only when the name does not say it
 - **One error type per boundary, mapped once where it leaves.** Write no handler for a case that cannot happen, so a lock that cannot be poisoned in practice just unwraps
 - **Limits are named constants at the top of the module**, such as a TTL, a byte cap or an entry count
 - **Few files, each a whole concern.** Merge two files that split one concern, and split one file that holds two

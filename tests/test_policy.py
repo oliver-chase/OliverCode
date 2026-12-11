@@ -301,6 +301,20 @@ class TestGuardProcess(unittest.TestCase):
                 out = run_guard(self.repo, tool_input, self.log, **({"cwd": cwd} if cwd else {}))
                 self.assertEqual(decision, out["permissionDecision"])
 
+    def test_a_new_comment_with_contrast_framing_is_refused(self):
+        """A comment the file already holds passes."""
+        py, sh = self.repo / "a.py", self.repo / "a.sh"
+        py.write_text("# reads the cache, not the disk\nx = 1\n")
+        for path, tool_input, denied in (
+                (py, {"old_string": "x = 1", "new_string": "x = 2  # a count instead of a flag"}, True),
+                (py, {"content": 'def f():\n    """Reads the cache, not the disk."""\n'}, True),
+                (sh, {"content": "# waits rather than polls\n"}, True),
+                (py, {"old_string": "x = 1", "new_string": "x = 2  # counts the retries"}, False),
+                (sh, {"content": 'echo "a, not a b"  # prints the usage line\n'}, False)):
+            with self.subTest(tool_input=tool_input):
+                out = run_guard(self.repo, {"file_path": str(path), **tool_input}, self.log)
+                self.assertEqual(denied, bool(out) and "what the code does and what it is for" in out["permissionDecisionReason"])
+
 
 
 class TestHeadlessDownload(unittest.TestCase):
