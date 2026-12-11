@@ -290,6 +290,7 @@ def name_problems(body, slug, root):
 
 CHANGE_LINE = re.compile(r"^\W*Change:\s*(edit|repair|new)\s+`?([^\s:`,]+)(?:::([\w.]+))?`?"
                          r"[\s,-]+\w", re.I | re.M)
+REPRODUCED_LINE = re.compile(r"^\W*Reproduced:.*`[^`]+`.*\w", re.I | re.M)
 TESTS_LINE = re.compile(r"^\W*Tests:\W*(none|add|change|new)\b.*\w", re.I | re.M)
 
 def plan_problems(body, root):
@@ -307,6 +308,8 @@ def plan_problems(body, root):
         elif verb.lower() != "new" and (text is None or (last and not found)):
             problems.append((f"Change: {verb} {path}", "not found in the repo: name the file "
                              "and function you read"))
+    if any(verb.lower() == "repair" for verb, _, _ in changes) and not REPRODUCED_LINE.search(body):
+        problems.append(("Reproduced line", "a `repair` change needs `Reproduced: `COMMAND` and what it printed`"))
     if not TESTS_LINE.search(body):
         problems.append(("Tests line", "add `Tests: none, because ...`, `Tests: add FILE, the "
                          "case` or `Tests: new FILE, because ...`"))

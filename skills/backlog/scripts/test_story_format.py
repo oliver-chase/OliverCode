@@ -195,6 +195,12 @@ class ChangePlan(unittest.TestCase):
         self.assertEqual([f"Change: new {self.FILE}"],
                          self.parts(f"Change: new {self.FILE}::main, one check", tests))
 
+    def test_a_repair_needs_the_command_that_shows_the_problem(self):
+        tests, fix = "Tests: add test_story_format.py, one case", f"Change: repair {self.FILE}::main, one check"
+        self.assertEqual(["Reproduced line"], self.parts(fix, tests))
+        self.assertEqual([], self.parts(fix, tests, "Reproduced: `python3 check_story_format.py` printed only coverage complaints"))
+        self.assertEqual([], self.parts(f"Change: edit {self.FILE}::main, one check", tests))
+
 
 class LeftOutLine(unittest.TestCase):
     """#1762: a new story says what a larger version would add and why it is left out."""
