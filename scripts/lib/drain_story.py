@@ -321,15 +321,15 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
             return _stop(io, n, f"Drain blocked: {out['reason']}"), tokens
         if out["done"]:
+            if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it, whatever the report says
+                queue(issue, worktree)
+                return None, tokens
             if not re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on
                 if not asked:
                     asked, tries, note = True, restart, NO_RUN_OUTPUT
                     continue
                 io.saved.add(n)
                 return _stop(io, n, f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}"), tokens
-            if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
-                queue(issue, worktree)
-                return None, tokens
             try:
                 closed, note = land_and_close(io, worktree, n)
             except CloseRefused:  # work_story ends the story and logs no second row, so the tokens are counted here

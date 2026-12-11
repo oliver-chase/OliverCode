@@ -252,12 +252,13 @@ class DrainCase(Patched):
 
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
         io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})
+        io.commit_count = 0  # a worktree that holds a commit is queued before the report is read
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
         self.run_drain(io)
         self.assertEqual(["", drain_story.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
-        for line in ("- Run output: ok", "* Run output: ok", "**Run output:** ok"):  # #2453
+        for line in ("- Run output: ok", "* Run output: ok", "**Run output:** ok", ""):  # a worktree that holds a commit lands with no run output line
             with self.subTest(line):
                 io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": f"Done.\n{line}"}]})
                 self.run_drain(io)
