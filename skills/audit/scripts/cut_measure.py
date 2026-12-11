@@ -13,12 +13,6 @@ Prints tab-separated rows:
 repeated: lines of 25+ characters used again after their first use. text_only: tests whose only calls are self.assert* checks
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
 module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
-style    measure, figure, limit, files that break it -- comment share, story numbers in code, line
-         width, function length, file length and test share (against docs/LIMITS.json), each over
-         every tracked Python file, then markdown bytes (over every tracked .md file), then the
-         docs/STYLE.md density figures over the tracked Python and Rust files outside tests:
-         function count, lines per function, one-statement functions, wrappers that only return one
-         call, defined names called once and function docstring lines.
 OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
 Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 """
@@ -39,8 +33,6 @@ from overlap import coverage_map
 WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
 KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
 CODE_DIRS = ("scripts/lib", "scripts/hooks")
-LIMITS_FILE = "docs/LIMITS.json"
-STORY_NUMBER = re.compile(r"#\d{2,6}")
 
 
 HOOK = """import atexit, os, sys
@@ -111,68 +103,6 @@ def functions(source):
     try: tree = ast.parse(source)
     except SyntaxError: return []
     return [(f"{n.name}:{n.lineno}", [re.sub(r"\d+", "N", re.sub(r"\"[^\"]*\"|'[^']*'", "S", l.strip())) for l in source.splitlines()[n.lineno:n.end_lineno] if l.strip()]) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-
-
-def comment_lines(source):
-    """Comment and docstring line count in one Python file's text: lines starting with # plus the lines of every
-    module, class and function docstring; 0 when it does not parse."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return 0
-    doc = sum(n.body[0].end_lineno - n.body[0].lineno + 1 for n in ast.walk(tree)
-              if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(n))
-    return doc + sum(1 for l in source.splitlines() if l.strip().startswith("#"))
-
-
-def py_density(source):
-    """(functions, called names) of a Python file; a function is (name, lines, one statement,
-    only returns a call, docstring lines)."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return [], []
-    funcs, calls = [], []
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call):
-            calls.append(getattr(n.func, "id", getattr(n.func, "attr", None)))
-        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        documented = ast.get_docstring(n) is not None
-        body = n.body[documented:]
-        one = len(body) == 1
-        wrapper = one and isinstance(body[0], ast.Return) and isinstance(body[0].value, ast.Call)
-        doc = n.body[0].end_lineno - n.body[0].lineno + 1 if documented else 0
-        funcs.append((n.name, n.end_lineno - n.lineno + 1, one, wrapper, doc))
-    return funcs, calls
-
-
-RUST_FN = re.compile(r"^((?:[ \t]*(?:///.*\n|#\[[^\]]*\][ \t]*\n?))*)"  # doc lines and attributes
-                     r"[ \t]*(?:pub(?:\([^)]*\))?\s+)?"
-                     r"(?:(?:const|async|unsafe|extern(?:\s+\"[^\"]*\")?)\s+)*"
-                     r"\bfn\s+(\w+)(?:\[[^\]]*\]|[^{;\[])*\{", re.M)
-RUST_CALL = re.compile(r"(?<!fn )\b([A-Za-z_]\w*)\s*\(")
-
-
-def rust_density(source):
-    """py_density for a Rust file, each body found by counting braces.
-
-    shortcut: a brace inside a string or char literal is counted, upgrade if a real file
-    trips it."""
-    funcs = []
-    for m in RUST_FN.finditer(source):
-        end, depth = m.end(), 1
-        while depth and end < len(source):
-            depth += {"{": 1, "}": -1}.get(source[end], 0)
-            end += 1
-        body = [l.strip() for l in source[m.end():end - 1].splitlines()
-                if l.strip() and not l.strip().startswith("//")]
-        one = len(body) == 1
-        wrapper = one and bool(re.fullmatch(r"(return\s+)?[\w:.]+\([^()]*\)\??;?", body[0]))
-        lines = source[m.end(1):end].count("\n") + 1
-        doc = sum(l.lstrip().startswith("///") for l in m[1].splitlines())
-        funcs.append((m[2], lines, one, wrapper, doc))
-    return funcs, RUST_CALL.findall(source)
 
 
 def alike(x, y):

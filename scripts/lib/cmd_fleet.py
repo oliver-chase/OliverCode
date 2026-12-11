@@ -83,44 +83,8 @@ def _set_hooks_path(repo_path: Path) -> None:
 
 MANAGED_PATHS = tuple(f".githooks/{n}" for n in repo_gates.HOOK_FILES)
 
-VALIDATE = "scripts/validate.sh"
 RUNNER = "scripts/smoke_runner.py"  # a repo's copy of the parallel test runner, which sync updates and never creates (#1610)
 RUNNER_SOURCE = "scripts/lib/smoke_runner.py"
-QUEUE_BLOCK_MARK = b"# managed:validate-queue"  # the first line of the block an older release wrote into validate.sh (#1315)
-
-
-def _without_queue_block(data: bytes) -> bytes | None:
-    """validate.sh bytes without its managed validate-queue block, or None when the block is absent or not closed.
-
-    The block runs from its marker line to the `fi` that closes its outer `if`, and the blank line after it goes too.
-    Nested if/fi pairs inside it are counted; nothing else in the file is touched."""
-    lines = data.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines) if line.lstrip().startswith(QUEUE_BLOCK_MARK)), None)
-    if start is None:
-        return None
-    depth = 0
-    for end in range(start, len(lines)):
-        code = lines[end].strip()
-        if code.startswith(b"if "):
-            depth += 1
-        elif code == b"fi":
-            depth -= 1
-            if depth == 0:
-                after = end + 1 + (1 if end + 1 < len(lines) and not lines[end + 1].strip() else 0)
-                return b"".join(lines[:start] + lines[after:])
-            if depth < 0:
-                return None
-    return None
-
-
-def _remove_queue_block(repo_path: Path) -> None:
-    """Take the validate-queue block out of the repo's scripts/validate.sh, if it holds one. Every other byte and the file mode stay (#1601)."""
-    script = repo_path / VALIDATE
-    if script.is_file():
-        kept = _without_queue_block(script.read_bytes())
-        if kept is not None:
-            script.write_bytes(kept)
-
 
 def _runner_state(oc_root: Path, repo_path: Path) -> str:
     """"" when the repo holds no test runner or OliverCode's copy, "older" when its copy is an earlier shipped version, which an update
@@ -142,8 +106,6 @@ def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_repo:
     live = repo_gates.live_hook(private_repo)
     new = {rel: (templates_dir / (live if name.startswith("pre-commit") else name)).read_bytes()
            for name, rel in zip(repo_gates.HOOK_FILES, MANAGED_PATHS) if name != "pre-commit-private" or os.path.lexists(repo_path / rel)}
-    if _has_queue_block(repo_path):  # sync takes out only the block and every edit stays, so only a link out of the repo stops it
-        new[VALIDATE] = (repo_path / VALIDATE).read_bytes()
     if os.path.lexists(repo_path / RUNNER) and _runner_state(oc_root, repo_path) != "edited":  # an edited runner is never written
         new[RUNNER] = (oc_root / RUNNER_SOURCE).read_bytes()
     return new
@@ -152,12 +114,9 @@ def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_repo:
 def _hook_snapshot(repo_path: Path) -> dict:
     """Each synced file's bytes and executable bit before sync runs, and whether git already saw it changed.
 
-    validate.sh joins the snapshot only while it holds the queue block, so a validate.sh with no block is never
-    committed by sync, even when it has the owner's uncommitted edits.
-
     A path whose git status is not empty (modified, staged, deleted or untracked) differs for a reason that
     is not sync's, so the commit step leaves that repo alone."""
-    paths = (MANAGED_PATHS + ((VALIDATE,) if _has_queue_block(repo_path) else ())
+    paths = (MANAGED_PATHS
              + ((RUNNER,) if (repo_path / RUNNER).is_file() else ()))
     snap = {}
     status = gitfiles.run(repo_path, "status", "--porcelain", "--untracked-files=all", "--", *paths).stdout.splitlines()
@@ -167,11 +126,6 @@ def _hook_snapshot(repo_path: Path) -> dict:
         snap[rel] = {"data": path.read_bytes() if path.is_file() else None,
                      "exec": path.is_file() and os.access(path, os.X_OK), "dirty": rel in changed}
     return snap
-
-
-def _has_queue_block(repo_path: Path) -> bool:
-    script = repo_path / VALIDATE
-    return script.is_file() and _without_queue_block(script.read_bytes()) is not None
 
 
 def _differs(repo_path: Path, rel: str, was: dict) -> bool:
@@ -349,7 +303,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
         is_private = visibility != "public"
         hooks_match = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
-                       and not (root / ".githooks" / "pre-commit-private").exists() and not _has_queue_block(root))
+                       and not (root / ".githooks" / "pre-commit-private").exists())
         runner = _runner_state(oc_root, root)
         if runner == "edited":
             print(f"  [NOT SYNCED] {name}: {RUNNER} in {root} matches no shipped copy, so it is left unchanged")
@@ -379,7 +333,6 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             retired = [] if hooks_match else repo_gates.retired_checks(root)
             if not matches:
                 _install_hook_pair(root, templates_dir, private_repo=is_private)
-                _remove_queue_block(root)
                 _update_runner(oc_root, root)
             print(line)
             for check in retired:
@@ -421,8 +374,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookP
     if unread:
         return HookPlan(False, False, False, [f"{root.name}: its visibility cannot be read ({unread}), so its hooks and test runner are not updated"])
     private = visibility != "public"
-    hooks =(bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
-             or _has_queue_block(root))
+    hooks =(bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists())
     runner = _runner_state(oc_root, root)
     notes = [f"{root.name}: {RUNNER} matches no shipped copy, so it is left unchanged"] if runner == "edited" else []
     if not hooks and runner != "older":
@@ -465,7 +417,6 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
         try:
             retired = repo_gates.retired_checks(root)
             _install_hook_pair(root, templates, private_repo=plan.private)
-            _remove_queue_block(root)
             changed = [rel for rel in rels if _differs(root, rel, before[rel])]
             if changed:
                 said = gitfiles.commit_changes(root, changed, _message("hook files", f"#{story}", _daily("hook files", root)))

@@ -11,7 +11,7 @@ A lean codebase does the same job in far fewer lines. These practices come from 
 
 ## Dense and loose
 
-The same function, from `skills/audit/scripts/cut_measure.py`, written loose and then as it is kept.
+The same function written loose and then as it is kept.
 
 Loose, 20 lines:
 
