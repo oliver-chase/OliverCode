@@ -57,6 +57,9 @@ VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
 READER = "sonnet"  # the least capable model that reads a commit: no story is read by anything weaker
 RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py")  # landing, claims, gates and the loop itself
+RISKY_FILES += ("validate.sh", "run-tests.sh", "smoke_runner.py", "validate_gates.py", "validated.py", "repo_checks.py", "quality_checks.py", "reference_check.py", "docs_check.py", "portability.py", "repo_name_guard.py")  # validation and gates
+RISKY_FILES += ("build-hooks.py", "cmd_fleet.py", "cmd_install.py", "backlog_setup.py", "repo_repair.py", "claude_settings.py", "cmd_repo.py", "maintain.py")  # hook install
+RISKY_FILES += ("run_lock.py", "failure_log.py", "maintain_state.py", "storage.py", "board_mirror.py", "batch_project.py")  # locks
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget", "gh_cost"))  # they decide what a guard allows
 SYSTEM = ("When you wait for a result, end your turn and never poll: "

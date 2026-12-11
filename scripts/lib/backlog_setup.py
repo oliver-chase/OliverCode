@@ -280,6 +280,9 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     if not slug:
         raise SetupError(f"{target} has no origin remote, so the repo and its owner are unknown. "
                          "Add one with git remote add origin <url>.")
+    # Setup sets an unset core.hooksPath to .githooks, which stops the hooks git runs from .git/hooks, so refuse before any write.
+    if apply and hooks_dir_for(target)[1] and (lost := repo_gates.stranded_hooks(target)):
+        raise SetupError("nothing was changed, because setup would switch these hooks off:\n" + "\n".join(f"  - {line}" for line in lost))
     owner, repo = slug
     baseline = kanban.load_baseline()
     cfg_path = config_path(target)

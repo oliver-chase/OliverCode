@@ -981,7 +981,11 @@ class TestLoop(unittest.TestCase):
     def test_a_named_risky_path_is_risky_and_a_look_alike_is_not(self):
         for path in ("scripts/lib/cmd_land.py", "scripts/lib/land_gate.py", "scripts/lib/cmd_drain.py", "scripts/lib/drain_io.py", "scripts/lib/drain_story.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py", "skills/backlog/scripts/live_check.py",
                      "core/hooks/guard.py", "scripts/hooks/gh_guard.py", "scripts/lib/policy.py", "scripts/lib/main_checkout.py", "scripts/lib/placement.py", "scripts/lib/placement_gate.py",
-                     "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py"):
+                     "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py",
+                     "scripts/validate.sh", "scripts/smoke_runner.py", "scripts/lib/smoke_runner.py", "scripts/lib/validate_gates.py", "scripts/lib/validated.py",
+                     "scripts/lib/reference_check.py", "core/templates/project/scripts/docs_check.py", "skills/audit/scripts/portability.py", "scripts/lib/repo_name_guard.py",
+                     "scripts/lib/cmd_fleet.py", "scripts/lib/backlog_setup.py", "scripts/lib/cmd_install.py", "scripts/lib/failure_log.py", "scripts/lib/run_lock.py",
+                     "scripts/lib/cmd_repo.py", "scripts/lib/maintain.py", "scripts/lib/maintain_state.py", "scripts/lib/storage.py", "scripts/lib/board_mirror.py", "skills/backlog/scripts/batch_project.py"):
             with self.subTest(path=path):
                 self.assertEqual([path], agent_loop.risky_paths([path]))
         self.assertEqual([], agent_loop.risky_paths(["skills/x/policy.py"]))

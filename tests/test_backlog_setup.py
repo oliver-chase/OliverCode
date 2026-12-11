@@ -290,6 +290,18 @@ class TestNewRepo(SetupCase):
         self.assertEqual("", backlog_setup.commit_msg_problem(self.repo, backlog_setup.repo_gates.hook_templates(REPO_ROOT)))
         self.assertEqual(".githooks", git(self.repo, "config", "--get", "core.hooksPath").stdout.strip())
 
+    def test_apply_refuses_and_names_each_hook_it_would_stop(self):
+        hooks = [self.repo / ".git" / "hooks" / name for name in ("pre-commit", "pre-push")]
+        for hook in hooks:
+            hook.write_text("#!/bin/sh\nexit 1\n")
+            hook.chmod(0o755)
+        self.assertEqual(1, self.run_setup())
+        for hook in hooks:
+            self.assertIn(str(hook.resolve()), self.text)
+        self.assertEqual("", git(self.repo, "config", "--get", "core.hooksPath", check=False).stdout.strip())
+        self.assertEqual(({}, [], []), (self.fake.projects, self.fake.issues, self.fake.writes))
+        self.assertFalse((self.repo / ".githooks").exists())
+
     def test_a_second_run_changes_nothing_and_says_so(self):
         self.run_setup()
         before = {p.relative_to(self.repo): p.read_bytes() for p in self.repo.rglob("*") if p.is_file() and ".git/" not in str(p)}
