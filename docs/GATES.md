@@ -86,6 +86,7 @@ Limits:
 `sync-hooks`, the hook sync `update` starts and `olivercode bootstrap` compare a repo's hook files with the new ones before they write. A repo that would lose a check keeps its hooks, and each `[KEPT]` line names the check and the file to delete to accept the loss:
 
 - A check is a `GATE_NAME` line in the hook, or a marker for a check with no name of its own: the size baseline cap (`SIZE-RAISE-1`)
+- A check OliverCode deleted on purpose is named in `RETIRED_CHECKS` in `scripts/lib/repo_gates.py`. It is no loss: the sync removes it and says so. Name a check there when you delete it
 - A hook file the shared source did not build, or a `pre-commit` or `commit-msg` that names no check, is kept because its checks cannot be listed. A leftover `pre-commit-private`, which a sync deletes, is compared too
 - When `core.hooksPath` is unset or names another folder, each hook git runs from there counts, because a sync moves the path to `.githooks`. A repo with its own relative hooks folder is skipped as above
 

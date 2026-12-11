@@ -1136,10 +1136,10 @@ class TestHookRepair(RepoRepairCase):
     def test_a_check_that_would_go_names_the_repo_and_each_check_and_changes_nothing(self):
         self.install_current(self.mine)
         hook = self.mine / ".githooks" / "pre-commit"
-        hook.write_text(hook.read_text() + 'GATE_NAME="Size ratchet"\n')
+        hook.write_text(hook.read_text() + 'GATE_NAME="Local lint"\n')
         git(self.mine, "commit", "-q", "--no-verify", "-am", "Add a check")
         text = self.text(self.checked_unchanged())
-        self.assertIn('the check "Size ratchet" would go', text)
+        self.assertIn('the check "Local lint" would go', text)
         self.assertIn("nothing was written", text)
         self.file.assert_not_called()
 
@@ -1241,13 +1241,13 @@ class TestHeldPull(RepoRepairCase):
         return text
 
     def test_an_incoming_change_that_drops_checks_names_each_one(self):
-        self.adopt(pre_commit=("Secrets", "Size ratchet", "Style"))
+        self.adopt(pre_commit=("Secrets", "Local lint", "Style"))
         self.hook("pre-commit", "Secrets")
         self.publish()
         text = " | ".join(p.text for p in self.checked_unchanged(False))
         self.assertIn('the check "Style" would go', text)  # check-only names the check too
         self.assertNotIn("behind origin/main and clean", text)
-        self.assert_held('the check "Size ratchet" would go', 'the check "Style" would go')
+        self.assert_held('the check "Local lint" would go', 'the check "Style" would go')
         git(self.mine, "pull", "-q", "--ff-only")  # the named command accepts the change
         self.assertEqual(self.head(self.work), self.head(self.mine))
 

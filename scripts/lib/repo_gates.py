@@ -129,6 +129,9 @@ _BUILT = re.compile(r"^# Generated (from a shared hook source|by the repo's hook
 _GATE_NAME = re.compile(r"""^[ \t]*GATE_NAME=["']?([^"'\n;]+)""", re.M)
 # Checks with no GATE_NAME of their own: the text that shows a hook holds one, and the name it is listed by.
 _MARKERS = {"SIZE-RAISE-1": "Size baseline cap"}
+# Checks OliverCode deleted on purpose, so a sync removes them. Name a check here when you delete it.
+RETIRED_CHECKS = ("Archived content", "Code style", "Duplicate text", "Icons / Emojis", "Size baseline cap", "Size ratchet",
+                  "Skill citations", "Version files", "Workflow push auth safety")
 
 
 def _checks(text: str) -> list[str]:
@@ -137,6 +140,7 @@ def _checks(text: str) -> list[str]:
 
 def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tuple[str, ...]) -> list[str]:
     """One line for each check that replacing the repo's `.githooks` files in NAMES would drop, with the file to delete to accept it, or [].
+    A check in RETIRED_CHECKS is no loss.
 
     A leftover pre-commit-private, which a sync deletes, is compared with the new pre-commit. A file the shared source did not build,
     and a pre-commit or commit-msg that names no check, cannot be listed, so it counts as a loss too.
@@ -158,8 +162,15 @@ def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tupl
             continue
         kept = _checks(new.decode("utf-8", errors="replace"))
         losses += [f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {hook}'
-                   for check in _checks(text) if check not in kept]
+                   for check in _checks(text) if check not in kept and check not in RETIRED_CHECKS]
     return losses
+
+
+def retired_checks(root: Path) -> list[str]:
+    """Each retired check the repo's hook files still hold, which a sync removes."""
+    hooks = [root / ".githooks" / name for name in HOOK_FILES]
+    return list(dict.fromkeys(check for hook in hooks if hook.is_file()
+                              for check in _checks(hook.read_text(encoding="utf-8", errors="replace")) if check in RETIRED_CHECKS))
 
 
 def stranded_hooks(root: Path) -> list[str]:

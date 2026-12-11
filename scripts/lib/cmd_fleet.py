@@ -379,11 +379,14 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             if unread:
                 line += f" (public because {unread})"
             before = _hook_snapshot(root) if commit and not read_only else {}
+            retired = [] if hooks_match else repo_gates.retired_checks(root)
             if not matches:
                 _install_hook_pair(root, templates_dir, private_repo=is_private)
                 _remove_queue_block(root)
                 _update_runner(oc_root, root)
             print(line)
+            for check in retired:
+                print(f'  [OK] {name}: removed the retired check "{check}"')
             if commit and not read_only:
                 _commit_synced(name, root, before, story, kept=(RUNNER,) if runner == "edited" else ())
             current += matches
@@ -461,8 +464,9 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
         hooks_path = gitfiles.out(root, "config", "--get", "core.hooksPath", timeout=60).strip()
         folder = (root / ".githooks").is_dir()
         rels = [rel for rel in before if rel != RUNNER]
-        changed, said = [], "nothing to commit"
+        changed, said, retired = [], "nothing to commit", []
         try:
+            retired = repo_gates.retired_checks(root)
             _install_hook_pair(root, templates, private_repo=plan.private)
             _remove_queue_block(root)
             changed = [rel for rel in rels if _differs(root, rel, before[rel])]
@@ -471,7 +475,8 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
         except (OSError, subprocess.CalledProcessError) as exc:
             changed, said = rels, f"not committed, a file could not be written ({exc})"
         if said.startswith("committed "):
-            done.append((f"{root.name}: updated the hook files {', '.join(changed)} and {said}, citing #{story}. The commit waits to be pushed", True))
+            done.append((f"{root.name}: updated the hook files {', '.join(changed)} and {said}, citing #{story}. The commit waits to be pushed"
+                         + "".join(f'. Removed the retired check "{check}"' for check in retired), True))
         elif changed:
             _put_back(root, before, rels)
             if hooks_path:

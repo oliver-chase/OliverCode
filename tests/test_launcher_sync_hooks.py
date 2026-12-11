@@ -288,12 +288,12 @@ class TestSyncHooksKeepsChecks(CommitCase):
 
     def test_each_check_that_would_go_is_named_with_its_file_and_every_hook_stays(self):
         repo = self.repo()
-        path = self.hook(repo, extra='GATE_NAME="Size ratchet"\nGATE_NAME="Duplicate text"\n')
+        path = self.hook(repo, extra='GATE_NAME="Local lint"\nGATE_NAME="Local tests"\n')
         self.hook(repo, "pre-push", extra="# older\n")
         for from_update in ("", "1"):
             with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: from_update}):
                 out = self.assert_kept(repo, commit=False)
-            for check in ("Size ratchet", "Duplicate text"):
+            for check in ("Local lint", "Local tests"):
                 self.assertIn(f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
         self.assertFalse((repo / ".githooks" / "commit-msg").exists())
 
@@ -303,10 +303,19 @@ class TestSyncHooksKeepsChecks(CommitCase):
         out = self.assert_kept(repo, 'the check "PII" would go', f"delete {path}")
         self.assertEqual(1, out.count("would go"), out)
 
-    def test_a_size_baseline_cap_under_a_shared_check_name_is_named(self):
+    def test_a_retired_check_is_removed_and_named_unless_another_check_would_go(self):
         repo = self.repo()
-        path = self.hook(repo, "commit-msg", extra="# SIZE-RAISE-1. A raise over the cap blocks.\n")
-        self.assert_kept(repo, 'the check "Size baseline cap" would go', f"delete {path}")
+        self.hook(repo, template="pre-commit-private", extra='GATE_NAME="Size ratchet"\n')
+        path = self.hook(repo, "commit-msg", extra='# SIZE-RAISE-1. A raise over the cap blocks.\nGATE_NAME="Local lint"\n')
+        out = self.assert_kept(repo, 'the check "Local lint" would go', f"delete {path}")
+        self.assertEqual(1, out.count("would go"), out)
+        self.hook(repo, "commit-msg", extra="# SIZE-RAISE-1. A raise over the cap blocks.\n")
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        for check in ("Size ratchet", "Size baseline cap"):
+            self.assertIn(f'[OK] alpha: removed the retired check "{check}"', out)
+        for name, template in (("pre-commit", "pre-commit-private"), ("commit-msg", "commit-msg")):
+            self.assertEqual((TEMPLATES / template).read_bytes(), (repo / ".githooks" / name).read_bytes())
 
     def test_a_hook_git_runs_from_another_folder_counts_as_a_check_that_would_go(self):
         repo = self.repo()
@@ -334,9 +343,9 @@ class TestSyncHooksKeepsChecks(CommitCase):
         (repo / "scripts" / "smoke_runner.py").write_text("# older\n")
         (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
         commit_paths(repo, "Add scripts", "scripts")
-        self.hook(repo, extra='GATE_NAME="Size ratchet"\n')
+        self.hook(repo, extra='GATE_NAME="Local lint"\n')
         self.hook(repo, "pre-push", commit=False)  # uncommitted and equal to the template, which a sync would commit
-        out = self.assert_kept(repo, 'the check "Size ratchet" would go')
+        out = self.assert_kept(repo, 'the check "Local lint" would go')
         self.assertNotIn("[COMMIT]", out)
 
     def test_a_hook_the_shared_source_did_not_build_is_kept(self):
@@ -360,11 +369,11 @@ class TestSyncHooksKeepsChecks(CommitCase):
 
     def test_bootstrap_keeps_the_hooks_names_the_checks_and_stamps_the_rest(self):
         repo = self.repo()
-        path = self.hook(repo, extra='GATE_NAME="Size ratchet"\n')
+        path = self.hook(repo, extra='GATE_NAME="Local lint"\n')
         before = path.read_bytes()
         code, out = quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)
         self.assertEqual(0, code, out)
-        self.assertIn(f'[KEPT] the check "Size ratchet" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
+        self.assertIn(f'[KEPT] the check "Local lint" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
         self.assertEqual(before, path.read_bytes())
         self.assertEqual(["pre-commit"], [p.name for p in (repo / ".githooks").iterdir()])
         self.assertTrue((repo / "QUALITY_BASELINE.md").is_file())
@@ -377,9 +386,9 @@ class TestSyncHooksKeepsChecks(CommitCase):
         repo = self.repo()
         for commit, remove in ((False, "unlink"), (True, "unlink"), (True, "git rm")):
             with self.subTest(commit=commit, remove=remove):
-                paths = [self.hook(repo, extra='GATE_NAME="Size ratchet"\n'),
-                         self.hook(repo, "pre-commit-private", extra='GATE_NAME="Duplicate text"\n')]
-                self.assert_kept(repo, 'the check "Size ratchet" would go', 'the check "Duplicate text" would go', commit=commit)
+                paths = [self.hook(repo, extra='GATE_NAME="Local lint"\n'),
+                         self.hook(repo, "pre-commit-private", extra='GATE_NAME="Local tests"\n')]
+                self.assert_kept(repo, 'the check "Local lint" would go', 'the check "Local tests" would go', commit=commit)
                 for path in paths:
                     path.unlink() if remove == "unlink" else git(repo, "rm", "-q", str(path))
                 head = git(repo, "rev-parse", "HEAD").stdout
