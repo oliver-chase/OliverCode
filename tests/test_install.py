@@ -6,6 +6,7 @@ import os
 import plistlib
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -452,28 +453,37 @@ class AutoCompactWindow(unittest.TestCase):
 class UninstallLeavesNothing(unittest.TestCase):
     """Uninstall unsets the hooksPath sync-hooks set in OliverCode, each private repo and each adopted repo, and moves the OliverCode home to the Trash last (#1375)."""
 
+    # Every test starts from the same five repos; built once per class instead of once per test.
+    _REPOS = (("oc", ".githooks"), ("private", ".githooks"), ("theirs", "custom-hooks"),
+              ("added", ".githooks"), ("added-theirs", "custom-hooks"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls._template = Path(tempfile.mkdtemp(prefix="olivercode-uninstall-leaves-"))
+        cls.addClassCleanup(shutil.rmtree, cls._template, ignore_errors=True)
+        for name, hooks_path in cls._REPOS:
+            repo = scratch_repo(cls._template / name)
+            git(repo, "config", "core.hooksPath", hooks_path)
+        for name in ("added", "added-theirs"):
+            (cls._template / name / "QUALITY_BASELINE.md").write_text("standards\n")
+
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
         self.claude, self.trash = self.root / ".claude", self.root / "Trash"
         self.home = self.root / "oc-home"
         self.home.mkdir()
         (self.home / "run.log").write_text("ran\n")
-        self.oc = self.git("oc", ".githooks")
-        self.mine = self.git("private", ".githooks")
-        self.theirs = self.git("theirs", "custom-hooks")
-        self.added = self.git("added", ".githooks")  # adopted: under repoRoot, not in privateRepos, with the standards file
-        self.added_theirs = self.git("added-theirs", "custom-hooks")
-        for repo in (self.added, self.added_theirs):
-            (repo / "QUALITY_BASELINE.md").write_text("standards\n")
+        self.oc, self.mine, self.theirs, self.added, self.added_theirs = (
+            self._copy(name) for name, _ in self._REPOS)
         (self.root / "local.json").write_text(json.dumps({"repoRoot": str(self.root), "privateRepos": {"private": str(self.mine), "theirs": str(self.theirs)}}))
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.root / "local.json")})
         patch.start()
         self.addCleanup(patch.stop)
 
-    def git(self, name, hooks_path):
-        repo = scratch_repo(self.root / name)
-        git(repo, "config", "core.hooksPath", hooks_path)
-        return repo
+    def _copy(self, name):
+        dest = self.root / name
+        shutil.copytree(self._template / name, dest, symlinks=True)
+        return dest
 
     def hooks_path(self, repo) -> str:
         return git(repo, "config", "--get", "core.hooksPath", check=False).stdout.strip()
@@ -636,7 +646,26 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
         self.assertTrue(self.lines()[0][3].startswith("session_check: AttributeError"))
 
 
-class TestInstall(CheckoutHomeCase):
+class _CachesCheckout:
+    """A CheckoutHomeCase subclass whose tests share one scratch checkout, built for the class
+    and copied in per test, rather than running `git init` again for each one."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(tempfile.mkdtemp(prefix=f"olivercode-checkout-{cls.__name__}-"))
+        cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
+        cls._template = root / "checkout"
+        cls.__new__(cls)._make_checkout(cls._template)  # a bare instance: needs no self
+
+    def _copy_template(self, *_a, **_kw):
+        return shutil.copytree(self._template, self.tmp / "checkout", symlinks=True)
+
+    def setUp(self):
+        with mock.patch.object(self, "_make_checkout", self._copy_template):
+            super().setUp()
+
+
+class TestInstall(_CachesCheckout, CheckoutHomeCase):
     """`install` activates a checkout. Its one hard property: never destroy rules
     the operator already had -- that file is often their whole accumulated ruleset."""
 
@@ -813,7 +842,7 @@ class TestInstall(CheckoutHomeCase):
         self.assertEqual((claude_dir / "settings.json").read_text(), "{not json")
 
 
-class TestUninstall(CheckoutHomeCase):
+class TestUninstall(_CachesCheckout, CheckoutHomeCase):
     """`uninstall` removes what install wrote in ~/.claude and nothing of the owner's."""
 
     def setUp(self):
