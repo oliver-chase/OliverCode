@@ -34,11 +34,21 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual(0.0123, out["cost_usd"])
 
     def test_no_api_key_is_read_or_passed(self):
-        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "y"}):
-            run, _ = self.call()
-        self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & set(run.call_args_list[0][1]["env"]))
-        argv = run.call_args_list[0][0][0]
-        self.assertEqual(["claude", "-p", "task"], argv[argv.index("claude"):][:3])
+        self.enterContext(mock.patch.object(model, "claude_dir", return_value=self.home))
+        owner = {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "y", "GH_TOKEN": "owner", "GITHUB_TOKEN": "owner"}
+        for saved, held in ((None, "no-builder-token"), ("limited\n", "limited")):
+            if saved:
+                (self.home / model.TOKEN_FILE).write_text(saved)
+            with mock.patch.dict(os.environ, owner):
+                run, _ = self.call()
+            env, argv = run.call_args_list[0][1]["env"], run.call_args_list[0][0][0]
+            self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"} & set(env))
+            self.assertEqual(held, env["GH_TOKEN"])
+            self.assertEqual(["claude", "-p", "task"], argv[argv.index("claude"):][:3])
+            fence = json.loads(argv[argv.index("--settings") + 1])
+            self.assertEqual((True, True, False), (fence["sandbox"]["enabled"], fence["sandbox"]["failIfUnavailable"], fence["sandbox"]["allowUnsandboxedCommands"]))
+            self.assertTrue(fence["permissions"]["blockWritesOutsideWorkingDirectories"])
+            self.assertIn("Read(~/.ssh/**)", fence["permissions"]["deny"])
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]

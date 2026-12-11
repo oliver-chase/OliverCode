@@ -23,6 +23,20 @@ EMPTY_MCP = '{"mcpServers":{}}'  # with --strict-mcp-config, no connector loads 
 # Any value but "0" runs the call with the project's settings; "0" loads the owner's current setup.
 PROJECT_ENV = "OLIVERCODE_PROJECT_SETTINGS"
 
+TOKEN_FILE = "olivercode-builder-token"  # in ~/.claude: the limited GitHub token the owner makes for builders
+# Where this machine stores sign-ins. A Read deny rule binds the file tools and, through the sandbox, every shell command.
+CREDENTIALS = ("~/.ssh/**", "~/.aws/**", "~/.azure/**", "~/.gnupg/**", "~/.kube/**", "~/.config/gcloud/**", "~/.config/gh/**", "~/.config/git/credentials",
+               "~/.git-credentials", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker/config.json", "~/Library/Keychains/**",
+               "~/.claude/.credentials.json", f"~/.claude/{TOKEN_FILE}")
+# The fence every headless call runs in: shell commands are sandboxed to the working folder and temp folder, and the file tools write nowhere else.
+# shortcut: gh cannot verify TLS inside the macOS sandbox, and `enableWeakerNetworkIsolation` stays off; turn it on when a builder has to call gh
+FENCE = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                     "network": {"allowLocalBinding": True,
+                                 "allowedDomains": ["github.com", "api.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]}},
+         "permissions": {"blockWritesOutsideWorkingDirectories": True, "deny": [f"Read({path})" for path in CREDENTIALS] + ["Bash(security:*)"]}}
+# The owner's own ways to sign in, which no headless call inherits. The API keys also keep a run on the subscription, never billed per token.
+OWNER_SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")
+
 
 STDERR_TAIL = 800  # characters of the CLI's stderr a result keeps (#877)
 
@@ -54,12 +68,31 @@ def project_settings() -> str:
     return json.dumps(out)
 
 
+def builder_token(folder: Path) -> str:
+    """The token in `folder` (the owner's ~/.claude), or "" when the owner has made none."""
+    path = folder / TOKEN_FILE
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def builder_env() -> dict:
+    """The environment of a headless call. git and gh hold the builder token, never the owner's own."""
+    env = {k: v for k, v in os.environ.items() if k not in OWNER_SIGN_INS}
+    env[HEADLESS_ENV] = "1"
+    env["GH_TOKEN"] = builder_token(claude_dir()) or "no-builder-token"  # with GH_TOKEN unset, gh reads the owner's token from the keychain
+    env["GH_CONFIG_DIR"] = str(claude_dir() / "olivercode-builder-gh")  # never made: the owner's gh folder is unreadable in the fence
+    # an empty helper drops the ones configured before it, such as the keychain's
+    env.update({"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+                "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": "!gh auth git-credential"})
+    return env
+
+
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
             system: str = "", model: str = "", resume: str = "") -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings'}. `resume` continues an earlier Claude Code session.
     `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
     The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016); `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
+    The call runs inside FENCE with the environment builder_env gives it.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
     if not shutil.which("claude"):
@@ -69,7 +102,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     argv += ["--max-turns", str(max_turns)]
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
     if project:
-        argv += ["--setting-sources", "project,local", "--settings", project_settings()]
+        argv += ["--setting-sources", "project,local"]
+    argv += ["--settings", json.dumps({**FENCE, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
     if system:
@@ -82,10 +116,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     else:
         known = str(uuid.uuid4())  # a session id we chose, so a run that times out can still be resumed
         argv += ["--session-id", known]
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}  # headless runs bill the subscription, never per token
-    env[HEADLESS_ENV] = "1"
     try:
-        ran = run_scope.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=env)
+        ran = run_scope.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env())
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],

@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
 from lib import launcher as _launcher
-from lib import failure_log, gitfiles, repo_gates, repo_state
+from lib import failure_log, gitfiles, model, repo_gates, repo_state
 from lib.cmd_repo import wanted
 from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -144,7 +144,7 @@ def install_linked(oc_root: Path) -> bool:
 
 
 def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> Tally:
-    """The Claude Code hooks, permissions and launcher. Only a machine where install linked this checkout is expected to carry them:
+    """The Claude Code hooks, permissions, launcher and builder token. Only a machine where install linked this checkout is expected to carry them:
     a fresh clone or CI runner has not installed, which is a warning, not a fail. A registered hook whose script is gone is
     reported either way (#1270)."""
     section("Claude Code hooks")
@@ -160,6 +160,11 @@ def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> Tally:
     no_allow = _claude_settings.missing_allow(settings)
     total += (fail(f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`") if no_allow
               else ok("permissions.allow holds the tools a session needs"))
+    token = claude_dir / model.TOKEN_FILE
+    total += (ok("builders have their own GitHub token") if model.builder_token(claude_dir)
+              else warn("no GitHub token for builders, so they run with no GitHub access. Make a fine-grained token at "
+                        "https://github.com/settings/personal-access-tokens/new, limited to the repos builders work on, with Contents read-only, "
+                        f"and save it in {token} (then `chmod 600 {token}`)"))
     gap = _launcher.launcher_problem(oc_root)
     return total + (fail(gap) if gap else ok("`olivercode` runs from a new shell"))
 
