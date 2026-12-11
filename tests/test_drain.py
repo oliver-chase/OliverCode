@@ -88,20 +88,19 @@ class DrainCase(Patched):
             self.assertEqual((0, built, "FAIL: gate"), (code, io.started, io.asked_fix[0]))
         self.assertIn("No fix story was filed for the failing base: RuntimeError: boom.", out)
 
-    def test_a_passing_ci_run_restores_the_usual_order_without_a_landing(self):  # #1482
-        io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1, builds={2: [{"done": False, "fatal": True, "reason": "x"}]})
-        io.ci = ["CI run https://ci.test/9 failed"]  # failed on the first pick, passed on the next
-        _, _, st = self.run_drain(io)
-        self.assertEqual([2, 1], io.started)
-        self.assertEqual([1], st["closed"])
-
-    def test_every_priority_builds_again_once_the_base_passes_after_a_landing(self):  # #1431
-        io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
-        io.red = ["FAIL: gate"]  # red at the start, green on the check after story 2 lands
-        _, _, st = self.run_drain(io)
-        self.assertEqual([2, 1], io.started)
-        self.assertEqual([2, 1], st["closed"])
-        self.assertNotIn("red", st)
+    def test_the_usual_order_returns_once_ci_passes_or_the_base_passes_after_a_landing(self):
+        fatal = {2: [{"done": False, "fatal": True, "reason": "x"}]}
+        for kind, line, builds, closed in (  # each fails on the first pick and passes on the next
+                ("ci", "CI run https://ci.test/9 failed", fatal, [1]),
+                ("red", "FAIL: gate", None, [2, 1])):
+            with self.subTest(kind):
+                io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1,
+                            builds=builds)
+                setattr(io, kind, [line])
+                _, _, st = self.run_drain(io)
+                self.assertEqual(([2, 1], closed), (io.started, st["closed"]))
+                if kind == "red":
+                    self.assertNotIn("red", st)
 
     def test_a_builder_that_commits_frees_its_slot_for_the_next_story_while_the_queue_lands(self):  # #1317
         order = []
@@ -405,6 +404,13 @@ class DrainCase(Patched):
             _, _, st = self.run_drain(io)
             self.assertEqual([(Path("/wt/1"), ""), (Path("/wt/1"), reason)], builds)
             self.assertEqual(([1], 2, []), (io.closed, st["sessions"], io.comments))
+        with self.subTest("the restarted builder gets stuck"):
+            io = FakeIo([issue(1)], builds={1: [
+                {"done": False, "reason": "claude exited 1"},
+                {"done": False, "stuck": True, "reason": "Stuck: same failure"}]})
+            _, _, st = self.run_drain(io)
+            self.assertEqual(([1, 1], [1], [(1, "Drain stopped: Stuck: same failure")]),
+                             (io.started, st["blocked"], io.comments))
 
     def test_a_second_crash_comments_the_blocker_starts_no_third_builder_and_moves_on(self):  # #1515
         dead = {"done": False, "reason": "out of budget"}
@@ -422,11 +428,6 @@ class DrainCase(Patched):
                 self.assertIn("out of budget", io.comments[0][1][:300])  # what a stopped row keeps
                 self.assertTrue(io.comments[0][1].startswith(start))
                 self.assertEqual(st["blocked"], [1])
-
-    def test_a_restarted_builder_that_gets_stuck_stops_with_that_reason(self):  # #1515
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}, {"done": False, "stuck": True, "reason": "Stuck: same failure"}]})
-        _, _, st = self.run_drain(io)
-        self.assertEqual(([1, 1], [1], [(1, "Drain stopped: Stuck: same failure")]), (io.started, st["blocked"], io.comments))
 
     def test_a_mate_whose_work_landed_under_a_lead_is_not_built_again(self):
         """#988: no builder starts, the story stays open on Ready, and one comment names the lead commit for the owner."""
@@ -507,16 +508,13 @@ class DrainCase(Patched):
         self.assertEqual([None, 2], seen)
         self.assertEqual(2, code)
 
-    def test_a_story_whose_files_area_names_a_folder_is_skipped(self):
-        """#1077: a folder-wide area overlapped every story and held a 4-builder drain to 1."""
+    def test_a_folder_wide_files_area_or_an_l_or_xl_size_is_skipped(self):
+        """A folder-wide area overlaps every story, and a large story is split first."""
         repo = temp_dir(self)
         (repo / "scripts" / "lib").mkdir(parents=True)
         wide = issue(1, body="Files area: scripts/lib, tests")
         self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo)[1])
         self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2), repo))
-
-    def test_an_l_or_xl_story_is_skipped_for_splitting(self):
-        """#1307: a large story is split into S and M stories before it costs anything."""
         for size in ("L", "XL"):
             reason = cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))
             self.assertIn("drain skips it until its Size is XS, S or M", reason[1])
@@ -1615,8 +1613,10 @@ class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
         io = FakeIo([a, b, c, d])
-        io.staged = lambda: True
         io.on_main = {1, 4}
+        cmd_drain.close_waiting_in_qa(io, io.list_open(), lambda _: None)
+        self.assertEqual([], io.closed)  # a repo with no engine branch
+        io.staged = lambda: True
         io.blocker = "the installed checkout is edited (a.py)"  # #2094: a blocked checkout closes nothing and the next read closes once it is clear
         lines, counted = [], []
         cmd_drain.close_waiting_in_qa(io, io.list_open(), lines.append, counted)
@@ -1652,12 +1652,6 @@ class CloseByScript(Patched):
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
             quiet(cmd_drain.drain, io, state(), sleep=naps.append)
         self.assertTrue(seen and seen[0])  # the first board read came after the sleep
-
-    def test_drain_start_leaves_qa_stories_alone_in_a_repo_with_no_engine_branch(self):
-        io = FakeIo([dict(issue(1), status="QA")])
-        io.on_main = {1}
-        cmd_drain.close_waiting_in_qa(io, io.list_open(), lambda _: None)
-        self.assertEqual([], io.closed)
 
 class NotTheStorysFailure(DrainStubs):
     """#1481: the loop holds a story whose failure the base shares, and counts it as one that tries again."""
