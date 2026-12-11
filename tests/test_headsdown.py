@@ -208,7 +208,7 @@ class TestHeadsDownReport(HeadsDownCase):
         clean.assert_called_once_with(apply=True)
         path = cmd_status.report_path()
         self.assertEqual(0, code)
-        self.assertEqual(cmd_headsdown.folder() / "report.md", path)
+        self.assertEqual(cmd_headsdown.record_path().parent / "report.md", path)
         self.assertIn(f"Report written to {path}", out)
         text = path.read_text()
         self.assertIn("### o/a", text)
@@ -539,7 +539,7 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         self.one(io)
         self.assertEqual(["a", "a", "a", "a"], io.started())
 
-    def test_a_reset_after_the_runs_end_is_recorded_and_not_waited_for(self):
+    def test_a_github_hold_reset_after_the_runs_end_is_recorded_and_the_repo_is_done_not_waited_for(self):
         io = FakeDrains(ticks=[both(low(7200), ending(a={"landed": 1}))])
         record = self.one(io, hours=1)
         self.assertEqual(["a"], io.started())
