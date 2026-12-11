@@ -1,5 +1,7 @@
 """The figures cmd_status shares with watch, the drain and the hooks."""
 
+import contextlib
+import io
 import os
 import re
 import sys
@@ -9,10 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_speed, cmd_status  # noqa: E402
+from lib import cmd_drain, cmd_speed, cmd_status, report_days  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -229,6 +231,72 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
         with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
+
+
+class TestReportDays(HomeCase):
+    DAY = "2026-12-07"
+
+    def rows(self):
+        stopped = {**stage("story-9", "stopped", "12:00", repo="a"), "reason": "usage limit",
+                   "at": f"{self.DAY}T12:00:00Z"}
+        validated = {"check": "validation", "at": f"{self.DAY}T11:00:00Z", "seconds": 300,
+                    "waited": 20}
+        return [{"story": "story-5", "round": 1, "kind": "build", "model": "sonnet", "slug": "o/a",
+                 "cost_usd": 1.5, "output": 100, "at": f"{self.DAY}T10:00:00Z"},
+                validated, stopped]
+
+    def total(self):
+        parts = {"builders": {"time": [3600.0], "tokens": [500], "dollars": [1.5]},
+                 "chats": {"time": [], "tokens": [200], "dollars": [0.1]}}
+        return [{"total": parts, "repos": {}, "chats": ""}]
+
+    def test_a_missing_source_is_unknown_and_a_known_figure_outlives_a_later_blank_read(self):
+        self.enterContext(mock.patch.object(report_days.local_config, "zone",
+                                            return_value=timezone.utc))
+        self.enterContext(mock.patch.object(cmd_status, "window_split",
+                                            return_value=self.total()))
+        self.enterContext(mock.patch.object(report_days, "_gh_count", return_value=None))
+        saved = report_days.save_day(self.DAY, rows=self.rows())  # gh cannot answer yet
+        self.assertIsNone(saved["completed"])
+        self.assertEqual(500, saved["builder_tokens"])
+        self.assertEqual(1.0, saved["active_hours"])
+        self.assertEqual({"sonnet": 100}, saved["model_tokens"])
+        self.assertEqual({"usage limit": 1}, saved["stops"])
+        self.assertEqual(1.5, saved["cost"])
+        with mock.patch.object(report_days, "_gh_count", side_effect=[5, 3, 1]):
+            report_days.save_day(self.DAY, rows=self.rows())  # gh now answers
+        grown = self.rows() + [{**self.rows()[2], "story": "story-10"}]  # a second stop that day
+        saved = report_days.save_day(self.DAY, rows=grown)
+        self.assertEqual({"usage limit": 2}, saved["stops"])
+        saved = report_days.save_day(self.DAY, rows=[])  # sources are gone; nothing is lost
+        self.assertEqual(5, saved["completed"])
+        self.assertEqual(500, saved["builder_tokens"])
+        self.assertEqual({"usage limit": 2}, saved["stops"])  # not replaced by the smaller count
+
+    def test_printed_lines_reuse_the_heads_down_reports_words_and_say_unknown_when_missing(self):
+        record = {"completed": 5, "added": 3, "not_planned": None, "builder_tokens": 500_000,
+                  "chat_tokens": 200_000, "model_tokens": {"sonnet": 100}, "active_hours": 1.0,
+                  "validation_seconds": 300, "validation_wait_seconds": 20,
+                  "stops": {"usage limit": 1}, "cost": 1.5}
+        text = "\n".join(report_days.day_lines(record))
+        self.assertIn(cmd_status.token_words(500_000), text)
+        self.assertIn(cmd_status.PRICE_NOTE, text)
+        self.assertIn("usage limit 1", text)
+        self.assertIn("not_planned unknown", text)
+        self.assertEqual(["- No record is saved for this day."], report_days.day_lines(None))
+
+    def test_command_report_catches_up_only_the_unsaved_day_and_rejects_bad_usage(self):
+        self.assertEqual(1, report_days.command_report(["--days", "0"]))
+        self.assertEqual(1, report_days.command_report(["bad"]))
+        now = 1_765_000_000.0
+        days = [report_days.day_of(now - 86400 * n) for n in (1, 2)]
+        report_days.failure_log.write_private(report_days.path(),
+                                              report_days.json.dumps({days[0]: {"completed": 9}}))
+        with mock.patch.object(report_days, "time", mock.Mock(time=lambda: now)), \
+                mock.patch.object(report_days, "save_day", return_value={}) as save, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, report_days.command_report(["--days", "2"]))
+        save.assert_called_once_with(days[1])
 
 
 if __name__ == "__main__":

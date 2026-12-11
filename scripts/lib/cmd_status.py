@@ -7,6 +7,7 @@ log, with no model call. `window_split` splits a window's time, tokens and API-p
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import re
@@ -1178,7 +1179,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
 
 
 def write_report(record: dict, opened=board_open) -> Path:
-    """Write the report of an ended run to report_path, mark it for the next new chat to show, and return the path."""
+    """Write the ended run's report, save its day, mark it unshown and return the path."""
     def read(source):
         try:
             return source()
@@ -1195,6 +1196,9 @@ def write_report(record: dict, opened=board_open) -> Path:
     path = report_path()
     failure_log.write_private(path, text)
     failure_log.write_private(path.with_suffix(".unshown"), "")
+    from lib import report_days  # it imports this module
+    with contextlib.suppress(Exception):  # the report is written; a figure fault never loses it
+        report_days.save_day(report_days.day_of(record["ended"]))
     return path
 
 

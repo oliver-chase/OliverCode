@@ -105,6 +105,9 @@ COMMANDS = [
      "Print the heads down report's speed and cost figures for REPO by day, or by 2-hour window"
      " with --days 1, with the stories closed on GitHub and what each chat session on this machine"
      " spent"),
+    ("olivercode report [--days N]",
+     "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
+     " for the last N days (7 unset), catching up any day not yet saved"),
     ("olivercode docs-check", "Compare the launcher's command table, the gates table and the skills index against README.md and the docs, and fail on every miss with its fix"),
     ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
