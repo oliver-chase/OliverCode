@@ -418,12 +418,13 @@ class TestClosedStorySweep(Base):
         super().setUp()
         import log_action
         self.trees = temp_dir(self).resolve()
+        self.gh = mock.Mock(return_value=mock.Mock(returncode=0))
         slug = lambda repo, **kw: f"o/{Path(repo).name}"
         for patch in (mock.patch.object(repo_state, "origin", side_effect=slug),
                       mock.patch.object(open_issues, "fetch", return_value=[{"number": 8}]),
                       mock.patch.object(placement, "_open_pr", return_value=False),
                       mock.patch.object(log_action, "write_refusal", return_value=""),
-                      mock.patch.object(intake, "gh_api", return_value=mock.Mock(returncode=0))):
+                      mock.patch.object(log_action, "gh_api", self.gh)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -474,7 +475,7 @@ class TestClosedStorySweep(Base):
             self.assertIn(f"{tips[repo.name]} refs/heads/story/7", heads)
             self.assertIn("refs/remotes/origin/story/7", heads)
         self.assertEqual(([*sorted(every)], [*sorted(every)]), self.left(stranger))
-        posts = [c.args[0] for c in intake.gh_api.call_args_list]
+        posts = [c.args[0] for c in self.gh.call_args_list]
         wanted = {f"repos/o/{r.name}/issues/7/comments" for r in repos}
         self.assertEqual(wanted, {p[0] for p in posts})
         said = next(p[2] for p in posts if "/one/" in p[0])

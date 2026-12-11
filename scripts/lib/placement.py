@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
-from lib import gitfiles, repo_state
+from lib import failure_log, gitfiles, repo_state
 
 FRESH_HOURS = 2
 
@@ -428,8 +428,7 @@ def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
 
 def _remove_closed(main: Path, slug: str, gone: list[tuple]) -> list[str]:
     """Bundle the refs of `gone`, `sweep`'s rows, then remove them. No bundle, no removal."""
-    from log_action import write_refusal  # noqa: PLC0415 -- log_action reaches this module
-    from lib import failure_log, intake
+    from log_action import gh_api, write_refusal  # noqa: PLC0415 -- it reaches this module
     bundle = failure_log.home() / "backups" / f"{main.name}-{time.time_ns()}.bundle"
     bundle.parent.mkdir(parents=True, exist_ok=True)
     every = (ref for row in gone for ref in row[2])
@@ -454,12 +453,12 @@ def _remove_closed(main: Path, slug: str, gone: list[tuple]) -> list[str]:
             told.setdefault(n, []).append(what)
         if _reading and _reading[-1] is not None and path and not path.exists():
             _reading[-1] = [w for w in _reading[-1] if w.path.resolve() != path.resolve()]
-    refused = write_refusal(slug, main, intake.gh_api) if told else ""
+    refused = write_refusal(slug, main) if told else ""
     for n, removed in told.items():
         text = (f"OliverCode removed {', '.join(removed)} for this closed story. "
                 f"The refs are saved in {bundle}.").replace(str(Path.home()), "~")  # no home path
         post = [f"repos/{slug}/issues/{n}/comments", "-f", f"body={text}"]
-        if refused or intake.gh_api(post).returncode:
+        if refused or gh_api(post).returncode:
             lines.append(f"FAILED {main.name}: no comment on story #{n}; bundle {bundle}")
     return lines
 
