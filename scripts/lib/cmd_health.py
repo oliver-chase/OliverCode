@@ -69,10 +69,11 @@ def _check_schedules() -> Tally:
     return sum(((fail if f.level == "FAIL" else warn)(f"{f.task}: {f.text}") for f in found), NOTHING)
 
 
-def command_health(daily_run: bool = False) -> int:
+def command_health(daily_run: bool = False, skip_settings: bool = False) -> int:
     """Run every check on this machine's setup and print one summary; 1 when a check failed. The daily run passes `daily_run`:
     maintain's own steps already report the memory pressure and the state folder, so health skips the pressure reading and names
-    no command for the state folder."""
+    no command for the state folder. `skip_settings` leaves out the install settings check while a run builds (its gates and tests
+    would take the builders' cores)."""
     print("OliverCode Health Check")
     print("=" * 40)
     info(role_line())
@@ -101,7 +102,8 @@ def command_health(daily_run: bool = False) -> int:
     total += _check_memory(OC_ROOT)
     total += _check_memory_link(OC_ROOT)
     total += _check_clean_clone_suite()
-    total += _check_install_settings()
+    if not skip_settings:
+        total += _check_install_settings()
     total += _check_git_identity()
     total += _check_error_epic([(OC_ROOT.name, OC_ROOT), *private.items()])
     total += _check_standards(OC_ROOT, private)

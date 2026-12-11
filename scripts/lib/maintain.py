@@ -21,7 +21,6 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
-from lib.health_report import Tally
 from lib import gh_budget
 from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import repo_gates, repo_repair, repo_state, run_lock
@@ -430,15 +429,11 @@ def check_health(daily: dict | None = None, cfg: placement.Config | None = None)
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
     building = _building()
-    skip = contextlib.nullcontext()
     if building:  # the landing check's gates and tests would take the builders' cores
-        # shortcut: health has no canary switch, so swap the check; add one for a 2nd caller
-        from unittest import mock
-        skip = mock.patch("lib.cmd_health._check_install_settings", return_value=Tally())
         names = ", ".join(building)
         print(f"maintain: health's gate and test runs skipped while a run builds in {names}")
-    with contextlib.redirect_stdout(out), skip:
-        code = command_health(daily_run=True)
+    with contextlib.redirect_stdout(out):
+        code = command_health(daily_run=True, skip_settings=bool(building))
     printed = [l.strip() for l in out.getvalue().splitlines()]
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
