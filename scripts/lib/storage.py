@@ -1,6 +1,7 @@
 """What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
-`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, bar the dated backups past the owner's keep rule (#2002), and
+`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other
+large folders and removes none of them, bar the replaced and old backups in the OliverCode home, and
 `clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain_state.check_state calls all three, and a drain
 calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` and `Problem` serve maintain too, which imports this module.
 """
@@ -25,14 +26,15 @@ from lib import failure_log, gitfiles, local_config, placement, run_scope, proce
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
 LEFT_STEP = "run leftovers"
 CACHE_STEP = "tool cache"
-BACKUP_STEP = "backups"  # the owner question about dated backups past the keep rule; its kind is maintain-backups (#2002)
-BACKUP_ACTION = "keep-newest-3-and-7-days"  # the standing action: the newest KEEP_NEWEST dated backups and any under KEEP_SECONDS stay
-KEEP_NEWEST = 3
-KEEP_SECONDS = 7 * 86400
-LOG_SECONDS = 14 * 86400  # a land log is unchanged this long before it is removed
+BACKUP_STEP = "backups"
+LOG_SECONDS = 14 * 86400  # a land log or a backup is unchanged this long before it is removed
 BASE_SECONDS = 3 * 86400  # and a base worktree this long
 # land-REPO-STORY.log, and landSTORY.log. Its .lock goes with it unless a land holds it.
 LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
+# the other files lands and drains leave in the land folder: locks, handovers and lead outputs
+LAND_LEFT = re.compile(r"land(-.+-)?\d+\.lock|(handover|lead|out|rerun)[\w-]*\.(md|out|txt)")
+# `name.<stamp>` in the backups folder is one copy of the file `name`
+ROLLED = re.compile(r"(.+?\.(?:log|json|jsonl))\.\d[\d-]*\D*")
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name drain_io gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
@@ -160,12 +162,13 @@ def free_bytes() -> int | None:
         return None
 
 
-def _old_land_log(path: Path) -> bool:
+def _old_land_log(path: Path, form: re.Pattern = LAND_LOG) -> bool:
     try:
         regular = stat.S_ISREG(path.lstat().st_mode)
     except OSError:
         return False
-    return regular and bool(LAND_LOG.fullmatch(path.name)) and unchanged_since(path, time.time() - LOG_SECONDS)
+    named = regular and bool(form.fullmatch(path.name))
+    return named and unchanged_since(path, time.time() - LOG_SECONDS)
 
 
 def _old_base_worktree(path: Path) -> bool:
@@ -225,7 +228,15 @@ def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> l
              (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
     found = [problem for folder, what, ours, remove in kinds
              for problem in sweep(fix, [folder], what, ours, remove, step, size)]
-    from lib.maintain_state import LOG_QUIET_SECONDS, cut_log  # lazy: it imports this module
+    from lib.maintain_state import LOG_QUIET_SECONDS, _free_lock, cut_log  # lazy: it imports this
+
+    def left(p: Path) -> bool:
+        return _old_land_log(p, LAND_LEFT)
+
+    def drop(p: Path) -> None:  # a lock a land holds stays
+        _free_lock(p, remove=True) if p.suffix == ".lock" else p.unlink()
+
+    found += sweep(fix, [land], "old land lock, handover or lead file(s)", left, drop, step, size)
     for repo in repos:
         repo, freed, folders = repo.resolve(), 0, []
         try:
@@ -281,28 +292,25 @@ def _report(text: str) -> Problem:
 
 
 def _retention(fix: bool, hub: Path) -> list[Problem]:
-    """The dated backups in `hub` past the keep rule: all but the newest KEEP_NEWEST, and unchanged for KEEP_SECONDS. With the owner's standing rule
-    for maintain-backups they are removed as old logs are, and without one they are one owner question naming each with its size (#2002)."""
-    if not os.path.lexists(hub):
+    """A backup in `hub` goes once a newer copy of the same file is there, or once it is unchanged
+    for LOG_SECONDS. The rolled run logs are left: they are history that is summarized first."""
+    if not os.path.isdir(hub):
         return []
     try:
-        entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime, reverse=True)
+        entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime)
     except OSError as exc:
-        return [_report(f"dated backups: {hub} cannot be listed: {exc}")]
-    old = [p for p in entries[KEEP_NEWEST:] if unchanged_since(p, time.time() - KEEP_SECONDS)]
-    if not old:
-        return []
-    rule = local_config.standing("maintain-backups")
-    if rule and rule["action"] == BACKUP_ACTION:
-        chosen = {p.name for p in old}
-        def ours(p: Path) -> bool:  # a backup touched after it was listed stays
-            return p.name in chosen and unchanged_since(p, time.time() - KEEP_SECONDS)
-        return sweep(fix, [hub], "old backup(s)", ours, remove_temp, BACKUP_STEP,
-                              lambda paths: f" ({readable(_size(paths))})")
-    listing = ", ".join(f"{p.name} {readable(measure(p))}" for p in old)
-    return [Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than {KEEP_SECONDS // 86400} days, "
-                             f"{readable(_size(old))} in all: {listing}. Recommended: `olivercode owner done maintain-backups --always {BACKUP_ACTION}`, "
-                             f"which keeps the newest {KEEP_NEWEST} and any under {KEEP_SECONDS // 86400} days and removes the rest")]
+        return [_report(f"backups: {hub} cannot be listed: {exc}")]
+    newest = {m[1]: p.name for p in entries if (m := ROLLED.fullmatch(p.name))}
+
+    def ours(p: Path) -> bool:
+        if p.name.startswith("run-log.jsonl."):
+            return False
+        copy = ROLLED.fullmatch(p.name)
+        replaced = bool(copy) and newest.get(copy[1], p.name) != p.name
+        return replaced or unchanged_since(p, time.time() - LOG_SECONDS)
+
+    return sweep(fix, [hub], "backup(s) replaced or past 14 days", ours, remove_temp, BACKUP_STEP,
+                 lambda paths: f" ({readable(_size(paths))})")
 
 
 def sizes(repo_root: Path, fix: bool = False) -> list[Problem]:

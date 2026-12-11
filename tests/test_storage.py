@@ -218,8 +218,6 @@ class Sizes(Case):
         super().setUp()
         self.base, self.repos = self.tmp / "tmp", self.tmp / "repos"
         self.patch(mock.patch.object(run_scope, "BASE", str(self.base)))
-        self.ages = {}  # days old, by backup folder name
-        self.patch(mock.patch.object(storage, "unchanged_since", side_effect=lambda path, cutoff: time.time() - self.ages[path.name] * DAY < cutoff))  # ctime is now, so the age is stubbed and compared to the cutoff given
 
     def test_each_folder_that_exists_is_reported_with_its_size_and_none_is_removed_counted_or_queued(self):
         support = self.user / "Library" / "Application Support" / "Claude"
@@ -244,55 +242,6 @@ class Sizes(Case):
         self.assertEqual([], failure_log.entries())
         self.assertEqual([], cmd_owner.items())
         self.assertTrue(all(f.exists() for f in files))
-
-    def aged(self, name, days, hub="backups"):
-        """A dated backup folder with a file in it, last changed `days` ago. Its mtime orders the folders; its age is in self.ages."""
-        folder = self.home / hub / name
-        inner = self.file(folder / "copy.json", "x" * 1024)
-        for path in (inner, folder):
-            os.utime(path, (time.time() - days * DAY,) * 2)
-        self.ages[name] = days
-        return folder
-
-    def test_dated_backups_past_the_keep_rule_are_one_question_until_the_owner_sets_the_rule_then_removed(self):
-        new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 7 - 60 / DAY)]  # the newest 3 stay, and d a minute short of 7 days stays
-        old = [self.aged("e", 7 + 60 / DAY), self.aged("f", 30)]  # e a minute past 7 days goes
-        third = [self.aged(name, days, "hub") for name, days in (("i", 1), ("j", 2), ("g", 8), ("h", 9))]  # g is the third newest and past 7 days, so it stays; h, the fourth, goes
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}):  # no rule yet
-            [third_question] = storage._retention(False, self.home / "hub")
-            self.assertIn("1 dated backup(s) in", third_question.text)
-            self.assertIn("h 1.0 KB", third_question.text)
-            self.assertTrue(all(p.exists() for p in third))
-            [question] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
-            self.assertEqual((False, False), (question.fixable, question.fixed))
-            self.assertIn("2 dated backup(s) in", question.text)
-            self.assertIn("e 1.0 KB, f 1.0 KB", question.text)
-            self.assertIn("maintain-backups --always keep-newest-3-and-7-days", question.text)
-            self.assertTrue(all(p.exists() for p in (*new, *old)))
-            local_config.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
-            [check] = [p for p in storage.sizes(self.repos) if p.step == storage.BACKUP_STEP]
-            self.assertEqual((True, False, "2 old backup(s) (2.0 KB): e, f"), (check.fixable, check.fixed, check.text))
-            self.assertTrue(all(p.exists() for p in (*new, *old)))
-            [gone] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
-        self.assertEqual((True, "2 old backup(s) removed: e, f"), (gone.fixed, gone.text))
-        self.assertIn(storage.BACKUP_STEP, maintain.MACHINE_STEPS)  # so the daily run closes the owner question once the folders are gone
-        self.assertTrue(all(p.exists() for p in new))
-        self.assertFalse(any(p.exists() for p in old))
-
-    def test_a_backup_touched_after_the_listing_stays(self):
-        for name, days in (("a", 1), ("b", 2), ("c", 3), ("e", 8), ("f", 30)):
-            self.aged(name, days)
-
-        def touch_f(paths):  # the owner opens f between the listing and its removal
-            self.ages["f"] = 0
-            return []
-        config = {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}
-        held = mock.patch.object(storage.run_scope, "held", side_effect=touch_f)
-        with mock.patch.dict(os.environ, config), held:
-            local_config.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
-            storage._retention(True, self.home / "backups")
-        self.assertEqual((False, True), ((self.home / "backups" / "e").exists(),
-                                         (self.home / "backups" / "f").exists()))
 
     def test_under_the_floor_after_the_cleanups_one_line_says_builders_cannot_start_and_names_the_three_largest(self):
         self.free.return_value = 9 * GB

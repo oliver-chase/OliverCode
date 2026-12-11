@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from lib import failure_log, placement, run_scope, storage
+from lib import cmd_owner, failure_log, placement, run_scope, storage
 from lib.storage import Problem, names, remove_temp, sweep, unchanged_since
 
 
@@ -56,19 +56,13 @@ def _size_mtime(path: Path) -> tuple[int, float]:
 
 
 def cut_log(path: Path, cap: int) -> None:
-    """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
-    log's cut lines are saved in its backups folder first, and a cut that cannot save them leaves the log whole."""
+    """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a
+    process that holds it open keeps its handle. The cut lines are saved nowhere."""
     data = path.read_bytes()
     start = max(len(data) - cap, 0)
     if start and data[start - 1:start] != b"\n":  # the window starts mid-line, so that line is cut too
         newline = data.find(b"\n", start)
         start = len(data) if newline < 0 else newline + 1
-    if path.name == "failures.log":
-        try:
-            failure_log.cut(path, data[start:], data[:start])
-        except OSError:
-            pass  # the log stays whole, so the problem check_state reports stays unfixed
-        return
     path.write_bytes(data[start:])
 
 
@@ -116,6 +110,9 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()
         from lib.maintain import _repos  # lazy: maintain imports this module
+        if fix and (dropped := cmd_owner.compact()):
+            text = f"{dropped} owner queue line(s) of closed questions dropped"
+            found.append(Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text))
         found += [*storage.prune(fix, home / "land", cfg.worktrees, _repos(cfg)),
                   *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last
     return found

@@ -106,6 +106,8 @@ Managed files stay byte-identical across repos where `shared/project-bootstrap-m
 
 OliverCode's `.gitignore` names `.claude-optimization/memory/`, `.claude-optimization/state/`, `scratch/` and `olivercode.local.json`.
 
+Git history and the Trash are the undo. A story copies aside only what git does not hold. It keeps one copy, which replaces any earlier one, and removes that copy once the story lands.
+
 ## No icons
 
 Zero emojis, icons or pictographs appear in code, comments, commits, documents or chat. No hook enforces it, so review does.

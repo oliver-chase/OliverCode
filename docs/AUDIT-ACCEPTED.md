@@ -110,3 +110,7 @@ Accepted: one-caller scripts/lib/maintain.py - check_stashes is one maintain ste
 Accepted: one-caller scripts/lib/bug_speed.py - _fall keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)
 Accepted: one-caller scripts/lib/bug_speed.py - pace_said keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)
 Accepted: one-caller scripts/lib/bug_speed.py - run_pace keeps command_drain inside the length the gate enforces and its figures beside the other speed code (#2815)
+
+## Land leftovers (#2777)
+
+Accepted: one-caller scripts/lib/storage.py - _old_land_log is the sweep rule for land logs, passed to sweep by name, and the leftover rule reuses it with its own name form

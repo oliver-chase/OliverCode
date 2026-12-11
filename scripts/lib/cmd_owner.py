@@ -29,6 +29,7 @@ USAGE = """Usage:
   olivercode owner done ID|KIND [--answer "TEXT"] [--always ACTION]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
+KEEP_CLOSED = timedelta(days=30)  # a closed question is dropped after this
 
 
 def path() -> Path:
@@ -126,7 +127,10 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
 
 
 def close(item_id: int, reason: str = "", answer: str = "") -> None:
-    _append({"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"), "reason": reason, **({"answer": answer} if answer else {})})
+    line = {"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"),
+            "reason": reason, **({"answer": answer} if answer else {})}
+    with failure_log.locked(path()):  # so compact never rewrites over it
+        _append(line)
 
 
 def close_key(key: str, reason: str) -> None:
@@ -138,7 +142,31 @@ def close_key(key: str, reason: str) -> None:
 
 def mark_gone(item_id: int) -> None:
     """Record on a closed line that its problem stopped being reported, so a return of it is queued again."""
-    _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
+    with failure_log.locked(path()):
+        _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
+
+
+def compact() -> int:
+    """Rewrite the queue with one line per id and without the rows closed over KEEP_CLOSED ago,
+    and return how many lines went. The highest id stays, so the next one still counts up from it,
+    and so does a maintain answer whose problem is still reported, so it is not asked again."""
+    cutoff = (_now() - KEEP_CLOSED).isoformat(timespec="seconds")
+    with failure_log.locked(path()):
+        lines, latest = _lines(), {}
+        for line in lines:
+            latest[line["id"]] = {**latest.get(line["id"], {}), **line}
+        top = max(latest, default=0)
+        kept = []
+        for i, item in sorted(latest.items()):
+            closed = item.get("status") in ("done", "info")
+            held = item.get("answer") and not item.get("gone") and item.get("session") == "maintain"
+            since = item.get("closed", item.get("created", ""))
+            if i == top or held or not closed or since >= cutoff:
+                kept.append(item)
+        if len(kept) < len(lines):
+            text = "".join(json.dumps(i) + "\n" for i in kept)
+            failure_log.write_private(path(), text)
+    return len(lines) - len(kept)
 
 
 def open_items() -> list[dict]:

@@ -1470,33 +1470,6 @@ class TestStateFolder(Base):
         self.assertTrue(found[0].fixed)
         self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
 
-    def test_a_failure_log_cut_keeps_the_lines_it_removes_under_a_new_name_each_time(self):
-        log = self.home / "failures.log"
-        lines = [f"line {n:03d}\n" for n in range(40)]
-        log.write_text("".join(lines))
-        os.utime(log, (1, 1))
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertTrue(found[0].fixed)
-        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
-        saved = list((self.home / "backups").iterdir())
-        self.assertEqual(["".join(lines[:-11])], [p.read_text() for p in saved])
-        log.write_text("".join(lines))
-        os.utime(log, (1, 1))
-        maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertEqual(2, len(list((self.home / "backups").iterdir())))
-        self.assertIn(saved[0], (self.home / "backups").iterdir())
-
-    def test_a_failure_log_that_cannot_keep_its_cut_lines_is_left_whole_and_stays_unfixed(self):
-        log = self.home / "failures.log"
-        text = "".join(f"line {n:03d}\n" for n in range(40))
-        log.write_text(text)
-        os.utime(log, (1, 1))
-        (self.home / "backups").write_text("not a folder")
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertEqual(1, len(found))
-        self.assertFalse(found[0].fixed)
-        self.assertEqual(text, log.read_text())
-
     def test_a_log_written_within_the_last_hour_is_left_and_a_clean_home_reports_nothing(self):
         log = self.home / "maintenance.log"
         log.write_text("short\n")
