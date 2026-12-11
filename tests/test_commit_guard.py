@@ -53,7 +53,8 @@ class TestCommitGuard(RepoCase):
         "git -c alias.ci='!git -c alias.ci=\"commit -n\" ci' ci -m x", "V='commit -n' git --config-env=alias.ci=V ci -m x",
         "/usr/bin/git commit -n -m x", "echo `git commit -n -m x`",
         "git commit -n -F - <<EOF\nit's here\nEOF", "if true; then git commit -n; fi", "! git commit -n",
-        "for f in a; do git commit -n; done", "bash <<EOF\ngit commit -n\nEOF",
+        "for f in a; do git commit -n; done", "bash <<EOF\ngit commit -n\nEOF", "function f { git commit -n; }; f",
+        "if true; then bash <<EOF\ngit commit -n\nEOF\nfi", "{ git commit -n; }", "while :; do git commit -n; done",
     )
     OVERRIDES = (
         "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x",

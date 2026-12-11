@@ -20,21 +20,13 @@ from lib import failure_log, gh_budget, gh_cost, gitfiles, policy
 GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
 
 
-LEADERS = ("env", "time", "timeout", "nice", "nohup", "sudo", "command", "exec")
 # The xargs options whose value is the next word, which would otherwise read as the command it runs.
 XARGS_VALUE_FLAGS = {"-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-s"}
 # A substitution inside double quotes, which the lexer keeps within its word although the shell runs it.
 SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
-# Group 1 is quoted or escaped text, which stays, and group 2 the inside of a backtick substitution outside it.
-BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
+CLOSERS = ("fi", "done", "esac")
 # Follows a double-quoted text holding substitutions, so each stays with the word it came from.
 MARK = re.compile("\x01(\\d+)\x01")
-
-
-def strip_heredocs(command: str) -> str:
-    """The command without heredoc bodies. A body is text for a program, such as a script a command writes or runs,
-    and none of its lines is a command the shell runs, so a line that starts with `gh` there is not a gh call."""
-    return policy.HEREDOC.sub(lambda m: m.group(0)[:m.group(0).index("\n")], command)
 
 
 def _shell_options(args: list[str]) -> tuple[list[str], list[str]]:
@@ -50,9 +42,7 @@ def _steps(command: str, repeated: bool = False):
     """(words, words past an interpreter, repeated) for each command the shell would run, with leading shell words,
     wrappers and variable assignments removed. `repeated` marks a command in a loop or run by xargs."""
     bodies = list(policy.shell_heredoc_bodies(command))  # a heredoc a shell reads is a script of commands
-    command = policy.COMMENT.sub(lambda m: m.group(1) or "", strip_heredocs(command)).replace("\\\n", "")
-    # Backticks are read as $(...), so a step either form cuts ends in `$`.
-    command = BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", command)
+    command = policy.spell_backticks(policy.read_line(command))
     quoted: list[list[str]] = []
 
     def mark(m: re.Match) -> str:
@@ -64,7 +54,7 @@ def _steps(command: str, repeated: bool = False):
         return f"{text}\x01{len(quoted) - 1}\x01"
 
     try:
-        parts = list(policy.lex(policy.FD_FILE.sub(r"\1", policy.FD_COPY.sub("", policy.COMMENT.sub(mark, command)))))
+        parts = list(policy.lex(policy.COMMENT.sub(mark, command)))
     except ValueError:  # one unreadable line must not hide the others
         parts = []
         for part in re.split(r"&&|\|\||[;|\n`()]", command):
@@ -77,14 +67,16 @@ def _steps(command: str, repeated: bool = False):
         inside = [body for w in words for i in MARK.findall(w) for body in quoted[int(i)]]
         words = [MARK.sub("", w) for w in words]
         opens = piped = False
-        while words:
-            if os.path.basename(words[0]) == "xargs":
+        while words and words[0] not in CLOSERS:  # a closer keeps its redirects, so `done < list` is no step of its own
+            rest = policy.unwrap(words)[1]  # past shell keywords, wrappers and assignments
+            if rest != words:
+                stepped = words[:len(words) - len(rest)]
+                opens, words = opens or bool({"while", "until"} & set(stepped)), rest
+            elif os.path.basename(words[0]) == "xargs":
                 piped, words = True, words[1:]
                 while words and words[0].startswith("-"):
                     words = words[2 if words[0] in XARGS_VALUE_FLAGS else 1:]
-            elif (os.path.basename(words[0]) in LEADERS or words[0] in policy.KEYWORDS
-                  or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]) or re.fullmatch(r"-\S+|\d+[smh]?", words[0])):
-                opens = opens or words[0] in ("while", "until")
+            elif re.fullmatch(r"-\S+|\d+[smh]?", words[0]):  # a wrapper option or duration unwrap left
                 words = words[1:]
             else:
                 break
@@ -240,7 +232,7 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
 def count_writes(command: str, cwd: str = "", depth: int = 0, steps: list | None = None) -> int | None:
     """How many writes to GitHub a command sends, or None when the number cannot be read: a write in a loop, run by
     xargs, or in a shell script that git does not track. `steps` is the command's _steps when the caller built them."""
-    here, total, plain = Path(cwd or "."), 0, strip_heredocs(command)
+    here, total, plain = Path(cwd or "."), 0, policy.read_line(command)
     for raw, words, repeated in _steps(command) if steps is None else steps:
         if raw[0] == "cd" and raw[1:]:
             here = here / os.path.expanduser(os.path.expandvars(raw[-1]))
@@ -256,7 +248,7 @@ def count_writes(command: str, cwd: str = "", depth: int = 0, steps: list | None
 ONE_PER_COMMAND = ("The GitHub writes in this command cannot be counted: one runs in a loop, through xargs or from a shell script git "
                    "does not track. Send one write per command. See docs/RULES.md, Execution.")
 # A step that starts with one of these is part of a compound command, so replacing it would break the shell syntax.
-COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "done", "fi", "esac"}
+COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "function"}
 
 
 def refusal(command: str, session: str = "", cwd: str = "", steps: list | None = None) -> str:

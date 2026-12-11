@@ -26,9 +26,16 @@ class TestMainCheckout(Base):
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
             def why(command):
                 return main_checkout.reason({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(work)})
-            for command in ("sed -i s/a/b/ a.txt", "echo hi > a.txt", "echo hi >> a.txt", "printf x | tee a.txt", "cp /etc/hosts a.txt"):
+            for command in ("sed -i s/a/b/ a.txt", "echo hi > a.txt", "echo hi >> a.txt", "printf x | tee a.txt", "cp /etc/hosts a.txt",
+                            "if true\nthen\n  printf x | tee a.txt\nfi", "{ echo hi; } > a.txt", "function f { touch b.txt; }",
+                            "cat <<EOF | sh\necho hi > a.txt\nEOF", ". /dev/stdin <<EOF\necho hi > a.txt\nEOF", "cat <<EOF\n$(echo hi > a.txt)\nEOF",
+                            "bash <<EOF\necho\ntee a.txt\nEOF",
+                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF",
+                            "echo ok # <<EOF\necho hi > a.txt\nEOF",
+                            "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB"):
                 self.assertIn("git worktree add", why(command), command)
-            for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr"):
+            for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr",
+                            'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF"):
                 self.assertEqual("", why(command), command)
 
     def test_an_edit_or_commit_in_a_fleet_main_checkout_is_refused_and_names_the_fix(self):

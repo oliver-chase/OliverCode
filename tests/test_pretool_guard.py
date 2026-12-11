@@ -156,6 +156,7 @@ class TestAgentDefaultModel(unittest.TestCase):
         cases = [("python3 -m unittest discover -s tests", True),
                  ("bash scripts/validate.sh", True), ("./scripts/validate.sh", True),
                  ("cd x && scripts/validate.sh", True), ("A=1 scripts/validate.sh", True),
+                 ("if true; then scripts/validate.sh; fi", True), ("function f { ./scripts/validate.sh; }", True),
                  ("git add scripts/validate.sh", False), ("grep -n q scripts/validate.sh", False),
                  (many, True), (few, False), ("git status", False)]
         headless = {failure_log.HEADLESS_ENV: "1"}

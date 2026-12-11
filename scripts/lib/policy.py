@@ -30,17 +30,21 @@ OPERANDS = {"timeout": 1, "gtimeout": 1}
 WRAPPERS = set(VALUE_OPTIONS)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 OPERATOR_CHARS = ";&|()`\n"
+REDIRECT_CHARS = "();<>|&\n"  # for a write guard: `<` and `>` also stand as their own words
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # A redirect such as 2>&1, >&2 or &>file holds `&`, which the lexer would read as an operator. A descriptor
 # copy writes no file and is dropped, and &> and &>> become the file redirects > and >>.
 FD_COPY = re.compile(r"\d*[<>]&(?:\d+-?|-)(?=\s|$|[;&|)])")
 FD_FILE = re.compile(r"&(>>?)")
-# A heredoc's body is data for the command, unless a shell reads it as its script (_shell_heredoc_bodies).
+# A heredoc's body is data for the command, unless a shell reads it as its script (shell_heredoc_bodies).
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
-# What the headless download rule reads past or rewrites before it parses a line.
-KEYWORDS = {"do", "then", "if", "elif", "else", "while", "until", "!", "{", "}"}
+# The shell words that stand before the command they run, or close a compound command ahead of its redirects.
+KEYWORDS = {"do", "then", "if", "elif", "else", "while", "until", "!", "{", "}", "fi", "done", "esac"}
 COMMENT = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""")  # group 1 is quoted or escaped text, which stays
-BACKTICKS = re.compile(r"`([^`]*)`")
+# Group 1 is quoted or escaped text, which stays, and group 2 the inside of a backtick substitution outside it.
+BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
+# A `NAME()` header declares a function and runs nothing, so only its body is read. Group 1 is quoted or escaped text.
+DEFINITION = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|(){}])(?:function[ \t]+)?[^\s;&|()<>'"\\=$]+[ \t]*\(\)(?=\s*[{(])""")
 
 DEFAULT = {
     "version": 1,
@@ -94,16 +98,21 @@ def write_default(root: Path) -> Path:
 
 
 def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
-    """(environment assignments, the words from the command a wrapper runs). `nice -n 5 timeout 9 git x`
-    gives ([], ["git", "x"]), so a guard sees the command and not the wrapper's own arguments."""
+    """(environment assignments, the words from the command that runs). Shell keywords, braces, `function NAME` and
+    wrappers are stepped past, so `then nice -n 5 timeout 9 git x` gives ([], ["git", "x"])."""
     env: list[str] = []
     while words:
         w = words[0]
+        name = os.path.basename(w)
         if ASSIGNMENT.match(w):
             env.append(w)
             words = words[1:]
-        elif w in WRAPPERS:
-            name, words = w, words[1:]
+        elif w in KEYWORDS:
+            words = words[1:]
+        elif w == "function":
+            words = words[2:]
+        elif name in WRAPPERS:
+            words = words[1:]
             while words and words[0].startswith("-"):
                 option, words = words[0], words[1:]
                 if option in VALUE_OPTIONS[name] and words:
@@ -115,14 +124,40 @@ def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
     return env, words
 
 
-def _normalize(command: str) -> str:
-    """The line with each heredoc body cut to its first line and the FD redirections dropped."""
-    command = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
+def _drop_heredoc_comments(command: str) -> str:
+    """The text without the comments that hold `<<`, which open no heredoc and must not swallow the lines after them."""
+    return COMMENT.sub(lambda m: m.group(1) or ("" if "<<" in m.group(0) else m.group(0)), command)
+
+
+def _cut_heredocs(command: str) -> str:
+    """The line with each heredoc body cut to its first line."""
+    return HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], _drop_heredoc_comments(command))
+
+
+def _drop_fd(command: str) -> str:
     return FD_FILE.sub(r"\1", FD_COPY.sub("", command))
 
 
+def _uncomment(command: str) -> str:
+    """The text with comments and function headers dropped and continued lines joined."""
+    command = COMMENT.sub(lambda m: m.group(1) or "", command).replace("\\\n", "")
+    return DEFINITION.sub(lambda m: m.group(1) or "", command)
+
+
+def spell_backticks(command: str) -> str:
+    """The text without comments and with backticks written as $(...), for a guard that must see where a substitution
+    cut a word: it then ends in `$`. The others split at the backtick, so `rm -rf ~/`x`` still names `~/`."""
+    return BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", COMMENT.sub(lambda m: m.group(1) or "", command))
+
+
+def read_line(command: str, bodies: bool = False) -> str:
+    """The line as every guard reads it. A heredoc body is data and is cut, unless `bodies` keeps it for a guard that
+    reads it as lines."""
+    return _drop_fd(_uncomment(command if bodies else _cut_heredocs(command)))
+
+
 def _segments(command: str):
-    return lex(_normalize(command))
+    return lex(read_line(command))
 
 segments = _segments  # the public name for the hooks outside this module that split a command
 
@@ -133,14 +168,16 @@ def _c_script(rest: list[str]) -> str | None:
     return rest[idx + 1] if idx is not None and idx + 1 < len(rest) else None
 
 
-def lex(command: str):
+def lex(command: str, punctuation: str = OPERATOR_CHARS):
     """The simple commands in `command`, each as its list of words. A quoted separator stays in its word."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=OPERATOR_CHARS)
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=punctuation)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
     words: list[str] = []
-    for token in lex:
+    # A newline lexes as one token with the punctuation beside it, such as `\n>`, so it is split off again.
+    tokens = (part for t in lexer for part in (re.findall(r"\n|[^\n]+", t) if t and set(t) <= set(punctuation) else [t]))
+    for token in tokens:
         if token and set(token) <= set(OPERATOR_CHARS):
             if words:
                 yield words
@@ -151,79 +188,89 @@ def lex(command: str):
         yield words
 
 
-def lex_uncommented(command: str):
-    """`lex` after dropping each unquoted `# comment` to the line end, so only command words remain."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, "#"
-    return lex("".join(f" {shlex.quote(t)}" if t.strip(OPERATOR_CHARS) else f" {t}" for t in lexer))
+def _body(heredoc: re.Match) -> str:
+    return heredoc.group(0).partition("\n")[2].rsplit("\n", 1)[0]
+
+
+def write_segments(command: str, depth: int = 0):
+    """The simple commands a write guard reads, each redirect operator its own word. A heredoc body no shell runs is
+    read too, with its newlines inside the words, since a `>` there may write through a pipe or a substitution. Its
+    first words are data after `:` and run nothing."""
+    found = list(lex(read_line(command), REDIRECT_CHARS))
+    run = list(shell_heredoc_bodies(command))
+    for match in HEREDOC.finditer(_drop_heredoc_comments(command)):
+        body = _body(match)
+        try:  # an odd quote in one body must not hide the writes of the line and the other bodies
+            if body in run and depth < 2:
+                found += write_segments(body, depth + 1)
+            else:
+                data = lex(_uncomment(body), REDIRECT_CHARS.rstrip("\n"))
+                found += [words if i else [":", *words] for i, words in enumerate(data)]
+        except ValueError:
+            continue
+    for words in found:
+        rest = unwrap(words)[1]
+        # A line that starts with its redirect gets `:` as its command, so the target is not read as the command's name.
+        yield [":", *rest] if rest and REDIRECT.match(rest[0]) else words
 
 
 def _head(words: list[str]) -> tuple[str, list[str]]:
-    """The command a simple command runs, past assignments and wrappers, with the words that follow it."""
-    _, words = unwrap(words)
-    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+    """The command a simple command runs, with the words that follow it."""
+    _, rest = unwrap(words)
+    if not rest:
+        return "", []
+    if REDIRECTION.match(rest[0]) and KEYWORDS & set(words[:len(words) - len(rest)]):
+        return "", rest  # `} > file` runs no command, and its redirect still writes
+    return os.path.basename(rest[0]), rest[1:]
 
 head = _head  # the public name for the hooks outside this module that read a simple command
 
 
-def _past_keywords(words: list[str]) -> list[str]:
-    """The words from the first one that is no shell keyword, so `then curl x` reads as `curl x`."""
-    while words and words[0] in KEYWORDS:
-        words = words[1:]
-    return words
-
-
-def shell_heredoc_bodies(command: str, keywords: bool = False):
+def shell_heredoc_bodies(command: str):
     """The body of each heredoc that a shell reads as its script, such as `bash <<EOF`."""
+    command = _drop_heredoc_comments(command).replace("\\\n", "")
     for match in HEREDOC.finditer(command):
-        rest = match.group(0).partition("\n")[2]
-        head = command[command.rfind("\n", 0, match.start()) + 1 : match.start()]
+        line = command[command.rfind("\n", 0, match.start()) + 1 : match.start()]
         try:
-            feeding = list(_segments(head))
+            feeding = list(_segments(line))
         except ValueError:
             continue
-        if feeding and _head(_past_keywords(feeding[-1]) if keywords else feeding[-1])[0] in SHELLS:
-            yield rest.rsplit("\n", 1)[0]
+        if feeding and _head(feeding[-1])[0] in SHELLS:
+            yield _body(match)
 
 
-def commands_with_env(command: str, depth: int = 0, download: bool = False):
-    """(environment assignments, command name, words after it) for each simple command, nested shell bodies included.
-    `download` reads a line the way the download rule needs it: comments dropped, continued lines joined, backticks
-    read as $(...), shell keywords passed over, and a bare assignment given with an empty name."""
-    if download:
-        command = COMMENT.sub(lambda m: m.group(1) or "", command).replace("\\\n", "")
-        command = BACKTICKS.sub(r"$(\1)", command)
+def commands_with_env(command: str, depth: int = 0, spell: bool = False):
+    """(words stepped past, environment assignments, command name, words after it) for each simple command, nested shell
+    bodies included. The name is empty for a bare assignment or a closer. `spell` reads backticks as spell_backticks
+    does, at every depth."""
     try:
-        segments = list(_segments(command))
+        # heredoc data is cut before backticks pair up, so an apostrophe in it opens no quote over the lines after it
+        segments = list(_segments(spell_backticks(_cut_heredocs(command)) if spell else command))
     except ValueError:
         return
     # A heredoc is data, except when a shell reads it as its script, so that body is judged like a command.
     if depth < 2:
-        for body in shell_heredoc_bodies(command, download):
-            yield from commands_with_env(body, depth + 1, download)
+        for body in shell_heredoc_bodies(command):
+            yield from commands_with_env(body, depth + 1, spell)
     for words in segments:
-        env, unwrapped = unwrap(_past_keywords(words) if download else words)
-        if not unwrapped:
-            if download and env:
-                yield env, "", []
-            continue
-        name, rest = os.path.basename(unwrapped[0]), unwrapped[1:]
-        yield env, name, rest
+        env, unwrapped = unwrap(words)
+        name, rest = _head(words)
+        yield words[:len(words) - len(unwrapped)], env, name, rest
         if depth >= 2:
             continue
         if name == "eval":
-            yield from commands_with_env(" ".join(rest), depth + 1, download)
+            yield from commands_with_env(" ".join(rest), depth + 1, spell)
         elif name in SHELLS:
             script = _c_script(rest)
             if script is not None:
-                yield from commands_with_env(script, depth + 1, download)
+                yield from commands_with_env(script, depth + 1, spell)
 
 
 def _view(command: str) -> str:
     """The command line as its parsed words, operators kept. A quoted word that holds a space or an operator has them
     replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure
     of the line, while an option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
-    lexer = shlex.shlex(_normalize(command), posix=True, punctuation_chars=OPERATOR_CHARS)
+    lexer = shlex.shlex(_drop_fd(_cut_heredocs(command)), posix=True, punctuation_chars=OPERATOR_CHARS)
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     out = []
     for token in lexer:
@@ -318,20 +365,21 @@ WRITERS_LAST = {"cp", "install", "ln"}
 HOME_FORMS = {"", "~", "$HOME", "${HOME}"}
 
 
+def redirect_targets(words: list[str]) -> list[str]:
+    """The files the redirects among a simple command's words write."""
+    targets = []
+    for i, w in enumerate(words):
+        if REDIRECT.match(w):
+            targets += words[i + 1:i + 2]
+        elif ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
+            targets.append(re.split(r">+\|?", w)[-1])
+    return targets
+
+
 def _write_targets(name: str, rest: list[str]) -> list[str]:
     """Paths a simple command writes: redirect targets, tee/touch/rm/mv targets, the destination of cp, install
     and ln, `sed -i` files and `dd of=`."""
-    targets, i = [], 0
-    while i < len(rest):
-        w = rest[i]
-        if REDIRECT.match(w) and i + 1 < len(rest):
-            targets.append(rest[i + 1])
-            i += 1
-        elif ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
-            targets.append(re.split(r">+\|?", w)[-1])
-        elif name == "dd" and w.startswith("of="):
-            targets.append(w[3:])
-        i += 1
+    targets = redirect_targets(rest) + [w[3:] for w in rest if name == "dd" and w.startswith("of=")]
     words = [w for w in rest if not w.startswith("-") and not REDIRECT.match(w) and not w.startswith(">")]
     if name in WRITERS_ALL or (name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in rest)):
         targets += words
@@ -365,7 +413,7 @@ def _skips_hooks(rest: list[str]) -> bool:
 
 def command_dir(command: str) -> tuple[str, str]:
     """The first folder a command line aims at as (`cd` or `-C`, folder), from `cd DIR` or `git -C DIR`; empty when it names none."""
-    for _, name, rest in commands_with_env(command):
+    for _, _, name, rest in commands_with_env(command):
         if name == "cd" and rest and not rest[0].startswith("-"):
             return "cd", rest[0]
         if name == "git" and "-C" in rest[:-1]:
@@ -598,10 +646,10 @@ def headless_download(command: str) -> Decision | None:
     session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
     if not os.environ.get("OLIVERCODE_HEADLESS"):
         return None
-    commands = list(commands_with_env(command, download=True))
-    assigned = [w for env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
+    commands = list(commands_with_env(command, spell=True))
+    assigned = [w for _, env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
     redirected = next((w.partition("=")[0] for w in assigned if REDIRECTING_ENV.match(w)), "")
-    for _, name, rest in commands:
+    for _, _, name, rest in commands:
         if name not in VALUE_LONG:
             continue
         addresses, unread = _download_addresses(name, rest)
@@ -637,8 +685,8 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
     if download:
         return download
     ask = None
-    for env, name, rest in commands_with_env(command):
-        if allow and name not in allow:
+    for _, env, name, rest in commands_with_env(command):
+        if allow and name not in {*allow, "", "for", "select"}:  # a loop header runs nothing
             return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/GATES.md, Permission policy.")
         sub = _subcommand(name, rest)
         hit = _forbidden_install(policy, name, rest)

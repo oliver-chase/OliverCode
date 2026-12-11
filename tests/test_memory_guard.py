@@ -50,7 +50,8 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertNotEqual("", guard.reason(multi))
 
     def test_a_shell_redirect_or_tee_into_memory_is_refused_and_quoted_text_is_not(self):
-        for cmd in (f"echo 'Always X' >> {MEM}", f"echo hi | tee -a {AUTO}", "echo hi > ~/.claude/projects/p/memory/a.md"):
+        for cmd in (f"echo 'Always X' >> {MEM}", f"echo hi | tee -a {AUTO}", "echo hi > ~/.claude/projects/p/memory/a.md",
+                    f"for x in 1; do echo hi | tee -a {AUTO}; done", f"{{ echo 'Always X'; }} >> {MEM}"):
             self.assertNotEqual("", guard.reason({"tool_input": {"command": cmd}}), cmd)
         self.assertEqual("", guard.reason({"tool_input": {"command": f"cat {MEM}"}}))
         self.assertEqual("", guard.reason({"tool_input": {"command": f"echo 'Always X >> {MEM}' | cat"}}))

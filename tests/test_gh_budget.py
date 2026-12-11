@@ -346,7 +346,8 @@ class TestOnlyARealRefusalHolds(Isolated):
 
     def test_a_command_that_only_reads_and_prints_starts_no_hold(self):
         commands = ("cat saved.log", "cd x && sed -n 1,20p saved.log | grep -n limit | head -5; wc -l saved.log",
-                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done")
+                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done",
+                    'while read l; do echo "$l"; done < saved.log')
         for command in commands:
             for failed in (False, True):
                 with self.subTest(command=command, failed=failed):
@@ -640,7 +641,8 @@ class TestEveryWriteIsCounted(Isolated):
 
     def test_a_write_after_a_shell_word_is_held_or_counted(self):
         commands = ("if true; then gh issue close 1; fi", "if false; then :; else gh issue close 1; fi", "true && { gh issue close 1; }",
-                    "(gh issue close 1)", "if ! gh issue close 1; then :; fi")
+                    "(gh issue close 1)", "if ! gh issue close 1; then :; fi", "! gh issue close 1",
+                    "f() { gh issue close 1; }", "function f { gh issue close 1; }", "function f() { /usr/bin/env gh issue close 1; }")
         for command in commands:
             with self.subTest(command=command):
                 self.assertEqual(("", 1), self.ran(command))
@@ -656,7 +658,7 @@ class TestEveryWriteIsCounted(Isolated):
                         "for n in 1 2\ndo\n  gh issue close $n\ndone", "until gh pr merge 1; do :; done", "cat list | xargs gh issue close",
                         "cat list | xargs -I {} -P 4 gh issue close {}", "xargs -n1 sh -c 'gh issue close $0' < list",
                         'bash -c "for n in 1 2; do gh issue close $n; done"', 'for n in 1 2; do x="$(gh issue create -t $n)"; done',
-                        "git status && for n in 1 2; do gh issue close $n; done"):
+                        "git status && for n in 1 2; do gh issue close $n; done", "function f { while true; do gh issue close 1; done; }"):
             with self.subTest(command=command):
                 why, count = self.ran(command)
                 self.assertIn("Send one write per command", why)

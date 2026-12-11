@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from lib import repo_state
+from lib import policy, repo_state
 from lib.placement import Config, _p, belongs_to_other_device, config, inside, work_dir
 
 # A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.
@@ -22,11 +22,11 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
     A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
     cfg = cfg or config()
     words = list(command_words)
+    # only a word that starts with its redirect: policy.redirect_targets also splits a `>` inside a word, such as the pattern `p->tmp-name`
     targets = []
     for i, word in enumerate(words):
         if word.lstrip("0123456789&").startswith(">"):
-            target = word.lstrip("0123456789&").lstrip(">") or (words[i + 1] if i + 1 < len(words) else "")
-            targets.append(target)
+            targets.append(word.lstrip("0123456789&").lstrip(">") or (words[i + 1] if i + 1 < len(words) else ""))
     if words[:1] and Path(words[0]).name in _WRITERS:
         args = [w for w in words[1:] if not w.startswith("-") and not w.startswith(">")]
         targets += args[-1:] if Path(words[0]).name in ("cp", "mv") else args  # a cp or mv source is read, not written

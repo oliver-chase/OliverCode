@@ -54,14 +54,10 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
     if depth > 200:
         return [(here, [], [], None)]  # far past any real alias chain; a None args entry is refused
     if depth < 2:
-        for body in policy.shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
+        for body in policy.shell_heredoc_bodies(command):  # `bash <<EOF` runs its body
             found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
     for words in segments:
-        words = policy._past_keywords(words)  # `then git commit -n`, `! git commit -n`
-        # A shell function definition wraps its body: `f() { git commit -n; }; f`.
-        while words and (words[0] in ("{", "}") or words[0].endswith("()")):
-            words = words[1:]
-        env, words = policy.unwrap(words)  # past `env`, `sudo`, `nice -n 5`, `timeout 9` and the like
+        env, words = policy.unwrap(words)  # past `then`, `{`, `function f`, `env`, `sudo`, `timeout 9` and the like
         if words and words[0] == "export":
             exported += [w for w in words[1:] if policy.ASSIGNMENT.match(w)]
             continue
@@ -70,9 +66,9 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
             continue
         if words and Path(words[0]).name in policy.SHELLS:
             # `bash -c "git commit ..."` hides the commit inside a string; read that string as a command line.
-            flags = [k for k, w in enumerate(words[1:], 1) if w.startswith("-") and not w.startswith("--") and "c" in w]
-            if flags and flags[0] + 1 < len(words):
-                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(words[flags[0] + 1], here, aliases_in, depth + 1, seen, verbs)]
+            script = policy._c_script(words[1:])
+            if script is not None:
+                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(script, here, aliases_in, depth + 1, seen, verbs)]
             continue
         if words and Path(words[0]).name == "eval":
             found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(" ".join(words[1:]), here, aliases_in, depth + 1, seen, verbs)]

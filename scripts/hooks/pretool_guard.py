@@ -47,7 +47,8 @@ def suite_reason(command: str) -> str:
     if not failure_log.headless():
         return ""
     many = "smoke_runner" in command and len(re.findall(r"\btest_\w+\.py\b", command)) > SMOKE_MAX
-    if not (SUITE.search(command) or many):
+    wrapped = any(name == "validate.sh" for _, _, name, _ in policy.commands_with_env(command))  # `then scripts/validate.sh`
+    if not (SUITE.search(command) or wrapped or many):
         return ""
     return ("A build runs only the tests that cover its change, "
             "and the landing runs the full suite once (#2800). "

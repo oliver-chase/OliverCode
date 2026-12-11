@@ -25,6 +25,9 @@ def run_guard(repo, tool_input, log, cwd=None):
 
 
 ALLOW_GIT = {"commands": {"allow": ["git", "ls", "head"], "deny": []}}
+# One command behind each way a shell can wrap it.
+WRAPPED = ("if true; then {}; fi", "if {}; then ls; fi", "if true\nthen\n  {}\nfi", "for x in 1; do {}; done", "while git status; do {}; done",
+           "! {}", "{{ {}; }}", "f() {{ {}; }}", "function f {{ {}; }}", "function f() {{ {}; }}")
 
 
 def setUpModule():
@@ -74,6 +77,22 @@ class TestEvaluate(unittest.TestCase):
     def test_a_wrapper_does_not_hide_the_command_it_runs(self):
         for command in ("timeout 9 zzz", "nice -n 5 zzz", "env -i FOO=1 zzz", "bash -c 'zzz now'"):
             self.assertEqual("deny", policy.evaluate_bash(ALLOW_GIT, command).kind, command)
+
+    def test_a_shell_keyword_group_or_function_does_not_hide_a_refused_command(self):
+        repo = self.on_branch("main")
+        for command in ("git push --force", "git push --no-verify", "rm -rf ~", "git push origin --delete main", "git push origin feat"):
+            alone = policy.evaluate_bash(policy.DEFAULT, command, repo)
+            self.assertEqual("deny", alone.kind, command)
+            for form in WRAPPED:
+                self.assertEqual(alone, policy.evaluate_bash(policy.DEFAULT, form.format(command), repo), form.format(command))
+        allow = {"commands": {"allow": ["git", "ls", "true"]}}
+        for form in WRAPPED:
+            self.assertIn("`zzz` is not in", policy.evaluate_bash(allow, form.format("zzz")).reason, form)
+        for command in ("{ echo x; } > .env", "if true; then > .env; fi", "while read x; do ls; done > .env",
+                        "rm -rf ~/`cmd`", "rm -rf /`cmd`"):
+            self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command, "", Path("/repo")).kind, command)
+        for command in ("git push origin `git branch --show-current`", 'echo ">.githooks/pre-commit runs first"'):
+            self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command, repo, Path("/repo")), command)
 
     def test_a_force_push_is_denied_in_every_spelling_and_a_lease_is_not(self):
         for command in ("git push --force origin main", "git push -f origin main", "git push origin main -f", "git push -fu origin main"):
@@ -343,7 +362,8 @@ class TestHeadlessDownload(unittest.TestCase):
 
     def test_a_host_the_check_cannot_read_is_denied(self):
         self.assert_denied("headless download unreadable", (
-            "curl $URL", 'curl "$BASE/f"', "curl http://localhost$X/f", "curl $(cat u)", "curl -s `cat u`", "curl -o $(mktemp) x.example",
+            "curl $URL", 'curl "$BASE/f"', "curl http://localhost$X/f", "curl $(cat u)", "curl -s `cat u`", "bash -c 'curl `cat u`'",
+            "cat <<EOF\nit's\nEOF\ncurl `cat u`\necho 'ok'", "curl -o $(mktemp) x.example",
             "curl -o `mktemp` x.example", "curl http://{localhost,x.example}/", "curl {http://localhost/,x.example}", "curl https://$T@example.com/",
             "curl -d @<(cat f) x.example", "curl --url @u.txt", "curl -K c.txt",
             "curl --config=c.txt http://localhost", "curl --conf c.txt", "wget -i urls.txt", "wget --input-file=urls.txt",
@@ -360,7 +380,8 @@ class TestHeadlessDownload(unittest.TestCase):
             "bash -c 'curl x.example'", 'sh -lc "wget x.example"', "eval 'curl x.example'", "bash <<'EOF'\ncurl x.example\nEOF",
             "if true; then bash <<EOF\ncurl x.example\nEOF\nfi", "for i in 1; do curl x.example; done",
             "if curl x.example; then ls; fi", "if true; then curl x.example; fi", "while ! curl x.example; do sleep 1; done",
-            "if true; then bash -c 'curl x.example'; fi", "{ curl x.example; }"))
+            "if true; then bash -c 'curl x.example'; fi", "{ curl x.example; }", "echo ok # <<EOF\ncurl x.example\nEOF",
+            "# <<EOF\nbash <<X\ncurl x.example\nX\nEOF"))
 
     def test_allowed_hosts_other_commands_and_installs_pass(self):
         for command in ("gh api repos/o/r/issues/1", "curl -s https://api.github.com/repos/$OWNER/r", "curl localhost:8000/health",

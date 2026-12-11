@@ -40,7 +40,7 @@ def _shell_targets(command: str) -> list[str]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lib import policy
     found, here = [], ""
-    for words in policy.lex_uncommented(command):
+    for words in policy.write_segments(command):
         name, rest = policy.head(words)
         if name == "cd" and rest:
             here = rest[-1]

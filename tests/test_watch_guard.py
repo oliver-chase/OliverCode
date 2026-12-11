@@ -26,7 +26,9 @@ class TestWatchGuard(unittest.TestCase):
         for command in (f"tail -f {self.LOG}", f"tail -F {self.LOG} | grep --line-buffered landed", f"tail -n0 -qF {self.LOG}",
                         f"tail --follow=name {self.LOG}", f"f={self.LOG}; nohup tail -f \"$f\"", f"while true; do grep landed {self.LOG}; sleep 30; done",
                         f"until grep -q run-end {self.LOG}; do sleep 5; done", f"bash -c 'tail -f {self.LOG}'", "olivercode watch oc-staging",
-                        "cd /tmp && python3 /oc/scripts/olivercode watch", "while true; do olivercode watch r; done"):
+                        "cd /tmp && python3 /oc/scripts/olivercode watch", "while true; do olivercode watch r; done",
+                        "if true; then olivercode watch r; fi", "function f { olivercode watch r; }; f", f"{{ tail -f {self.LOG}; }}",
+                        f"function f {{ until grep -q run-end {self.LOG}; do sleep 5; done; }}"):
             for tool, background in (("Monitor", False), ("Bash", True)):
                 self.assertIn("olivercode watch REPO --until-exit", self.decision(tool, command, background), command)
 
@@ -49,7 +51,8 @@ class TestWatchGuard(unittest.TestCase):
                         'while [ -n "$(pgrep -f x)" ]; do sleep 5; done', 'while [[ "$(sudo pgrep x | wc -l)" -ne 0 ]]; do sleep 5; done',
                         'while test -n "`pgrep x`"; do sleep 5; done', "while pgrep x > /dev/null; do sleep 5; n=$((n+1)); done",
                         "t=0; while pgrep x && [ $t -lt 600 ]; do sleep 10; t=$((t+0)); done",
-                        "while pgrep -f my-app && [ 1 -eq 1 ]; do sleep 5; done"):
+                        "while pgrep -f my-app && [ 1 -eq 1 ]; do sleep 5; done",
+                        f"if true; then {LOOP}; fi", f"{{ {LOOP}; }}", f"function f {{ {LOOP}; }}", f"f() {{ {LOOP}; }}"):
             for tool, background in (("Bash", True), ("Bash", False), ("Monitor", False)):
                 self.assertIn("for i in $(seq 60)", self.decision(tool, command, background), command)
 

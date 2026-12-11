@@ -119,7 +119,7 @@ A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name"
 
 ### Commit guard limits
 
-Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It cannot see a commit run through a shell function defined with the `function` keyword, a variable, `xargs`, `find -exec`, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies. A `git -c alias.NAME=...` chain deeper than 200 expansions is refused, since the guard cannot follow it to its end. On record: 4 real catches, each a deliberate attempt to skip a gate. Keep — 290 lines for the highest-stakes kind of catch there is.
+Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It reads a commit wrapped in `if`, `for`, `while`, `!`, braces or a function body, as every command guard does through the one reader in `scripts/lib/policy.py`. It cannot see a commit run through a variable, `xargs`, `find -exec`, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies. A `git -c alias.NAME=...` chain deeper than 200 expansions is refused, since the guard cannot follow it to its end. On record: 4 real catches, each a deliberate attempt to skip a gate. Keep — 290 lines for the highest-stakes kind of catch there is.
 
 ## Helper limit
 

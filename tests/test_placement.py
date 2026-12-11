@@ -290,7 +290,8 @@ class TestViolation(unittest.TestCase):
                     (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
                     ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
                     (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
-                    ("mv out-x.txt ~/.olivercode/work/", "", False)):
+                    ("mv out-x.txt ~/.olivercode/work/", "", False),
+                    ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
                 with self.subTest(command=command):
                     self.assertEqual(refused, bool(placement_gate.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
         self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
@@ -305,6 +306,12 @@ class TestGuardScript(unittest.TestCase):
     def test_a_command_that_only_names_git_clone_is_not_a_clone(self):
         for command in ("echo git clone https://github.com/o/r", "grep -n git clone README.md"):
             self.assertEqual((0, ""), self.run_guard(command, "/tmp"), command)
+
+    def test_a_wrapped_clone_worktree_repo_create_or_scratch_write_is_refused(self):
+        folder = temp_dir(self, resolve=True)
+        for command in ("if true; then git clone https://github.com/o/r.git; fi", "function f { git worktree add /tmp/x -b x; }",
+                        "{ gh repo create --source=.; }", "for x in 1; do touch tmp-x; done", "{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
+            self.assertIn("deny", self.run_guard(command, folder)[1], command)
 
 
 class TestOtherDevice(unittest.TestCase):

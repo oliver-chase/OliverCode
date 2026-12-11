@@ -20,7 +20,6 @@ from lib import policy  # noqa: E402
 
 RUN_LOG = "run-log"
 LOOPS = {"while", "until", "for"}
-KEYWORDS = LOOPS | {"do", "then", "else", "elif", "if", "!", "{", "time"}  # a shell word that can stand before the command it runs
 REFUSAL = ("Refused: this watch wakes the session on every drain event. Run `olivercode watch REPO --until-exit` in the background, which prints one "
            "line when the drain ends. Live updates stay in the owner's terminal. See docs/RULES.md, Execution.")
 # A bounded loop compares something and moves it: a counter step, or a clock read. `-gt 0` on a pgrep count moves nothing.
@@ -68,15 +67,13 @@ def _endless(command: str, depth: int = 0) -> bool:
         return False
     loops: list[tuple[str, set[str], list[str]]] = []  # each open loop's keyword, command names and words
     for words in segments:
+        stepped = words[:len(words) - len(policy.unwrap(words)[1])]
         name, args = policy.head(words)
-        while name in KEYWORDS:
-            if name in LOOPS:  # `while ((...))` leaves the keyword alone in its segment
-                loops.append((name, set(), []))
-            name, args = policy.head(args)
+        loops += [(w, set(), []) for w in [*stepped, name] if w in LOOPS]  # `while ((...))` leaves the keyword alone
         for _, names, seen in loops:
             names.update({name}, *map(_substituted, words))
             seen.extend(words)
-        if name == "done" and loops:
+        if "done" in stepped and loops:
             keyword, names, seen = loops.pop()
             text = " ".join(seen)
             if keyword != "for" and {"pgrep", "sleep"} <= names and not (COMPARES.search(text) and MOVES.search(text)):
@@ -99,11 +96,8 @@ def reason(data: dict) -> str:
         return ENDLESS
     if not (tool == "Monitor" or (tool == "Bash" and tool_input.get("run_in_background"))):
         return ""
-    for _, name, args in policy.commands_with_env(command):
-        looped = name in LOOPS
-        while name in KEYWORDS and args:
-            words = policy.unwrap(args)[1]
-            name, args = (os.path.basename(words[0]), words[1:]) if words else ("", [])
+    for stepped, _, name, args in policy.commands_with_env(command):
+        looped = bool(LOOPS & {*stepped, name})
         if name.startswith("python") and args:
             name, args = os.path.basename(args[0]), args[1:]
         if name == "olivercode" and args[:1] == ["watch"] and "--until-exit" not in args:
