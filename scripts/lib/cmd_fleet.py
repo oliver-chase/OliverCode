@@ -130,6 +130,7 @@ def _runner_state(oc_root: Path, repo_path: Path) -> str:
         return ""
     return "older" if gitfiles.shipped(oc_root, RUNNER_SOURCE, copy) else "edited"
 
+runner_state = _runner_state  # the public name for bug_speed.py, which is outside this module
 
 def _update_runner(oc_root: Path, repo_path: Path) -> None:
     if _runner_state(oc_root, repo_path) == "older":

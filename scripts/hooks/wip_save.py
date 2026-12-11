@@ -32,10 +32,7 @@ def _due(session: str, now: float) -> bool:
         return False
     marks = {k: v for k, v in marks.items() if isinstance(v, (int, float)) and now - v < 7 * 86400}
     marks[session] = now
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(marks))
-    tmp.replace(path)
+    failure_log.write_private(path, json.dumps(marks))
     return True
 
 

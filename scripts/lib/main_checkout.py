@@ -36,7 +36,7 @@ def _shell_writes(command: str, cwd: Path) -> list[Path]:
     found: list[Path] = []
     try:
         for words in policy.lex_uncommented(command):
-            name, rest = policy._head(words)
+            name, rest = policy.head(words)
             found += [cwd / Path(t).expanduser() for t in policy._write_targets(name, rest) if t and not t.startswith("&")]
     except ValueError:
         return []

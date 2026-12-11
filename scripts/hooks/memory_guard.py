@@ -41,7 +41,7 @@ def _shell_targets(command: str) -> list[str]:
     from lib import policy
     found, here = [], ""
     for words in policy.lex_uncommented(command):
-        name, rest = policy._head(words)
+        name, rest = policy.head(words)
         if name == "cd" and rest:
             here = rest[-1]
             continue

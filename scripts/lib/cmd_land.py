@@ -676,8 +676,7 @@ def _claim(lock: Path):
         yield ""
 
 
-def _stamp(at: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+_stamp = failure_log.stamp  # kept under its old name so its callers below need no change
 
 
 def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:

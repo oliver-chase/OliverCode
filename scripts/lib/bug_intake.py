@@ -265,7 +265,7 @@ def report_slowdown(st: Run, c: dict, answer: str, rest: str) -> bool:
     entry = {"verdict": verdict_word(answer), "at": c["at"], "then": then, "now": latest,
              "reason": rest}
     stated = CAUSE.search(rest)
-    fix = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
+    fix = cmd_status.safe(stated[1] if stated else rest or "none given", 400)
     created = False
     if "task" in series:
         if answer != "not a bug":
@@ -280,7 +280,7 @@ def report_slowdown(st: Run, c: dict, answer: str, rest: str) -> bool:
             return False
         entry["story"] = number
         queue_slowdown(st.slug, series, then, latest,
-                       f"Open story #{number} covers it. {cmd_status._safe(rest, 300)}")
+                       f"Open story #{number} covers it. {cmd_status.safe(rest, 300)}")
     elif answer != "not a bug":
         filed = _file_rise(st, c, rest, entry)
         if filed is None:
@@ -415,8 +415,8 @@ def _answer_bug(st: Run, c: dict, answer: str, rest: str) -> int:
     if problems := format_problems(drafted):
         stated = CAUSE.search(rest)  # the verdict stays and no body is kept: never filed late
         entry.update(reason=rest, not_filed=format_failure(problems))
-        cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
-        line = (f"Bug in {st.slug}: {cmd_status._safe(c['text'], 160)}. "
+        cause = cmd_status.safe(stated[1] if stated else rest or "none given", 400)
+        line = (f"Bug in {st.slug}: {cmd_status.safe(c['text'], 160)}. "
                 f"No story was filed: {entry['not_filed']}. Root cause: {cause}")
         cmd_owner.add("bug-intake", line, key=c["sig"])
         return 0

@@ -112,7 +112,7 @@ def spend_line(data: dict) -> str:
     built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
     if not first_shown(mark_path(shown)):
         return ""
-    money = cmd_status._dollar_words
+    money = cmd_status.dollar_words
     return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
             f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
             "and nothing is stopped.")
@@ -149,7 +149,7 @@ def digest(data: dict) -> str:
                         for _, r in cmd_status.usage_stops(recent))
         lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
         lines += ["Slower than usual: " + " ".join(slow)] if slow else []
-    total = cmd_status._dollar_words(sum(state["sessions"].values()))
+    total = cmd_status.dollar_words(sum(state["sessions"].values()))
     lines.append(f"Spend since yesterday: {total}{' (partial)' if partial else ''} at API prices.")
     text = ("\n" if waiting or slow else " ").join(lines)
     return f"Tell the owner this daily digest. {text}" if first_shown(mark_path(shown.name)) else ""

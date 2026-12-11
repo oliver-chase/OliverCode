@@ -35,9 +35,7 @@ USING_IT_WELL = (
     "Use interactive Claude Code for thinking and collaboration; delegate explicitly when you want OliverCode to take responsibility for execution.",
     "Describe the outcome, constraints and what done looks like; OliverCode builds from that without needing the steps.",
     "Say what the story depends on; OliverCode builds only the stories on its board that are Ready.",
-    "Use `olivercode watch` to see progress and completed work, and `olivercode owner list` for decisions that need you.",
     "Keep owner decisions for genuine trade-offs, permissions, production actions and ambiguous requirements.",
-    "Use `olivercode drain REPO` to run queued stories.",
     HEADS_DOWN,
 )
 
@@ -59,13 +57,6 @@ COMMAND_SETS = (
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner · status"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
-)
-WHEN_TO_USE = (
-    ("Working through an idea", "Claude Code"),
-    ("Planning or debugging together", "Claude Code"),
-    ("Running a repo's queue", "`drain`"),
-    ("Checking progress", "`watch`"),
-    ("Finding decisions or blockers", "`owner list`"),
 )
 # The scheduled jobs as the README names them: each key is the command `--schedule` goes on, and the value says what it does.
 JOBS = {
@@ -213,7 +204,7 @@ def plain_guide(oc_root: Path) -> list[str]:
            "  Run `olivercode health` to check that everything is working.",
            "  To hand off work, run `olivercode drain REPO` to work through a repo's queue.", ""]
     out += ["An example"] + [f"  {line}" for line in EXAMPLE] + ["", "Using it well"] + [f"  {habit}" for habit in USING_IT_WELL]
-    out += ["", "What to use when"] + [f"  {task:<32} {tool}" for task, tool in WHEN_TO_USE] + ["", "Commands"]
+    out += ["", "Commands"]
     for title, cmds in COMMAND_SETS:
         out += [f"  {title}", f"    {cmds}", ""]
     out += ["Your projects, your rules",

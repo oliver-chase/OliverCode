@@ -152,7 +152,7 @@ def _segments_and_heredocs(command: str, here: Path, aliases_in: dict | None, de
     """This command's words split into runs by `;`, `&&` and the rest, plus whatever a `bash
     <<EOF` heredoc body finds. Segments is None when the caller should stop and return found."""
     try:
-        segments = list(policy._segments(command))  # a heredoc body is data; keep its first line
+        segments = list(policy.segments(command))  # a heredoc body is data; keep its first line
     except ValueError:
         return None, []
     found = []
@@ -160,7 +160,7 @@ def _segments_and_heredocs(command: str, here: Path, aliases_in: dict | None, de
         # far past any real alias chain; a None args entry is refused
         return None, [(here, [], [], None)]
     if depth < 2:
-        for body in policy._shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
+        for body in policy.shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
             found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
     return segments, found
 

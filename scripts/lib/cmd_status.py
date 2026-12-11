@@ -835,6 +835,7 @@ def _figure(values: list, words) -> str:
 def _dollar_words(dollars: float) -> str:
     return "under $0.01" if 0 < dollars < 0.005 else f"${dollars:.2f}"
 
+dollar_words = _dollar_words  # the public name for status_hint.py, which is outside this module
 
 def split_lines(parts: dict, why: str) -> list[str]:
     """One line for each of PARTS, then their sum, whose time leaves out keep-awake's. WHY says why chats are unknown, or is ''."""
@@ -880,6 +881,7 @@ def _safe(value, limit: int | None = 160) -> str:
         return "(left out, since it looks like it holds a secret)"
     return text(EMAIL.sub("(email left out)", flat), limit)
 
+safe = _safe  # the public name for the other modules that redact through this one
 
 def _sentence(text: str) -> str:
     return text if text.endswith((".", "?", "!")) else text + "."

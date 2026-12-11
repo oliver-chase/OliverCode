@@ -25,6 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
+from lib import health_checks
 from lib import local_config
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
@@ -756,7 +757,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     return {"verdict": "none", "text": failure, **limit}
 
 
-LOG_CAP = 262144  # bytes a log grows to before it rolls
+LOG_CAP = health_checks.state_limits()["stateLogBytes"]  # bytes a log grows to before it rolls
 
 
 # the run log keeps more raw rows, since what it replaces is summed up and not kept
@@ -930,8 +931,7 @@ def append_run_log(row: dict) -> None:
         path = failure_log.home() / "run-log.jsonl"
         roll(path, summary=True)
         line = json.dumps({"commit": engine_commit(), **row})
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+        failure_log.append_private(path, line + "\n")
     except OSError:
         pass
 
@@ -1001,7 +1001,8 @@ def log_stage(story: str, repo: str, stage: str, started_at: float | None = None
     now = time.time()
     began = now if stage == "claimed" else (started_at if started_at is not None else STAGE_START.get(story, now))
     STAGE_START[story] = now
-    row = {"story": story, "repo": repo, "stage": stage, "at": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": int(max(0, now - began))}
+    row = {"story": story, "repo": repo, "stage": stage, "at": failure_log.stamp(now),
+           "seconds": int(max(0, now - began))}
     if reason:
         row["reason"] = reason[:300]
     if STORY_SIZE.get(story):

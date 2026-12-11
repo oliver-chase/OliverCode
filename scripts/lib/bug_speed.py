@@ -106,7 +106,7 @@ def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
     names its files, and its epic is #0 until it is filed."""
     from lib import cmd_fleet  # local import: cmd_fleet loads the modules that import this one
     name, budget = slow["repo"], f"{slow['budget']:g}"
-    older = cmd_fleet._runner_state(OC_ROOT, root) == "older"
+    older = cmd_fleet.runner_state(OC_ROOT, root) == "older"
     facts = [f"Budget: {budget}s, from {slow['budget_from']}.",
              f"The newest {SLOW_RUNS} counted drain validations, oldest first: {', '.join(f'{s}s' for s in slow['times'])}.",
              f"Slowest test modules the test runner saved: {', '.join(slow['slowest']) or 'none recorded'}."]
@@ -253,7 +253,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
 
 def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: str) -> None:
     """One owner line for a slowdown, marked as one and naming no `story`, so a chat never says a drain handed it back. The caller passes the reader's own
-    words through cmd_status._safe. A scheduled task's line names the task in place of the repo."""
+    words through cmd_status.safe. A scheduled task's line names the task in place of the repo."""
     where = f"{series['size']} stories, " if series["size"] else ""
     subject = f"scheduled task {series['task']}" if "task" in series else slug
     step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"

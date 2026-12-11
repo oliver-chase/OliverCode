@@ -47,7 +47,8 @@ def _timed(words: list[str], args: list[str]) -> bool:
 def _substituted(word: str) -> set[str]:
     """The names of the commands a word substitutes."""
     try:
-        return {policy._head(words)[0] for body in SUBSTITUTION.findall(word) for words in policy._segments(body)}
+        return {policy.head(words)[0] for body in SUBSTITUTION.findall(word)
+                for words in policy.segments(body)}
     except ValueError:
         return set()
 
@@ -56,22 +57,22 @@ def _endless(command: str, depth: int = 0) -> bool:
     """True when a `while` or `until` loop runs `pgrep` and `sleep` with no bound, here or in a shell body without `timeout`."""
     # shortcut: reads the loop's words, not its logic, so a counter that never stops it passes; parse the condition if one polls for hours
     try:
-        segments = list(policy._segments(TESTS.sub(lambda m: m[0].replace(">", "<"), command)))
+        segments = list(policy.segments(TESTS.sub(lambda m: m[0].replace(">", "<"), command)))
         bodies = []
         for match in policy.HEREDOC.finditer(command):
             line = command.rfind("\n", 0, match.start()) + 1
-            feeding = list(policy._segments(command[line:match.start()]))
-            if feeding and not _timed(feeding[-1], policy._head(feeding[-1])[1]):
-                bodies += policy._shell_heredoc_bodies(command[line:match.end()])
+            feeding = list(policy.segments(command[line:match.start()]))
+            if feeding and not _timed(feeding[-1], policy.head(feeding[-1])[1]):
+                bodies += policy.shell_heredoc_bodies(command[line:match.end()])
     except ValueError:
         return False
     loops: list[tuple[str, set[str], list[str]]] = []  # each open loop's keyword, command names and words
     for words in segments:
-        name, args = policy._head(words)
+        name, args = policy.head(words)
         while name in KEYWORDS:
             if name in LOOPS:  # `while ((...))` leaves the keyword alone in its segment
                 loops.append((name, set(), []))
-            name, args = policy._head(args)
+            name, args = policy.head(args)
         for _, names, seen in loops:
             names.update({name}, *map(_substituted, words))
             seen.extend(words)
@@ -98,7 +99,7 @@ def reason(data: dict) -> str:
         return ENDLESS
     if not (tool == "Monitor" or (tool == "Bash" and tool_input.get("run_in_background"))):
         return ""
-    for _, name, args in policy._commands_with_env(command):
+    for _, name, args in policy.commands_with_env(command):
         looped = name in LOOPS
         while name in KEYWORDS and args:
             words = policy.unwrap(args)[1]

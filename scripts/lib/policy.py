@@ -124,6 +124,8 @@ def _normalize(command: str) -> str:
 def _segments(command: str):
     return lex(_normalize(command))
 
+segments = _segments  # the public name for the hooks outside this module that split a command
+
 
 def _c_script(rest: list[str]) -> str | None:
     """The command string after -c, alone or in a flag cluster such as -lc or -ic, in a shell's words."""
@@ -161,6 +163,8 @@ def _head(words: list[str]) -> tuple[str, list[str]]:
     _, words = unwrap(words)
     return (os.path.basename(words[0]), words[1:]) if words else ("", [])
 
+head = _head  # the public name for the hooks outside this module that read a simple command
+
 
 def _past_keywords(words: list[str]) -> list[str]:
     """The words from the first one that is no shell keyword, so `then curl x` reads as `curl x`."""
@@ -169,7 +173,7 @@ def _past_keywords(words: list[str]) -> list[str]:
     return words
 
 
-def _shell_heredoc_bodies(command: str, keywords: bool = False):
+def shell_heredoc_bodies(command: str, keywords: bool = False):
     """The body of each heredoc that a shell reads as its script, such as `bash <<EOF`."""
     for match in HEREDOC.finditer(command):
         rest = match.group(0).partition("\n")[2]
@@ -182,7 +186,7 @@ def _shell_heredoc_bodies(command: str, keywords: bool = False):
             yield rest.rsplit("\n", 1)[0]
 
 
-def _commands_with_env(command: str, depth: int = 0, download: bool = False):
+def commands_with_env(command: str, depth: int = 0, download: bool = False):
     """(environment assignments, command name, words after it) for each simple command, nested shell bodies included.
     `download` reads a line the way the download rule needs it: comments dropped, continued lines joined, backticks
     read as $(...), shell keywords passed over, and a bare assignment given with an empty name."""
@@ -195,8 +199,8 @@ def _commands_with_env(command: str, depth: int = 0, download: bool = False):
         return
     # A heredoc is data, except when a shell reads it as its script, so that body is judged like a command.
     if depth < 2:
-        for body in _shell_heredoc_bodies(command, download):
-            yield from _commands_with_env(body, depth + 1, download)
+        for body in shell_heredoc_bodies(command, download):
+            yield from commands_with_env(body, depth + 1, download)
     for words in segments:
         env, unwrapped = unwrap(_past_keywords(words) if download else words)
         if not unwrapped:
@@ -208,11 +212,11 @@ def _commands_with_env(command: str, depth: int = 0, download: bool = False):
         if depth >= 2:
             continue
         if name == "eval":
-            yield from _commands_with_env(" ".join(rest), depth + 1, download)
+            yield from commands_with_env(" ".join(rest), depth + 1, download)
         elif name in SHELLS:
             script = _c_script(rest)
             if script is not None:
-                yield from _commands_with_env(script, depth + 1, download)
+                yield from commands_with_env(script, depth + 1, download)
 
 
 def _view(command: str) -> str:
@@ -242,7 +246,7 @@ def _pattern_views(command: str, depth: int = 0) -> list[str]:
                     script = _c_script(rest)
                     if script is not None:
                         views += _pattern_views(script, depth + 1)
-            for body in _shell_heredoc_bodies(command):
+            for body in shell_heredoc_bodies(command):
                 views += _pattern_views(body, depth + 1)
         return views
     except ValueError:
@@ -361,7 +365,7 @@ def _skips_hooks(rest: list[str]) -> bool:
 
 def command_dir(command: str) -> tuple[str, str]:
     """The first folder a command line aims at as (`cd` or `-C`, folder), from `cd DIR` or `git -C DIR`; empty when it names none."""
-    for _, name, rest in _commands_with_env(command):
+    for _, name, rest in commands_with_env(command):
         if name == "cd" and rest and not rest[0].startswith("-"):
             return "cd", rest[0]
         if name == "git" and "-C" in rest[:-1]:
@@ -596,7 +600,7 @@ def headless_download(command: str) -> Decision | None:
     session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
     if not os.environ.get("OLIVERCODE_HEADLESS"):
         return None
-    commands = list(_commands_with_env(command, download=True))
+    commands = list(commands_with_env(command, download=True))
     assigned = [w for env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
     redirected = next((w.partition("=")[0] for w in assigned if REDIRECTING_ENV.match(w)), "")
     for _, name, rest in commands:
@@ -635,7 +639,7 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
     if download:
         return download
     ask = None
-    for env, name, rest in _commands_with_env(command):
+    for env, name, rest in commands_with_env(command):
         if allow and name not in allow:
             return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/GATES.md, Permission policy.")
         sub = _subcommand(name, rest)

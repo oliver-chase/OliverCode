@@ -50,7 +50,8 @@ def _lex_parts(command: str) -> tuple[list[list[str]], list[list[str]], list[str
     """(the words of each command the shell would run, the substitutions a double-quoted word
     marked for later, heredoc bodies a shell reads as a script) for one command line. Falls back
     to a split on `;`, `|`, `&&` and the like when the lexer cannot read it."""
-    bodies = list(policy._shell_heredoc_bodies(command))  # a heredoc a shell reads is a script of commands
+    # a heredoc a shell reads is a script of commands
+    bodies = list(policy.shell_heredoc_bodies(command))
     command = policy.COMMENT.sub(lambda m: m.group(1) or "", strip_heredocs(command)).replace("\\\n", "")
     # Backticks are read as $(...), so a step either form cuts ends in `$`.
     command = BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", command)
