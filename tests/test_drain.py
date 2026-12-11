@@ -1505,7 +1505,7 @@ class DiskAndLeftovers(DrainStubs):
     def test_a_free_space_read_that_fails_counts_as_room(self):
         io = FakeIo([issue(1)])
         io.free_space = drain_io.Io(Path("/nonexistent"), "o/r").free_space
-        with mock.patch.object(drain_io.shutil, "disk_usage", side_effect=OSError("gone")):
+        with mock.patch.object(shutil, "disk_usage", side_effect=OSError("gone")):
             DrainCase.run_drain(self, io)
         self.assertEqual(([1], False), (io.started, hasattr(io, "cleared")))
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -236,8 +235,8 @@ class Io:
         folder = placement_config().worktrees  # under repoRoot's worktrees folder, where the temp folder's size slowed the check 12-fold
         folder.mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-base-", dir=folder))
-        try:
-            if subprocess.run([*git, "worktree", "add", "--detach", "-f", str(wt), f"origin/{self.branch()}"], capture_output=True, text=True).returncode:
+        with gitfiles.temp_worktree(self.repo, f"origin/{self.branch()}", wt) as made:
+            if not made:
                 return ""
             cmd_land.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
@@ -263,9 +262,6 @@ class Io:
                 self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
-        finally:
-            subprocess.run([*git, "worktree", "remove", "--force", str(wt)], capture_output=True, text=True)
-            shutil.rmtree(wt, ignore_errors=True)
 
     def ci_failure(self) -> str:
         """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "". One flaky run is not a red staging.
@@ -497,16 +493,12 @@ class Io:
             return True, ""
         (folder := placement_config().worktrees).mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-closed-", dir=folder))
-        try:
-            if gitfiles.run(self.repo, "worktree", "add", "--detach", "-f", str(wt),
-                            f"origin/{self.branch()}").returncode:
+        with gitfiles.temp_worktree(self.repo, f"origin/{self.branch()}", wt) as made:
+            if not made:
                 return False, "the worktree for origin's default branch could not be made"
             cmd_land.prepare_worktree(wt, self.repo)
             code, tail = validate_twice(wt, tests=tests)
             return code == 0, tail
-        finally:
-            gitfiles.run(self.repo, "worktree", "remove", "--force", str(wt))
-            shutil.rmtree(wt, ignore_errors=True)
 
     def holds(self, seconds: int) -> dict[int, set]:
         """{story: what held or landed it} in this repo's run-log rows of the last `seconds`."""
@@ -687,9 +679,8 @@ class Io:
         # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does
         if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not cmd_land.squash(worktree, str(n), sys.stdout):
             return []
-        if not gitfiles.run(worktree, "rebase", base).returncode:
+        if not gitfiles.rebase(worktree, base).returncode:
             return []
-        gitfiles.run(worktree, "rebase", "--abort")
         gitfiles.run(worktree, "reset", "-q", "--keep", head)
         merged = gitfiles.run(worktree, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, head)
         return merged.stdout.splitlines()[1:] if merged.returncode == 1 else []  # 1 means conflicts, and the first line is the tree

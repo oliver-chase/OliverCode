@@ -369,9 +369,7 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
             lines.append(f"REBUILD {wt.path} (its hooks predate {base}; run with --apply to rebase "
                          f"it onto {base} and rebuild them)")
             continue
-        rebased = subprocess.run(["git", "-C", str(wt.path), "rebase", base], capture_output=True, text=True)
-        if rebased.returncode:
-            subprocess.run(["git", "-C", str(wt.path), "rebase", "--abort"], capture_output=True)
+        if gitfiles.rebase(wt.path, base).returncode:
             lines.append(f"FAILED {wt.path}: the rebase onto {base} conflicts, so rebase it by hand")
             continue
         problems = cmd_land.prepare_worktree(wt.path)

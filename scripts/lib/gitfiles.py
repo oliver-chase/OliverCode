@@ -1,6 +1,8 @@
 """The one git helper every module calls (#1457), and the reader of `git ls-files` for the checks that list a repo's files."""
 from __future__ import annotations
 
+import contextlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -21,6 +23,24 @@ def out(repo: Path, *args: str, timeout: float | None = None, env: dict | None =
     if check and done.returncode:
         raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
     return done.stdout if done.returncode == 0 else ""
+
+
+def rebase(wt: Path, base: str, *flags: str) -> subprocess.CompletedProcess:
+    """`git rebase FLAGS BASE` in WT. A failed rebase is aborted before it returns, so the worktree is never left mid-rebase."""
+    done = run(wt, "rebase", *flags, base)
+    if done.returncode:
+        run(wt, "rebase", "--abort")
+    return done
+
+
+@contextlib.contextmanager
+def temp_worktree(repo: Path, rev: str, path: Path, timeout: float | None = None):
+    """Make a detached worktree of REV at PATH, yield whether git made it, and delete it and its folder on exit."""
+    try:
+        yield run(repo, "worktree", "add", "--detach", "-f", str(path), rev, timeout=timeout).returncode == 0
+    finally:
+        run(repo, "worktree", "remove", "--force", str(path), timeout=timeout)
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def tracked_files(repo_root: Path, *args: str) -> list[str]:

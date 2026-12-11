@@ -391,7 +391,7 @@ class TestGoalCheck(SettleStoppedCase):
         self.assertIn("Fix the P1 crash (#5)", tail)
         self.assertEqual((agent_loop.READER, 1), (kw["model_name"], kw["attempts"]))
         self.assertEqual([], self.queued())
-        self.git.run.assert_any_call(Path("/x/r"), "worktree", "remove", "--force", mock.ANY, timeout=120)
+        self.git.temp_worktree.assert_called_once_with(Path("/x/r"), mock.ANY, mock.ANY, timeout=120)
 
     def test_not_met_queues_one_owner_line_and_changes_nothing_else(self):
         for head in ("VERDICT: not met", "VERDICT: not met, the tests still fail"):

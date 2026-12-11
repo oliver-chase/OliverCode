@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import functools
 import re
-import shutil
 import tempfile
 import time
 from collections import Counter
@@ -582,18 +581,14 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
         if issues is None:
             return unknown(f"The open stories of {repo['slug']} could not be read: {why}")
         stories += [f"- {repo['slug']} #{i['number']}: {i.get('title', '')}\n{i.get('body') or ''}" for i in issues if cmd_dispatch.own_people(i)]
-    tmp = Path(tempfile.mkdtemp(prefix="headsdown-goal-"))
-    first, checkout = Path(repos[0]["path"]), tmp / "checkout"
-    try:
-        # shortcut: the checkout is the first repo's, so a goal across several repos reads the others through their commits and stories only, upgrade when a goal needs their code
-        if gitfiles.run(first, "worktree", "add", "--detach", str(checkout), f"origin/{agent_loop.default_branch(first)}", timeout=120).returncode:
+    first, checkout = Path(repos[0]["path"]), Path(tempfile.mkdtemp(prefix="headsdown-goal-"))
+    # shortcut: the checkout is the first repo's, so a goal across several repos reads the others through their commits and stories only, upgrade when a goal needs their code
+    with gitfiles.temp_worktree(first, f"origin/{agent_loop.default_branch(first)}", checkout, timeout=120) as made:
+        if not made:
             return unknown("The reviewer's checkout could not be made.")
         reply = review(f"The goal: {goal}\n\nRepos in scope: {', '.join(r['slug'] for r in repos)}\n\n" + ("\n\n".join(stories) or "No open story was written by the repos' own people."),
                        checkout, "headsdown-goal", "\n".join(subjects) or "No commit landed during the run.", say=lambda *_: None, brief=GOAL_BRIEF,
                        attempts=1, model_name=agent_loop.READER)  # Sonnet at least: the goal is judged by a reader no weaker than the one that reads a commit
-    finally:
-        gitfiles.run(first, "worktree", "remove", "--force", str(checkout), timeout=120)
-        shutil.rmtree(tmp, ignore_errors=True)
     line = "" if reply["verdict"] == "none" else agent_loop.verdict_line(reply["text"], r"verdict (?:met|not met|unknown)")[0]
     found = re.match(r"verdict (not met|met|unknown)\b", line)  # the verdict alone: a reason after it is not part of the verdict
     evidence = " ".join(fields(reply["text"]).get("evidence", "").split()) if found else ""

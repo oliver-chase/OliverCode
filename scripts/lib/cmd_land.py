@@ -235,8 +235,7 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
         return problems, note
     stashes = ("stash", "list", "--format=%H %gs")
     before = gitfiles.run(wt, *stashes).stdout.splitlines()
-    if gitfiles.run(wt, "rebase", "--autostash", base).returncode:
-        gitfiles.run(wt, "rebase", "--abort")
+    if gitfiles.rebase(wt, base, "--autostash").returncode:
         note += f" The branch conflicts with {base}, so it was left where it was and not rebased. {MERGE_NOTE.format(base=base, n=n)}"
     else:
         note += f" The branch was rebased onto {base}."
@@ -473,8 +472,8 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
     gitfiles.run(wt, "reset", "-q", "--keep", head)
     if not squash(wt, story, log):
         raise _Stop("squash-failed")
-    if not _run(wt, log, "git", "rebase", f"origin/{base}"):
-        _run(wt, log, "git", "rebase", "--abort")
+    if (rebased := gitfiles.rebase(wt, f"origin/{base}")).returncode:
+        log.write(rebased.stdout + rebased.stderr)
         _run(wt, log, "git", "reset", "-q", "--keep", head)
         raise _Stop("rebase-conflict")
     area, since = intake.files_area(body), f"origin/{base}"
@@ -537,9 +536,9 @@ def stack(items: list[tuple[Path, str]]) -> bool:
     with tempfile.TemporaryDirectory(prefix="land-stack-") as tmp:
         scratch = Path(tmp)
         gitfiles.run(main, "fetch", "-q", "origin")
-        if gitfiles.run(main, "worktree", "add", "--detach", tmp, f"origin/{base}").returncode:
-            return False
-        try:
+        with gitfiles.temp_worktree(main, f"origin/{base}", scratch) as made:
+            if not made:
+                return False
             trees: list[str] = []
             for wt, story in items:
                 first = gitfiles.run(wt, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
@@ -559,8 +558,6 @@ def stack(items: list[tuple[Path, str]]) -> bool:
                 for tree in trees[:-1]:
                     validated.record(scratch, tree)
             return passed
-        finally:
-            gitfiles.run(main, "worktree", "remove", "--force", tmp)
 
 
 def cleanup(wt: Path) -> list[str]:
@@ -755,14 +752,10 @@ def _release_refusal(repo: Path) -> str:
 def _detached(repo: Path, commit: str):
     """A temporary worktree of repo at commit, with its dependency folders, removed on exit. None when git cannot make one."""
     with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
-        try:
-            if gitfiles.run(repo, "worktree", "add", "-q", "--detach", tmp, commit).returncode:
-                yield None
-            else:
+        with gitfiles.temp_worktree(repo, commit, Path(tmp)) as made:
+            if made:
                 link_venv(repo, Path(tmp))
-                yield Path(tmp)
-        finally:
-            gitfiles.run(repo, "worktree", "remove", "--force", tmp)
+            yield Path(tmp) if made else None
 
 
 def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
