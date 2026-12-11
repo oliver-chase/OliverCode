@@ -197,7 +197,10 @@ class RepeatableLine(unittest.TestCase):
         for line in ("Repeatable: yes, every scheduled job can call the alert.", "Repeatable: no, this repairs one corrupt file.",
                      "**Repeatable:** Yes: the check runs on every body.", "- Repeatable: no - the old host is retired."):
             self.assertEqual([], parts_of(self.answered(line), new=True), line)
-        self.assertEqual(0, run_check(self.answered("Repeatable: no, a one-off repair."), "--new").returncode)
+        plan = ("Repeatable: no, a one-off repair.\n"
+                "Change: edit skills/backlog/scripts/check_story_format.py::main, one check\n"
+                "Tests: none, because the case is covered")
+        self.assertEqual(0, run_check(self.answered(plan), "--new").returncode)
 
     def test_a_bare_or_missing_answer_is_refused(self):
         for line in ("Repeatable: yes", "Repeatable: no.", "**Repeatable:** yes\n\nMore text.", "Repeatable: maybe later",
@@ -206,6 +209,27 @@ class RepeatableLine(unittest.TestCase):
 
     def test_an_epic_needs_no_line(self):
         self.assertEqual([], parts_of(body("epic-good.body"), new=True))
+
+
+class ChangePlan(unittest.TestCase):
+    """A new story names the code it changes, read from the repo, and decides on tests."""
+
+    ROOT = HERE.parents[2]
+    FILE = "skills/backlog/scripts/check_story_format.py"
+
+    def parts(self, *lines):
+        return [p for p, _ in sf.plan_problems("\n".join(lines), self.ROOT)]
+
+    def test_a_story_with_no_plan_is_refused(self):
+        self.assertEqual(["Change line", "Tests line"], self.parts("Look into the checker."))
+
+    def test_a_change_must_name_code_that_is_there(self):
+        tests = "Tests: add test_story_format.py, one case"
+        self.assertEqual([], self.parts(f"Change: edit {self.FILE}::main, one check", tests))
+        self.assertEqual([f"Change: edit {self.FILE}"],
+                         self.parts(f"Change: edit {self.FILE}::no_such_name, one check", tests))
+        self.assertEqual([f"Change: new {self.FILE}"],
+                         self.parts(f"Change: new {self.FILE}::main, one check", tests))
 
 
 class LeftOutLine(unittest.TestCase):

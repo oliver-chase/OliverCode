@@ -17,6 +17,7 @@ A story body has these parts, in this order:
 9. Optionally, a `**Do**` list of bullets naming what the story changes. The `Removes tests:` and `Removes assertions:` lines and the sizing checks read it. A story whose new tests guard behavior that already works names each on a `Pins behavior: file::test` line
 10. In a repo with a `docs/LIMITS.json`, a story that adds lines outside tests has the line `Adds: about N lines` (net), and the landing refuses a commit that passes it; growth without the line only warns. A function that must run past twice `functionLines` has the line `Long function: NAME, about N lines, because REASON`
 11. A `Deletes:` line that names a story number has a `Reverses #N:` line giving the figure #N protected and how this story keeps it or why it no longer holds
+12. A new story is laid out from the code: one `Change: edit|repair|new FILE::FUNCTION, what changes` line for each change, and one `Tests: none|add|change|new ...` line with why or which case. Read the code before writing them. Editing or repairing what exists comes first, and a new test only for new behavior
 
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 

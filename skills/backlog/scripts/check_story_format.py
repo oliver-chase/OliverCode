@@ -317,6 +317,31 @@ def name_problems(body, slug, root):
     return [("Another repo's name in the body", reason)] if reason else []
 
 
+CHANGE_LINE = re.compile(r"^\W*Change:\s*(edit|repair|new)\s+`?([^\s:`,]+)(?:::([\w.]+))?`?"
+                         r"[\s,-]+\w", re.I | re.M)
+TESTS_LINE = re.compile(r"^\W*Tests:\W*(none|add|change|new)\b.*\w", re.I | re.M)
+
+def plan_problems(body, root):
+    """Each change of a new story names code that is there, and its tests are decided."""
+    problems, changes = [], CHANGE_LINE.findall(body)
+    if not changes:
+        problems.append(("Change line", "read the code, then add `Change: edit|repair|new "
+                         "FILE::FUNCTION, what changes` for each change"))
+    for verb, path, name in changes:
+        file, last = Path(root) / path, name.split(".")[-1]
+        text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else None
+        found = bool(last and text and re.search(rf"\b{re.escape(last)}\b", text))
+        if verb.lower() == "new" and (found if last else text is not None):
+            problems.append((f"Change: new {path}", "it exists, so write `edit` or `repair`"))
+        elif verb.lower() != "new" and (text is None or (last and not found)):
+            problems.append((f"Change: {verb} {path}", "not found in the repo: name the file "
+                             "and function you read"))
+    if not TESTS_LINE.search(body):
+        problems.append(("Tests line", "add `Tests: none, because ...`, `Tests: add FILE, the "
+                         "case` or `Tests: new FILE, because ...`"))
+    return problems
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("body_file", nargs="?", default="-", help="issue body file, or - for stdin")
@@ -352,6 +377,8 @@ def main(argv=None):
                           "protected and how this story keeps it or why it no longer holds")
                          for n in re.findall(r"#(\d+)", line)
                          if not re.search(rf"^\W*Reverses #{n}:\W*\S", body, re.I | re.M)]
+    if args.new and kind_of(body) == "Story":
+        problems += plan_problems(body, root)
     if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root, slug)
