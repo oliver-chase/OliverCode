@@ -162,11 +162,15 @@ class OneReport(Base):
         confirm(self.led, "F1", "P2")
         confirm(self.led, "F2", "P0")
         findings.file_issue(self.led, "lead", "F2", 911)
+        self.assertRefused(findings.report, self.led, "lead")  # a confirmed P2 is held by a story or a reason
+        self.assertEqual([f["id"] for f in findings.group(self.led["findings"])], ["F1"])
+        findings.file_issue(self.led, "lead", "F1", "", "a rewrite answers it")
+        self.assertEqual(findings.group(self.led["findings"]), [])
         table = findings.report(self.led, "lead")
         rows = table.splitlines()[2:]
         self.assertIn("| P0 | F2 |", rows[0])
         self.assertIn("| P2 | F1 |", rows[1])
-        self.assertIn("| Note, not filed |", rows[1])  # a note needs no issue
+        self.assertIn("| Dropped: a rewrite answers it |", rows[1])
         self.assertNotIn("skills", table)
         self.assertIn("| leak \\| a b |", table)
         body = "\n".join(l.strip("| ").split("|")[0] for l in rows)
@@ -319,9 +323,10 @@ class Pipeline(Base):
         self.assertEqual(len(merged), 3)
         self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
-    def test_group_files_each_broken_finding_alone_and_no_note(self):
+    def test_group_files_each_confirmed_finding_alone_unless_dropped(self):
         found = [fnd("F1", "skills/a.md:1", "P0"), fnd("F2", "skills/a.md:2", "P1"), fnd("F3", "skills/a.md:3")]
-        self.assertEqual([f["id"] for f in findings.group(found)], ["F1", "F2"])
+        self.assertEqual([f["id"] for f in findings.group(found)], ["F1", "F2", "F3"])
+        self.assertEqual([f["id"] for f in findings.group([dict(f, reason="a rewrite answers it") for f in found])], [])
         text = findings.body(1, dict(found[0], defect="see <name> at Line 17"), ["skills/a.md"])
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
@@ -441,6 +446,7 @@ class Pipeline(Base):
         findings.save(self.path, self.led)
         prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
         prose["read and unknown"] = "Unknown: nothing; every file was read."
+        prose["cuts"] = "Cuts: none. Ceiling: 0 lines, 12% of the repo."
         prose_file = Path(self.tmp.name) / "prose.json"
         full = ("report", "--full", "--session", "lead", "--prose", str(prose_file))
         prose_file.write_text(json.dumps({k: v for k, v in prose.items() if k not in ("goal", "accuracy")}))

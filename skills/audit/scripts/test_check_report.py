@@ -49,6 +49,7 @@ Script candidates: nothing found in batch 1, so no fix is needed for this lens.
 | Cut | Lines | Issue |
 |---|---|---|
 | audit script | 39 | #24 |
+Ceiling: 39 lines, 12% of the repo.
 ## 6. Outcomes
 Smaller.
 ## 7. Added to the board
@@ -100,6 +101,10 @@ class ReportCheckTest(unittest.TestCase):
                                ("not the last", GOOD + "## 11. Extra\ntext\n"),
                                ("no Why column", GOOD.replace(" | Why |", " | Note |")),
                                ("empty Why", GOOD.replace("| The audit found waste |", "|  |")),
+                               ("no issue number", GOOD.replace("| #25 |\n| One", "| Dropped |\n| One")),
+                               ("no issue number", GOOD.replace("| #25 |\n| One", "| Note, not filed |\n| One")),
+                               ("no larger change", GOOD.replace("12%", "4%")),
+                               ("no ceiling", GOOD.replace("12%", "many")),
                                ("engine parts", GOOD.split("## 10.")[0]),
                                ("clean lens has no reader batch: leftovers",
                                 GOOD.replace("Leftovers | Checked, nothing found in batch 1",
@@ -107,6 +112,16 @@ class ReportCheckTest(unittest.TestCase):
                                ("clean lens has no reader batch: design", GOOD.replace("Design: nothing found in batch 1,", "Design: nothing found,"))):
             with self.subTest(reason=reason):
                 self.assertTrue(any(reason in p for p in problems(report)))
+
+    def test_a_dropped_finding_and_a_trim_with_a_named_change_pass(self):
+        self.assertEqual(problems(GOOD.replace("| #25 |\n| One", "| Dropped: a rewrite answers it |\n| One")), [])
+        self.assertEqual(problems(GOOD.replace("12%", "4%").replace("Ceiling:", "Larger change: #31, ceiling:")), [])
+
+    def test_a_flagged_test_area_needs_its_story_or_a_reason_to_stay(self):
+        with mock.patch.object(check_report, "oversized_tests", return_value=["tests/test_big.py"]):
+            self.assertTrue(check_report.cut_problems("12%", "r"))
+            self.assertEqual(check_report.cut_problems("12%\ntests/test_big.py rewrite in #40", "r"), [])
+            self.assertEqual(check_report.cut_problems("12%\ntests/test_big.py: tests stay, each guards a send", "r"), [])
 
     def test_a_report_delivered_as_a_file_fails_and_stdin_passes(self):
         self.assertEqual(1, check_report.main(["check_report.py", "report.md"]))

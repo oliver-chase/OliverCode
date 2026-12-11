@@ -5,6 +5,7 @@ Usage: <report> | check_report.py - [--repo DIR] [--route plan|docs|changes]
 The report arrives on stdin. A plan, docs or changes audit is small, so with --route a findings list is enough. With --repo, a whole-repo report also fails while the audit ledger lists any file as pending. A file path fails the check, since the report is one message in the thread and never a file.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def rows_without_issue(lines):
             continue
         if i + 1 < len(lines) and SEPARATOR.match(lines[i + 1].strip()):
             continue  # a table header
-        if ISSUE.search(s) or re.search("nothing found|unproven|not filed", s, re.I):
+        if ISSUE.search(s) or re.search("nothing found|unproven|dropped:", s, re.I):
             continue
         bad.append(s)
     return bad
@@ -118,7 +119,38 @@ def check_lenses(section):
     return problems
 
 
-def check(text):
+TRIM_SHARE = 10  # percent, the waste size of a P1 in SKILL.md: a ceiling below it is a trim, not a rewrite
+# shortcut: a flagged test area is a file of 300+ lines where a fifth of the lines repeat; tune once audits show the cut
+AREA_LINES, AREA_REPEAT = 300, 5
+
+
+def oversized_tests(repo):
+    """Test files the size measure flags: cut_measure.py's lines and repeated-line count."""
+    out = subprocess.run([sys.executable, str(Path(__file__).with_name("cut_measure.py")), str(repo)],
+                         capture_output=True, text=True).stdout
+    rows = (l.split("\t") for l in out.splitlines() if l.startswith("test\t"))
+    return [r[1] for r in rows if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
+
+
+def cut_problems(cuts, repo=None):
+    """The Cuts section holds a story or a reason for a trim-only ceiling and for each oversized test area."""
+    problems = []
+    pct = re.findall(r"(\d+(?:\.\d+)?)\s*%", cuts)
+    if not pct:
+        problems.append("cuts state no ceiling in percent. Fix: end the section with the measured ceiling in lines and percent")
+    elif float(pct[-1]) < TRIM_SHARE and not any(
+            re.search("larger change", l, re.I) and (ISSUE.search(l) or re.search("none filed", l, re.I))
+            for l in cuts.splitlines()):
+        problems.append(f"cuts come to {pct[-1]}% of the repo and name no larger change. "
+                        "Fix: add a line \"Larger change:\" with its #number, or \"none filed\" and why")
+    for path in oversized_tests(repo) if repo else []:
+        if not any(named(path, l) and (ISSUE.search(l) or re.search("tests stay", l, re.I)) for l in cuts.splitlines()):
+            problems.append(f"test area {path} is flagged by the size measure and no row names it. "
+                            "Fix: name its rewrite story #number, or \"tests stay\" and why")
+    return problems
+
+
+def check(text, repo=None):
     problems = []
     order, parts = sections(text)
     found = [next((o for o in order if o.startswith(h)), None) for h in HEADINGS]
@@ -136,11 +168,12 @@ def check(text):
     for key in (found[3], found[4], found[8], found[9]):
         for row in rows_without_issue(parts.get(key or "", [])):
             problems.append(f"row with no issue number: {row[:90]}. "
-                            "Fix: cite its #number, or write not filed")
+                            "Fix: cite its #number, or write \"Dropped:\" and why no story holds it")
     problems.extend(why_problems(parts.get(found[6] or "", [])))
     cov = parts.get(found[8] or "", [])
-    if found[8] and not any(ISSUE.search(l) or "not filed" in l for l in cov):
-        problems.append("coverage lists nothing. Fix: list each finding's issue or not filed")
+    if found[8] and not any(ISSUE.search(l) or re.search("dropped:|unproven", l, re.I) for l in cov):
+        problems.append("coverage lists nothing. Fix: list each finding's issue or its Dropped: reason")
+    problems.extend(cut_problems("\n".join(parts.get(found[4] or "", [])), repo))
     last = "\n".join(parts.get(found[7] or "", []))
     unknown_rx = r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b"
     if found[7] and not re.search(unknown_rx, last, re.I):
@@ -195,7 +228,7 @@ def main(argv):
     if route:  # a small route's report is a findings list: at least one line
         problems = [] if text.strip() else ["the report is empty. Fix: list each finding with its file:line and fix, or write \"Checked, nothing found\" with what was checked"]
     else:
-        problems = check(text) + (unread(repo, text) if repo else [])
+        problems = check(text, repo) + (unread(repo, text) if repo else [])
     for p in problems:
         print("REPORT: " + p)
     if not problems:

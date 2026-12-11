@@ -9,11 +9,11 @@ Usage:
     findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
-    findings.py LEDGER file --session S --id F3 --issue 812
+    findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
     findings.py LEDGER report --session S                  # one Findings table in one priority order
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
-    findings.py LEDGER stories --epic N --session S [--dry-run]      # file each P0 or P1 as a story
+    findings.py LEDGER stories --epic N --session S [--dry-run]      # file each confirmed finding as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
         # the report, delete ledger if --final
 
@@ -242,13 +242,17 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
     return row["id"]
 
 
-def file_issue(led, session, fid, issue):
+def file_issue(led, session, fid, issue, reason=""):
+    """Records the story that holds a confirmed finding, or the reason it is dropped."""
     _owner(led, session)
     _crossed(led, "run cross first, so no duplicate is filed")
     row = _find(led, fid)
     fid = row["id"]
     if (row["verdict"] or {}).get("status") != "confirmed":
         raise Refused(f"{fid} is not confirmed. Fix: a fresh reader gives it a verdict first, and only a confirmed finding is filed")
+    if reason.strip():
+        row["reason"] = reason.strip()
+        return fid
     number = str(issue).lstrip("#")
     if not number.isdigit() or int(number) == 0:
         raise Refused(f"issue {issue!r} is not an issue number. Fix: pass --issue 812")
@@ -351,11 +355,11 @@ def _line(*cells):
 
 
 def _finding_row(f):
-    """The Findings row of one finding: its issue, a note, or an unproven one with its blocker where the evidence goes."""
+    """The Findings row of one finding: its issue, its drop reason, or an unproven one with its blocker where the evidence goes."""
     lens, where = f["lens"].capitalize(), ", ".join(f["where"])
     if f["verdict"]["status"] == "unproven":
         return _line(lens, "Unproven, no priority", f["id"], where, f["defect"], f"Blocker: {f['verdict']['blocker']}", "", "")
-    issue = f"#{f['issue']}" if f["issue"] else "Note, not filed"
+    issue = f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}"
     return _line(lens, f["priority"], f["id"], where, f["defect"], f["evidence"], f["fix"], issue)
 
 
@@ -388,14 +392,14 @@ def _clean_rows(target, chunks):
 
 def _ready(led, session):
     """The checks report and report --full share: the coordinator, the cross pass, a verdict on each finding, an issue on
-    each confirmed P0 or P1. A P2 note needs none."""
+    each confirmed finding, or the reason it is dropped."""
     _owner(led, session)
     _crossed(led, "run cross first")
     _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
     unfiled = [f["id"] for f in led["findings"]
-               if f["verdict"]["status"] == "confirmed" and f["priority"] != "P2" and not f["issue"]]
+               if f["verdict"]["status"] == "confirmed" and not f["issue"] and not f.get("reason")]
     if unfiled:
-        raise Refused(f"findings with no issue: {', '.join(unfiled)}. Fix: file each one")
+        raise Refused(f"findings with no issue or reason: {', '.join(unfiled)}. Fix: file each one, or run file --reason TEXT")
 
 
 def report(led, session):
@@ -473,7 +477,7 @@ def _board_and_coverage(by_issue, unfiled, state):
     for f in unfiled:
         claim = _cell(f.get("claim") or f["id"])
         if f["verdict"]["status"] == "confirmed":
-            coverage.append(f"| {claim} | Note | not filed |")
+            coverage.append(f"| {claim} | Dropped: {_cell(f['reason'])} | not filed |")
         else:
             coverage.append(f"| {claim} | Unproven: {_cell(f['verdict']['blocker'])} | unproven, not filed |")
     return "\n".join(board), "\n".join(coverage)
@@ -531,10 +535,9 @@ def _clean(text):
 
 
 def group(found):
-    """The findings that each become a story: confirmed P0 or P1 with no issue. A P2 finding is a note: the report holds
-    it and its area's rewrite answers it."""
+    """The findings that each become a story: confirmed, with no issue and no drop reason."""
     return sorted((f for f in found if (f["verdict"] or {}).get("status") == "confirmed"
-                   and not f["issue"] and f["priority"] != "P2"),
+                   and not f["issue"] and not f.get("reason")),
                   key=lambda f: (_folder(f), f["lens"], int(f["id"][1:])))
 
 
@@ -752,8 +755,9 @@ def _ledger_cmd(path, led, cmd, opts, flags):
                                                        "priority", "blocker", "evidence")))
         print(f"{fid} {_find(led, fid)['verdict']['status']}")
     elif cmd == "file":
-        fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"))
-        print(f"{fid} filed as #{str(opts.get('issue')).lstrip('#')}")
+        fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"),
+                        opts.get("reason", ""))
+        print(f"{fid} dropped: {opts['reason']}" if opts.get("reason") else f"{fid} filed as #{str(opts.get('issue')).lstrip('#')}")
     elif cmd == "verdicts":
         t0 = time.perf_counter()
         counts, remembered = verdicts(led, opts.get("session", ""), opts.get("from", ""),
