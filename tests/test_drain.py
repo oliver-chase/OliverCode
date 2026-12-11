@@ -380,6 +380,10 @@ class DrainCase(Patched):
             _, _, st = self.run_drain(io)
             self.assertEqual(([1], [1], [1], 1), (io.started, io.kept, st["blocked"], st["sessions"]), flag)
             self.assertEqual([(1, f"Drain stopped: {reason}")], io.comments)
+        io = FakeIo([issue(1)])
+        with mock.patch.object(agent_loop, "logged_spend", return_value=agent_loop.BACKSTOP):
+            out = self.run_drain(io)[1]
+        self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
 
     def test_a_story_whose_rounds_changed_nothing_waits_for_the_owner_with_the_builders_reply(self):  # #1531
         idle = {"done": False, "stuck": True, "idle": True, "reason": "Stuck: rounds 1 and 2 changed nothing.", "summary": "I cannot meet scenario 2."}

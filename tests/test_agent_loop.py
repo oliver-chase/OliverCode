@@ -1357,6 +1357,7 @@ class TestLoop(unittest.TestCase):
         self.assertIn("run the test files that name a function you changed, found by grep",
                       seen["system"])
         self.assertIn(agent_loop.REVIEW_BRIEF, seen["system"])  # the reader's brief, first
+        self.assertIn("`Removes tests: file::test`", seen["system"])  # declared up front
         self.assertEqual(agent_loop.BUILD_TURNS, seen["max_turns"])
         self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
 

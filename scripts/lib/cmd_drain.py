@@ -481,6 +481,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         reported.add((issue["number"], "claimed"))
                         say(f"Skipped #{issue['number']}: it is {claim}.")
                     continue
+                spent = agent_loop.logged_spend(f"story-{issue['number']}", io.slug)
+                if spent >= agent_loop.BACKSTOP:  # a claim would only stop again
+                    if (issue["number"], "capped") not in reported:
+                        reported.add((issue["number"], "capped"))
+                        say(f"Skipped #{issue['number']}: it spent its cap.")
+                    continue
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
