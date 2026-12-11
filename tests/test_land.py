@@ -258,7 +258,7 @@ class TestLandStack(Base):
         self.assertEqual(record.call_args_list[0].args[1],
                          git(self.main, "rev-parse", "origin/main^{tree}").stdout.strip())
         pushed = git(self.main, "show", "origin/main:docs/LIMITS.json").stdout
-        self.assertEqual(101, json.loads(pushed)["limit"])
+        self.assertEqual(100, json.loads(pushed)["limit"])
 
     def test_a_failed_stack_records_nothing(self):
         other = self.second()
@@ -986,8 +986,8 @@ class TestCutStoryGrowth(Base):
 
 
 class TestStorySizeGate(Base):
-    """A story's net lines measure against its `Adds:` line, none without one, and the ceiling
-    follows what lands."""
+    """Net lines past an `Adds:` line are refused, growth with none is warned, and a landing leaves
+    the ceiling alone."""
 
     def setUp(self):
         super().setUp()
@@ -1005,7 +1005,7 @@ class TestStorySizeGate(Base):
     def test_growth_past_the_declared_lines_is_refused(self):
         self.commit("a\nb\nc\n")
         adds = "adds 3 net line(s) outside tests and "
-        for line, reason in (("", adds + "its story has no `Adds: about N lines` line"),
+        for line, reason in (("", ""),
                              ("Adds: about 2 lines", adds + "1 over its `Adds: about 2 lines`"),
                              ("Adds: about 3 lines", "")):
             with self.subTest(line=line):
@@ -1013,25 +1013,16 @@ class TestStorySizeGate(Base):
                 self.assertIn(reason, refused)
                 self.assertEqual(not reason, not refused)
 
-    def test_a_landing_raises_the_ceiling_by_its_lines(self):
-        self.body = ("Files area: new.py\nCreates: new.py\nAdds: about 5 lines\n"
+    def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):
+        self.body = ("Files area: new.py\nCreates: new.py\n"
                      "Long function: f, about 90 lines, because one pass.")
         self.commit("a\nb\nc\n")
+        self.assertIn("adds 3 net line(s)", limits.size_warning(self.wt, "origin/main", self.body))
+        self.assertEqual("", limits.size_warning(self.wt, "origin/main", "Adds: about 1 lines"))
         self.landed()
-        self.assertEqual(103, self.ceiling()["limit"])
+        self.assertEqual(100, self.ceiling()["limit"])
         self.assertEqual({"f": {"lines": 90, "because": "one pass."}},
                          self.ceiling()["longFunctions"])
-        git(self.main, "worktree", "add", "-q", "-b", "again", str(self.wt), "origin/main")
-        self.landed()  # nothing ahead now, so main's own commit and its ceiling stay
-        self.assertEqual(103, self.ceiling()["limit"])
-
-    def test_a_landed_cut_drops_the_ceiling_to_the_measured_size(self):
-        self.body = "Files area: a.txt"
-        git(self.wt, "rm", "-q", "a.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#9)")
-        self.landed()
-        git(self.main, "merge", "-q", "--ff-only", "origin/main")
-        self.assertEqual(limits.line_totals(self.main)[0], self.ceiling()["limit"])
-        self.assertLess(self.ceiling()["limit"], 100)
 
 
 class TestUnplannedFile(Base):

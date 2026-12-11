@@ -6,7 +6,8 @@ with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `R
 squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
 `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits
 grow the files it names, or, where docs/LIMITS.json holds a ceiling, a story whose net lines pass
-its `Adds: about N lines` line, or grow without one), `RESULT unplanned-file` (an added file no
+its `Adds: about N lines` line; growth without one only warns),
+`RESULT unplanned-file` (an added file no
 Creates line names, other than
 the test file of a created module), `RESULT unproven-test` (an added test that passes on the base,
 unless a `Pins behavior: file::test` line names it), `RESULT push-failed` (the push failed while
@@ -487,7 +488,7 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
         if _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             word = "push-failed"  # main did not move, so the push error in the log is the reason
             break
-    # the branch's own commits, so a later land does not move the ceiling a second time
+    # the branch's own commits, so a later land does not amend them a second time
     _run(wt, log, "git", "reset", "-q", "--keep", head)
     return word, ""
 
@@ -495,7 +496,7 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
 def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[str], log) -> bool:
     """Squash and rebase on the fetched base and check the commit. True when its tree has a pass
     on record. Raises _Stop on a refusal."""
-    # an earlier try's ceiling move would conflict with the one main now holds
+    # an earlier try's LIMITS.json amend would conflict with the one main now holds
     gitfiles.run(wt, "reset", "-q", "--keep", head)
     if not squash(wt, story, log):
         raise _Stop("squash-failed")
@@ -522,7 +523,9 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
         if text := check():
             log.write(text + "\n")
             raise _Stop(word)
-    limits.follow_ceiling(wt, since, body)
+    if warned := limits.size_warning(wt, since, body):
+        log.write(warned + "\n")
+    limits.record_long_functions(wt, since, body)
     if gone:
         names = ", ".join(gone)
         log.write(f"Removed tests that story #{story} names: {names}.\n")
@@ -563,7 +566,7 @@ def stack(items: list[tuple[Path, str]]) -> bool:
                     print(f"Story #{story} does not stack on the others, so it lands alone.")
                     continue
                 # the tree this story's own land will make
-                limits.follow_ceiling(scratch, before, story_body(wt, story) or "")
+                limits.record_long_functions(scratch, before, story_body(wt, story) or "")
                 trees.append(gitfiles.run(scratch, "rev-parse", "HEAD^{tree}").stdout.strip())
             if len(trees) < 2:
                 return False

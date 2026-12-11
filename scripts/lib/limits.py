@@ -1,8 +1,7 @@
 """The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json. It exits 0 whatever the count, and 1 on bad usage or outside a git repository.
 
-The ceiling is one number, the measured size the owner last accepted, and it warns and never
-blocks on its own. A landed story moves it: up by the net lines its `Adds:` line allowed, down to
-the measured size on a cut, never below that size. A hand edit still works.
+The ceiling is one number, the measured size the owner last accepted. It warns, never blocks,
+and changes only by hand, so two landings never conflict on it.
 Test files, the ceiling file and the generated changelog are free.
 """
 
@@ -52,38 +51,38 @@ def net_lines(root: Path, since: str) -> int:
 
 
 def size_refusal(root: Path, since: str, body: str) -> str:
-    """The refusal of a story whose net lines pass its `Adds: about N lines` line, or grow at all
-    without one, in a repo with a ceiling. Else ""."""
-    if not isinstance(read_limits(root).get("limit"), int):
+    """The refusal of a story whose net lines pass its `Adds: about N lines` line, in a repo with a
+    ceiling. Else ""."""
+    declared = ADDS.search(body or "")
+    if not declared or not isinstance(read_limits(root).get("limit"), int):
         return ""
-    net, declared = net_lines(root, since), ADDS.search(body or "")
-    budget = int(declared[1].replace(",", "")) if declared else 0
+    net, budget = net_lines(root, since), int(declared[1].replace(",", ""))
     if net <= budget:
         return ""
-    over = (f"{net - budget} over its `Adds: about {budget} lines`" if declared
-            else "its story has no `Adds: about N lines` line")
-    return (f"Refused: this commit adds {net} net line(s) outside tests and {over}, "
-            "so nothing landed.")
+    return (f"Refused: this commit adds {net} net line(s) outside tests and {net - budget} over "
+            f"its `Adds: about {budget} lines`, so nothing landed.")
 
 
-def follow_ceiling(root: Path, since: str, body: str) -> None:
-    """Amend HEAD so the ceiling follows it: up by the net lines it adds, else to the measured
-    size, and never below that size. The story's `Long function:` lines are recorded beside it for
-    the style gate and the audit. A HEAD with no commit beyond `since` is left alone, since an
-    amend would rewrite the base's own commit."""
-    data = read_limits(root)
-    cap = data.get("limit")
-    if not isinstance(cap, int) or not gitfiles.out(root, "rev-list", f"{since}..HEAD").strip():
-        return
-    net, total = net_lines(root, since), line_totals(root)[0]
-    goal = max(total, cap + net) if net > 0 else total
+def size_warning(root: Path, since: str, body: str) -> str:
+    """The warning for a story that adds lines with no `Adds:` line, in a repo with a ceiling. Else
+    ""."""
+    if ADDS.search(body or "") or not isinstance(read_limits(root).get("limit"), int):
+        return ""
+    net = net_lines(root, since)
+    return (f"Warning: this commit adds {net} net line(s) outside tests with no "
+            "`Adds: about N lines` line.") if net > 0 else ""
+
+
+def record_long_functions(root: Path, since: str, body: str) -> None:
+    """Amend HEAD with the story's `Long function:` lines, for the style gate and the audit. A HEAD
+    with no commit beyond `since` is left alone, since an amend would rewrite the base's own
+    commit."""
     long = {name: {"lines": int(n.replace(",", "")), "because": why.strip()}
             for name, n, why in LONG_FUNCTION.findall(body or "")}
-    if goal == cap and not long:
+    data = read_limits(root)
+    if not long or not data or not gitfiles.out(root, "rev-list", f"{since}..HEAD").strip():
         return
-    data["limit"] = goal
-    if long:
-        data["longFunctions"] = {**data.get("longFunctions", {}), **long}
+    data["longFunctions"] = {**data.get("longFunctions", {}), **long}
     (root / LIMITS_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     if gitfiles.out(root, "status", "--porcelain", "--", LIMITS_FILE).strip():
         gitfiles.out(root, "commit", "-q", "--amend", "--no-edit", "--", LIMITS_FILE, check=True)
