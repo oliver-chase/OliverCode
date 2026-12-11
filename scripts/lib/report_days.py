@@ -27,6 +27,15 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     ok = out and out.returncode == 0 and out.stdout.strip().isdigit()
     return int(out.stdout.strip()) if ok else None
+def rework(slug: str, stories: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split landed STORIES ({story, at, cost}) into those a later story of SLUG names, and those none does. gh's unanswered ones are in neither."""
+    # shortcut: any later story whose text has the number counts, Blocked by lines included, upgrade to a fix-line match when a groom needs it
+    fixed, clean = [], []
+    for s in stories:
+        later = _gh_count([slug], f'created:>={day_of(s["at"])} "#{s["story"].rsplit("-", 1)[-1]}"')
+        if later is not None:
+            (fixed if later else clean).append(s)
+    return fixed, clean
 def save_day(day: str, rows: list[dict] | None = None) -> dict:
     """Compute, merge and save DAY's figures from ROWS (kept log when unset) and gh; return them."""
     def merged(before, value):  # known over unknown, and not smaller

@@ -7,9 +7,10 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 
-from lib import agent_loop, cmd_status as status, failure_log, intake, local_config, usage_sessions
+from lib import agent_loop, cmd_status as status, failure_log, intake, local_config, report_days, usage_sessions
 
 USAGE = "Usage: olivercode speed REPO [--days N]"
+MIN_COMPARE = 5  # shortcut: five answered stories before a share prints, as fewer swing on one story, upgrade if the share proves noisy at this size
 
 
 def command_speed(argv: list[str]) -> int:
@@ -70,7 +71,20 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
                 [r for _, r in stops if first <= status.epoch(r.get("at")) < last])
             parts = status.split_lines(split["repos"][slug], split["chats"])
             lines += ["This machine:", *(f"- {line}" for line in figures), *parts]
-    return lines + ["", *_chat_lines(every, start, now)]
+    return lines + ["", *_rework_lines(slug, stories), "", *_chat_lines(every, start, now)]
+
+
+def _rework_lines(slug: str, stories: list[dict]) -> list[str]:
+    """How often this window's landed stories needed a fix, and what a story that stayed fixed cost."""
+    # shortcut: stories in the 2-hour summaries carry no story number, so they are not counted, upgrade when the summaries keep one
+    fixed, clean = report_days.rework(slug, stories)
+    if len(fixed) + len(clean) < MIN_COMPARE:
+        return ["## Rework", f"Too little history to compare: fewer than {MIN_COMPARE} landed "
+                "stories have an answer."]
+    known = [s["cost"] for s in clean if s["cost"] is not None]
+    cost = f"${sum(known) / len(known):.2f} ({status.PRICE_NOTE}), over {len(known)}" if known else "unknown"
+    return ["## Rework", f"- Landed stories that needed a fix: {len(fixed)} of {len(fixed) + len(clean)}.",
+            f"- Cost per story that did not: {cost}."]
 
 
 def _summaries(names: set, start: float) -> list[tuple[float, dict]]:
