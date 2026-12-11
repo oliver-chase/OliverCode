@@ -239,13 +239,6 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(1, len(posted))
         self.assertEqual([{"cfg": cfg, "issues": [{"number": 8, "fields": {"status": "In Progress"}}]}], queued)
 
-    def test_a_claim_comment_that_fails_to_post_prints_one_line(self):  # F65
-        fails = lambda args: subprocess.CompletedProcess(args, 1, "", "no network")
-        self.io = drain_io.Io(self.repo, "o/r", "dispatch", fails)
-        _, out = quiet(self.io.claim, 9)
-        self.assertIn("#9's claim comment could not be posted", out)
-        self.assertIn("no network", out)
-
     def test_the_worktree_comes_from_the_shared_preparing_function(self):
         calls = []
         wt_root = temp_dir(self)

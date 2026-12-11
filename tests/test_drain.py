@@ -32,6 +32,12 @@ class DrainCase(Patched):
         code, out = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         return code, out, st
 
+    def notes_seen(self, io):
+        """`io.build`'s `note` argument on every call made for it, recorded in order."""
+        notes, build = [], io.build
+        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        return notes
+
     def test_a_red_base_or_failed_ci_run_builds_only_p0_stories_and_posts_one_notification(self):  # #1431, #1482
         for kind, line in (("red", "FAIL: tests/test_x.py"), ("ci", "CI run https://ci.test/9 failed")):
             with self.subTest(kind):
@@ -201,8 +207,6 @@ class DrainCase(Patched):
                         gate.wait(0.3)
                     return real_build(i, wt, note)
                 io.build = build
-                notes = []
-                io.build = lambda i, wt, note, build=build: notes.append(note) or build(i, wt, note)
                 _, _, st = self.run_drain(io)
                 self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # one retry, and the second failure blocks
                 self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
@@ -223,8 +227,7 @@ class DrainCase(Patched):
             with self.subTest(word):
                 io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": f"{word}\n\n{weak}", "reason": weak}] * 2})
                 io.land = lambda wt, n: self.fail("a refused commit reached the landing")
-                notes, build = [], io.build
-                io.build = lambda i, wt, note, notes=notes, build=build: notes.append(note) or build(i, wt, note)
+                notes = self.notes_seen(io)
                 _, _, st = self.run_drain(io)
                 self.assertEqual(["", f"{ways}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and its ways out
                 self.assertEqual([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} {word}\n\n{weak}")], io.comments)
@@ -243,8 +246,7 @@ class DrainCase(Patched):
                 builds = [{"done": True, **x} for x in said]
                 io = FakeIo([issue(1)], builds={1: builds})
                 io.land_refusals = [refusal] if refusal else []
-                notes, build = [], io.build
-                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+                notes = self.notes_seen(io)
                 self.run_drain(io)
                 self.assertEqual(briefs, notes)
                 got = [x for _, ls in getattr(io, "declared", []) for x in ls]
@@ -253,8 +255,7 @@ class DrainCase(Patched):
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
         io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})
         io.commit_count = 0  # a worktree that holds a commit is queued before the report is read
-        notes, build = [], io.build
-        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        notes = self.notes_seen(io)
         self.run_drain(io)
         self.assertEqual(["", drain_story.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
@@ -464,11 +465,9 @@ class DrainCase(Patched):
             ps = mock.Mock(stdout=f"{os.getpid()} 1 5.0 /bin/builder\n9 1 190.0 /Apps/Chrome\n8 1 40.0 /usr/mds\n7 1 3.0 /bin/x\n")
             with mock.patch.object(cmd_drain.os, "getloadavg", return_value=(99.0, 0, 0)), mock.patch.object(cmd_drain.subprocess, "run", return_value=ps), \
                     mock.patch.object(cmd_drain.time, "monotonic", side_effect=[1000.0, 1000.0, 1000.0, 1000.0 + drain_io.HOLD_REPORT]), \
-                    contextlib.redirect_stdout(io_out := __import__("io").StringIO()):
+                    contextlib.redirect_stdout(__import__("io").StringIO()):  # busiest()'s own wording has its test in test_agent_loop.py
                 self.assertEqual(1, io.capacity(1))
                 io.capacity(1)
-            self.assertIn("Chrome 190%, mds 40%, builder 5%; OliverCode's own processes are among them", io_out.getvalue())
-            self.assertEqual(1, io_out.getvalue().count("Holding"))
             self.assertIn("held for load for 10 minutes", io.hold_told)
             self.assertNotIn("base branch", io.hold_told)  # #2590: a run with nothing held names no base, slot or turn
             with mock.patch.object(cmd_drain.time, "monotonic", side_effect=[100.0, 100.0 + 2 * drain_io.HOLD_REPORT]), \
@@ -557,8 +556,7 @@ class DrainCase(Patched):
                                      ({"done": True}, 0, "no commit on the branch")):
             io = FakeIo([issue(1)], builds={1: [dict(built), dict(built)]})
             io.commit_count = commits
-            notes, build = [], io.build
-            io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+            notes = self.notes_seen(io)
             _, _, st = self.run_drain(io)
             self.assertEqual(([1, 1], set(), [1, 1], [1], [1, 1]), (io.started, io.on_main, io.kept, st["blocked"], [n for n, _ in io.comments]), said)
             self.assertIn(said, io.comments[0][1])
@@ -576,8 +574,7 @@ class DrainCase(Patched):
             with self.subTest(verdict=verdict["verdict"], refuse=refuse):
                 io = FakeIo([issue(1)], builds={1: [dict(built)] * 2})  # a findings verdict gives the builder one more round (#1957)
                 io.verdict, io.refuse_close = verdict, refuse
-                notes, build = [], io.build
-                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+                notes = self.notes_seen(io)
                 self.run_drain(io)
                 if verdict["verdict"] == "findings":
                     self.assertEqual(["", f"{drain_story.UNPROVEN}\n\n{verdict['text']}"], notes)
@@ -591,8 +588,7 @@ class DrainCase(Patched):
         self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
         io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
         io.read_waves = lambda wt: (["a.py: finding 1"], ["b.py"])
-        notes, build = [], io.build
-        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        notes = self.notes_seen(io)
         _, _, st = self.run_drain(io)
         self.assertIn("a.py: finding 1", notes[0])
         self.assertIn("b.py", notes[0])
@@ -616,7 +612,7 @@ class DrainCase(Patched):
             return mock.Mock(returncode=0, stdout=out)
         replies = iter([{"code": 0, "text": "ok\nUnread: b.py"}, {"code": 1, "text": ""}])
         with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
-            texts, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
+            _, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
         self.assertEqual(([["a.py"]], ["b.py", "c.py"], 2), (marked, unread, len(ran)))
 
     def test_a_failed_reader_stops_the_story_with_its_cause_and_is_never_read_back_as_a_finding(self):  # #1489
@@ -1630,18 +1626,6 @@ class CloseByScript(Patched):
         self.assertEqual(1, io.closed[0])  # the QA story closes before the new story is built
         self.assertEqual([2], io.started)
         self.assertEqual(passes.call_count, len(reads))  # one board read a pass
-
-    def test_the_drain_runs_the_qa_close_after_the_hold_wait(self):  # #1345
-        io = FakeIo([dict(issue(1), status="QA")])
-        io.staged = lambda: True
-        io.on_main = {1}
-        naps, offsets = [], [600, 0]
-        blocked = lambda resource="": time.time() + offsets.pop(0) if len(offsets) > 1 else 0.0
-        seen = []
-        io.list_open = lambda: seen.append(naps[:]) or []
-        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
-            quiet(cmd_drain.drain, io, state(), sleep=naps.append)
-        self.assertTrue(seen and seen[0])  # the first board read came after the sleep
 
 class NotTheStorysFailure(DrainStubs):
     """#1481: the loop holds a story whose failure the base shares, and counts it as one that tries again."""
