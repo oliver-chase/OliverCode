@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from lib import failure_log, gitfiles
 
 KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
+KEPT_BASE_AGE = timedelta(minutes=15)
 OVERRIDE = "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -56,7 +58,7 @@ def has_writer(root: Path) -> bool:
         return False
 
 
-def recorded_pass(tree: str) -> dict | None:
+def recorded_pass(tree: str, age: timedelta = MAX_AGE) -> dict | None:
     """The newest recent passing record for `tree` (its time and tree), or None when there is none."""
     now = datetime.now(timezone.utc)
     try:
@@ -69,13 +71,45 @@ def recorded_pass(tree: str) -> dict | None:
             when = datetime.strptime(row["time"], STAMP).replace(tzinfo=timezone.utc)
         except (ValueError, KeyError, TypeError):
             continue
-        if row.get("tree") == tree and row.get("exit") == 0 and now - when < MAX_AGE:
+        if row.get("tree") == tree and row.get("exit") == 0 and now - when < age:
             return row
     return None
 
 
 def is_validated(tree: str) -> bool:
     return recorded_pass(tree) is not None
+
+
+def only_drain_landings(root: Path, ref: str, slug: str, gh) -> bool:
+    """True when every commit on `ref` since one whose tree passed under 15 minutes ago closed
+    its story through a drain's landing. GitHub holds that close, so any computer's landing counts.
+    shortcut: only the newest 50 commits are read, raise it when more land within 15 minutes."""
+    from lib import cmd_dispatch  # late, as is the next: both import agent_loop, which imports this
+    import complete_story
+    since = []
+    log = gitfiles.out(root, "log", "--first-parent", "-n", "50", "--format=%H %T %s", ref)
+    for line in log.splitlines():
+        sha, tree, subject = line.split(" ", 2)
+        if recorded_pass(tree, KEPT_BASE_AGE):
+            break
+        since.append((sha, re.findall(r"\(#(\d+)\)", subject)))
+    else:
+        return False
+    closed = set()  # an older commit of a story whose newest one passed went in the same landing
+    for sha, stories in since:
+        if not stories:
+            return False
+        if stories[-1] in closed:
+            continue
+        notes = cmd_dispatch.own_comments(gh, slug, int(stories[-1]))[0]
+        logged = complete_story.builder_commits([n["body"] for n in notes])
+        # a close of a commit found already on the branch landed nothing
+        landed = [n for n in notes if n["body"].startswith("Landed by ")
+                  and "Run output:\nalready on the " not in n["body"]]
+        if not (any(map(sha.startswith, logged)) and complete_story.closed_by_script(landed)):
+            return False
+        closed.add(stories[-1])
+    return True
 
 
 def check(root: Path, sha: str) -> int:

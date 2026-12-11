@@ -209,6 +209,20 @@ class Io:
         """The repo's own validation command, which a story needs before a builder starts."""
         return agent_loop.validation_command(self.repo)
 
+    def base_passes(self, wt: Path) -> bool:
+        """True when the base worktree `wt` needs no validation, which the run log then says."""
+        ref = f"origin/{self.branch()}"
+        # a recorded full pass for this tree means running it again learns nothing
+        if validated.is_validated(validated.working_tree(wt)):
+            said = f"the recorded pass for {ref}'s tree was used"
+        elif validated.only_drain_landings(self.repo, ref, self.slug, self.gh):
+            said = f"the last passing base was kept, since {ref} moved only by drain landings"
+        else:
+            return False
+        print(f"Base validation: {said}.")
+        self.base_held.clear()
+        return True
+
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
         """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "". A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now, and a timeout is rerun once and then read as unknown. The log says when the validation starts and how it ended, or that a recorded pass or an earlier failure of the same commit answered, and names `story` when its failed validation is what asked. A failed check saves its whole output to a file the closing line names.
         shortcut: a base that cannot be fetched or checked out counts as passing, upgrade when a drain needs to stop on an unreadable base."""
@@ -228,9 +242,7 @@ class Io:
             cmd_land.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
                 return ""
-            if not fresh and validated.is_validated(validated.working_tree(wt)):  # land recorded a full pass for this tree, so nothing is learned by running it again
-                print(f"Base validation: the recorded pass for origin/{self.branch()}'s tree was used.")
-                self.base_held.clear()
+            if not fresh and self.base_passes(wt):
                 return ""
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")

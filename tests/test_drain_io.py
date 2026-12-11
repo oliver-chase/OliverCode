@@ -3,10 +3,12 @@
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -72,6 +74,34 @@ class TestRealIo(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         quiet(self.base, validate, fresh=True, story=3)
         self.assertEqual(2, len(runs))
+
+    def test_a_base_moved_only_by_drain_landings_keeps_its_last_pass(self):
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        tree = git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+        drain_io.validated.record(self.repo, tree)
+        (self.repo / "new.txt").write_text("landed\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "Landed (#7)", "--no-verify")
+        sha = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        entry = f"Agent action\n- Agent: a\n- Role: builder\n- Commit: {sha}"
+        close = "Landed by a from w.\n\nRun output:\n{}\n\nClosed by complete_story.py."
+        record = drain_io.validated.path()
+        fresh = record.read_text()
+        past = datetime.now(timezone.utc) - timedelta(minutes=15)
+        old = re.sub(r'"time": "[^"]+"', f'"time": "{past:{drain_io.validated.STAMP}}"', fresh)
+        for name, bodies, passed, runs in (
+                ("drain landing", [entry, close.format("pushed")], fresh, 0),
+                ("no close", [entry], fresh, 1),
+                ("closed without a landing", [entry, close.format("already on the engine branch")],
+                 fresh, 1),
+                ("pass is 15 minutes old", [entry, close.format("pushed")], old, 1)):
+            with self.subTest(name):
+                record.write_text(passed)
+                rows = [{"body": b, "author_association": "OWNER"} for b in bodies]
+                done = subprocess.CompletedProcess([], 0, json.dumps([rows]), "")
+                self.io.runner, ran = lambda args: done, []
+                _, said = quiet(self.base, lambda wt: ran.append(wt) or (0, ""))
+                self.assertEqual((runs, not runs), (len(ran), "last passing base was kept" in said))
 
     def test_the_log_says_when_the_base_check_starts_and_how_it_ended(self):
         """#1552: a line before the validation runs and one with its seconds after it, or one line for a recorded pass."""
