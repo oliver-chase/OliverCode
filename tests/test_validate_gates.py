@@ -346,7 +346,7 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
     def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
         done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
         with mock.patch.object(smoke_runner.sys, "platform", "darwin"), \
-                mock.patch.object(smoke_runner.subprocess, "check_output", return_value=ps) as call:
+                mock.patch.object(smoke_runner.subprocess, "run", return_value=done) as call:
             self.assertEqual(3, smoke_runner.available_gb())
             self.assertEqual(["kern.memorystatus_level", "hw.memsize"], call.call_args.args[0][-2:])
             call.side_effect = subprocess.CalledProcessError(1, "sysctl")

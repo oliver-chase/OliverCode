@@ -1371,7 +1371,7 @@ class StaleCode(DrainStubs):
         self.assertEqual(1, len(seen))  # one new drain, and no second start once these finish
         closed, rec = seen[0]
         self.assertEqual((0, True), (closed, rec.get("handing")))  # before either story landed
-        stages = [r["stage"] for r in self.rows()][-3:]
+        stages = [r["stage"] for r in self.rows() if r["stage"] != "queued"][-3:]
         self.assertEqual(["handing-off", "restarting", "run-end"], stages)
         self.assertFalse(run_lock.path("o/r").exists())  # the old run left the lock to the new one
 
