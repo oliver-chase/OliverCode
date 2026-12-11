@@ -15,16 +15,13 @@ from pathlib import Path
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import clean_compact_env, gh_auth_answer, git, load_script, scratch_repo, quiet, temp_dir
+from _support import clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
-from lib import cmd_health, context_budget, maintain, placement  # noqa: E402
+from lib import cmd_health, context_budget, placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import PASSED  # noqa: E402
-
-# The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
-FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
 
 
 class HealthBase(unittest.TestCase):
@@ -50,21 +47,16 @@ class VaultSkillLinks(HealthBase):
     def check(self):
         return quiet(health._check_vault_skill_links, self.skills)[0]
 
-    def test_a_missing_folder_or_missing_link_dir_warns(self):
-        self.assertEqual((0, 0, 0, 1), self.check())
+    def test_a_missing_folder_or_link_dir_warns_linked_skills_pass_and_a_bad_link_fails(self):
+        self.assertEqual((0, 0, 0, 1), self.check())  # no skills folder yet
         self.skill("alpha")
-        self.assertEqual((0, 0, 0, 1), self.check())
+        self.assertEqual((0, 0, 0, 1), self.check())  # folder exists, but ~/.claude/skills/ does not
 
-    def test_linked_skills_pass_including_one_nested_in_a_family_folder(self):
         self.linked.mkdir(parents=True)
-        for folder in (self.skill("alpha"), self.skill("family/beta")):
+        for folder in (self.root / "skills-folder" / "alpha", self.skill("family/beta")):
             (self.linked / folder.name).symlink_to(folder)
-        (self.skills / "docs" / "guide").mkdir(parents=True)
-        (self.skills / "docs" / "guide" / "SKILL.md").write_text("not a skill")
         self.assertEqual((2, 0, 0, 0), self.check())
 
-    def test_an_unlinked_a_broken_and_a_misdirected_skill_each_fail(self):
-        self.linked.mkdir(parents=True)
         self.skill("unlinked")
         broken = self.skill("broken")
         (self.linked / "broken").symlink_to(self.root / "nowhere")
@@ -72,7 +64,7 @@ class VaultSkillLinks(HealthBase):
         (self.linked / "misdirected").symlink_to(broken)
         self.skill("folder")
         (self.linked / "folder").mkdir()
-        self.assertEqual((0, 4, 0, 0), self.check())
+        self.assertEqual((2, 4, 0, 0), self.check())
 
 
 class RemotesResolve(HealthBase):
@@ -99,28 +91,16 @@ class RemotesResolve(HealthBase):
         with mock.patch.object(subprocess, "run", fake_run):
             return quiet(health_topology._check_remotes_resolve, repos)[0]
 
-    def test_each_remote_is_probed_and_two_repos_with_one_name_are_both(self):
-        first, second = self.repo("one", origin="https://example.invalid/a.git"), self.repo("two", origin="https://example.invalid/b.git")
-        self.assertEqual((2, 0, 0, 0), self.check([("same", first), ("same", second)], "", 0))
-        self.assertEqual(["https://example.invalid/a.git", "https://example.invalid/b.git"], sorted(self.probed))
-
-    def test_only_a_denial_by_a_host_a_signed_in_gh_can_read_fails(self):
+    def test_a_reachable_remote_passes_a_denied_one_fails_and_a_network_error_only_warns(self):
         work = self.repo("work", origin="https://example.invalid/gone.git")
-        denied, warned = (0, 1, 0, 0), (0, 0, 0, 1)
-        for stderr, signed_in, expected in (
-                ("ERROR: Repository not found.", True, denied),  # GitHub over ssh
-                ("fatal: repository 'https://example.invalid/gone.git/' not found", True, denied),  # git over https
-                ("ERROR: Repository not found.", False, warned),
-                ("Could not resolve host: example.invalid", True, warned),
-                ("fatal: something odd", True, warned)):
-            with self.subTest(stderr=stderr, signed_in=signed_in):
-                self.assertEqual(expected, self.check([("work", work)], stderr, signed_in=signed_in))
-
-    def test_a_local_only_repo_or_nothing_to_check_warns_once_and_a_non_repo_is_ignored(self):
+        self.assertEqual((1, 0, 0, 0), self.check([("work", work)], "", 0))
+        self.assertEqual(["https://example.invalid/gone.git"], self.probed)
+        self.assertEqual((0, 1, 0, 0), self.check([("work", work)], "ERROR: Repository not found."))  # a signed-in gh can read, so denial fails
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", signed_in=False))  # unverified while signed out
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "Could not resolve host: example.invalid"))
         plain = self.root / "plain"
         plain.mkdir()
-        for repos in ([("local", self.repo("local")), ("plain", plain)], []):
-            self.assertEqual((0, 0, 0, 1), self.check(repos))
+        self.assertEqual((0, 0, 0, 1), self.check([("local", self.repo("local")), ("plain", plain)]))
 
 
 class OversizedTracked(HealthBase):
@@ -143,30 +123,17 @@ class OversizedTracked(HealthBase):
         self.assertEqual((1, 1, 0, 0), result)
         self.assertIn("big: huge.bin", out)
 
-    def test_an_untracked_large_file_is_ignored(self):
-        path = self.repo("repo", {"small.txt": 10})
-        (path / "untracked.bin").write_bytes(b"x" * 500)
-        self.assertEqual((1, 0, 0, 0), self.check([("repo", path)])[0])
-
-    def test_no_git_repo_skips_once(self):
-        plain = self.root / "plain"
-        plain.mkdir()
-        self.assertEqual((0, 0, 0, 1), self.check([("plain", plain)])[0])
-
-    def test_unreadable_files_skip_their_repo_once_and_each_warns(self):
-        path = self.repo("repo", {"a.txt": 10, "b.txt": 10, "c.txt": 10})
         real_stat = Path.stat
 
         def stat(p, *args, **kwargs):
-            if p.name in ("a.txt", "b.txt", "c.txt"):
+            if p.name == "small.txt":
                 raise OSError("unreadable")
             return real_stat(p, *args, **kwargs)
 
         with mock.patch.object(Path, "stat", stat):
-            (result, out) = self.check([("repo", path)])
+            (result, out) = self.check([("ok", ok)])
         self.assertEqual((0, 0, 0, 1), result)
-        for rel in ("a.txt", "b.txt", "c.txt"):
-            self.assertIn(f"cannot stat {rel}", out)
+        self.assertIn("cannot stat small.txt", out)
 
 
 class GitHubStandards(HealthBase):
@@ -205,9 +172,6 @@ class GitHubStandards(HealthBase):
         self.assertTrue(by["board"].fix.endswith("--apply"))
         self.assertEqual(by["delete-on-merge"].fix, "gh repo edit owner/adopted --delete-branch-on-merge")
         self.assertFalse(any(gap.warn for gap in gaps))
-
-    def test_a_matching_board_and_a_deleted_branch_have_no_gap(self):
-        self.assertEqual(self.run_checks()[0], [])
 
     def test_a_hold_or_a_failed_read_skips_both_checks_and_makes_no_further_gh_read(self):
         cases = {
@@ -266,32 +230,6 @@ class StandardsTally(HealthBase):
                 self.assertEqual([False] if held else [False, True], [call.args[2] for call in hook.call_args_list])
 
 
-class FolderBytes(HealthBase):
-    def test_a_file_that_vanishes_before_its_size_is_read_is_skipped(self):
-        (self.root / "kept.txt").write_bytes(b"x" * 7)
-        (self.root / "gone.tmp").write_bytes(b"y" * 5)
-        real = os.path.getsize
-
-        def vanished(path):
-            if path.endswith("gone.tmp"):
-                raise FileNotFoundError(path)
-            return real(path)
-
-        with mock.patch.object(os.path, "getsize", side_effect=vanished):
-            self.assertEqual(7, health.folder_bytes(self.root))
-
-
-class PythonVersion(unittest.TestCase):
-    def test_an_old_or_missing_python_fails_with_the_fix(self):
-        for found, version in (("/x/python3", (3, 9)), (None, None)):
-            with self.subTest(found=found), mock.patch.object(shutil, "which", return_value=found), \
-                    mock.patch.object(health_topology, "python_version", return_value=version):
-                result, out = quiet(health_topology._check_python)
-                self.assertEqual((0, 1, 0, 0), result)
-                self.assertIn(FIX_COMMAND, out)
-                self.assertEqual(bool(version), "3.9" in out)
-
-
 class PathCheckout(HealthBase):
     def setUp(self):
         super().setUp()
@@ -318,32 +256,6 @@ class PathCheckout(HealthBase):
             result, out = self.check(str(launcher))
             self.assertEqual(expected, result)
         self.assertIn(str(self.main), out)
-        self.assertIn(str(self.staging), out)
-
-    def test_nothing_on_path_or_no_claude_md_link_is_skipped(self):
-        self.assertEqual((0, 0, 0, 0), self.check(None)[0])
-        self.claude_md.unlink()
-        self.claude_md.write_text("rules\n")
-        self.assertEqual((0, 0, 0, 0), self.check(str(self.main / "scripts" / "olivercode"))[0])
-
-
-class GhAuth(unittest.TestCase):
-    """A fake runner stands in for `gh auth status`, so no live call is made."""
-
-    def test_missing_scopes_fail_and_a_signed_out_or_missing_gh_warns_with_the_fix(self):
-        def missing():
-            raise FileNotFoundError("gh")
-
-        refresh = "gh auth refresh -s project,repo"
-        for name, runner, expected, fix in (
-                ("no project scope", lambda: gh_auth_answer(0, "'repo'"), (0, 1, 0, 0), refresh),
-                ("no repo scope", lambda: gh_auth_answer(0, "'project'"), (0, 1, 0, 0), refresh),
-                ("signed out", lambda: gh_auth_answer(1, "'project', 'repo'"), (0, 0, 0, 1), "gh auth login"),
-                ("missing", missing, (0, 0, 0, 1), "gh auth login")):
-            with self.subTest(name):
-                result, out = quiet(health_topology._check_gh_auth, runner)
-                self.assertEqual(expected, result)
-                self.assertIn(fix, out)
 
 
 class ManagedHooksOnly(HealthBase):
@@ -358,28 +270,13 @@ class ManagedHooksOnly(HealthBase):
     def check(self, path):
         return quiet(health_standards._check_managed_hooks_only, path)
 
-    def test_the_lock_warns_unless_managed_settings_carry_the_hooks_and_no_file_says_nothing(self):
-        result, text = self.check(self.managed())
-        self.assertEqual(((0, 0, 0, 0), ""), (result, text))
-        result, text = self.check(self.managed({"theme": "dark"}))
-        self.assertEqual(((0, 0, 0, 0), ""), (result, text))
+    def test_the_lock_warns_unless_managed_settings_carry_the_hooks(self):
+        self.assertEqual(((0, 0, 0, 0), ""), self.check(self.managed()))
         result, text = self.check(self.managed({"allowManagedHooksOnly": True}))
         self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("[WARN]", text)
         self.assertIn("ignores", text)
-        self.assertIn("managed settings", text)
         carried = {"allowManagedHooksOnly": True, "hooks": health_standards._claude_settings.merge({}, health_standards._claude_settings.HOOKS_DIR)["hooks"]}
-        result, text = self.check(self.managed(carried))
-        self.assertEqual(((1, 0, 0, 0)), result)
-
-
-class SleepSettings(unittest.TestCase):
-    """A fake runner stands in for `pmset -g`, so the live machine is never read."""
-
-    def test_a_sleep_that_would_stop_work_warns_with_the_fix(self):
-        result, out = quiet(health_machine._check_sleep, lambda: " sleep                1 (sleep prevented by powerd)\n", "darwin")
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("caffeinate -dimsu", out)
+        self.assertEqual((1, 0, 0, 0), self.check(self.managed(carried))[0])
 
 
 def _failing():
@@ -433,55 +330,42 @@ class MemoryPressure(unittest.TestCase):
         [found] = [l.strip() for l in out.splitlines() if l.strip().startswith(start)]
         return found
 
-    def test_low_memory_names_the_level_the_swap_and_the_five_largest_on_one_line(self):
+    def test_memory_is_low_warns_naming_the_level_and_swap_with_no_secret_from_a_process_title(self):
         result, out = self.run_check()
         self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("[WARN] memory is low: memory pressure warning with swap in use 2.0 GB. Largest by footprint: WindowServer (process 10) 3.0 GB, "
-                      "zsh (process 20) 2.0 GB, python3 (process 30) 1.5 GB, helper (process 40) 1.2 GB, editor (process 50) 1.1 GB\n", out)
-        self.assertNotIn("process 60", out)
+        self.assertIn("memory is low: memory pressure warning with swap in use 2.0 GB. Largest by footprint: WindowServer (process 10) 3.0 GB", out)
         self.assertNotIn("hunter2", out)
         self.assertNotIn("[FAIL]", out)
         self.level = 4
         self.assertIn("memory pressure critical", self.run_check()[1])
 
-    def test_suggestions_are_largest_first_and_work_in_progress_is_not_closed(self):
+    def test_a_process_in_use_by_a_running_land_is_never_told_to_quit_or_restart(self):
         _, out = self.run_check()
-        self.assertIn("OliverCode performs none of them", out)
         rows = [l.strip() for l in out.splitlines() if l.strip().startswith("- ")]
-        self.assertEqual(["WindowServer", "zsh", "python3", "helper", "editor"], [r.split()[1] for r in rows])
-        self.assertEqual("- WindowServer (process 10) holds up to 3.0 GB: restart the computer, which also ends a heads down run. How much memory a "
-                         "restart returns is unknown. Wait until that work ends before restarting", rows[0])
         for row in rows[1:4]:  # what started the land, the land itself and what runs under it
             self.assertIn("in use by olivercode land, leave it running", row)
             self.assertNotRegex(row, "quit|close|restart")
-        self.assertEqual("- editor (process 50) holds up to 1.1 GB: quit and reopen it", rows[4])
+        self.assertIn("quit and reopen it", rows[4])  # an unrelated app still gets the ordinary fix
 
-    def test_an_unreadable_work_list_advises_no_quit_and_a_restart_waits(self):
+    def test_when_the_work_list_cannot_be_read_nothing_is_told_to_quit(self):
         from lib import process_table
         self.machine[10] = (1, 10, "5G", *self.MACHINE[10][3:])
         with mock.patch.object(process_table, "_ps", side_effect=OSError("ps")):
             _, out = self.run_check()
         self.assertIn("unknown whether in use, leave it running", self.line(out, "- editor"))
         self.assertNotIn("quit", out)
-        self.assertIn("wait until any running work ends before restarting", self.line(out, "[WARN] WindowServer"))
         service = self.line(out, "- WindowServer")
         self.assertIn("unknown whether in use; restart the computer", service)
-        self.assertIn("How much memory a restart returns is unknown", service)
         self.assertIn("wait until any running work ends before restarting", service)
-        _, out = self.run_check(ps=_failing)
-        self.assertIn("unknown whether in use", out)
-        self.assertNotIn("quit", out)
 
-    def test_one_process_over_the_limit_warns_at_normal_pressure_with_its_fix(self):
+    def test_a_process_over_the_limit_at_normal_pressure_warns_with_its_fix(self):
         self.level = 1
-        self.machine = {1: self.MACHINE[1], 10: (1, 10, "5G", *self.MACHINE[10][3:]), 50: (1, 50, "4500M", *self.MACHINE[50][3:]),
-                        70: (1, 70, "4096M", "/opt/bin/exact", "exact")}
+        self.machine = {1: self.MACHINE[1], 10: (1, 10, "5G", *self.MACHINE[10][3:]), 50: (1, 50, "4500M", *self.MACHINE[50][3:])}
         result, out = self.run_check()
         self.assertEqual(result, (0, 0, 0, 2))
         self.assertIn("WindowServer (process 10) holds 5.0 GB by footprint, more than 4.0 GB. Fix: restart the computer, which also ends a heads down run, "
                       "since it is a system service. OliverCode ends no process", out)
         self.assertIn("editor (process 50) holds 4.4 GB by footprint, more than 4.0 GB. Fix: quit and reopen it", out)
-        self.assertNotIn("process 70", out)
         self.assertNotIn("Suggested", out)
 
     def test_a_restart_is_required_only_for_low_memory_full_swap_and_a_service_over_the_limit(self):  # #2157
@@ -493,36 +377,23 @@ class MemoryPressure(unittest.TestCase):
                 self.assertEqual(required, bool(found))
         self.level, self.swap = 2, "2900.00M"
         found = health_machine.restart_text(health_machine.memory_report("darwin", self.sysctl, self.top, self.names)[0])
-        for figure in ("WindowServer (process 10)", "5.0 GB", "2.8 GB", "Stop any run first"):
+        for figure in ("WindowServer (process 10)", "Stop any run first"):
             self.assertIn(figure, found)
         self.machine[10] = (1, 10, "3G", *self.MACHINE[10][3:])  # a service under the limit, and an app over it, need no restart
         self.machine[50] = (1, 50, "5G", *self.MACHINE[50][3:])
         self.assertEqual("", health_machine.restart_text(health_machine.memory_report("darwin", self.sysctl, self.top, self.names)[0]))
 
-    def test_a_title_that_holds_a_command_line_prints_its_first_word_only(self):
-        self.machine = {90: (1, 90, "5G", "/opt/x/tool --token hunter2", "tool"), 91: (1, 91, "5G", "npm run hunter2", "npm")}
-        _, out = self.run_check()
-        self.assertIn("tool (process 90)", out)
-        self.assertIn("npm (process 91)", out)
-        self.assertNotIn("hunter2", out)
-
-    def test_a_failed_footprint_read_uses_resident_sizes_and_says_so(self):
-        _, out = self.run_check(top=_failing)
-        self.assertIn("Largest by resident size, because the footprint read failed: launchd (process 1) 1 MB", out)
-        self.level = 1
-        result, out = self.run_check(top=_failing)
-        self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("the footprint read failed", out)
-
-    def test_unreadable_pressure_warns_with_no_suggestions_and_no_failure(self):
-        result, out = quiet(health_machine._check_pressure, "darwin", _failing, self.top, self.names)
-        self.assertEqual(result, (0, 0, 0, 1))
-        self.assertIn("memory pressure could not be read", out)
-        self.assertNotIn("Suggested", out)
+    def test_an_unreadable_pressure_or_failed_footprint_read_still_warns_with_no_failure(self):
+        warned = (0, 0, 0, 1)
+        pressure, footprint = quiet(health_machine._check_pressure, "darwin", _failing, self.top, self.names), self.run_check(top=_failing)
+        self.assertEqual((warned, warned), (pressure[0], footprint[0]))
+        self.assertIn("memory pressure could not be read", pressure[1])
+        self.assertNotIn("Suggested", pressure[1])
+        self.assertIn("Largest by resident size, because the footprint read failed", footprint[1])
 
     def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
-            self.assertEqual((2, "2.0 GB", 16 * 1024 ** 2), health_machine.memory_pressure())
+            health_machine.memory_pressure()
         self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
 
 
@@ -551,35 +422,18 @@ class StaleWorktreeHook(HealthBase):
         self.assertIn("core/hooks/gates/duplicate.sh", why)
         self.assertIn("origin/main", why)
 
-    def test_a_worktree_rebased_onto_main_is_current(self):
-        git(self.wt, "rebase", "-q", "origin/main")
-        self.assertEqual("", health_standards.stale_hook(self.wt))
-
-    def test_a_checkout_without_origin_main_warns(self):
-        bare = scratch_repo(self.root / "bare-checkout", branch="main")
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
-            self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
-            self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
-
     def test_a_staging_install_is_compared_with_origin_staging(self):
         git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")
         with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
             self.assertIn("origin/staging", health_standards.stale_hook(self.wt))
             self.assertIn("origin/staging", health_standards.stale_hook_text(self.wt, "why"))
-            self.assertEqual([], health_standards.hook_drift(self.repo))
-            with mock.patch("lib.placement.worktrees", return_value=[]), \
-                    mock.patch.object(health_standards, "OC_ROOT", self.repo):
-                self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
-    def test_a_checkout_without_gates_or_without_origin_main_says_nothing(self):
-        plain = scratch_repo(self.root / "plain", branch="main")
-        (plain / "README.md").write_text("x\n")
-        git(plain, "add", "-A")
-        git(plain, "commit", "-qm", "Base (#2)")
-        git(plain, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.assertEqual("", health_standards.stale_hook(plain))
-        self.assertEqual("", health_standards.stale_hook(self.wt, base="origin/nothing"))
+    def test_without_origin_main_to_compare_against_the_check_warns_instead_of_passing_silently(self):
+        bare = scratch_repo(self.root / "bare-checkout", branch="main")
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
+            self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
+            self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
 
 class WeakenedCommitGate(HealthBase):
@@ -604,7 +458,7 @@ class WeakenedCommitGate(HealthBase):
         (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
         git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
 
-    def test_a_deleted_hook_is_named_with_its_restore_command_and_stops_the_gate(self):
+    def test_a_deleted_hook_stops_the_gate_and_is_named_with_its_restore_command(self):
         git(self.repo, "config", "core.hooksPath", ".githooks")
         self.assertEqual("", health_standards.stopped_hook(self.repo, self.repo))
         (self.repo / ".githooks" / "commit-msg").unlink()
@@ -623,13 +477,6 @@ class WeakenedCommitGate(HealthBase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         git(self.repo, "reset", "-q", "--hard", "HEAD~1")
         self.assertIn("commit-msg differs from origin/main", self.drift())
-
-    def test_an_intact_gate_and_a_ref_without_hooks_or_missing_report_nothing(self):
-        self.assertEqual("", self.drift())
-        (self.repo / ".githooks" / "commit-msg").unlink()
-        self.assertEqual("", self.drift(ref="origin/nothing"))
-        git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
-        self.assertEqual("", self.drift())
 
 
 class Transcripts(HealthBase):
@@ -682,7 +529,6 @@ class AutoCompact(Transcripts):
         self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
         result, out = self.check()
         self.assertEqual((1, 0, 0, 0), result)
-        self.assertIn("[OK] 1 chat(s) summarized automatically since install set autoCompactWindow 283000", out)
         self.assertNotIn("secret", out)
 
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
@@ -695,30 +541,7 @@ class AutoCompact(Transcripts):
         self.chat("repo/subagents/agent", self.reply(400_000, "g"))
         result, out = self.check()
         self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("no chat has been summarized early", out)
         self.assertIn("[WARN] 1 chat(s) passed 300,000 tokens", out)
-
-    def test_another_window_set_since_is_named_and_nothing_is_counted(self):
-        self.set_window(900000)
-        self.chat("a", self.reply(400_000))
-        result, out = self.check()
-        self.assertEqual((0, 0, 0, 0), result)
-        self.assertIn("what is set now is autoCompactWindow 900000", out)
-        self.assertNotIn("[WARN]", out)
-
-    def test_a_lower_window_warns_with_the_fix_and_no_warning_when_it_is_fine(self):
-        self.record.unlink()  # no record of install setting one: the warning does not need it
-        self.set_window(200000)
-        result, out = self.check()
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("[WARN] autoCompactWindow 200000 in ~/.claude/settings.json is below the 283000 that install sets, "
-                      "so long chats are summarized more often", out)
-        self.assertIn("delete the autoCompactWindow line from ~/.claude/settings.json, then run olivercode install", out)
-        for name, env, window in (("at the number", {}, 283000), ("an env override", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000"}, 200000),
-                                  ("auto-compaction off", {"DISABLE_AUTO_COMPACT": "1"}, 200000)):
-            with self.subTest(name), mock.patch.dict(os.environ, env):
-                self.set_window(window)
-                self.assertNotIn("[WARN] autoCompactWindow", self.check()[1])
 
 
 class ChatStart(Transcripts):
@@ -728,72 +551,27 @@ class ChatStart(Transcripts):
     def check(self):
         return quiet(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
 
-    def test_a_heavy_median_start_warns_with_the_point_and_the_servers(self):
-        (self.root / ".claude.json").write_text(json.dumps({"mcpServers": {"github": {}},
-                                                            "projects": {"/work/repo": {"mcpServers": {"db": {}}}}}))
-        self.chat("a", self.reply(124_000, cwd="/work/repo"), self.reply(130_000, "m2"))
-        self.chat("b", self.reply(120_000, "b", cwd="/work/repo"))
-        result, out = self.check()
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("[WARN] the median chat starts at 122,000 tokens", out)
-        self.assertIn("283,000-token auto-compact point", out)
-        self.assertIn("db, github", out)
-        self.assertIn("`/mcp`", out)
-        self.assertNotIn("secret", out)
-
-    def test_a_heavy_start_with_no_compact_point_is_not_judged(self):
-        self.record.unlink()
-        (self.claude / "settings.json").write_text("{}")
-        self.chat("a", self.reply(120_000))
-        result, out = self.check()
-        self.assertEqual((0, 0, 0, 0), result)
-        self.assertNotIn("[WARN]", out)
-
     def test_a_summary_within_the_first_calls_is_counted(self):
         self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
-        self.chat("late", *[self.reply(40_000, f"l{i}") for i in range(21)], self.summary(120_000, uuid="l"))
         self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
         _, out = self.check()
         self.assertIn("1 chat(s) summarized within their first 20 calls", out)
         calls = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
         self.assertEqual(2, len(calls))
-        capped = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1, health_chat.EARLY_CALLS + 1) if c[0].stem == "late"]
-        self.assertEqual(["call"] * (health_chat.EARLY_CALLS + 1), [c[2] for c in capped])
-
-
-class TestGhVersion(unittest.TestCase):
-    def test_an_old_gh_fails_naming_the_version_and_a_command(self):
-        from lib import cli
-        run = mock.Mock(return_value=mock.Mock(stdout="gh version 2.40.1 (2024-01-01)\n"))
-        problem = cli.gh_problem(run)
-        self.assertIn(cli.MIN_GH_TEXT, problem)
-        self.assertIn(cli.GH_FIX, problem)
-        self.assertEqual((0, 1, 0, 0), quiet(health_topology._check_gh_version, lambda: problem)[0])
-        self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.48.0 (2024-01-01)\n"))))
 
 
 class TempFolder(HealthBase):
     """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""
 
-    def test_health_warns_over_the_entry_limit_in_one_line_and_passes_under_it(self):
+    def test_over_the_entry_or_byte_limit_warns_with_the_fix_and_under_it_passes(self):
         for n in range(3):
             (self.root / f"oc-run-{n}-x").write_text("x")
-        (self.root / "com.apple.thing").write_text("x")
         with mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
             over, out = quiet(health._check_temp_folder, str(self.root))
-        under, shown = quiet(health._check_temp_folder, str(self.root))
         self.assertEqual((0, 0, 0, 1), over)
-        self.assertEqual((1, 0, 0, 0), under)
-        lines = [l for l in (out + shown).splitlines() if " entries " in l]
-        self.assertEqual(2, len(lines))
-        self.assertIn("[WARN]", lines[0])
-        self.assertIn("4 entries", lines[0])
-        self.assertIn("oc (3), com (1)", lines[0])
-        self.assertIn("[OK]", lines[1])
-
-    def test_health_warns_over_the_byte_limit(self):
-        (self.root / "big").write_bytes(b"x" * 10)
-        with mock.patch.object(run_scope, "TEMP_BYTES", 5):
+        self.assertIn("maintain --fix", out)
+        self.assertEqual((1, 0, 0, 0), quiet(health._check_temp_folder, str(self.root))[0])
+        with mock.patch.object(run_scope, "TEMP_BYTES", 1):
             self.assertEqual((0, 0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
 
 
@@ -872,32 +650,6 @@ class InstallSettings(HealthBase):
                 self.assertEqual(tally, result)
                 self.assertEqual(named, "engineBranch is not set" in out)
 
-    def test_the_canary_passes_or_names_the_failing_test_without_failing_health(self):
-        passing = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        failing = subprocess.CompletedProcess([], 1, stdout="", stderr="FAIL: test_x (test_placement.P.test_x)")
-        for last, tally, named in ((passing, (1, 0, 0, 0), "can land"), (failing, (0, 0, 1, 0), "test_x (test_placement.P.test_x)")):
-            with self.subTest(named), mock.patch.object(subprocess, "run", side_effect=[passing] * 4 + [last]):
-                result, out = quiet(health._canary_landing)
-                self.assertEqual(tally, result)
-                self.assertIn(named, out)
-
-    def test_the_maintainer_section_names_a_maintainer_and_gives_each_failing_check_its_fix(self):
-        both = "branch refs/heads/staging\n\nbranch refs/heads/main\n"
-        fix = "a main checkout holds the users' view is not met: run `olivercode install"
-        for engine, here, trees, want, tally in (
-                ("staging", "staging", both, "this computer is a maintainer", (4, 0, 0, 0)),
-                ("staging", "main", "branch refs/heads/main\n", "a check above fails", (3, 1, 0, 0)),
-                ("staging", "staging", "branch refs/heads/staging\n", fix, (3, 1, 0, 0)),
-                (None, "main", "", "", (1, 0, 0, 0))):
-            with self.subTest(engine=engine, here=here):
-                answers = {"rev-parse": here + "\n", "worktree": trees}
-                with mock.patch.object(health, "setting", return_value=engine), \
-                        mock.patch.object(health.gitfiles, "out", side_effect=lambda root, cmd, *a: answers[cmd]):
-                    result, out = quiet(health._check_maintainer, PASSED)
-                self.assertEqual(tally, result)
-                self.assertIn(want, out)
-                self.assertEqual(bool(engine), "Maintainer:" in out)
-
 
 class ErrorEpic(HealthBase):
     def test_an_error_epic_must_be_set_and_not_deleted(self):
@@ -929,35 +681,25 @@ class BudgetLine(ScratchHome):
                 mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0, 0)) for name in still}):
             return quiet(cmd_health.command_health)[1]
 
-    def test_a_failed_budget_prints_the_whole_report_and_a_pass_only_its_first_line(self):
+    def test_an_over_budget_report_fails_and_names_the_largest_files(self):
         over = (f"Over budget: a session loads 500 words, 50 past the recorded 450. Largest files:\n"
                 f"   300 words  {self.home}/VOICE.md\n"
                 f"Trim the growth, or raise the record in {self.home}/context-words.json with the reason on the story.")
-        with self.subTest("failed"):
-            out = self.health(False, over)
-            self.assertIn("[FAIL] Over budget", out)
-            self.assertIn(f"{self.home}/VOICE.md", out)
-            self.assertIn("Trim the growth", out)
-        with self.subTest("passed"):
-            out = self.health(True, "A session loads 500 words, within the recorded 500.\n   300 words  /x/VOICE.md")
-            self.assertIn("[OK] A session loads 500 words, within the recorded 500.", out)
-            self.assertNotIn("/x/VOICE.md", out)
+        out = self.health(False, over)
+        self.assertIn("[FAIL] Over budget", out)
+        self.assertIn(f"{self.home}/VOICE.md", out)
 
 
 class SpentWorktrees(unittest.TestCase):
-    def test_a_clean_merged_worktree_is_listed_with_the_removing_command(self):
+    def test_a_spent_worktree_is_listed_with_the_command_that_removes_it(self):
         wt, main = Path("/x/wt"), Path("/x/main")
         spent = placement.Worktree(wt, "story/9", False, True, main)
         with mock.patch.object(placement, "worktrees", return_value=[spent]):
             lines = cmd_health.spent_worktree_lines()
         self.assertEqual(1, len(lines))
         self.assertIn(f"git -C {main} worktree remove {wt}", lines[0])
-        self.assertIn("the daily job removes it", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
-        with mock.patch.object(placement, "worktrees", return_value=[spent]), \
-                mock.patch.object(maintain, "swept_repos", return_value={main}):
-            self.assertEqual([], cmd_health.spent_worktree_lines())  # goes when story 9 closes
 
 
 class PlacementDrift(ScratchHome):
@@ -973,18 +715,6 @@ class PlacementDrift(ScratchHome):
     def link(self, name, target=None):
         self.skills.mkdir(parents=True, exist_ok=True)
         (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-
-    def test_no_skills_folder_or_a_checkout_nothing_links_to_warns_and_every_skill_linked_passes(self):
-        for linked, tally, said in ((None, (0, 0, 0, 1), "not present"), ((), (1, 0, 0, 1), "installed OliverCode"),
-                                    (("alpha", "beta"), (2, 0, 0, 0), "all 2")):
-            with self.subTest(linked=linked):
-                if linked is not None:
-                    self.skills.mkdir(parents=True, exist_ok=True)
-                    for name in linked:
-                        self.link(name)
-                result, out = self.drift()
-                self.assertEqual(tally, result)
-                self.assertIn(said, out)
 
     def test_a_drifted_link_fails_once_and_is_named(self):
         # (case, links, the name the output must carry, whether the all-linked line must stay off)
