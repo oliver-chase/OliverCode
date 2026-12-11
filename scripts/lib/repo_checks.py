@@ -226,12 +226,14 @@ def _style_rows(rel: str, text: str, added: set[int], width: int,
 
 def staged_style(root: str) -> int:
     """Block a commit whose added lines name a story, run wide, or end a function past twice
-    functionLines that nothing declares. Note one merely past functionLines."""
+    functionLines that nothing declares. Note one merely past functionLines if noGrowth is set."""
     try:
         cfg = json.loads((Path(root) / "docs" / "LIMITS.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cfg = {}
-    width, length = cfg.get("lineWidth", 100), cfg.get("functionLines", 40)
+    width = cfg.get("lineWidth", 100)
+    length = cfg.get("functionLines", 40)
+    no_growth = cfg.get("noGrowth", False)
     cap, blocked, long_funcs = length * 2, [], []
     for rel, added in _added_lines(root).items():
         text = gitfiles.out(Path(root), "show", f":{rel}")
@@ -254,7 +256,7 @@ def staged_style(root: str) -> int:
         if n > max(cap, declared.get(name, 0)):
             blocked.append(f"{where} (functionLines {length} in docs/LIMITS.json, "
                            f"over the {cap}-line cap)")
-        else:
+        elif no_growth:
             print(f"  NOTE: {where}, over functionLines {length} in docs/LIMITS.json: "
                   "one job done well is reviewed, not split for length alone.")
     for row in blocked:

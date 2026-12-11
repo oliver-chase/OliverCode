@@ -213,7 +213,8 @@ class TestPublicHook(GateHarness):
               "c.py:1 line is 106 wide (lineWidth 100",
               "d.py:1 function long is 82 lines (functionLines 40 in docs/LIMITS.json, "
               "over the 80-line cap)"]),
-            # Between functionLines and twice it, a function is noted and not refused.
+            # Between functionLines and twice it, a function is noted and not refused when
+            # noGrowth is true.
             ({"a.py": body, "a.sh": "run() {\n" + "  true\n" * 41 + "}\n"},
              ["NOTE: a.py:1 function long is 42 lines, over functionLines 40",
               "NOTE: a.sh:1 function run is 43 lines, over functionLines 40"]),
@@ -229,6 +230,7 @@ class TestPublicHook(GateHarness):
                 home = self.tmp / ".git" / "home"
                 (home / ".claude").mkdir(parents=True)
                 (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
+                self.write("docs/LIMITS.json", json.dumps({"noGrowth": True, "functionLines": 40}))
                 for rel, text in files.items():
                     self.write(rel, text)
                 git(self.tmp, "add", *files)
@@ -250,9 +252,25 @@ class TestPublicHook(GateHarness):
                         gate = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[2]
                         self.assertEqual("Code style", gate)
 
+    def test_long_functions_are_only_noted_when_noGrowth_is_set(self):
+        body = "def long():\n" + "    x = 1\n" * 41
+        self.write("docs/LIMITS.json", json.dumps({"noGrowth": False, "functionLines": 40}))
+        git(self.tmp, "add", "docs/LIMITS.json")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+        home = self.tmp / ".git" / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
+        self.write("a.py", body)
+        git(self.tmp, "add", "a.py")
+        out = self.assertAllowed(HOME=str(home)).stdout
+        self.assertNotIn("NOTE: a.py:1 function long", out)
+
     def test_a_storys_long_function_line_lets_it_pass_past_the_80_line_cap(self):
         git(self.tmp, "checkout", "-q", "-b", "story/9")
         self.write("docs/backlog-config.json", json.dumps({"repoOwner": "o", "repoName": "r"}))
+        self.write("docs/LIMITS.json", json.dumps({"noGrowth": True, "functionLines": 40}))
+        git(self.tmp, "add", "docs/LIMITS.json")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
         path = self.path_without("gh")
         gh = Path(path) / "gh"
         line = "Long function: long, about 90 lines, because it does one job."
