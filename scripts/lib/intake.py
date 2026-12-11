@@ -91,6 +91,11 @@ CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 PINS = re.compile(r"^\W*Pins behavior:(.*)$", re.I | re.M)
 
 
+def is_rewrite(body: str) -> bool:
+    """True when the story body has a `Rewrite:` line: a whole-area rewrite, which passes the story size limits."""
+    return bool(re.search(r"^Rewrite:", body or "", re.M))
+
+
 def read_entry(word: str) -> str:
     """One Files area entry as written: marks stripped from both ends, a period only from the end, so .env.example keeps its dot."""
     return word.lstrip("`,;*()[]").rstrip("`,;*()[].")
@@ -160,7 +165,8 @@ def in_area(path: str, area: list[str]) -> bool:
 def models(story: dict, session: str = "") -> tuple[str, str, str]:
     """(builder model, reader model, the rule that chose the builder) a story starts on: the builder is the one agent_loop starts with,
     after a restart escalation, and the reader is never weaker than Sonnet. The brief and the status line name all three, so they say what the runner does."""
-    base, why = agent_loop.route(size_of(story), story.get("labels") or (), files_area(story.get("body") or ""), priority_of(story))
+    base, why = agent_loop.route(size_of(story), story.get("labels") or (), files_area(story.get("body") or ""), priority_of(story),
+                                 is_rewrite(story.get("body")))
     builder = agent_loop.restart_model(session, base)
     if builder != base:
         why += "; a restart escalated it one level"

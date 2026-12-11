@@ -623,7 +623,8 @@ class Io:
         brief = cmd_dispatch.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
-        review = agent_loop.review_mode(size, issue.get("labels") or (), files, intake.priority_of(issue))
+        rewrite = intake.is_rewrite(issue.get("body"))  # the body only, so a comment in the brief starts no rewrite
+        review = agent_loop.review_mode(size, issue.get("labels") or (), files, intake.priority_of(issue), rewrite)
         self.built_at[n] = failure_log.stamp()
         agent_loop.log_stage(f"story-{n}", self.repo.name, "building")
 
@@ -652,7 +653,7 @@ class Io:
                     return f"{word}\n\n{text}"
             return ""
 
-        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
+        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite)
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"

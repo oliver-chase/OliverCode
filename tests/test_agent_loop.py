@@ -965,6 +965,7 @@ class TestLoop(unittest.TestCase):
         for size, labels, files, priority, model_name, reason in cases:
             with self.subTest(size=size, labels=labels, files=files, priority=priority):
                 self.assertEqual((model_name, reason), agent_loop.route(size, labels, files, priority))
+        self.assertEqual(("sonnet", "a rewrite"), agent_loop.route("XS", ({"name": "design"},), rewrite=True))
 
     def test_only_medium_or_larger_design_security_or_risky_stories_get_a_fresh_reader(self):
         self.assertEqual("none", agent_loop.review_mode("S", files=["docs/RULES.md"], priority="P2"))
@@ -1170,6 +1171,10 @@ class TestLoop(unittest.TestCase):
         self.assertTrue(cut.startswith(full[:agent_loop.DIFF_LIMIT]))
         self.assertIn("The reader did not see these files in full: scripts/b.py, scripts/c.py.", cut)
         self.assertEqual(full[:agent_loop.DIFF_LIMIT], agent_loop.cut_diff(full[:agent_loop.DIFF_LIMIT]))
+        run, seen = self.reader_seen()
+        with mock.patch.object(agent_loop, "branch_diff", return_value=full):
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, rewrite=True)
+        self.assertIn(full, seen["prompt"])
 
     def test_the_reader_is_never_weaker_than_the_builder_and_the_run_log_names_its_model(self):
         self.assertEqual(["sonnet", "sonnet", "opus"], [agent_loop.reader_for(m) for m in ("haiku", "sonnet", "opus")])
@@ -1349,19 +1354,21 @@ class TestLoop(unittest.TestCase):
         self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
 
     def test_a_larger_story_gets_more_turns_per_round(self):
-        for size, want in (("S", agent_loop.BUILD_TURNS), ("M", 45), ("L", 60)):
+        for size, want, rewrite in (("S", agent_loop.BUILD_TURNS, False), ("M", 45, False), ("L", 60, False), ("S", 90, True), ("XL", 90, True)):
             seen = {}
 
             def run(prompt, cwd, **kw):
                 if not kw["session"].endswith("-review"):
                     seen.setdefault("max_turns", kw["max_turns"])
+                seen.setdefault("timeouts", set()).add(kw.get("timeout"))
                 return reply("PASS") if kw["session"].endswith("-review") else reply()
 
             with self.subTest(size=size):
                 task = f"Priority: P1. Size: {size}. Work type: Story."
                 agent_loop.run_loop(task, self.repo, "s1",
-                                    run=run, check=lambda cwd: (True, ""), say=lambda *_: None)
+                                    run=run, check=lambda cwd: (True, ""), say=lambda *_: None, rewrite=rewrite)
                 self.assertEqual(want, seen["max_turns"])
+                self.assertEqual({2700 if rewrite else None}, seen["timeouts"])
 
     def test_a_failing_gate_starts_one_short_fix_session_with_the_story_the_diff_and_the_last_60_lines(self):
         run = Scripted(reply(session_id="c1"), reply(session_id="c2"), reply("PASS"))

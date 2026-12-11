@@ -55,6 +55,8 @@ class StorySize(unittest.TestCase):
             done = run_check(sized(size))
             self.assertEqual(1, done.returncode)
             self.assertIn(fix, done.stdout)
+        for size, line, count in (("L", "", 2), ("XL", "", 2), ("L", "Rewrite: scripts\n", 0), ("XL", "Rewrite: scripts\n", 0)):
+            self.assertEqual(count, len(sf.size_problems(line + "Files area: a.py, b.py, c.py, d.py, e.py, f.py\n", size)), (size, line))
 
     def test_the_fields_line_wins_over_fields_a_scenario_quotes(self):
         quoting = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",

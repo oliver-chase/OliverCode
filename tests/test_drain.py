@@ -523,6 +523,7 @@ class DrainCase(Patched):
             reason = cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))
             self.assertIn("drain skips it until its Size is XS, S or M", reason[1])
             self.assertEqual("size", reason[0])
+            self.assertEqual(("", ""), cmd_drain.skip_reason(issue(1, f"Rewrite: scripts\nSize: {size}", size=size)))
         for size in ("XS", "S", "M"):
             self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
 

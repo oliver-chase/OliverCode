@@ -65,7 +65,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
         needs.append("a Size of XS, S or M (it has none)")
     if needs:  # every missing card field in one line, so one round of edits is enough
         return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
-    if (size := intake.size_of(issue)) in LARGE:  # the text's Size routes the builder, so it also decides the refusal
+    if (size := intake.size_of(issue)) in LARGE and not intake.is_rewrite(issue.get("body")):  # the text's Size routes the builder, so it also decides the refusal
         return "size", f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:

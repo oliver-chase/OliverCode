@@ -85,6 +85,8 @@ An XL or L item usually touches N things across the fleet, which is where a reme
 
 `check_story_format.py` enforces the split. It refuses a Story sized L or XL, so the item is an Epic over S and M stories split by file group. Only code files count toward its five-file limit: a test file, a Markdown guide under `docs/`, a README or a CHANGELOG does not, and a Story that names no code file counts every file it names. A change carries its tests and guide updates in its own Story. It also refuses a Story that names more than five code files, sets a line-count target in a scenario, or is sized M and shrinks or removes code. It also refuses a Do list that deletes a named test when the body has no `Removes tests:` line.
 
+A whole-area rewrite adds a line starting `Rewrite:` that names the area. It passes the L, XL, five-file and shrink refusals, and the drain builds it on Sonnet with more turns, a longer timeout and a reader that gets the whole diff, under the same spend cap.
+
 1. File the audit as its own Story before any fix Story exists. Its output is a re-runnable command (a grep or a script) stated in the issue body, so anyone running it fresh gets the same count
 2. Split the fix by the real boundary, such as family or file type, with one Story per boundary and never one Story making all N edits in one unverified pass
 3. Run the identical command before and after. The close-out comment states both numbers, and the after number is 0 or a named, expected residual. "Fixed them all" with no number is not evidence

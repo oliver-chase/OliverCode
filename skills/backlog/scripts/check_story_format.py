@@ -169,14 +169,14 @@ def paths_of(body):
 
 def size_problems(body, size, title=""):
     """(part, fix) for each way a story is too large for the drain to build and land."""
-    problems = []
-    if size in ("L", "XL"):
+    problems, rewrite = [], intake.is_rewrite(body)
+    if size in ("L", "XL") and not rewrite:
         problems.append((f"Size {size} is too large for a Story",
                          "a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group"))
     entries = paths_of(body)
     code = [e for e in entries if not TEST_PATH.search(e) and not GUIDE_PATH.search(e)]
     counted = code or entries  # a story that names no code file counts every file it names
-    if len(counted) > MAX_FILES:
+    if len(counted) > MAX_FILES and not rewrite:
         problems.append((f"Files area names {len(counted)} {'code ' if code else ''}files",
                          "split it into stories of five code files or fewer, each with its own tests and guides" if code
                          else "split it into stories of five files or fewer, one fix each"))
@@ -185,7 +185,7 @@ def size_problems(body, size, title=""):
         problems.append((f"Line target \"{target.group(0)}\" in a scenario",
                          "state the behavior to keep, one module per story, with no line target"))
     ask = ASK_TEXT.search(body.replace("*", ""))
-    if size == "M" and any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else "")):
+    if size == "M" and not rewrite and any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else "")):
         problems.append(("Size M for a story that shrinks or removes code", "file one S story per module"))
     do = DO_LIST.search(body)
     if do and DELETES_TEST.search(do.group(1)) and not intake.REMOVES.search(body):

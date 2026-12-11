@@ -83,6 +83,7 @@ READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the st
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
 BUILD_TURNS = 30  # a builder's turns per round for an XS or S story
 SIZE_TURNS = {"M": 45, "L": 60}  # larger stories get room to finish a round
+REWRITE_TURNS, REWRITE_TIMEOUT = 90, 2700  # a rewrite's turns per round and seconds per call, whatever its Size
 READER_TURNS = 20  # room for the lookups and the answer on the first attempt, since a read stopped on the cap is paid for twice
 
 
@@ -523,17 +524,19 @@ def changes_risky(cwd: str | Path) -> bool:
     return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
-def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
+def review_mode(size: str, labels=(), files=(), priority: str = "", rewrite: bool = False) -> str:
     """The review lane: none for a story route starts on the smallest model, which validation and the commit gates cover, else full."""
-    return "none" if route(size, labels, files, priority)[0] == LADDER[0] else "full"
+    return "none" if route(size, labels, files, priority, rewrite)[0] == LADDER[0] else "full"
 
 
-def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
-    """(model, reason) a story starts on. Only a story labeled design takes the largest. A story
+def route(size: str, labels=(), files=(), priority: str = "", rewrite: bool = False) -> tuple[str, str]:
+    """(model, reason) a story starts on. A rewrite takes the middle. Else only a story labeled design takes the largest. A story
     labeled security, M and L take the middle. XS and S take the smallest unless their Files area
     touches a risky path, which takes the middle. Priority never changes the route. The reason
     names the rule."""
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
+    if rewrite:
+        return LADDER[1], "a rewrite"
     if "design" in names:
         return LADDER[-1], "labeled design"
     if "security" in names:
@@ -715,9 +718,10 @@ def _reader_call(run, prompt: str, cwd: str | Path, session: str, model_name: st
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           attempts: int = 2, brief: str = REVIEW_BRIEF) -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False) -> dict:
     """One fresh headless reader on the diff, the story and the test output. Only a PASS verdict that the reply never takes back passes.
-    A cut diff doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
+    The reader of a rewrite gets the diff uncut.
+    A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
     A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
     `brief` swaps the question: bug intake asks about a failure, not a diff.
@@ -732,9 +736,9 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         log_review(session, "pass", "", diff=key, reused=True)
         tell("Review: pass, reused from an earlier read of the same diff.")
         return {"verdict": "pass", "text": "PASS"}
-    diff = cut_diff(full)
+    diff = full if rewrite else cut_diff(full)
     prompt = brief.format(task=task, diff=diff, tail=tail)
-    failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # only a cut diff is longer than the limit, and its reader has files to open
+    failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # a cut or rewrite diff takes longer to check
     limit: dict = {}
     for attempt in range(1, attempts + 1):
         reply, failure = _reader_call(run, prompt, cwd, session, model_name, turns, attempt)
@@ -1076,7 +1080,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 
 
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
-               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict) -> dict:
+               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False) -> dict:
     """What follows a passed validation: no reader for a routine story, unless a declared test
     removal or a risky path calls for one, else a fresh reader of the commits. Returns the loop's
     result, with 'done', or {'finding'} when a fix session is due."""
@@ -1096,7 +1100,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     messages = gitfiles.out(cwd, "log", "--format=%B",
                             f"origin/{default_branch(cwd)}..HEAD").strip()
     verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
-                     run=run, say=say, model_name=reader_for(model_name))
+                     run=run, say=say, model_name=reader_for(model_name), rewrite=rewrite)
     if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
         return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
                 "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in "
@@ -1114,7 +1118,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
 
 
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
-             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None) -> dict:
+             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first, and a reader that gave
     no verdict twice adds 'reader_failed' with the cause. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
@@ -1122,10 +1126,13 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records.
     `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
     change a risky path.
-    `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader."""
+    `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
+    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
     size = re.search(r"\bSize: (XS|S|M|L)\b", task)  # a larger story gets more turns a round
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
+    if rewrite:
+        turns, run = REWRITE_TURNS, functools.partial(run, timeout=REWRITE_TIMEOUT)
     system = (f"{SYSTEM} A fresh reader then reads your commit with the brief below, "
               "so meet it before you commit, and end your summary with each scenario "
               f"and the test or live command that proves it. For each test or assertion you "
@@ -1175,7 +1182,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
-                                 gate, first_finding, so_far)
+                                 gate, first_finding, so_far, rewrite)
             if "done" in outcome:
                 return outcome
             tell(f"Round {n}: the reader found a problem. "
