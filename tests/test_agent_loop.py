@@ -1012,10 +1012,15 @@ class TestLoop(unittest.TestCase):
 
     def test_a_finding_sends_the_story_back_once_with_the_finding_and_the_reader_reads_again(self):
         run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
-        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF"):
+        real = agent_loop.gitfiles.out
+        head = lambda repo, *args, **kw: "held1\n" if args[:1] == ("rev-parse",) else real(repo, *args, **kw)  # the test's repo has no commit
+        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF") as diff, mock.patch.object(agent_loop.gitfiles, "out", head):
             out = self.loop(run, [(True, ""), (True, "")])
         self.assertEqual((True, 2), (out["done"], out["rounds"]))
         self.assertEqual(4, len(run.prompts))
+        self.assertIn("scripts/a.py: no test", run.prompts[3])  # the second read gets the finding and the fix's diff, not the story
+        self.assertNotIn("do it", run.prompts[3])
+        self.assertEqual("held1", diff.call_args_list[-1].kwargs["since"])  # the diff since the held commit
         for text in ("do it", "THE-DIFF", "scripts/a.py: no test"):
             self.assertIn(text, run.prompts[2])  # the fix session gets the story, the diff and the finding
         self.assertNotIn("held", out)

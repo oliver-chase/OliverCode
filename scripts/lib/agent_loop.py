@@ -476,10 +476,11 @@ def tree_state(cwd: str | Path) -> tuple[str, str] | None:
         return None
 
 
-def branch_diff(cwd: str | Path, cut: bool = True) -> str:
-    """The story's whole diff against origin's default branch, cut at DIFF_LIMIT characters with a marker that names the files it cut unless
-    `cut` is False, or '' when git cannot give it."""
-    ran = subprocess.run(["git", "-C", str(cwd), "diff", f"origin/{default_branch(cwd)}...HEAD"], capture_output=True, text=True)
+def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
+    """The story's whole diff against origin's default branch, or only what came after the commit `since`, cut at DIFF_LIMIT characters with a
+    marker that names the files it cut unless `cut` is False, or '' when git cannot give it."""
+    span = f"{since}..HEAD" if since else f"origin/{default_branch(cwd)}...HEAD"
+    ran = subprocess.run(["git", "-C", str(cwd), "diff", span], capture_output=True, text=True)
     if ran.returncode != 0:
         return ""
     return cut_diff(ran.stdout) if cut else ran.stdout
@@ -585,6 +586,12 @@ REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the tes
                 + standard.text("read") + "\n\nThe story:\n{task}\n\nThe diff:\n{diff}\n\nThe test output:\n{tail}")
 
 
+REREAD_BRIEF = ("You are a fresh reader. A reader held this story with the findings below and a fix session committed since. You get those findings, the diff of "
+                "the fix and the test output, and you may read and search the worktree. Answer PASS on the first line when each finding is fixed and the fix "
+                "breaks nothing. Otherwise list each finding on its own line with the file and what is wrong. " + VERDICT_FIRST
+                + "\n\nThe earlier findings:\n{earlier}\n\nThe fix's diff:\n{diff}\n\nThe test output:\n{tail}")
+
+
 def review_brief(task: str, cwd: str | Path, finding: str) -> str:
     """The brief of the one fix session a reader's finding earns: the story, its diff and the finding, and nothing from the builder's session."""
     return ("You are a new session, not the story's builder. A fresh reader checked the story's commit and reports the findings below. Fix every finding "
@@ -657,19 +664,19 @@ def usage_limit(reply: dict) -> dict:
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False) -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "") -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
     and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
     The reader of a rewrite gets the diff uncut.
     A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
     A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
-    `brief` swaps the question: bug intake asks about a failure, not a diff.
+    `brief` swaps the question: bug intake asks about a failure, not a diff. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse.
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
     run, tell = run or model.run_cli, story_say(say, session)
-    kind = "read" if brief == REVIEW_BRIEF else "overhead"  # any other question is the drain's own, not a read of the story's commit
-    full = branch_diff(cwd, cut=False) if "{diff}" in brief else ""
+    kind = "read" if brief in (REVIEW_BRIEF, REREAD_BRIEF) else "overhead"  # any other question is the drain's own, not a read of the story's commit
+    full = branch_diff(cwd, cut=False, since=since) if "{diff}" in brief else ""
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
     if key and passed_before(session, key):
@@ -677,7 +684,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         tell("Review: pass, reused from an earlier read of the same diff.")
         return {"verdict": "pass", "text": "PASS"}
     diff = full if rewrite else cut_diff(full)
-    prompt = brief.format(task=task, diff=diff, tail=tail)
+    prompt = brief.format(task=task, diff=diff, tail=tail, earlier=earlier)
     schema = VERDICT_SCHEMA if "Answer PASS" in brief else None
     failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # a cut or rewrite diff takes longer to check
     limit: dict = {}
@@ -1029,7 +1036,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 
 
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
-               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False) -> dict:
+               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False, held_at: str = "") -> dict:
     """What follows a passed validation: no reader for a routine story, unless a declared test
     removal or a risky path calls for one, else a fresh reader of the commits. Returns the loop's
     result, with 'done', or {'finding'} when a fix session is due."""
@@ -1048,8 +1055,9 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     # the reader has no git, and a quoted sweep row lives in a commit message
     messages = gitfiles.out(cwd, "log", "--format=%B",
                             f"origin/{default_branch(cwd)}..HEAD").strip()
+    again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held_at else {}
     verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
-                     run=run, say=say, model_name=reader_for(model_name), rewrite=rewrite)
+                     run=run, say=say, model_name=reader_for(model_name), rewrite=rewrite, **again)
     if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
         return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
                 "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in "
@@ -1124,7 +1132,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
-    first_finding = ""  # the reader's findings that earned this build's one reader fix session
+    first_finding = held_at = ""  # the reader's findings that earned this build's one reader fix session, and the commit it held
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
@@ -1173,12 +1181,13 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
-                                 gate, first_finding, so_far, rewrite)
+                                 gate, first_finding, so_far, rewrite, held_at)
             if "done" in outcome:
                 return outcome
             tell(f"Round {n}: the reader found a problem. "
                  "A fix session, then the reader reads again.")
             first_finding, last = outcome["finding"], None  # validation passed in between
+            held_at = gitfiles.out(cwd, "rev-parse", "HEAD").strip()
             review_mode = "full"  # a fix round that undoes the risky change is still read again
             prompt, claude_session = review_brief(task, cwd, first_finding), ""
             continue
