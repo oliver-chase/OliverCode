@@ -7,9 +7,9 @@ description: "Use when the user says 'make a plan', 'write this up as a plan fir
 
 ## Process
 
-1. Understand what the user is asking for.
-2. Break the work into sequential steps.
-3. For each step, say what it does and why. Put risks under Risks.
+1. Understand what the user is asking for
+2. Break the work into sequential steps
+3. For each step, say what it does and why. Put risks under Risks
 4. Write it to a markdown file and stop there
 
 ## Questions

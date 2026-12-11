@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Record an agent action on its story as an issue comment. A builder entry is refused unless its commit is on origin's default branch
-(or the engine branch in an OliverCode checkout) and its message names #STORY.
+"""Record an agent action on its story as an issue comment.
 
-Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (claim a story)
-       log_action.py --config CONFIG --story N --check-claim   (prints "claimed by NAME at TIME" or "free")
+Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim
+       log_action.py --config CONFIG --story N --check-claim
        log_action.py --config CONFIG --story N --agent NAME --role builder
                      --commit HASH --files N --result TEXT [--dry-run]
        log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
-Posts one comment on the story through the gh REST API: agent, role, commit, files changed
-and result. --dry-run prints the comment and calls nothing. The repo comes from the backlog
-config (repoOwner and repoName), or from --repo OWNER/NAME. A comment that names another repo
-from the local registry is refused before the post, and so is a comment write_refusal gives a
-reason for. Exits 2 when an argument or the commit check fails, 1 when a refusal or the post fails.
+--check-claim prints "claimed by NAME at TIME" or "free". --repo OWNER/NAME replaces --config.
+A builder entry is refused unless its commit is pushed and its message names #STORY.
+A comment that names another repo from the local registry is refused.
+A comment is refused unless this checkout's origin is that repo and the account can push to it.
+Exits 2 on a bad argument or commit, 1 on a refusal or a failed post.
 """
 import argparse
 import datetime
