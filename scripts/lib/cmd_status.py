@@ -45,11 +45,13 @@ STOP_KINDS = (  # (pattern in a stopped row's reason, the reason the heads down 
 )
 
 
-def live_claims(now: float) -> dict:
-    """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time."""
+def claims(now: float, slug: str = "") -> dict:
+    """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time, of SLUG's repo or of every repo
+    with no slug."""
     held = gh_budget.read_claims()
     limit = log_action.CLAIM_HOURS * 3600
-    return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit}
+    return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit
+            and (not slug or key.rsplit("#", 1)[0] == slug)}
 
 
 def runner_alive() -> bool:
@@ -68,11 +70,6 @@ def epoch(value) -> float:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
     except ValueError:
         return 0.0
-
-
-def repo_claims(claims: dict, slug: str) -> dict:
-    """The claims of SLUG's repo, or every claim when no slug is given."""
-    return {key: mine for key, mine in claims.items() if not slug or key.rsplit("#", 1)[0] == slug}
 
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
@@ -371,8 +368,8 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     log, state = [], {}
     grow_log(log, state)
     stamp = time.time()
-    claims = repo_claims(live_claims(stamp), slug)
-    for line in activity(stamp, claims, log, alive(), next_ready(log, slug, claims), run_holders(claims, slug, stamp), slug):
+    held = claims(stamp, slug)
+    for line in activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug):
         out(line)
     seen, idle, prev = len(log), 0, None
     while idle < 3:
@@ -393,9 +390,9 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     return 0
 
 
-def own_log(log: list[dict], slug: str) -> list[dict]:
-    """The log rows of SLUG's repo, whatever their story, since two repos reuse a number. A row's repo is its slug. A row with
-    none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
+def own_rows(log: list[dict], slug: str, n: str = "") -> list[dict]:
+    """The log rows of SLUG's repo, whatever their story, since two repos reuse a number, or of story N in it, its reader's rounds included. A row's
+    repo is its slug. A row with none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
     # shortcut: a row that names no slug and no folder counts for every repo, as in logged_spend; upgrade if one repo's old round rows hide another's stall.
     linked = {r.get("repo"): r["slug"] for r in log if r.get("stage") in ("queue", "run-end") and r.get("slug")}
 
@@ -406,12 +403,7 @@ def own_log(log: list[dict], slug: str) -> list[dict]:
             return named == slug
         return not folder or folder == slug.rsplit("/", 1)[-1]
 
-    return [r for r in log if own(r)]
-
-
-def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
-    """The log rows of story N in SLUG's repo, its reader's rounds included."""
-    return [r for r in own_log(log, slug) if r.get("story") in (f"story-{n}", f"story-{n}-review")]
+    return [r for r in log if own(r) and (not n or r.get("story") in (f"story-{n}", f"story-{n}-review"))]
 
 
 def run_holders(claims: dict, slug: str, now: float) -> dict:
@@ -428,7 +420,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
     lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
-        rows = own_rows(log, n, repo)
+        rows = own_rows(log, repo, n)
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
                        + [epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
@@ -451,7 +443,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
              slug: str = "") -> list[str]:
     """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
     warnings. It reads only what it is given, and with a SLUG only that repo's rows, so another repo's stop or landing never shows."""
-    mine = own_log(log, slug) if slug else log
+    mine = own_rows(log, slug) if slug else log
     lines, warnings = building_block(now, claims, mine, alive, holders, slug)
     done = landings(mine)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
@@ -708,15 +700,6 @@ def _day(at: float) -> str:
 
 def minute(at: float) -> str:
     return local_config.local_time(at, "%Y-%m-%d %H:%M %Z")
-
-
-def coverage(start: float, end: float, first: float | None, what: str) -> tuple[str, str]:
-    """(why the period from START to END is unknown, or '', the first date covered when WHAT starts part way through it, or '')."""
-    if first is None:
-        return f"unknown, because no {what} is kept.", ""
-    if end <= first:
-        return f"unknown. The {what} starts on {_day(first)}.", ""
-    return "", _day(first) if first > start else ""
 
 
 PARTS = {"chats": "Chats with subagents", "builders": "Builders", "readers": "Readers", "overhead": "Drain overhead", "keep-awake": "Keep-awake"}
@@ -1106,7 +1089,12 @@ def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float,
         return lines + ["The split and the earlier period: unknown, because the run log could not be read."]
     before = start - (end - start)
     earliest = min((epoch(r.get("at")) for r in log if epoch(r.get("at"))), default=None)
-    unknown, since = coverage(before, start, earliest, "run log")
+    if earliest is None:
+        unknown, since = "unknown, because no run log is kept.", ""
+    elif start <= earliest:
+        unknown, since = f"unknown. The run log starts on {_day(earliest)}.", ""
+    else:
+        unknown, since = "", _day(earliest) if earliest > before else ""
     periods = [("This run", int(start), end + 1, ""),
         (f"The same length of time before it, from {minute(before)}", before, int(start), unknown)]
 
