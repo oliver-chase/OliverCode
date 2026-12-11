@@ -105,6 +105,11 @@ COMMANDS = [
      "Print the heads down report's speed and cost figures for REPO by day, or by 2-hour window"
      " with --days 1, with the stories closed on GitHub and what each chat session on this machine"
      " spent"),
+    ("olivercode replay REPO --cap DOLLARS [--set FILE]",
+     "Rebuild a fixed set of past stories with the builders as they are now, until the spend reaches DOLLARS,"
+     " and compare pass count, lines, tests added and cost with the last run. Each is built from its starting"
+     " commit in a throwaway copy that no git transfer leaves, so nothing lands, and passes when the fix's tests pass on it."
+     " The built-in set is OliverCode's, and --set names a JSON list of [story, starting commit, fix commit]"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
      " for the last N days (7 unset), catching up any day not yet saved"),
