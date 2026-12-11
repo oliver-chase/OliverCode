@@ -210,7 +210,6 @@ class TestRewrite(SettleStoppedCase):
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
-                 (put("scripts/thing.py", "scripts/thing.py, a.py, b.py, c.py, d.py, e.py"), "Files area names 6 code files"),
                  (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line")]
         for body, why in cases:
             with self.subTest(why):
@@ -237,7 +236,6 @@ class TestRewrite(SettleStoppedCase):
                 self.assertIn("(spending)", self.queued()[0]["step"])
         for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
             self.assertIn(added, settle_stopped.CHECK_BRIEF)
-        self.assertIn("names five code files at most", settle_stopped.JUDGE_BRIEF)
 
     def test_a_body_that_changed_during_the_reviews_gets_no_write(self):
         for verdict in ("agree", "disagree"):

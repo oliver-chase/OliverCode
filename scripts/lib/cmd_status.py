@@ -304,10 +304,8 @@ def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool
         return f"Next: wait for GitHub's hold to lift, then start the drain again: `olivercode drain {repo}`."
     can_build = counted["stopped"] > 0 or any(k in ("blocker", "other") for k in skipped.values())
     if not can_build:
-        size = ", ".join(f"#{n}" for n, k in skipped.items() if k == "size")
         owner = ", ".join(f"#{n}" for n, k in skipped.items() if k == "owner")
-        steps = ([f"split {size}, which needs splitting"] if size else []) + ([f"name {owner} to the owner once, as owner-gated"] if owner else [])
-        return f"Next: {', and '.join(steps)}." if steps else "Next: nothing is left to build."
+        return f"Next: name {owner} to the owner once, as owner-gated." if owner else "Next: nothing is left to build."
     if counted["landed"] and not limited:
         return f"Next: start the drain again without asking the owner: `olivercode drain {repo}`."
     return "Next: wait for the usage limit or GitHub hold to clear, or diagnose the failure and file it; no owner step is needed."

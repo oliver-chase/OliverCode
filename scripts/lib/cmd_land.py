@@ -7,8 +7,7 @@ squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (unc
 `RESULT no-validate` (no validation command),
 `RESULT unplanned-file` (an added file no
 Creates line names, other than
-the test file of a created module), `RESULT unproven-test` (an added test that passes on the base,
-unless a `Pins behavior: file::test` line names it), `RESULT push-failed` (the push failed while
+the test file of a created module; a renamed file is not added), `RESULT push-failed` (the push failed while
 main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
 minutes while main moves and each rebase is clean). A second land for a story that is already
 running refuses.
@@ -38,7 +37,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -55,7 +54,7 @@ STEP_HEAD = r"(?:After landing|Machine step)\b"
 AFTER_LANDING = re.compile(
     rf"^[ \t]*(?:#{{1,6}}[ \t]*\**{STEP_HEAD}[^\n]*|\*\*{STEP_HEAD}[^\n]*?(?:\*\*|$))(.*?)"
     rf"(?=^[ \t]*(?:#{{1,6}}[ \t]|\*\*{STEP_HEAD}|\*\*[^*\n]+\*\*[ \t:\r]*$)"
-    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Pins behavior|Related):"
+    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Related):"
     r"|\Z)", re.I | re.M | re.S)
 
 
@@ -285,9 +284,9 @@ def refusal(wt: Path) -> tuple[str, str]:
     which no run can pass. ("", "") when it may land."""
     dirty = [line[3:] for line in gitfiles.run(wt, "status", "--porcelain").stdout.splitlines() if line.strip()]
     if dirty:
-        return "dirty-worktree", f"Refused: {wt} has uncommitted files, so nothing landed: {', '.join(dirty[:10])}. Commit them by explicit path or remove them."
+        return "dirty-worktree", f"Refused: {wt} {standard.DIRTY}, so nothing landed: {', '.join(dirty[:10])}. Commit them by explicit path or remove them."
     if agent_loop.validation_command(wt) is None:
-        return "no-validate", f"Refused: {wt} has no validation command, so nothing can check the commit and it is not read as done. Fix: {agent_loop.NO_VALIDATION_FIX}"
+        return "no-validate", f"Refused: {wt} {standard.NO_VALIDATE}, so nothing can check the commit and it is not read as done. Fix: {agent_loop.NO_VALIDATION_FIX}"
     return "", ""
 
 
@@ -363,63 +362,13 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     print(line, flush=True)
 
 
-def _bodies(source: str) -> dict[str, str]:
-    """{name: its stripped lines below the def line} of each test function in a Python file, so a moved or renamed test keeps its body."""
-    lines, found = source.split("\n"), {}
-    for name, (first, last) in (land_gate.test_functions(source) or {}).items():
-        if name.split("::")[-1].startswith("test"):
-            held = [line.strip() for line in lines[first - 1:last]]
-            found[name] = "\n".join(held[next((i for i, line in enumerate(held) if re.match(r"(?:async\s+)?def\b", line)), 0) + 1:])
-    return found
-
-
-def unproven(wt: Path, since: str, body: str) -> str:
-    """The refusal of a commit that adds a test that passes on `since`, or "". A test a `Pins behavior: file::test` line names guards behavior that
-    already worked, and one whose body a changed test file held on the base has moved, so neither runs (#2446). A commit that changes only tests
-    has no code change for a test to prove, so it passes (#2556).
-    shortcut: each test runs alone as `python3 -m unittest` from its folder, as smoke_runner runs it; upgrade when a repo's tests need another runner."""
-    pins = {tuple(t.split("::", 1)) for t in intake.named_tests(intake.PINS, body)}
-    changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
-    if all(land_gate.COLLECTED.search(p) or "/tests/" in f"/{p}" for _, p in changed):
-        return ""
-    tests = [(s, p) for s, p in changed if land_gate.COLLECTED.search(p)]
-    old = {p: _bodies(gitfiles.run(wt, "show", f"{since}:{p}").stdout) for s, p in tests if s != "A"}
-    was = {text for bodies in old.values() for text in bodies.values()}
-    new = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in tests if s != "D"}
-    added = [(p, name) for p, source in new.items() for name, text in _bodies(source).items() if name not in old.get(p, {}) and text not in was
-             and not any(f == p and (n == name or name.endswith(f"::{n}")) for f, n in pins)]
-    if not added:
-        return ""
-    passing = []
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp, "base")
-        if gitfiles.run(wt, "worktree", "add", "-q", "--detach", str(base), since).returncode:
-            return f"Refused: the base {since} could not be checked out to run the added tests on, so nothing landed."
-        try:
-            link_venv(_main_checkout(wt) or wt, base)
-            for p, name in added:
-                (base / p).parent.mkdir(parents=True, exist_ok=True)
-                (base / p).write_text(new[p], encoding="utf-8")
-                try:
-                    run = subprocess.run(["python3", "-m", "unittest", "-b", f"{Path(p).stem}.{name.replace('::', '.')}"],
-                                         cwd=(base / p).parent, capture_output=True, timeout=agent_loop.VALIDATE_TIMEOUT)
-                except (OSError, subprocess.SubprocessError):
-                    continue
-                if run.returncode == 0:
-                    passing.append(f"{p}::{name}")
-        finally:
-            gitfiles.run(wt, "worktree", "remove", "--force", str(base))
-    return (f"Refused: {', '.join(passing)} passes on the code before this commit, so it tests no change and nothing landed. Make it fail on the "
-            "old code, or name it on a Pins behavior line when it guards behavior that already worked.") if passing else ""
-
-
 def unplanned(wt: Path, since: str, body: str) -> str:
     """The refusal of a commit that adds a file no Creates line names, or "". A test file named for a created module belongs to it (#2444)."""
     planned = intake.creates(body)
     stems = {Path(p).stem for p in planned if p.endswith(".py")}
-    added = gitfiles.run(wt, "diff", "--no-renames", "--name-only", "--diff-filter=A", since, "HEAD").stdout.splitlines()
+    added = gitfiles.run(wt, "diff", "--find-renames", "--name-only", "--diff-filter=A", since, "HEAD").stdout.splitlines()
     extra = [p for p in added if p not in planned and not (TEST_FILE.search(p) and Path(p).stem.removeprefix("test_") in stems)]
-    return (f"Refused: this commit adds {', '.join(extra)}, which no Creates line names, so nothing landed. "
+    return (f"Refused: this commit adds {', '.join(extra)}, {standard.UNPLANNED}, so nothing landed. "
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 
 
@@ -433,7 +382,7 @@ def grew(wt: Path, base: str, title: str, body: str) -> str:
     rows = [r for r in rows if r[0] != "-"]
     counted = [r for r in rows if not GUIDE_PATH.search(r[2])] or rows
     added, removed = (sum(int(r[i]) for r in counted) for i in (0, 1))
-    return "" if removed > added else (f"Refused: this story is meant to shrink the code, and its commits add {added} code and test lines "
+    return "" if removed > added else (f"Refused: {standard.GREW}, and its commits add {added} code and test lines "
                                        f"and remove {removed}, so nothing landed.")
 
 
@@ -537,8 +486,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                        f"The Files area is {', '.join(area)}.", told, log)
     refused, gone = land_gate.weakening(wt, since, body)
     for word, check in (("weakened-test", lambda: refused),
-                        ("unplanned-file", lambda: area and unplanned(wt, since, body)),
-                        ("unproven-test", lambda: unproven(wt, since, body))):
+                        ("unplanned-file", lambda: area and unplanned(wt, since, body))):
         if text := check():
             log.write(text + "\n")
             raise _Stop(word)

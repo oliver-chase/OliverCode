@@ -14,7 +14,7 @@ The work a session produced, reviewed before it is called done. It runs at two s
    - Regressions: what the old code did that the new code silently drops
    - What the local tests cannot exercise, such as row-level security, container limits or deploy-only settings. Mark each "passes locally, unverified on the real deploy"
 3. **Simplify while the reviewer works.** Look for duplicated functions, helpers nothing calls, and code the session's own changes made redundant. Fix what is safe and file the rest
-4. **Apply findings** in order of severity, each with its own test or live check. A finding whose fix would change intended behavior is filed, with the reason
+4. **Apply findings** in order of severity, each with its own live check. A finding whose fix would change intended behavior is filed, with the reason
 5. **Remove legacy the review finds.** Check that nothing references it, then delete it, since git holds the history. Keep any file that records current state, such as the backlog. When unsure, ask the owner
 6. **Verify on the real environment** anything marked unverified, or file it at the top of the open items
 7. **Check closed issues** where the repo names a backlog: the cited paths still say what the close claims, the commit exists, and the fix is in the code today

@@ -118,7 +118,7 @@ List private repos in `olivercode.local.json` after their setup commits land on 
 
 ### 4.11 First story
 
-File a story on the board with Size S or M and a `Files area:` line.
+File a story on the board with a Size and a `Files area:` line.
 
 ## Step 5: reconcile
 

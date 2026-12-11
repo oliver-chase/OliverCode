@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health_machine, model, placement, settle_stopped  # noqa: E402
+from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health_machine, model, placement, settle_stopped, standard  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -720,13 +720,14 @@ class TestRunLogHistory(unittest.TestCase):
         self.assertEqual(self.full("first"), self.backup.read_text())
 
     def test_a_replaced_backup_is_summed_by_repo_and_window_and_no_copy_is_kept(self):
-        row = {"story": "story-1", "slug": "o/App", "stage": "landed", "at": "2026-12-01T01:00:00Z"}
+        row = {"story": "story-1", "slug": "o/App", "stage": "landed", "size": "L", "at": "2026-12-01T01:00:00Z"}
         self.backup.write_text(json.dumps(row) + "\n")
         self.log.write_text(self.full("second"))
         agent_loop.append_run_log({"story": "third"})
         [summed] = (self.home / "run-summary.jsonl").read_text().splitlines()
         want = ("app", "2026-12-01T00:00:00Z", 1)
         self.assertEqual(want, tuple(json.loads(summed)[k] for k in ("repo", "window", "landed")))
+        self.assertEqual(1, json.loads(summed)["sizes"]["L"])
         self.assertFalse((self.home / "backups").exists())
 
     def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
@@ -1193,7 +1194,7 @@ class TestLoop(unittest.TestCase):
         for tool in ("Read", "Grep", "Glob"):
             self.assertIn(tool, seen["allowed_tools"])
         self.assertNotIn("Edit", seen["allowed_tools"])
-        self.assertIn("not a finding", seen["prompt"])
+        self.assertEqual(1, seen["prompt"].count(standard.text("read")))  # the rules and the reader's section, once
 
     def story_commit(self, text):
         """A story's one commit on a branch ahead of origin's default branch."""
@@ -1348,13 +1349,13 @@ class TestLoop(unittest.TestCase):
         self.assertIn("run neither", seen["system"])
         self.assertIn("run the test files that name a function you changed, found by grep",
                       seen["system"])
-        self.assertIn(agent_loop.REVIEW_BRIEF, seen["system"])  # the reader's brief, first
+        self.assertEqual(1, seen["system"].count(standard.text("build")))  # the rules and the builder's section, once
         self.assertIn("`Removes tests: file::test`", seen["system"])  # declared up front
         self.assertEqual(agent_loop.BUILD_TURNS, seen["max_turns"])
         self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
 
     def test_a_larger_story_gets_more_turns_per_round(self):
-        for size, want, rewrite in (("S", agent_loop.BUILD_TURNS, False), ("M", 45, False), ("L", 60, False), ("S", 90, True), ("XL", 90, True)):
+        for size, want, rewrite in (("S", agent_loop.BUILD_TURNS, False), ("M", 45, False), ("L", 60, False), ("XL", 90, False), ("S", 90, True), ("XL", 90, True)):
             seen = {}
 
             def run(prompt, cwd, **kw):

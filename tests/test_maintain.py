@@ -1020,7 +1020,7 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
         self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
         self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual({"validation", "tests"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
+        self.assertEqual({"validation"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
         self.assertIn("citing #42", text)
 
     def test_a_checkout_that_cannot_or_may_not_be_repaired_is_left_as_it_is(self):

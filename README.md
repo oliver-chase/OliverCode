@@ -2,9 +2,26 @@
 
 OliverCode is a harness for Claude Code. It runs Claude Code headless on your signed-in subscription, with no API key and no per-token billing, and each run ends with the repo's own validation. It gives every project the same shared instructions, skills, commit gates and repository checks, and each project keeps its own code and configuration.
 
+## What it is for
+
+OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows five rules:
+
+1. Find every place that does the job before changing it, whether it is code, a test, a rule, a guide or a setting
+2. Rewrite it whole, so one new version replaces the old ones. A small fix stays small once no other place needs it
+3. Say each rule once, in code, which tells the agent before it starts and then checks the work
+4. Prove what can do harm, such as lost money or data, a leaked secret or a wrong push
+5. Add weight only for a named new ability
+
+| Stage | What it does |
+| --- | --- |
+| Plan | Files one story for the whole job, whatever its size. Large work states a short plan first |
+| Build | A fresh session finds every place that does the job, changes them together and proves what can do harm |
+| Read | A second fresh session checks the change against the story and the rules before it lands |
+| Audit | Maps each job to the places that do it, and files one rewrite for each scattered job |
+
 ## How work runs
 
-You say what you want in one thread, and each request becomes a story on the repo's board. Keep a story small and name its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the board workflows in [the setup guide](docs/SETUP.md#board-workflows-are-set-at-install) keep the board current.
+You say what you want in one thread, and each request becomes a story on the repo's board. One story covers a whole job and names its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the board workflows in [the setup guide](docs/SETUP.md#board-workflows-are-set-at-install) keep the board current.
 
 `olivercode drain REPO` works a repo's open stories in priority order. For each one, a script with no model picks the story, sets up a clean worktree and picks the model for the story's size. A fresh headless Claude session builds it, commits, and stops. The runner then validates the commit, lands it on the repo's release branch, logs the story and closes it. A fresh reviewer checks medium and larger changes against the story. `olivercode watch` shows what is building and what has landed. The release branch and how a release is cut are in [docs/VERSIONING.md](docs/VERSIONING.md).
 
@@ -59,7 +76,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
 | [`docs/STYLE.md`](docs/STYLE.md) | Lean code style |
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
-| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Map of each folder and the tests that guard it |
+| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | How the system works and the tests that guard it |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
 | [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
 

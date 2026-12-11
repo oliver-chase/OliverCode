@@ -44,8 +44,8 @@ Every claim is checked against the code, and the code wins.
 - Code, config keys, flags, gates, templates, docs and whole skills that nothing uses. Grep the whole target for each name, including shell calls and same-folder imports. A reference only from its own test does not count
 - A mechanism bigger than its job: a mode no one selects, a baseline that never drops, a gate that cannot name the defect it prevents, a menu no real user takes, a workaround for a problem that no longer exists (rerun the problem to check), or a skill that fires on nothing a person says
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
-- **Broken-up feature.** One feature spread over many files, small functions, settings, tests or documents that a reader has to join up to follow it. Report the whole feature once, naming its files, and file one rewrite of its code, tests and documents together that keeps every behavior. Its parts are never filed one at a time, and the length of a file or function is never a finding
-- **Protections are never cut.** A finding that would delete trust-boundary validation, data-loss error handling, a security check or an accessibility attribute is dropped as a protection and never filed
+- **Broken-up feature.** One feature spread over many files, functions, settings, tests or documents that a reader has to join up. Report it once, naming its files; its parts are never filed one at a time
+- **Protections are never cut.** A finding that would delete input validation, data-loss error handling, a security check or an accessibility attribute is never filed
 - **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `python3 $OC/skills/audit/scripts/sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
 
 **Usage evidence.** A named cut request runs `cut.md`. For each command, scheduler, gate, flag, setting or skill ask "has it ever run?" and record evidence a person could check: an installed job (`ls ~/Library/LaunchAgents`, `crontab -l`), a state or log file, a registered repo, a commit or release that used it, or a nonzero count in a log. A part referenced only by docs, its own tests or an unfilled registry entry counts as unused. Then check these:
@@ -57,10 +57,10 @@ Every claim is checked against the code, and the code wins.
 - **Finding printed twice.** Two commands report the same fact in one run: name both places and the one that keeps it
 - **Feature table.** A whole-target audit adds one table of its features, largest first, with lines of code, lines of tests, the last evidence of use and a keep, turn on or remove recommendation
 
-**Forced tests.** A rule, hook, gate or prompt that demands a test because a file, function or commit has none is a P1 finding, and so is a repo whose test lines near or pass its code lines. Report both counts and the tests to cut.
+**Forced tests.** Anything that demands a test the test rule does not is a P1 finding, and so is a repo whose test lines near or pass its code lines. Report both counts and the tests to cut.
 
-**Test necessity.** A test is kept only when its failure would pass or refuse a commit wrongly, lose work, spend past a cap, start builders past a limit or land a story on false evidence. For each test module report tests of counts, totals and exact message wording, one behavior covered at two levels or by two tests at the same level, tests of process tooling that cover no product behavior, and tests a mutation would not fail (the audit session mutates a scratch copy, never the repo). Read every test on a cut list on its own for a refusal or an unknown reading it protects, and name beside it each helper only those tests use. A file whose tests differ only in their inputs is a finding for a table conversion story. Give a verdict on tests per 100 lines of code and a cut list in lines, each entry naming the test as FILE::test and the test whose assertions already prove it.
-- Hold tests to the builder's edit-first baseline (`SYSTEM` and `REVIEW_BRIEF` in the builder's agent loop). A test beside a covering test that asserts the same behavior, or asserts behavior the code no longer has, is a finding naming the test to keep, the lines saved and the mutation the kept test catches. A test that asserts behavior other than the story, doc or name says is a finding with the intended behavior named, and the test is edited to state it. A test guarding a refusal, gate, owner question, data loss, security check or accessibility attribute is kept, and any edit to it keeps every assertion it holds
+**Test necessity.** A test is kept only when its failure does harm (rule 4). Report, per module, tests of counts, totals or exact message wording, one behavior tested twice, tests of process tooling that cover no product behavior and tests no mutation fails (mutate a scratch copy, never the repo). Read each test on a cut list for a refusal or unknown reading it protects, and name each helper only it uses. A file whose tests differ only in inputs gets a table conversion story. Give tests per 100 code lines and a cut list in lines, each entry a `FILE::test` with the kept test that proves the same.
+- A test beside a covering one is a finding naming the test to keep, the lines saved and the mutation the kept test catches, and one asserting other than the story, doc or name says is edited to say it. A test guarding a refusal, gate, owner question, data loss, security check or accessibility attribute is kept, with every assertion
 
 **Existing tools.** For each mechanism that distributes or enforces rules, name the standard tool that does the same job (pre-commit framework, lefthook, a global `core.hooksPath`, GitHub rulesets, a package manager) and why it is or is not used.
 
@@ -91,16 +91,16 @@ OliverCode's `docs/DESIGN.md` is the only design standard. Read it and the targe
 
 ## 8. Documentation coverage
 
-The target has a documentation repository: one entry for the whole tool and one for every part, each true today.
+The target has a documentation repository, and what it says is true today.
 
 - Whole tool: the README states what it is, who it is for, how to install it, the first result and where everything lives. A layout doc names every top-level folder, and each decision is recorded where it was made
 - Every part (each skill, agent, command, gate, hook, script and config file) has one entry stating its job, how it starts (trigger phrase, command or hook event), what it reads and writes, the files it owns, how it fails and how to recover. A skill carries its entry in its own `SKILL.md` and references
-- A hand-written entry that is wrong is an accuracy finding, and a part with no entry is a finding at the part's own priority
+- A hand-written entry that is wrong is an accuracy finding
 
 ## 9. Functionality gaps
 
-- For each job the README promises, an entry point, a test and a doc exist, and a failure says what to do next
-- A manual step a script could do, a dead end, an error with no recovery, and a capability the target's own goal implies but lacks
+- For each job the README promises, an entry point exists and a failure says what to do next
+- A manual step a script could do, a dead end and an error with no recovery
 - Extend what exists before adding anything. Each gap story names what it extends or replaces, whether it is core or an add-on, and its net lines and always-loaded tokens. A gap that costs more than it saves is an owner decision
 
 ## 10. Portability and sharing

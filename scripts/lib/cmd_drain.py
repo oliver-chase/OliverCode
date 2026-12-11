@@ -29,7 +29,7 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 from lib import placement
 from lib.placement import config as placement_config
 
-_FIX = "validate-failed|unplanned-file|unproven-test"
+_FIX = "validate-failed|unplanned-file"
 REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
 
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
@@ -41,7 +41,6 @@ OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
 HEARTBEAT = 1800  # seconds without a notification before the drain says it is still running
 NO_AREA = "it names no Files area"
-LARGE = ("L", "XL")  # the text Sizes one builder cannot take
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark
@@ -54,7 +53,7 @@ def text_mark(issue: dict) -> str:
 
 
 def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
-    """(kind, why) drain does not start an open story now, or ("", "") when it may. The kind is "size" for a text Size of L or XL, else "other". Only a Ready story of the repo's own people with a board Size and a
+    """(kind, why) drain does not start an open story now, or ("", "") when it may. Only a Ready story of the repo's own people with a board Size and a
     Files area is built."""
     if not cmd_dispatch.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
         return "other", cmd_dispatch.OUTSIDER
@@ -62,11 +61,9 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
         return "other", "it is owner-gated"
     needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
     if not issue.get("size"):
-        needs.append("a Size of XS, S or M (it has none)")
+        needs.append("a Size (it has none)")
     if needs:  # every missing card field in one line, so one round of edits is enough
         return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
-    if (size := intake.size_of(issue)) in LARGE and not intake.is_rewrite(issue.get("body")):  # the text's Size routes the builder, so it also decides the refusal
-        return "size", f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:
         return "other", NO_AREA
@@ -119,7 +116,7 @@ def waiting_line(state: dict) -> str:
 
 def skipped_summary(skipped: dict, repo: str) -> str:
     """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met. `skipped` maps a story number to its kind."""
-    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "size": "too large to build and not split", "claimed": "already claimed", "other": "not ready to build"}
+    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "claimed": "already claimed", "other": "not ready to build"}
     counts = [f"{n} {labels[k]}" for k in labels if (n := sum(1 for v in skipped.values() if v == k))]
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 

@@ -185,7 +185,7 @@ class DrainCase(Patched):
         self.assertEqual([1], io.released)
 
     def test_a_story_in_a_batch_fails_its_own_landing_and_only_it_returns_to_ready(self):  # #1317, #1515
-        for result in ("validate-failed", "unplanned-file", "unproven-test"):  # #2426, #2444, #2446: each stop gets one retry
+        for result in ("validate-failed", "unplanned-file"):  # each stop gets one retry
             with self.subTest(result):
                 io = FakeIo([issue(1), issue(2)], cap=2)
                 real_land = io.land
@@ -204,9 +204,7 @@ class DrainCase(Patched):
                 notes = []
                 io.build = lambda i, wt, note, build=build: notes.append(note) or build(i, wt, note)
                 _, _, st = self.run_drain(io)
-                pins = any(x.startswith(drain_story.PINS_OUT) for x in notes)
-                self.assertEqual(result == "unproven-test", pins)
-                self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # #2426: one retry, and the second failure blocks
+                self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # one retry, and the second failure blocks
                 self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
                 self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
                 self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
@@ -234,28 +232,21 @@ class DrainCase(Patched):
                 self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal(self):
-        weak, unproven = "Refused: tests/t.py:1 removes 1 assertion(s).", "RESULT unproven-test"
-        rm, pin = "Removes assertions: tests/t.py::test_a", "Pins behavior: tests/t.py::test_a"
-        ways, pins = drain_story.WAYS_OUT, drain_story.PINS_OUT
-        stop = f"Landing failed: {unproven}"
-        for name, refusal, replies, brief, declared in (
-                ("removes after WAYS_OUT", weak, [None, rm], f"{ways}\n\n{weak}", [rm]),
-                ("pins after PINS_OUT", unproven, [None, pin], f"{pins}\n\n{stop}", [pin]),
-                ("a Removes line after PINS_OUT", unproven, [None, rm], f"{pins}\n\n{stop}", []),
-                ("pins on a first build", None, [pin], None, [])):
+        weak = "Refused: tests/t.py:1 removes 1 assertion(s)."
+        rm = "Removes assertions: tests/t.py::test_a"
+        brief = f"{drain_story.WAYS_OUT}\n\n{weak}"
+        for name, refusal, replies, briefs, declared in (
+                ("removes after WAYS_OUT", weak, [None, rm], ["", brief], [rm]),
+                ("a Removes line on a first build", None, [rm], [""], [])):
             with self.subTest(name):
                 said = [{"summary": f"Fixed.\n{r}\nRun output: ok"} if r else {} for r in replies]
                 builds = [{"done": True, **x} for x in said]
                 io = FakeIo([issue(1)], builds={1: builds})
-                if refusal == unproven:  # the gate's own stop, not a land_refusals one
-                    real_land, stops = io.land, [unproven]
-                    io.land = lambda wt, n: (False, stops.pop()) if stops else real_land(wt, n)
-                else:
-                    io.land_refusals = [refusal] if refusal else []
+                io.land_refusals = [refusal] if refusal else []
                 notes, build = [], io.build
                 io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
                 self.run_drain(io)
-                self.assertEqual(["", brief] if brief else [""], notes)
+                self.assertEqual(briefs, notes)
                 got = [x for _, ls in getattr(io, "declared", []) for x in ls]
                 self.assertEqual(([1], [], declared), (io.closed, io.comments, got))
 
@@ -319,8 +310,8 @@ class DrainCase(Patched):
         code, out, _ = self.run_drain(io)
         self.assertEqual(io.started, [4])
         self.assertIn("Skipped #1: it needs Status Ready (it is Backlog); set it on its card in the repo's Project.", out)
-        self.assertIn("Skipped #2: it needs a Size of XS, S or M (it has none); set it on its card in the repo's Project.", out)
-        self.assertIn("Skipped #5: it needs Status Ready (it is Backlog) and a Size of XS, S or M (it has none); set both on its card in the repo's Project.\n", out)  # #1511
+        self.assertIn("Skipped #2: it needs a Size (it has none); set it on its card in the repo's Project.", out)
+        self.assertIn("Skipped #5: it needs Status Ready (it is Backlog) and a Size (it has none); set both on its card in the repo's Project.\n", out)  # #1511
         self.assertIn("Skipped #3: it names no Files area and none could be found.", out)
         self.assertEqual([3], io.asked)  # only the Ready, sized story with no area is asked about (#1316)
         self.assertEqual(1, out.count("Skipped #1:"))
@@ -512,30 +503,23 @@ class DrainCase(Patched):
         self.assertEqual([None, 2], seen)
         self.assertEqual(2, code)
 
-    def test_a_folder_wide_files_area_or_an_l_or_xl_size_is_skipped(self):
-        """A folder-wide area overlaps every story, and a large story is split first."""
+    def test_a_folder_wide_files_area_is_skipped_and_no_size_is(self):
+        """A folder-wide area overlaps every story. A job of any size is built."""
         repo = temp_dir(self)
         (repo / "scripts" / "lib").mkdir(parents=True)
         wide = issue(1, body="Files area: scripts/lib, tests")
         self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo)[1])
         self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2), repo))
-        for size in ("L", "XL"):
-            reason = cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))
-            self.assertIn("drain skips it until its Size is XS, S or M", reason[1])
-            self.assertEqual("size", reason[0])
-            self.assertEqual(("", ""), cmd_drain.skip_reason(issue(1, f"Rewrite: scripts\nSize: {size}", size=size)))
-        for size in ("XS", "S", "M"):
+        for size in ("XS", "S", "M", "L", "XL"):
             self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
 
-    def test_the_text_size_decides_the_refusal_and_a_mismatch_is_logged_once(self):
-        """#1342: the card says XL and the text says M, so the story builds; text L refuses; no Size line falls back to the body length."""
-        io = FakeIo([issue(1, "Size: M", size="XL")], cap=4)
+    def test_the_text_size_sets_the_card_and_a_mismatch_is_logged_once(self):
+        """The card says XL and the text says L, so the card follows the text."""
+        io = FakeIo([issue(1, "Size: L", size="XL")], cap=4)
         _, out, _ = self.run_drain(io)
         self.assertEqual([1], io.started)
-        self.assertEqual(1, out.count("its card says Size XL but its text says M"))
-        self.assertIn((1, {"size": "M"}), io.cards)  # the card follows the text Size (#1348)
-        self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S"))[1])
-        self.assertEqual(("", ""), cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
+        self.assertEqual(1, out.count("its card says Size XL but its text says L"))
+        self.assertIn((1, {"size": "L"}), io.cards)  # the card follows the text Size (#1348)
 
     def test_a_story_from_someone_else_starts_no_builder_and_no_model_reads_it(self):  # #1627
         outside = {**issue(1), "body": "Priority: P0", "author_association": "NONE"}  # no Files area, which a model would add

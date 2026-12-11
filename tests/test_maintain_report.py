@@ -204,14 +204,14 @@ class TestOwnerLines(Base):
 
         def health(**_):
             print("  [FAIL] mine: hooks: core.hooksPath is unset. Fix: fix mine")
-            print("  [FAIL] mine: tests: no test file. Fix: add one")
+            print("  [FAIL] mine: validation: no command. Fix: add one")
             return 1
 
         epic = ("o/r", 9, "open")
         hooks = "- hooks: core.hooksPath is unset. Fix: `fix mine`"
-        tests = "- tests: no test file. Fix: `add one`"
+        validation = "- validation: no command. Fix: `add one`"
         story = {"number": 7, "title": "Repair the setup of mine"}
-        held, part = ([{**story, "body": body}] for body in (f"{hooks}\n{tests}", hooks))
+        held, part = ([{**story, "body": body}] for body in (f"{hooks}\n{validation}", hooks))
         for name, found, opened, files, asks in (
                 ("none open", epic, [], 1, 0), ("story holds both", epic, held, 0, 0),
                 ("story holds one", epic, part, 1, 0),
@@ -226,7 +226,7 @@ class TestOwnerLines(Base):
                 if files:
                     body = filed.call_args.args[3]
                     self.assertEqual(opened != part, hooks in body)
-                    self.assertIn(tests, body)
+                    self.assertIn(validation, body)
 
     def test_a_stale_worktree_is_reported_once_under_the_hooks_step(self):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")

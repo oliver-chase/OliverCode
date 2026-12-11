@@ -1,9 +1,9 @@
 # To done
 
-On "audit and fix", the whole-target route continues past the report until the target is done, and the owner hears once when it is. Done means each area is smaller and works: every broken finding is fixed, every area story is closed with each named feature working and the area smaller, and the board holds no open issue except an owner action labeled `owner-action` or an item labeled `program`. A reopened audit continues from its ledger and its open items, and does not start over.
+On "audit and fix", the whole-target route continues past the report until the target is done, and the owner hears once when it is. Done means each job is smaller and works: every broken finding is fixed, every rewrite story is closed with each named feature working and the job smaller, and the board holds no open issue except an owner action labeled `owner-action` or an item labeled `program`. A reopened audit continues from its ledger and its open items, and does not start over.
 
 0. **Gate.** Whether this phase starts is set by the gate before "The report" in `SKILL.md`. Then it starts step 1 with no further question. The to-done phase ends with a final report of the fixes made, the story numbers, what was done and what is open
-1. **Order.** Broken stories first, then the area rewrites, largest saving first
+1. **Order.** Broken stories first, then the job rewrites, largest saving first
 2. **One story at a time.** Re-check the story against the live files, since another session may have changed them. Fix it, run the repo's validation and the story's before and after command, commit, push and merge as the repo's `CLAUDE.md` says, and close the story with the evidence. One commit never mixes stories
 3. **Decisions.** Ask the owner whenever a decision or answer is not certain, and never guess. Put every open question in one message, each with a recommendation, then keep working on everything else. Record each answer on its story. `<target>/docs/AUDIT-ACCEPTED.md` holds only what cannot change, such as git history, and fixes the owner rejected, each with its reason. Nothing is deferred to a later epic to reach done
 4. **Record the sharing verdict.** Write `Sharing: portable` or `Sharing: personal - reason` in the README or `<target>/docs/SHARING.md` from lens 10, and file a story for every blocker the verdict leaves

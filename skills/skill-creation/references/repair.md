@@ -27,7 +27,7 @@ Read `SKILL.md`, each reference, each script and each config in the folder again
 - Rule 15, the parts the checker does not run: a third-person description, one default in place of a menu, one term per idea, and a checkable end on each step
 - What the scan cannot judge: the list in step 3 of `SKILL.md`
 
-A gap needs the file and line that show it, and a rule with no evidence has no gap. When a pass is read only, rule 10's remove-the-guard test cannot run: mark that rule `unknown` with the reason "not run", and run the test in step 6 for each test the repair adds.
+A gap needs the file and line that show it, and a rule with no evidence has no gap.
 
 ## 4. Print one list
 

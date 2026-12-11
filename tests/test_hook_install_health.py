@@ -154,7 +154,7 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
 class TestRepoStandards(unittest.TestCase):
     """Health names each standard an adopted repo misses, honors a recorded exception and changes nothing (#1600)."""
 
-    REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks", "tests", "branches")
+    REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks", "branches")
 
     def setUp(self):
         root = temp_dir(self, "olivercode-standards-", resolve=True)
@@ -163,8 +163,6 @@ class TestRepoStandards(unittest.TestCase):
         (self.repo / "CLAUDE.md").write_text("Run `bash scripts/validate.sh` before every commit.\n")
         quiet(launcher.command_policy, ["init", str(self.repo)])
         cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
-        (self.repo / "tests").mkdir()
-        (self.repo / "tests" / "test_widgets.py").write_text("")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qn", "-m", "widgets")
         self.branch = git(self.repo, "branch", "--show-current").stdout.strip()
@@ -189,7 +187,6 @@ class TestRepoStandards(unittest.TestCase):
         (self.repo / ".olivercode" / "policy.json").unlink()
         git(self.repo, "config", "--unset", "core.hooksPath")
         (self.repo / "scripts" / "validate.sh").unlink()
-        git(self.repo, "rm", "-q", "tests/test_widgets.py")
         git(self.repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/story/9-stray")
 
     def lines(self, out):
@@ -210,8 +207,7 @@ class TestRepoStandards(unittest.TestCase):
         for requirement in self.REQUIREMENTS:
             (line,) = [text for text in found if f"[FAIL] widgets: {requirement}: " in text]
             self.assertIn(". Fix: ", line)
-        for fix in (f"olivercode bootstrap {self.repo}", f"olivercode policy init {self.repo}", "olivercode sync-hooks",
-                    "add a test for the code that matters most to widgets"):
+        for fix in (f"olivercode bootstrap {self.repo}", f"olivercode policy init {self.repo}", "olivercode sync-hooks"):
             self.assertIn(fix, out)
         (branches,) = [text for text in found if "[FAIL] widgets: branches: " in text]
         self.assertIn(f"origin has branches besides {self.branch}: story/9-stray (not safe to delete: its changes are on {self.branch}, and clean keeps it). Fix: ", branches)
@@ -251,21 +247,18 @@ class TestRepoStandards(unittest.TestCase):
 
     def test_an_exception_not_yet_expired_prints_as_exception_and_fails_nothing(self):
         (self.repo / ".olivercode" / "policy.json").unlink()
-        git(self.repo, "rm", "-q", "tests/test_widgets.py")
         contract = self.repo / "docs" / "repo-structure-contract.md"
         base = contract.read_text() + "\n## Contract exceptions\n\n"
-        contract.write_text(base + f"- permission-policy: not needed yet. Expires {date.today()}\n- tests: no test yet. Expires {date.today()}\n")
+        contract.write_text(base + f"- permission-policy: not needed yet. Expires {date.today()}\n")
         result, out = self.check()
-        self.assertEqual(2, len(self.lines(out)), out)
+        self.assertEqual(1, len(self.lines(out)), out)
         self.assertIn("[EXCEPTION] widgets: permission-policy: not needed yet", out)
-        self.assertIn("[EXCEPTION] widgets: tests: no test yet", out)
         self.assertEqual(0, result[1], out)
         expired = date.today() - timedelta(days=1)
-        contract.write_text(base + f"- permission-policy: not needed yet. Expires {expired}\n- tests: no test yet. Expires {expired}\n")
+        contract.write_text(base + f"- permission-policy: not needed yet. Expires {expired}\n")
         result, out = self.check()
         self.assertIn("[FAIL] widgets: permission-policy", out)
-        self.assertIn("[FAIL] widgets: tests", out)
-        self.assertEqual(2, result[1])
+        self.assertEqual(1, result[1])
 
     def test_a_managed_file_that_only_lags_the_template_warns_and_the_repair_still_refreshes_it(self):
         earlier = b"# an earlier template\n"  # stands for a version OliverCode's history holds, which shipped() reads

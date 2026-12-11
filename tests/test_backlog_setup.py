@@ -536,7 +536,7 @@ class TestErrorEpic(SetupCase):
         number = self.config()["errorEpic"]
         (issue,) = self.fake.issues
         self.assertEqual((number, self.TITLE, "open"), (issue["number"], issue["title"], issue["state"]))
-        self.assertEqual([], check_story_format.check_body(issue["body"], kind="epic", title=self.TITLE))
+        self.assertEqual([], check_story_format.check_body(issue["body"], kind="epic"))
         self.assertEqual({"Status": "Backlog", "Work type": "Epic"}, self.queued_card(number))
         self.assertIn(f"created the error epic #{number}", self.text)
 

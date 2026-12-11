@@ -176,7 +176,7 @@ class TestRealIo(unittest.TestCase):
 
     def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
         for name, tests, kwargs in (
-            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True, "body": "Pins behavior: tests/test_a.py::test_three"}),
+            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
             ("removals the story names", ONE_TEST, {"body": "Removes tests: tests/test_a.py::test_two"}),
         ):
             with self.subTest(name):
@@ -1041,7 +1041,7 @@ class NotTheStorysFailure(DrainStubs):
         self.assertNotIn("Files area:", bare)
         sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
         from check_story_format import check_body
-        self.assertEqual([], check_body(body, files=False, fit=True, title=title, new=True))
+        self.assertEqual([], check_body(body, files=False, fit=True, new=True))
         for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
             self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
             self.assertEqual({4: BROKEN}, self.io.fixes)
@@ -1274,8 +1274,7 @@ class DrainCase(Patched):
         io = drain_io.Io(temp_dir(self), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
         story = "As the owner\nFiles area: a.py\n"
         rows = (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"),
-                ("Removes assertions: b.py::x", None),
-                ("Pins behavior: tests/test_a.py::test_edge", "tests/test_a.py"))
+                ("Removes assertions: b.py::x", None))
         for line, added in rows:
             with self.subTest(line):
                 calls.clear()

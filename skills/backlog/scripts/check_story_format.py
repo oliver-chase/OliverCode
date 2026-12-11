@@ -65,8 +65,7 @@ SHRINK = re.compile(
     # the result: "unused features are removed", "the dead code to be removed", "the drain module to shrink"
     + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
     r"\s+(?:removed|cut|merged|consolidated|shrunk|shrinks?)" + NOUN_ENDS, re.I)
-TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
-GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit
+GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else
 REMOVES_ASSERTIONS = re.compile(r"^\W*Removes assertions:", re.I | re.M)
 # shortcut: a bullet that names any assert word, so a cut that only mentions one is refused too; tighten when one is filed.
 CUTS_ASSERTION = re.compile(r"^\s*[-*]\s*(?i:remove|delete|cut|drop)\b[^\n]*?\bassert\w*", re.M)
@@ -75,7 +74,6 @@ DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
-MAX_FILES = 5
 WORK_TYPES = ("Story", "Epic")
 
 TEMPLATE = "references/story-template.md"
@@ -152,41 +150,13 @@ def overlap_problems(body, stories):
     return problems
 
 
-def paths_of(body):
-    """The Files area paths the size limits count. A note in brackets and a joining word are not paths, and a word with
-    no slash or dot counts only when it stands alone, as `Makefile` does."""
-    area = AREA.search(body)
-    text = re.sub(r"(?<!\S)\([^()]*\)", " ", area.group(1)) if area else ""
-    # A path in backticks is one entry even when it holds spaces, read as intake reads it.
-    paths = {intake.read_entry(s.strip()) for s in re.findall(r"`([^`]*)`", text) if s.strip()}
-    text = re.sub(r"`[^`]*`", " ", text)
-    # shortcut: extensionless files separated by spaces alone are not counted, split on them when a story files that
-    for item in re.split(r"[,;]|(?<!\S)(?:and|plus|&)(?!\S)", text):
-        words = [w for w in (intake.read_entry(t) for t in item.split()) if w]
-        paths.update(w for w in words if len(words) == 1 or re.search(r"[/.]", w))
-    return paths
-
-
-def size_problems(body, size, title=""):
-    """(part, fix) for each way a story is too large for the drain to build and land."""
-    problems, rewrite = [], intake.is_rewrite(body)
-    if size in ("L", "XL") and not rewrite:
-        problems.append((f"Size {size} is too large for a Story",
-                         "a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group"))
-    entries = paths_of(body)
-    code = [e for e in entries if not TEST_PATH.search(e) and not GUIDE_PATH.search(e)]
-    counted = code or entries  # a story that names no code file counts every file it names
-    if len(counted) > MAX_FILES and not rewrite:
-        problems.append((f"Files area names {len(counted)} {'code ' if code else ''}files",
-                         "split it into stories of five code files or fewer, each with its own tests and guides" if code
-                         else "split it into stories of five files or fewer, one fix each"))
+def do_problems(body):
+    """(part, fix) for a line-count target in a scenario, and for each removal a Do list names with no line that declares it."""
+    problems = []
     target = LINE_TARGET.search(QUOTED.sub("", "\n".join(SCENARIO_LINE.findall(body))))
     if target:
         problems.append((f"Line target \"{target.group(0)}\" in a scenario",
-                         "state the behavior to keep, one module per story, with no line target"))
-    ask = ASK_TEXT.search(body.replace("*", ""))
-    if size == "M" and not rewrite and any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else "")):
-        problems.append(("Size M for a story that shrinks or removes code", "file one S story per module"))
+                         "state the behavior to keep, with no line target"))
     do = DO_LIST.search(body)
     if do and DELETES_TEST.search(do.group(1)) and not intake.REMOVES.search(body):
         problems.append(("Removes tests line for the tests the Do list deletes",
@@ -211,7 +181,7 @@ def removes_form_problems(body):
             for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
 
-def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
+def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
     A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
@@ -221,7 +191,6 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `new=True` requires a story's Repeatable and Left out lines; only the command's `--new` sets it, so a filed story is not judged.
-    A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for.
     """
     problems = []
     wt = field(WORK_TYPE, body)
@@ -284,7 +253,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     if files and kind == "Story" and not AREA.search(body):
         problems.append(("Files area", "add a `Files area:` line naming the files the story changes, not a folder, as in " + TEMPLATE))
     if kind == "Story":
-        problems += size_problems(body, s.group(1).upper() if s else "", title)
+        problems += do_problems(body)
     problems += removes_form_problems(body)
     for entry in files_of(body):
         if entry.endswith("/") or (root is not None and (Path(root) / entry).is_dir()):
@@ -345,7 +314,7 @@ def plan_problems(body, root):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("body_file", nargs="?", default="-", help="issue body file, or - for stdin")
-    ap.add_argument("--title", default="", help="issue title, read by the size check")
+    ap.add_argument("--title", default="", help="issue title, so a rewrite of a filed story is no overlap with itself")
     ap.add_argument("--offline", action="store_true", help="skip the read of open stories that lists the overlaps")
     ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable and Left out lines")
     ap.add_argument("--config", help="the backlog config of the repo the story changes; without it the repo is the current directory's")
@@ -363,7 +332,7 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as e:
         print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
         return 2
-    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
+    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new)
     problems += name_problems(body, slug, root)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):

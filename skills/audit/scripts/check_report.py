@@ -4,7 +4,6 @@
 Usage: <report> | check_report.py - [--repo DIR] [--route plan|docs|changes]
 The report arrives on stdin. A plan, docs or changes audit is small, so with --route a findings list is enough. With --repo, a whole-repo report also fails while the audit ledger lists any file as pending. A file path fails the check, since the report is one message in the thread and never a file.
 """
-import json
 import re
 import sys
 from pathlib import Path
@@ -119,30 +118,7 @@ def check_lenses(section):
     return problems
 
 
-def check_codified(last, found_7, repo):
-    """Check that the Codified line is present and valid."""
-    problems = []
-    if not found_7:
-        return problems
-    codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
-    line = codified.group(1) if codified else ""
-    try:
-        own = repo is None or json.loads((Path(repo) / "docs" / "backlog-config.json").read_text()).get("repoName") == "OliverCode"
-    except (OSError, ValueError):
-        own = False
-    names_file = re.search(r"\S+\.(py|md)\b", line) is not None
-    na = re.match(r"n/a, this repo is not an OliverCode checkout\b", line)
-    accepted = (re.match(r"none, every method was already in the skill\b", line) or (own and names_file)
-                or (na and (repo is None or not own)))
-    if not (codified and accepted):
-        if not own and names_file:
-            problems.append("read and unknown names a skill file, which is outside this repo. Fix: write \"Codified: n/a, this repo is not an OliverCode checkout\"")
-        else:
-            problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
-    return problems
-
-
-def check(text, repo=None):
+def check(text):
     problems = []
     order, parts = sections(text)
     found = [next((o for o in order if o.startswith(h)), None) for h in HEADINGS]
@@ -170,7 +146,6 @@ def check(text, repo=None):
     if found[7] and not re.search(unknown_rx, last, re.I):
         problems.append("read and unknown says nothing about what was not checked. "
                         "Fix: state it, or \"nothing unverified\" with what was run")
-    problems.extend(check_codified(last, found[7], repo))
     return problems
 
 
@@ -220,7 +195,7 @@ def main(argv):
     if route:  # a small route's report is a findings list: at least one line
         problems = [] if text.strip() else ["the report is empty. Fix: list each finding with its file:line and fix, or write \"Checked, nothing found\" with what was checked"]
     else:
-        problems = check(text, repo) + (unread(repo, text) if repo else [])
+        problems = check(text) + (unread(repo, text) if repo else [])
     for p in problems:
         print("REPORT: " + p)
     if not problems:

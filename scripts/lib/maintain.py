@@ -447,7 +447,7 @@ def check_health(daily: dict | None = None, cfg: placement.Config | None = None)
     if code:
         from lib.health_standards import Gap
         for repo in repo_repair.adopted(cfg) if cfg else []:
-            starts = tuple(f"{repo.name}: {r}: " for r in ("hooks", "validation", "tests"))
+            starts = tuple(f"{repo.name}: {r}: " for r in ("hooks", "validation"))
             held = [l for l in lines if l.startswith(starts) and ". Fix: " in l]
             gaps = [Gap(r, *why.rsplit(". Fix: ", 1), ())
                     for _, r, why in (l.split(": ", 2) for l in held)]

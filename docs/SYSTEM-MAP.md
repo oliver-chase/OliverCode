@@ -1,6 +1,6 @@
 # System map
 
-Written by each whole-repo audit from the readers' folder rows (`skills/audit/references/system.md`, "The system map"). Only rows for folders with changed files are rewritten.
+Written by each whole-repo audit from the readers' job rows (`skills/audit/references/system.md`, "The system map"). Only rows with a changed file are rewritten, so a folder row stays until an audit maps its files by job.
 
 | Folder | What it does | Guarded by |
 |---|---|---|

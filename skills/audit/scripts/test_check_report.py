@@ -1,7 +1,6 @@
 import io
 import re
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -59,7 +58,6 @@ Smaller.
 | #24 | cut | Dead files cost reads |
 ## 8. Read and unknown
 Read all files. Not checked: screen widths.
-Codified: none, every method was already in the skill.
 ## 9. Coverage
 - Stale comment: #25
 ## 10. Engine parts to cut or merge
@@ -80,18 +78,6 @@ class ReportCheckTest(unittest.TestCase):
     def test_a_complete_report_passes(self):
         self.assertEqual(problems(GOOD), [])
         self.assertEqual(problems(HEADED), [])
-        file_form = GOOD.replace("Codified: none, every method was already in the skill.", "Codified: a lens line in skills/audit/references/lenses.md for the method")
-        self.assertEqual(problems(file_form), [])
-        # The n/a line passes without --repo and for a repo whose backlog config does not name OliverCode; in an OliverCode
-        # checkout the file form passes and the n/a line fails.
-        na = GOOD.replace("Codified: none, every method was already in the skill.", "Codified: n/a, this repo is not an OliverCode checkout")
-        checkout = str(Path(__file__).resolve().parents[3])
-        with tempfile.TemporaryDirectory() as other:
-            self.assertEqual(check_report.check(na, other), [])
-            self.assertTrue(any("outside this repo" in p for p in check_report.check(file_form, other)))
-        self.assertEqual(problems(na), [])
-        self.assertEqual(check_report.check(file_form, checkout), [])
-        self.assertTrue(check_report.check(na, checkout))
         # A finding row that quotes "nothing found" in its text is a finding, so it needs no reader batch.
         self.assertEqual(problems(GOOD.replace("| Voice | contrast framing | #28 |", "| Voice | says nothing found when it found one | #28 |")), [])
         # Each lens in references/lenses.md has its own pattern here, so a renamed or added lens fails this test.
@@ -111,7 +97,6 @@ class ReportCheckTest(unittest.TestCase):
                                ("lens has no opening sentence: voice", GOOD.replace(voice_opener, "").replace(
                                    "| Voice | contrast framing | #28 |\n", "| Voice | contrast framing | #28 |\n" + voice_opener)),
                                ("read and unknown", GOOD.replace("Not checked: screen widths.", "")),
-                               ("Codified line", GOOD.replace("Codified: none, every method was already in the skill.\n", "")),
                                ("not the last", GOOD + "## 11. Extra\ntext\n"),
                                ("no Why column", GOOD.replace(" | Why |", " | Note |")),
                                ("empty Why", GOOD.replace("| The audit found waste |", "|  |")),

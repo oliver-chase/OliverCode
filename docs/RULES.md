@@ -20,23 +20,23 @@ A generated report or cache is ignored and never tracked. Downstream repos inher
 
 ## Execution
 
-Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec.
+Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec. The five rules every stage follows, and what each stage does with them, are in `scripts/lib/standard.py`.
 
 1. **Measure the gap.** Count what exists, run what runs and read the live code and what calls it
 2. **Write the spec** as a story in the repo's board before any code: the failure it prevents, what is in scope and out, and the watch-out
 3. **Rank by the cost of being wrong.** Silent data loss first, then a bypassable security boundary, then a loud and recoverable failure, then cost, then ergonomics
-4. **Build one spec at a time, with lean tests.** Most changes need no new test. Point to the existing test that covers the behavior, or edit it when the behavior changes. Add a case only for a real bug, or where a failure would lose data or money, expose a secret or push the wrong code, and put it in an existing test file. Never add a test because a file, function or gate has none
-5. **Update the documents** the change affects, and read the diff for stale references
+4. **Build one spec at a time,** as `python3 scripts/lib/standard.py build` prints
+5. **Read the diff** for stale references
 6. **Validate** with the repo's own command and read its exit code. A failing run never counts as completion. Before the commit, run `olivercode commit-check FILE_OR_TEXT` on the draft message: it lists every blocking finding of the commit-msg gate and every voice warning at once
 7. **Commit and push** with a message that gives the why
-8. **Simplify.** Ship the simplest change that does the job. Tests and documents count as code, text a model loads stays short, every new part has something that uses it, and nothing meant to be shared holds a personal value. Before adding a part, search for one that already does the job and extend it or replace it, and delete what the new part replaces in the same commit. Merge duplicated helpers and delete dead code the change made redundant. Never remove functionality to reduce size, and never trim input validation, security or error handling that prevents data loss. Fix a bug in the shared code its callers use, and say what was skipped or not checked. A story with a `Rewrite:` line, or whose title or ask says it shrinks or removes code, lands only when it removes more code and test lines than it adds
+
+A story with a `Rewrite:` line, or whose title or ask says it shrinks or removes code, lands only when it removes more code and test lines than it adds.
 
 QA runs when the owner asks for it, as a separate pass by a separate reader that verifies by running. For a rendered artifact (an HTML page, a UI, a chart), a linter confirms only that the file is well formed, so render it and look at the screenshot and the console.
 
 Working rules that hold in every session:
 
 - A broken, failing or slow system gets the `diagnosing-bugs` loop before any code changes
-- A comment says what defect the code prevents or why it has this shape, and stays only when the code cannot say it
 - Gate and lint findings get one pass: fix every finding, then re-run once
 - Read a file before its first edit, and grep for callers before changing a function signature
 - A deterministic script beats a model call, and a targeted grep or line range beats a whole-file read
@@ -82,7 +82,7 @@ After the rewrite:
 
 ## Project structure
 
-These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md` and a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`. Every behavior change updates or adds tests, and every story has at least one negative-path assertion.
+These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md` and a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`.
 
 Managed files stay byte-identical across repos where `shared/project-bootstrap-manifest.json` marks them strict. A change is made first in OliverCode and then synced.
 

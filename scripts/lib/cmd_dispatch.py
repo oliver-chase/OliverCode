@@ -21,29 +21,19 @@ import log_action  # noqa: E402
 
 MEASURE = shlex.quote(str(OC_ROOT / "skills" / "audit" / "scripts" / "change_check.py"))
 HEADLESS_RULES = """Builder rules:
-- Commit on the branch only, by explicit path, and reference the story as (#{n}) in every message
+- Reference the story as (#{n}) in every commit message
 - The runner logs the story and closes it, so you never log or close
-- Your report needs a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name. The runner's validation does not replace them, and the reviewer rejects a report without them
 - Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
 - When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
 - {model}
-- Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
-- Never trim input validation, security or error handling that prevents data loss. Fix a bug \
-in the shared code its callers use, after reading them
 - Before you commit, run `python3 {measure}` and clean what it \
 prints once; it refuses nothing
-- Extend the function or file the story names, and add no module, command, file or config the story does not ask for
-- Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
-- {tests} Delete the tests of code you remove, and prove a changed message, document or removal \
-with a command's real output
+- Prove a changed message, document or removal with a command's real output
 - For a rewrite story, first read the area's history (`git log --stat -- FILES`), list what each \
 commit added in code and tests, then write each behavior once as one design
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
-- A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
-- Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
-- Code comments hold no story numbers
 {check}- Report the branch, the commits, and anything you skipped or did not check, with its risk
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
@@ -90,8 +80,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    rules = HEADLESS_RULES.format(measure=MEASURE, tests=agent_loop.TEST_RULE, bloat="; ".join(agent_loop.BLOAT), n=n,
-                                  model=model, check=check_rule(body))
+    rules = HEADLESS_RULES.format(measure=MEASURE, n=n, model=model, check=check_rule(body))
     added = extras + chr(10) if extras else ""
     text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:
@@ -127,19 +116,19 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
 
 
 def map_rows(body: str, repo) -> list[str]:
-    """The docs/SYSTEM-MAP.md row of each folder the Files area names or sits in, at most MAP_ROWS. [] when the repo has no map (#2450)."""
+    """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS: a job's row names its places, an older
+    map's row its folder. [] when the repo has no map."""
     try:
         text = (Path(repo) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
     except OSError:
         return []
     area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
     named = intake.folders(area, repo)
-    rows = {}
-    for line in text.splitlines():
-        if line.startswith("| "):
-            rows.setdefault(line.split("|")[1].strip(), line)
-    wanted = dict.fromkeys(p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area)
-    return [rows[f] for f in wanted if f in rows][:MAP_ROWS]
+    folders = [p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area]
+    rows = [line for line in text.splitlines() if line.startswith("| ")]
+    found = [line for folder in folders for line in rows if line.split("|")[1].strip() == folder]
+    found += [line for path in area for line in rows if path in re.split(r"[|,\s`]+", line)]
+    return list(dict.fromkeys(found))[:MAP_ROWS]
 
 
 def modules(created: list[str], repo) -> list[str]:
@@ -179,7 +168,7 @@ def file_excerpts(body: str, repo) -> str:
     if out:
         sections.append(f"Code the story names:\n\n{out}")
     if rows:
-        sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
+        sections.append("The docs/SYSTEM-MAP.md rows for the paths the story names:\n" + "\n".join(rows) + "\n")
     return "\n".join(sections)
 
 

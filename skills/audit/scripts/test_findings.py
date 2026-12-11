@@ -375,7 +375,7 @@ class Pipeline(Base):
                 guards.append(args)
             if "check_story_format.py" in line:
                 text = Path(args[2]).read_text(encoding="utf-8")
-                problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, title=args[4], new=True)
+                problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, new=True)
                             + check_story_format.overlap_problems(text, open_stories))
                 checks.extend(problems)
                 return int(bool(problems)), "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems), ""
@@ -427,8 +427,7 @@ class Pipeline(Base):
             findings.file_issue(self.led, "lead", f["id"], n)
         findings.save(self.path, self.led)
         prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = ("Unknown: nothing; every file was read.\n"
-                                     "Codified: none, every method was already in the skill.")
+        prose["read and unknown"] = "Unknown: nothing; every file was read."
         prose_file = Path(self.tmp.name) / "prose.json"
         full = ("report", "--full", "--session", "lead", "--prose", str(prose_file))
         prose_file.write_text(json.dumps({k: v for k, v in prose.items() if k not in ("goal", "accuracy")}))

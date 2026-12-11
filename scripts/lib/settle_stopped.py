@@ -64,8 +64,8 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "Removes tests, Removes assertions, Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path, names five code files "
-               "at most and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
+               "Removes tests, Removes assertions, Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path "
+               "and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
                "REASON: why you recommend it\n"
@@ -187,7 +187,7 @@ def loosened(issue: dict, new: str, root) -> str:
         return f"the rewrite drops the scenario {', '.join(gone)}"
     if gone := set(intake.files_area(old)) - set(intake.files_area(new)):
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
-    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True, title=issue.get("title") or "")
+    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True)
     return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
 
 def record_change(repo: dict, story: int, field: str, old, new) -> None:
@@ -352,7 +352,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     if why := unsafe(report, repo):
         return f"#{n} is not split, since {why}"
     parts = [(f"{title} (part {k} of {len(bodies)})"[:120], body) for k, body in enumerate(bodies, 1)]
-    if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True, title=part) for part, body in parts):
+    if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) for _, body in parts):
         return f"#{n} is not split, since a part fails the format check"
     filed = []
     for part, body in parts:
@@ -383,8 +383,7 @@ def fix_removes(repo: dict, io, issue: dict, comments: list, rows: list, second)
     new = body[:area.start()] + f"{named[0]}\n" + body[area.start():]
     policy = any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
     if never_lifted(io.slug, n, policy, comments) not in ("", WEAK_HOLD) or check_body(
-            new, line_numbers=True, root=io.repo, files=True, fit=True,
-            title=issue.get("title") or ""):
+            new, line_numbers=True, root=io.repo, files=True, fit=True):
         return False
     reply = second(f"The refusal names the entry `{named[0]}`, which the story's Do list or "
                    f"scenarios already describe. The new body adds only that line, above Files "

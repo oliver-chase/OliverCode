@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
+from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, standard, usage_sessions, validated
 from lib import health_checks
 from lib import local_config
 from lib.local_config import OC_ROOT, setting
@@ -59,30 +59,25 @@ READER = "sonnet"  # the least capable model that reads a commit: no story is re
 RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py")  # landing, claims, gates and the loop itself
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget", "gh_cost"))  # they decide what a guard allows
-TEST_RULE = ("Add no test unless the change fixes a real bug or guards against lost data or money, a "
-             "leaked secret, a wrong push, spend past a cap or a refusal that must hold; then add the "
-             "case to the test that already covers the function, as an assertion or a table row.")
 SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "every wait re-reads the whole context. "
           "Before you commit, run the test files that name a function you changed, found by grep, "
           "and fix any failure; never the whole suite, which the landing runs. "
-          "Find the test that covers a change"
-          " with a `grep` of each changed function's name across the test files, "
-          "and edit it only when the behavior changes. " + TEST_RULE + " "
           "Run affected unittest files together, in parallel, from the repo root: "
           f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. "
           "Commit by explicit path and stop: the runner runs the repo's validation and lands the commit, so run neither. A refused call says why: "
           "change your approach and never look for a way around a gate. When the sweep refuses a near-copy outside the Files area, quote its row in the commit message that removes it. "
           "A scenario only a file outside the Files area can meet: edit it, name it "
           "and the scenario in your commit message. "
-          "End with one short summary.")
+          "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it. For each test or "
+          "assertion you delete, also end with `Removes tests: file::test` (or `Removes assertions:`).")
 VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress note before it."
 TAKEN_BACK = re.compile(r"\bI (?:cannot|can not|can['’]t|won['’]t|will not|don['’]t|do not) (?:pass|give (?:it |this )?(?:a )?pass)\b|\bPASS is not the verdict\b", re.I)
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
 BUILD_TURNS = 30  # a builder's turns per round for an XS or S story
-SIZE_TURNS = {"M": 45, "L": 60}  # larger stories get room to finish a round
+SIZE_TURNS = {"M": 45, "L": 60, "XL": 90}  # larger stories get room to finish a round
 REWRITE_TURNS, REWRITE_TIMEOUT = 90, 2700  # a rewrite's turns per round and seconds per call, whatever its Size
 READER_TURNS = 20  # room for the lookups and the answer on the first attempt, since a read stopped on the cap is paid for twice
 
@@ -579,60 +574,9 @@ def reader_for(builder: str) -> str:
     return LADDER[max(LADDER.index(READER), LADDER.index(builder) if builder in LADDER else 0)]
 
 
-BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
-         "a parameter only a test passes", "a test in another module's file",
-         "a block copied from another function",  # the six above the audit confirmed most
-         "a docstring that repeats the function name", "a story number in code")  # docs/STYLE.md
-REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the test output below, and you may read and search the worktree. Check that the diff does what the "
-                "story's scenarios say, "
-                "breaks nothing and keeps the builder rules on simplicity, callers, tests, "
-                "docs and sharing. Report such a miss only "
-                "when you can name its file. "
-                "An added test that repeats what another test checks is such a miss: "
-                "name both tests. "
-                "A test must assert the behavior the story describes, "
-                "not what the code happened to produce: "
-                "a test that only restates the diff is a finding, "
-                "and so is an added test beside a test that covers the changed function, "
-                "which the builder should have edited. "
-                "Name each added line that matches one of these as a finding: " + "; ".join(BLOAT) +
-                ". The size of an addition is not itself a finding. "
-                "A diff that adds a function, command, job, "
-                "setting or state file doing the job an existing one does, "
-                "and leaves the old one in place, is a finding that names both, "
-                "unless the story's `Deletes:` line says why the old one stays. "
-                "An edit outside the story's Files area is a finding, "
-                "unless its commit message names the file and a scenario only it can meet, "
-                "which you judge against that scenario. "
-                "An edit to a test of a changed module, "
-                "or to a caller the change had to update, is no finding: "
-                "pass it and name it in your report. "
-                "An edit to a file that neither tests nor calls the changed code is still a "
-                "finding. "
-                ""
-                "A scenario about wording or a removal that the commit proves with a live "
-                "command, "
-                "such as a search that finds no trace, needs no test, "
-                "so do not report the missing test. "
-                "The builder's test rule: " + TEST_RULE + " An added test the rule does not call "
-                "for is a finding, and a missing one is a finding only where the rule calls for it. "
-                "Never report style, and never ask to cut a safety check. "
-                "When the diff alone cannot settle a point, such as whether a "
-                "helper it calls exists, open the file and check: "
-                "a doubt you did not check is not a finding. If the diff says it was cut, "
-                "read the files it names. When the story has a `Removes tests:` line, "
-                "confirm for each test it names that the removed test only checked wording, "
-                "display output, a constant, command wiring, "
-                "a mock's own value or a removed feature, "
-                "or that another test covers what it checked, opening that test to see. "
-                "A named removal that protected a refused commit, lost work, "
-                "spend past a cap or a false landing, or that you cannot confirm, "
-                "is a finding. For each line the diff adds to docs/AUDIT-ACCEPTED.md, "
-                "confirm that the row it accepts was already "
-                "accepted before this diff in the function's old file, "
-                "or that its reason holds against the code, opening the code to see; "
-                "any other added line is a finding. Answer PASS on the first line "
-                "when it does. Otherwise list each finding on its own line with the file and what is wrong. " + VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe diff:\n{diff}\n\nThe test output:\n{tail}")
+REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the test output below, and you may read and search the worktree. Answer PASS on the first "
+                "line when the diff meets the standard below. Otherwise list each finding on its own line with the file and what is wrong. " + VERDICT_FIRST + "\n\n"
+                + standard.text("read") + "\n\nThe story:\n{task}\n\nThe diff:\n{diff}\n\nThe test output:\n{tail}")
 
 
 def review_brief(task: str, cwd: str | Path, finding: str) -> str:
@@ -861,7 +805,7 @@ def _window_row(key: tuple, rows: list, claimed: dict) -> dict:
     return {"repo": key[0], "window": key[1], "landed": len(landed), "stopped": len(stopped),
             "stop_reasons": dict(reasons.most_common(5)), "already_met": len(stage("closed")),
             "claim_to_land_minutes": median(took),
-            "sizes": {size: sizes[size] for size in ("XS", "S", "M")},
+            "sizes": {size: sizes[size] for size in ("XS", "S", "M", "L", "XL")},
             "test_added": sum(int(r.get("test_added") or 0) for _, r in landed),
             "other_added": sum(int(r.get("other_added") or 0) for _, r in landed),
             "with_lines": sum("test_added" in r for _, r in landed),
@@ -1117,15 +1061,11 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
     `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
-    size = re.search(r"\bSize: (XS|S|M|L)\b", task)  # a larger story gets more turns a round
+    size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
     if rewrite:
         turns, run = REWRITE_TURNS, functools.partial(run, timeout=REWRITE_TIMEOUT)
-    system = (f"{SYSTEM} A fresh reader then reads your commit with the brief below, "
-              "so meet it before you commit, and end your summary with each scenario "
-              f"and the test or live command that proves it. For each test or assertion you "
-              "delete, also end with `Removes tests: file::test` (or `Removes assertions:`). "
-              f"Reader's brief: {REVIEW_BRIEF}")
+    system = f"{SYSTEM}\n\n{standard.text('build')}"
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation

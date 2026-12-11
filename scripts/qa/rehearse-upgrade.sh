@@ -46,7 +46,6 @@ printf '{"profiles": {"rehearsal-repo": {"path": "%s"}}}\n' "$ROOT/rehearsal-rep
 ADOPTED="$ROOT/adopted-repo"
 git init -q "$ADOPTED" || fail "make the adopted repo" ""
 step "bootstrap the adopted repo from main" oc bootstrap "$ADOPTED"
-mkdir -p "$ADOPTED/tests" && : > "$ADOPTED/tests/test_adopted.py"  # a tracked test file, so the tests check passes; its fix is a person's step, not a command
 out="$(git -C "$ADOPTED" add -A && git -C "$ADOPTED" commit -q -m "Adopt main's templates (#1729)" 2>&1)" || fail "commit the adopted repo's templates" "$out"
 step "sync-hooks from main" oc sync-hooks
 out="$(git -C "$UP" fetch -q "$REPO" "$REF:refs/heads/main" 2>&1)" || fail "put staging's head in the sandbox origin" "$out"

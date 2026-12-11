@@ -206,18 +206,6 @@ class Gap(NamedTuple):
     lag: bool = False  # managed-files: copies that are only an earlier template. Printed as WARN, but the daily repair still refreshes them (#2559)
 
 
-CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts", ".tsx", ".sh", ".swift", ".go", ".rs", ".rb", ".java", ".kt")
-TEST_NAME = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.(test|spec)\.[a-z]+$|_(test|spec)\.[a-z]+$|Tests?\.(java|kt)$")
-
-
-def _tests_gap(repo: Path) -> Gap | None:
-    """The gap when a repo with code tracks no test file (#1833, the check conform ran before #1286)."""
-    tracked = gitfiles.tracked_files(repo)
-    if any(f.endswith(CODE_SUFFIXES) and not TEST_NAME.search(f) for f in tracked) and not any(TEST_NAME.search(f) for f in tracked):
-        return Gap("tests", "the repo has code and no tracked test file", f"add a test for the code that matters most to {repo.name}", ())
-    return None
-
-
 def _branches_gap(repo: Path) -> Gap | None:
     """One gap naming each origin branch besides its default, and whether clean --apply may delete it. When origin cannot be read the
     check is skipped, a warning and not a pass (#1833, the check conform ran before #1286)."""
@@ -298,7 +286,8 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     if not (repo / policy.POLICY_FILE).is_file():
         gaps.append(Gap("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}",
                         (policy.POLICY_FILE,)))
-    gaps += [gap for gap in (_tests_gap(repo), _branches_gap(repo)) if gap]
+    if gap := _branches_gap(repo):
+        gaps.append(gap)
     return gaps
 
 

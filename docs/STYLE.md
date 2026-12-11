@@ -1,14 +1,13 @@
 # Style
 
-A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code.
+A lean codebase does the same job in far fewer lines. These practices come from reading `openai/mcpfs`, a dense Rust codebase, against this repo's Python. They apply to new and rewritten code, beside the five rules and the test rule in `scripts/lib/standard.py`.
 
 ## The practices
 
 - **One function holds one whole job.** Keep a job's steps together. No rule limits how long a function or file is, and a helper is neither required nor refused for how many call it
-- **Comments say only a non-obvious why**, such as the race a lock guards. A public item gets a one-line doc comment that adds to its name. No story numbers in code
+- **A comment says only a non-obvious why**, such as the race a lock guards, and a doc comment is written only when the name does not say it
 - **One error type per boundary, mapped once where it leaves.** Write no handler for a case that cannot happen, so a lock that cannot be poisoned in practice just unwraps
 - **Limits are named constants at the top of the module**, such as a TTL, a byte cap or an entry count
-- **Tests pin edges**, such as an older fetch that must not roll back an attribute, and never restate the code
 - **Few files, each a whole concern.** Merge two files that split one concern, and split one file that holds two
 
 ## Dense and loose

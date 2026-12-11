@@ -921,28 +921,9 @@ class TestUnplannedFile(Base):
         self.put("scripts/lib/bug_speed.py", "x = 1\n"); self.put("tests/test_bug_speed.py", "pass\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add (#2444)")
         self.assertEqual("", cmd_land.unplanned(self.wt, base, "Creates: scripts/lib/bug_speed.py"))
-
-
-class TestUnprovenTest(Base):
-    def test_an_added_test_that_passes_on_the_base_is_refused_unless_it_moved_or_is_pinned(self):  # #2446
-        old = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_kept(self):\n        self.assertTrue(True)\n"
-        self.put("tests/test_old.py", old); self.push()
-        git(self.wt, "rm", "-q", "tests/test_old.py")
-        self.put("tests/test_new.py", old.replace("class T", "class U").replace("test_kept", "test_moved") + "".join(
-            f"\n    def test_{name}(self):\n        self.assertTrue({check})\n"
-            for name, check in (("pinned", "1"), ("passes", "2"), ("change", "(Path(__file__).parent.parent / 'new.txt').exists()"))))
-        self.put("tests/test_new.py", "from pathlib import Path\n" + (self.wt / "tests/test_new.py").read_text()); self.put("new.txt", "")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add (#9)")
-        self.body = "Pins behavior: tests/test_new.py::test_pinned"
-        self.assertIn("RESULT unproven-test", self.blocked())
-        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
-        self.assertIn("Refused: tests/test_new.py::U::test_passes passes on the code before this commit", log)
-        for name in ("moved", "pinned", "change"):
-            self.assertNotIn(f"test_{name}", log)
         base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
-        self.put("tests/test_new.py", (self.wt / "tests/test_new.py").read_text() + "\n    def test_tidy(self):\n        self.assertTrue(3)\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Tidy (#2556)")
-        self.assertEqual("", cmd_land.unproven(self.wt, base, ""))
+        git(self.wt, "mv", "scripts/lib/bug_speed.py", "scripts/lib/speed.py"); git(self.wt, "commit", "-q", "-m", "Move (#2877)")
+        self.assertEqual("", cmd_land.unplanned(self.wt, base, ""))  # a renamed file is not an added one
 
 
 class TestLandKeepsItsCheck(Base):

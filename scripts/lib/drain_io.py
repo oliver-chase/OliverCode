@@ -19,7 +19,7 @@ from pathlib import Path
 
 from lib import (agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
-                 model, policy, run_lock, storage, validated)
+                 model, policy, run_lock, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
@@ -578,7 +578,7 @@ class Io:
 
         def read(files: list[str]) -> tuple[str, list[str]]:
             prompt = (f"You are auditing one slice of this repo, line by line. Make no edits. Your files: {', '.join(files)}. Read every line of every file in full. "
-                      f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it. "
+                      f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it.\n\n{standard.text('audit')}\n\n"
                       "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
             try:
                 reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, session=f"audit-{worktree.name}", model="sonnet")
@@ -653,8 +653,7 @@ class Io:
             area = intake.files_area(body)
             for word, refusal in (
                     ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
-                    ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)),
-                    ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
+                    ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
             return ""
@@ -811,7 +810,6 @@ class Io:
         said = "\n".join(lines)
         area = intake.AREA.search(body)
         tests = intake.removed_tests(said) + intake.removed_assertions(said)
-        tests += intake.named_tests(intake.PINS, said)
         named = dict.fromkeys(e.partition("::")[0] for e in tests)
         extra = [p for p in named if area and cmd_land.TEST_FILE.search(p) and p not in intake.files_area(body)]
         if extra:

@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, intake
+from lib import gitfiles, intake, standard
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -559,9 +559,9 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     for path, line, sign, text, was in rows:
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text) and (path, line) not in followed:
-            found.append(f"{path}:{line} adds a skip")
+            found.append(f"{path}:{line} {standard.SKIP_ADDED}")
         if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded:
-            found.append(f"{path}:{line} adds || true to a test command")
+            found.append(f"{path}:{line} {standard.OR_TRUE_ADDED}")
         if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())) \
                 and (sign, path, was if sign == "-" else line) not in counted:
             first, net, olds = lost.get(path, (None, 0, []))
@@ -569,7 +569,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
                 first = line
             lost[path] = (first, net + (1 if sign == "-" else -1), olds + [was] * (sign == "-"))
     if net_code <= 0:
-        found += [f"{path}:{first} removes {net} assertion(s) without removing the code they cover"
+        found += [f"{path}:{first} removes {net} {standard.ASSERTS_CUT}"
                   + (f", unmatched in the new test files: {' | '.join(unmatched[path])}" if path in unmatched else "")
                   + _entries(path, olds, before, after, area)
                   for path, (first, net, olds) in lost.items() if net > 0]
@@ -601,4 +601,4 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded, area)
-    return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
+    return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else "", gone

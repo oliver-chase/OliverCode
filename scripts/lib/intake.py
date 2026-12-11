@@ -88,11 +88,10 @@ def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str
     return body[:line.start(1)] + new + body[line.end(1):], old, new
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
-PINS = re.compile(r"^\W*Pins behavior:(.*)$", re.I | re.M)
 
 
 def is_rewrite(body: str) -> bool:
-    """True when the story body has a `Rewrite:` line: a whole-area rewrite, which passes the story size limits."""
+    """True when the story body has a `Rewrite:` line: a whole-area rewrite."""
     return bool(re.search(r"^Rewrite:", body or "", re.M))
 
 
@@ -132,7 +131,7 @@ def files_area(body: str) -> list[str]:
 
 
 def named_tests(line: re.Pattern, body: str) -> list[str]:
-    """The `file::test` names on every line `line` matches in a story body (REMOVES, CUTS or PINS), or [] when it has none."""
+    """The `file::test` names on every line `line` matches in a story body (REMOVES or CUTS), or [] when it has none."""
     return [t for found in line.findall(body or "") for t in _tokens(found) if "::" in t]
 
 
@@ -162,8 +161,8 @@ def overlaps(a: list[str], b: list[str]) -> bool:
 
 
 def in_area(path: str, area: list[str]) -> bool:
-    """True when the path is inside the area or is any test file (test_*.py). The rules ask for a test with every change, and a module's test
-    often has another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
+    """True when the path is inside the area or is any test file (test_*.py). A module's test often has
+    another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
     The landing's weakened-test check still guards every test file."""
     name = Path(path).name
     return overlaps([path], area) or (name.startswith("test_") and name.endswith(".py"))

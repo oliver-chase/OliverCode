@@ -45,35 +45,22 @@ def run_check(text, *flags):
 
 
 class StorySize(unittest.TestCase):
-    """#1437: filing refuses a story the drain cannot build or rarely lands."""
+    """A job is one story whatever its size or file count."""
 
-    def test_an_l_or_xl_story_is_refused_and_names_the_split(self):
-        for size in ("L", "XL"):
-            [(part, fix)] = sf.check_body(sized(size))
-            self.assertEqual(f"Size {size} is too large for a Story", part)
-            self.assertEqual("a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group", fix)
-            done = run_check(sized(size))
-            self.assertEqual(1, done.returncode)
-            self.assertIn(fix, done.stdout)
-        for size, line, count in (("L", "", 2), ("XL", "", 2), ("L", "Rewrite: scripts\n", 0), ("XL", "Rewrite: scripts\n", 0)):
-            self.assertEqual(count, len(sf.size_problems(line + "Files area: a.py, b.py, c.py, d.py, e.py, f.py\n", size)), (size, line))
+    def test_a_story_of_any_size_or_file_count_passes(self):
+        for size in sf.SIZES:
+            self.assertEqual([], sf.check_body(sized(size).replace(
+                "Files area: skills/backlog/scripts/check_story_format.py", "Files area: a.py, b.py, c.py, d.py, e.py, f.py, g.py")), size)
 
     def test_the_fields_line_wins_over_fields_a_scenario_quotes(self):
         quoting = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",
                                                   "Given a body with `Size: L. Work type: Epic.`")
         self.assertEqual([], sf.check_body(quoting))
         self.assertEqual("Story", sf.kind_of(quoting))
-        self.assertEqual(["Size L is too large for a Story"], parts_of(sized("L", quoting.replace("`Size: L.", "`Size: S."))))
         quoted = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",
                                                  "Given a body with `Priority: P9.`")
         self.assertEqual([], sf.check_body(quoted.replace("Priority: P1.", "Priority: P2.")))
         self.assertEqual(["Priority"], parts_of(quoted.replace("Priority: P1. ", "")))
-
-    def test_xs_s_and_m_stories_pass_and_an_epic_keeps_any_size(self):
-        for size in ("XS", "S", "M"):
-            self.assertEqual([], sf.check_body(sized(size)))
-        for size in ("L", "XL"):
-            self.assertEqual([], sf.check_body(body("epic-good.body").replace("Size: M.", f"Size: {size}."), fit=True))
 
     def test_a_missing_fit_line_or_second_opinion_result_is_named(self):
         good = with_fit(body("story-good.body"))
@@ -84,34 +71,9 @@ class StorySize(unittest.TestCase):
         for result in ("opinion differed and the owner picked one script", "opinion skipped: a one-line change"):
             self.assertEqual([], parts_of(good.replace("opinion agreed", result), fit=True))
 
-    def test_only_paths_are_counted_as_files(self):
-        def area(text, extra=""):
-            return sf.check_body(body("story-good.body").replace(
-                "Files area: skills/backlog/scripts/check_story_format.py", extra + "Files area: " + text))
-        for five in ("a.py, b.py, c.py, d.py and e.py", "a.py (new), b.py, c.py, d.py, `e.py` (a new file).",
-                     "a.py, b.py, c.py, Makefile and LICENSE", "a.py, b.py, c.py, d.py, and the new e.py",
-                     "a.py, b.py, c.py, d.py, e.py, tests/test_a.py and README.md"):
-            self.assertEqual([], area(five), five)
-        for six, part in (("a.py, b.py, c.py, d.py, e.py, Makefile", "6 code files"),
-                          ("a.py, b.py, c.py, d.py, Makefile and LICENSE", "6 code files"),
-                          ("a.py b.py c.py d.py e.py f.py", "6 code files"),
-                          ("docs/a.md, docs/b/c.md, README.md, CHANGELOG.md, docs/d.md, docs/e.md", "6 files"),
-                          ("tests/test_a.py, tests/test_b.py, tests/test_c.py, tests/test_d.py, tests/test_e.py, tests/test_f.py", "6 files"),
-                          ("skills/backlog/SKILL.md, skills/backlog/references/a.md, skills/backlog/references/b.md, "
-                           "skills/backlog/references/c.md, skills/backlog/references/d.md, skills/backlog/references/e.md", "6 code files")):
-            self.assertEqual([f"Files area names {part}"], [p for p, _ in area(six)], six)
-        removes = "Removes tests: tests/test_a.py::test_x\n"
-        self.assertEqual([], area("tests/test_a.py and tests/test_b.py (new)", removes))
-        self.assertEqual([], area("tests/test_a.py and Makefile", removes))
-
     def test_a_dot_path_keeps_its_dot_and_the_punctuation_around_it_is_dropped(self):  # #1680
         text = "Files area: `.env.example`, [.github/workflows/ci.yml], (.env)."
         self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"], sf.files_of(text))
-        self.assertEqual({".env.example", ".github/workflows/ci.yml"}, sf.paths_of("Files area: `.env.example`, [.github/workflows/ci.yml]."))
-
-    def test_the_size_check_counts_a_backticked_spaced_path_once(self):  # #1748
-        text = "Files area: `Operations Vault/01 - Skills/a.py`, `Operations Vault/01 - Skills/b.py`\n"
-        self.assertEqual({"Operations Vault/01 - Skills/a.py", "Operations Vault/01 - Skills/b.py"}, sf.paths_of(text))
 
     def test_a_line_count_target_in_a_scenario_is_refused_and_a_quoted_one_is_not(self):
         def given(text):
@@ -122,32 +84,27 @@ class StorySize(unittest.TestCase):
         for allowed in ('Then it refuses "under 300 lines"', "Then it prints the last 40 lines", "Then a change of 20 changed lines or fewer passes"):
             self.assertEqual([], given(allowed))
 
-    def test_an_m_story_that_shrinks_or_removes_code_is_refused(self):
-        good, refused = body("story-good.body"), ["Size M for a story that shrinks or removes code"]
+    def test_a_title_or_ask_that_shrinks_code_marks_a_story_whose_landing_must_shrink_it(self):
+        good = body("story-good.body")
         for title in ("Remove the dead helpers", "Cut the unused commands", "The scripts shrink", "Merge two modules", "Consolidate duplicate code",
                       "Removing the dead helpers", "Cutting the unused commands", "Shrinking the drain module", "Merging the duplicate helpers",
-                      "Consolidating the test helpers", "Removal of dead code", "Drain: removing the unused functions"):
-            [(_, fix)] = sf.check_body(sized("M"), title=title)
-            self.assertEqual("file one S story per module", fix)
-            self.assertEqual([], sf.check_body(good, title=title))
-        for title in ("Unused and disabled features are removed", "Tests: wording-only tests are cut to their protection"):
-            self.assertEqual(refused, parts_of(sized("M"), title=title))
+                      "Consolidating the test helpers", "Removal of dead code", "Drain: removing the unused functions",
+                      "Unused and disabled features are removed", "Tests: wording-only tests are cut to their protection"):
+            self.assertTrue(sf.intake.shrinks(title, good), title)
         for ask in ("the backup scripts consolidated", "the backup job to merge its duplicate helpers", "the dead code to be removed",
                     "the drain module to shrink", "OliverCode to remove the unused commands", "the runner to consolidate the duplicate helpers into one",
                     "the unused scripts to be fully removed from the repo", "the drain module should shrink"):
-            asked = sized("M").replace("a failed nightly backup to message me the same day", ask)
-            self.assertEqual(refused, parts_of(asked), ask)
-
-    def test_an_m_story_that_only_mentions_a_removal_passes(self):
+            asked = good.replace("a failed nightly backup to message me the same day", ask)
+            self.assertTrue(sf.intake.shrinks("", asked), ask)
+            self.assertEqual([], sf.check_body(asked.replace("Size: S.", "Size: M.")), ask)  # no size refuses a shrink
         for title in ("The drain removes a worktree before its hooks run", "A merged story is closed the same day",
                       "Remove the stale lock before the hooks run", "The landing refuses a removed test"):
-            self.assertEqual([], sf.check_body(sized("M"), title=title))
+            self.assertFalse(sf.intake.shrinks(title, good), title)
         for ask in ("the drain to run a worktree's hooks before it removes the worktree",
                     "the drain to remove a worktree only after its hooks run",
                     "the drain to remove the test worktrees", "the script to merge into main"):
-            self.assertEqual([], sf.check_body(sized("M").replace("a failed nightly backup to message me the same day", ask)))
-        outcome = sized("M").replace("so that", "so that dead code is removed and")
-        self.assertEqual([], sf.check_body(outcome))
+            self.assertFalse(sf.intake.shrinks("", good.replace("a failed nightly backup to message me the same day", ask)), ask)
+        self.assertFalse(sf.intake.shrinks("", good.replace("so that", "so that dead code is removed and")))
 
     def test_a_do_bullet_that_deletes_a_test_needs_its_removes_line_and_other_deletions_pass(self):  # #1794
         good = body("story-good.body")
