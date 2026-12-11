@@ -21,7 +21,7 @@ OliverCode is for changing software with agents so that each job is changed whol
 
 ## How work runs
 
-You say what you want in one thread, and each request becomes a story on the repo's board. One story covers a whole job and names its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the board workflows in [the setup guide](docs/SETUP.md#board-workflows-are-set-at-install) keep the board current.
+You say what you want in one thread, and each request becomes a story on the repo's board. One story covers a whole job and names its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the optional board workflows that the [setup guide's board step](docs/SETUP.md#45-board) turns on keep the board current.
 
 `olivercode drain REPO` works a repo's open stories in priority order. For each one, a script with no model picks the story, sets up a clean worktree and picks the model for the story's size. A fresh headless Claude session builds it, commits, and stops. The runner then validates the commit, lands it on the repo's release branch, logs the story and closes it. A fresh reviewer checks medium and larger changes against the story. `olivercode watch` shows what is building and what has landed. The release branch and how a release is cut are in [docs/VERSIONING.md](docs/VERSIONING.md).
 

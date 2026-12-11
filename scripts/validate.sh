@@ -65,8 +65,8 @@ run_bloat_check() {
 }
 
 run_code_quality() {
-  # Code quality in one repo (default: this one): TypeScript files over 400 lines
-  # and Python syntax errors.
+  # Code quality in one repo (default: this one): Python syntax errors and hardcoded
+  # reads of git's main branch.
   python3 "${SCRIPT_DIR}/lib/repo_checks.py" quality "${1:-$REPO_ROOT}"
 }
 
@@ -95,7 +95,7 @@ print_help() {
   echo ""
   echo "Options:"
   echo "  (no args)              Run all gates, checks and tests in parallel"
-  echo "                         OLIVERCODE_VALIDATE_TIMEOUT, GATES (default: cores-load, ≥1),"
+  echo "                         OLIVERCODE_VALIDATE_TIMEOUT, GATES (default: core count),"
   echo "                         JOBS control parallelism"
   echo "  --tree                 Same as no args (gates scan entire tree)"
   echo "  --gate NAME            Run one gate alone: ${GATES[*]}"
