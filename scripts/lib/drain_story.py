@@ -241,7 +241,10 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     lead = io.landed_lead(issue)
     if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides
         return _stop(io, n, f"Not built: commit {lead[0][:12]} ({lead[1]}) on the default branch changed this story's files, so its work most likely landed under that story. The owner decides whether this story closes."), 0
-    if not io.pending(n) and io.landed(n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts
+    unlanded = io.pending(n)
+    if not unlanded and issue.get("state_reason") != "reopened":  # an earlier run's commit counts too, unless a reopen asks for more work
+        io.claim_start.pop(n, None)
+    if not unlanded and io.landed(n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts
         finish(io, io.repo, n, "already on the default branch")
         return True, 0
     if io.validation() is None:  # no builder starts in a repo that nothing can validate

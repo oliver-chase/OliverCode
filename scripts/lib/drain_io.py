@@ -116,7 +116,7 @@ def failing_line(tail: str) -> str:
         return ", ".join(sorted(agent_loop.comparable(named)))
     lines = []
     for line in (raw.strip() for raw in tail.splitlines()):
-        if not line or line.startswith(NOISE):
+        if not line.strip("=- ") or line.startswith(NOISE):  # a bare rule names no check
             continue
         if smoke := SMOKE_SUMMARY.match(line):  # a story that adds tests changes the counts and how a module is split
             line = "smoke tests FAILED: " + ", ".join(sorted({name.split("#")[0] for name in smoke[1].split(", ")}))
@@ -792,6 +792,7 @@ class Io:
                     pass
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
+                return False, f"RESULT {word}: {failing_line(agent_loop.gate_tail(text))[:300]}"
             parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
             if word in parked:  # a rebuild meets these again, so after one fix round: Backlog
                 self.saved.add(n)
@@ -938,9 +939,10 @@ class Io:
 
     def drop(self, worktree: Path, n: int, why: str) -> bool:
         """Discard story n's worktree and local branch, and close it as not planned with `why`. Returns True when GitHub closed it."""
+        sha = gitfiles.out(worktree, "rev-parse", "HEAD").strip()  # read first, since the branch goes
         gitfiles.run(self.repo, "worktree", "remove", "--force", str(worktree))
         gitfiles.run(self.repo, "branch", "-D", f"story/{n}")
-        self.comment(n, f"Closed as not planned, and the work was discarded. Finding: {why}")
+        self.comment(n, f"Closed as not planned, and the work was discarded. Discarded commit: {sha}, which `git branch story/{n} {sha}` restores until git prunes it. Finding: {why}")
         if self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"]).returncode:
             return False
         self.set_card(n, {"status": "Complete"})

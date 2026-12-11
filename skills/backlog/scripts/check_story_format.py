@@ -238,6 +238,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
     elif p.group(1).upper() not in PRIORITIES:
         problems.append((f"Priority \"{p.group(1)}\" is not valid", "use P0, P1 or P2"))
+    elif p.group(1).upper() == "P0" and kind == "Story" and intake.is_rewrite(body):
+        problems.append(("Small change on a P0 story", "remove the `Rewrite:` line, because a rewrite that grows is discarded"))
     s = field(SIZE, body + " ")
     if not s:
         problems.append(("Size", "add `Size: XS`, `S`, `M`, `L` or `XL`"))

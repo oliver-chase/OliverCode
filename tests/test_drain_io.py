@@ -284,17 +284,25 @@ class TestRealIo(unittest.TestCase):
         closes = []
         self.io.close_by_script = lambda wt, n, why, stage="landed": closes.append(wt) or (True, "")
         self.io.landed_lead = lambda issue: None
-        self.io.landed = lambda n: True
         self.assertFalse(self.io.pending(7))
+        self.io.claim_start[7] = time.time() + 60  # claimed after the commit, as the next drain is: it closes and nothing is built
         self.assertEqual((True, 0), drain_story._work_story(self.io, issue(7), state(), mock.Mock()))
         self.assertEqual([self.repo], closes)
+        self.io.claim_start[7], self.io.validation, self.io.comment = time.time() + 60, lambda: None, lambda *a: True
+        self.assertFalse(drain_story._work_story(self.io, {**issue(7), "state_reason": "reopened"}, state(), mock.Mock())[0])
+        self.assertEqual([self.repo], closes)  # a reopened story asks for more work, so its old commit closes nothing
         wt = cmd_drain.placement_config().worktrees / f"{self.repo.name}-7"
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
-        self.addCleanup(lambda: git(self.repo, "worktree", "remove", "--force", str(wt)))
+        self.addCleanup(lambda: git(self.repo, "worktree", "remove", "--force", str(wt), check=False))
         (wt / "new.txt").write_text("new\n")
         git(wt, "add", "new.txt")
         git(wt, "commit", "-qm", "More work (#7)")
         self.assertTrue(self.io.pending(7))
+        sha, said = git(wt, "rev-parse", "HEAD").stdout.strip(), []
+        self.io.comment, self.io.set_card = lambda n, body: said.append(body), lambda *a: None
+        self.io.write = lambda args: subprocess.CompletedProcess(args, 0, "", "")
+        self.assertTrue(self.io.drop(wt, 7, "it grew"))
+        self.assertIn(f"Discarded commit: {sha}", said[0])  # the one way back to discarded work
 
     def commit_file(self, path: str, subject: str) -> None:
         (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -1493,11 +1501,11 @@ class StaleCode(DrainStubs):
     def test_a_failed_landing_reads_the_gone_command_from_the_land_log(self):
         io, _ = self.real_io()
         log = self.home / "land-r-5.log"
-        for text, gone in ((f"{GONE_LINE}\nRESULT validate-failed", True), ("FAIL: test_x\nRESULT validate-failed", False)):
+        for text, gone in ((f"{GONE_LINE}\nRESULT validate-failed", True), (f"FAIL: test_x\n{'=' * 70}\nRESULT validate-failed", False)):
             log.write_text(text)
             ran = subprocess.CompletedProcess([], 1, f"RESULT validate-failed (log: {log})\n", "")
             with mock.patch.object(cmd_drain.agent_loop, "log_stage"), mock.patch.object(cmd_drain.subprocess, "run", return_value=ran):
                 if gone:
                     self.assertRaises(drain_io.CommandGone, io.land, Path("/wt/5"), 5)
                 else:
-                    self.assertFalse(io.land(Path("/wt/5"), 5)[0])
+                    self.assertEqual((False, "RESULT validate-failed: FAIL: test_x"), io.land(Path("/wt/5"), 5))  # the check, never a rule line

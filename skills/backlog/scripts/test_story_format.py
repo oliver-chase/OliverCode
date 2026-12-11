@@ -61,6 +61,9 @@ class StorySize(unittest.TestCase):
                                                  "Given a body with `Priority: P9.`")
         self.assertEqual([], sf.check_body(quoted.replace("Priority: P1.", "Priority: P2.")))
         self.assertEqual(["Priority"], parts_of(quoted.replace("Priority: P1. ", "")))
+        rewrite = body("story-good.body") + "\nRewrite: the lane\n"
+        self.assertEqual([], parts_of(rewrite))
+        self.assertIn("a rewrite that grows is discarded", sf.check_body(rewrite.replace("Priority: P1.", "Priority: P0."))[0][1])
 
     def test_a_missing_fit_line_or_second_opinion_result_is_named(self):
         good = with_fit(body("story-good.body"))
