@@ -20,9 +20,9 @@ from complete_story import CLOSE_MARKER  # noqa: E402
 STALL = 1800  # seconds a run may go with no verdict before it is killed: no machine load stretches a drain that far, so only a stalled drain reaches it
 POLL = 0.2  # seconds between looks at the run's files, the only wait that crosses the drain's process boundary
 STORY = 1
-SLUG = "canary/throwaway"
+SLUG = "canary/OliverCode"
 
-CONFIG = {"repoOwner": "canary", "repoName": "throwaway", "projectOwner": "canary", "projectNumber": 1, "projectId": "PVT_canary",
+CONFIG = {"repoOwner": "canary", "repoName": "OliverCode", "projectOwner": "canary", "projectNumber": 1, "projectId": "PVT_canary",
           "fields": {"status": {"id": "PVTSSF_canary", "options": {"Backlog": "b", "Ready": "r", "In Progress": "i", "Complete": "c"}}}}
 BODY = "As the owner, I want a.py.\n\nFiles area: a.py\nCreates: a.py\nPriority: P2\nSize: XS\n"
 
@@ -133,10 +133,10 @@ class World:
     """A throwaway origin and checkout holding one Ready story, with the files the drain, land and complete_story.py read."""
 
     def __init__(self, case):
-        self.root = temp_dir(case, "olivercode-canary-", resolve=True)
-        self.origin, self.fleet, self.home = self.root / SLUG.split("/")[0] / "throwaway.git", self.root / "fleet", self.root / "home"
-        self.checkout, self.state = self.fleet / "throwaway", self.root / "gh-state.json"
-        self.worktree = self.fleet / "_worktrees.noindex" / "throwaway-1"
+        self.root = temp_dir(case, "throwaway-canary-", resolve=True)  # no fleet name in the prefix: complete_story.py's close now checks evidence for one in any repo (#2905)
+        self.origin, self.fleet, self.home = self.root / SLUG.split("/")[0] / "OliverCode.git", self.root / "fleet", self.root / "home"
+        self.checkout, self.state = self.fleet / "OliverCode", self.root / "gh-state.json"
+        self.worktree = self.fleet / "_worktrees.noindex" / "OliverCode-1"
         self.origin.mkdir(parents=True)
         git(self.origin, "init", "-q", "--bare", "-b", "main")
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.checkout)], env=git_env(), check=True, capture_output=True)

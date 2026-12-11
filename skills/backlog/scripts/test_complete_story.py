@@ -277,6 +277,19 @@ class CompleteStory(unittest.TestCase):
         self.assertIsNone(cs.item_id(cfg, 54, runner))
 
 
+class CloseRepoNameGuard(unittest.TestCase):
+    """close() refuses evidence naming another repo the same way log_action refuses a comment, in any repo (#2905)."""
+
+    CFG = {"repoOwner": "o", "repoName": "r", "fields": {"status": {"id": "F1", "options": {"Complete": "OPT_DONE"}}}}
+
+    def test_evidence_naming_another_repo_is_refused_in_any_repo_before_any_write(self):
+        err = io.StringIO()
+        with unittest.mock.patch.object(cs.log_action, "name_refusal", return_value="this text names another repo on line 1.") as refusal:
+            code = cs.close(self.CFG, 54, "#54", "evidence", lambda a: self.fail(f"called gh with {a}"), io.StringIO(), err)
+        self.assertEqual((1, True), (code, "another repo" in err.getvalue()))
+        self.assertEqual(("evidence\n\nClosed by complete_story.py.", "o/r"), refusal.call_args.args)  # o/r is not olivercode, yet the rule still runs
+
+
 class CloseEpics(unittest.TestCase):
     """Each finished epic closes itself, after a story close and in the daily job, through a fake gh runner (#1713)."""
 
@@ -514,17 +527,38 @@ class CloseEpics(unittest.TestCase):
 class LogLandedBuilder(unittest.TestCase):
     """#2029: a story whose commit already names it on the landing branch gets its builder entry from the close."""
 
-    def make_repo(self, subject):
+    def make_repo(self, subject, files=()):
         root = repo(Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, root, True)
         def git(*a):
             subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=GIT_ENV)
+        for name in files:
+            (root / name).write_text("x", encoding="utf-8")
+        if files:
+            git("add", *files)
         git("commit", "--allow-empty", "-qm", subject)
         git("update-ref", "refs/remotes/origin/main", "HEAD")
         git("remote", "add", "origin", "https://github.com/o/r.git")
         (root / "docs").mkdir()
         (root / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}', encoding="utf-8")
         return root
+
+    def log_landed(self, root):
+        """(ok, the comment body posted) for a close on `root` that names story 7 on the landing branch."""
+        seen = []
+        def runner(args):
+            seen.append(args)
+            return subprocess.CompletedProcess(args, 0, '{"permissions": {"push": true}}' if args == ["repos/o/r"] else "https://x/1", "")
+        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+            ok = cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", runner)
+        return ok, (seen[-1][-3] if seen else "")
+
+    def test_a_commit_that_names_the_story_writes_the_entry_with_its_file_count(self):
+        root = self.make_repo("Do the thing (#7)", files=("a.py", "b.py", "c.py"))  # run from any folder: the commit is read in the config's checkout
+        ok, body = self.log_landed(root)
+        self.assertTrue(ok)
+        self.assertIn("- Role: builder", body)
+        self.assertIn("- Files changed: 3", body)
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")

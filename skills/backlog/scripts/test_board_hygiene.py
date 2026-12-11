@@ -324,7 +324,8 @@ class ForkGuard(unittest.TestCase):
 
 
 class PushAccess(unittest.TestCase):
-    """--verify-config through main(), with a stand-in `gh` on PATH that records its arguments."""
+    """--verify-config through main(), with a stand-in `gh` on PATH that records its arguments. Push access is read
+    through log_action.write_refusal, the same one function a comment's write is refused by."""
 
     def verify(self, answer, config=ForkGuard.REAL):
         """(exit value, output, gh calls) for a checkout whose origin matches ForkGuard.REAL. `answer` is the stand-in's shell body."""
@@ -335,7 +336,7 @@ class PushAccess(unittest.TestCase):
             gh.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{answer}\n')
             gh.chmod(0o755)
             code, out = None, io.StringIO()
-            with mock.patch.dict("os.environ", {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+            with mock.patch.dict("os.environ", {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_HOME": tmp}), \
                     mock.patch("sys.argv", ["check_board_hygiene.py", "--config", str(path), "--verify-config"]), \
                     redirect_stdout(out):
                 try:
@@ -345,19 +346,19 @@ class PushAccess(unittest.TestCase):
             return code, out.getvalue(), log.read_text().splitlines() if log.exists() else []
 
     def test_an_account_that_cannot_push_is_stopped_after_one_read(self):
-        code, out, calls = self.verify("echo false")
-        for words in ("cannot push", "Point origin at your own repo", "then run `olivercode backlog-setup --apply`"):
+        code, out, calls = self.verify('echo \'{"permissions": {"push": false}}\'')
+        for words in ("cannot push", "point origin at your own repo", "then run `olivercode backlog-setup --apply`"):
             self.assertIn(words, code)
         self.assertEqual("", out)
-        self.assertEqual(["api repos/owner/Repo --jq .permissions.push"], calls)
+        self.assertEqual(["api repos/owner/Repo"], calls)
 
     def test_access_that_is_not_read_is_stopped(self):
         for answer in ("exit 1", "echo null"):
             with self.subTest(answer=answer):
-                self.assertIn("was not read", self.verify(answer)[0])
+                self.assertIn("could not be read", self.verify(answer)[0])
 
     def test_placeholders_stop_with_no_gh_call(self):
-        code, _, calls = self.verify("echo true", dict(ForkGuard.REAL, projectId="PVT_..."))
+        code, _, calls = self.verify('echo \'{"permissions": {"push": true}}\'', dict(ForkGuard.REAL, projectId="PVT_..."))
         self.assertIn("placeholder", code)
         self.assertEqual([], calls)
 

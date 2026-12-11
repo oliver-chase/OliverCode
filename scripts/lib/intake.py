@@ -21,7 +21,7 @@ SECURITY = re.compile(r"secret|credential|leak|vulnerab|security|data loss|lose 
 DEFECT = re.compile(r"\b(bug|broken|fails?|failing|crash|regress\w*|wrong)\b", re.I)
 SIZES = ((500, "XS"), (1000, "S"), (2000, "M"), (4000, "L"))
 SIZE_LINE = open_issues.SIZE_LINE  # the Size a body states, one pattern for intake, drain and the board read
-FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line; quoted ones sit inside a scenario
+FIELDS_LINE = open_issues.FIELDS_LINE  # a story's own fields line, shared with the drain's epic check
 
 
 def priority_of(story):
@@ -34,10 +34,9 @@ def priority_of(story):
 
 def size_of(story):
     """The Size the fields line states, else the first one the body states, else one by the length of its body."""
-    body = story.get("body") or ""
-    if m := re.search(FIELDS_LINE + ".*?" + SIZE_LINE.pattern, body, re.M) or SIZE_LINE.search(body):
+    if m := open_issues.size_match(story):
         return m.group(1)
-    return next((name for limit, name in SIZES if len(body) < limit), "XL")
+    return next((name for limit, name in SIZES if len(story.get("body") or "") < limit), "XL")
 
 
 def guard_exists(gate: str) -> bool:

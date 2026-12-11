@@ -13,6 +13,14 @@ from lib import outsiders
 BODY_PRIORITY = re.compile(r"^\s*(?:\*\*)?Priority:?(?:\*\*)?\s*(P[0-9])\b", re.IGNORECASE | re.MULTILINE)
 LABEL_PRIORITY = re.compile(r"^(?:priority\W*)?(P[0-9])$", re.IGNORECASE)
 SIZE_LINE = re.compile(r"Size:\s*(XS|S|M|L|XL)\b")  # the Size the body states; no length guess here, so a story with no Size line is never XS (#1516)
+FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line; a quoted one inside a scenario never stands in
+
+
+def size_match(issue: dict):
+    """The Size match on the issue's own fields line, else the first one anywhere in its body, else None. One
+    reader for ranking and intake, so a Size quoted inside a scenario is never read ahead of the real field."""
+    body = issue.get("body") or ""
+    return re.search(FIELDS_LINE + ".*?" + SIZE_LINE.pattern, body, re.M) or SIZE_LINE.search(body)
 
 
 def priority(issue: dict) -> str:
@@ -40,7 +48,7 @@ def fetch(slug: str) -> list[dict] | None:
 
 def rank(issue: dict) -> tuple:
     """P0 first, then every XS story, then the rest; each group by priority, then issue number."""
-    found = SIZE_LINE.search(issue.get("body") or "")
+    found = size_match(issue)
     not_xs = 0 if found and found.group(1) == "XS" else 1
     level = priority(issue) or "P9"
     return (level != "P0", not_xs, level, issue.get("number", 0))

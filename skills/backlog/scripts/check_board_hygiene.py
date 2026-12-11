@@ -26,13 +26,14 @@ import board_rest  # noqa: E402
 import complete_story as cs  # noqa: E402
 from lib import backlog_setup, cmd_dispatch, gh_budget  # noqa: E402
 from lib.repo_name_guard import own_repo  # noqa: E402  the shared OWNER/NAME builder
-from log_action import gh_api  # noqa: E402
+from log_action import gh_api, write_refusal  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
 ITEM_LIMIT = 2000
 
-# The finished column's config key. Every other column, such as Todo or In review, holds open work.
-FINISHED_STATUS_KEYS = {"complete", "done"}
+# The finished column's config key, the same rule complete_story.py's finished_lane shares. Every other column,
+# such as Todo or In review, holds open work.
+FINISHED_STATUS_KEYS = set(cs.FINISHED_LANE_KEYS)
 # Every baseline lane except the finished one holds open work (shared/kanban-baseline.json).
 REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in FINISHED_STATUS_KEYS}
 
@@ -284,15 +285,9 @@ def verify_config(config, path):
 
 def verify_push_access(config):
     """Stop unless GitHub says this account can push to the config's repo. An unchanged clone passes `verify_config`,
-    and a story filed from it would land in someone else's repo."""
-    repo = own_repo(config)
-    push = (run_gh_soft(["api", f"repos/{repo}", "--jq", ".permissions.push"]) or "").strip()
-    if push == "false":
-        sys.exit(f"This account cannot push to {repo}, so nothing was written. Point origin at your own repo, "
-                 "then run `olivercode backlog-setup --apply`.")
-    if push != "true":
-        sys.exit(f"This account's push access to {repo} was not read, so nothing was written. "
-                 "Check `gh auth status` and the network, then run again.")
+    and a story filed from it would land in someone else's repo. Shares log_action's one write-access rule."""
+    if why := write_refusal(own_repo(config)):
+        sys.exit(f"{why}, so nothing was written.")
 
 
 def missing_lanes(config):

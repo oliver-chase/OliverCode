@@ -81,9 +81,10 @@ def log_landed_builder(story, root, config, runner=gh_api):
     found = _git(root, "log", base, "--format=%h", "--fixed-strings", f"--grep=(#{story})", "-n", "1").stdout.split()
     if not found:
         return False
+    files = _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()
     quiet = io.StringIO()
     return log_action.main(["--config", str(config), "--story", str(story), "--agent", "claude", "--role", "builder", "--commit", found[0],
-                            "--files", "1", "--result", "Landed; entry written by the close"], runner=runner, out=quiet, err=quiet) == 0
+                            "--files", str(len(files)), "--result", "Landed; entry written by the close"], runner=runner, out=quiet, err=quiet) == 0
 
 
 def epic_refusal(subs, evidence):
@@ -128,11 +129,17 @@ def unlanded(story, root):
     return f"branch story/{story} is not shown to be free of commits that are not on {base}; land them first"
 
 
+FINISHED_LANE_KEYS = ("complete", "done")  # a board names its finished lane Complete or Done; check_board_hygiene.py shares this rule
+
+
 def finished_lane(cfg):
     """(the Status field's id, the id of its finished option) from the config."""
     status = cfg["fields"]["status"]
     options = {k.lower(): v for k, v in status["options"].items()}
-    return status["id"], options.get("complete") or options["done"]  # a board names its finished lane Complete or Done
+    for key in FINISHED_LANE_KEYS:
+        if options.get(key):
+            return status["id"], options[key]
+    raise KeyError("done")
 
 
 def item_id(cfg, story, runner):
@@ -257,7 +264,7 @@ def close(cfg, number, name, evidence, runner, out, err):
     repo = repo_name_guard.own_repo(cfg)
     status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
-    reason = repo_name_guard.refusal(evidence) if repo_name_guard.is_olivercode(repo) else ""
+    reason = log_action.name_refusal(evidence, repo)  # the same rule a log entry is refused by, in any repo
     if reason:
         print(f"complete_story: {name}: the evidence was not posted: {reason}", file=err)
         return 1
