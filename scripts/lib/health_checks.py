@@ -18,7 +18,7 @@ from pathlib import Path
 from lib import failure_log, gitfiles, placement, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
-from lib.local_config import OC_ROOT, design_file, setting
+from lib.local_config import OC_ROOT, design_file, setting, temporary
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
@@ -405,6 +405,16 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
         return fail(f"{text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
                     + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))
     return ok(f"{text}, within the limit in docs/LIMITS.json")
+
+
+def _check_temporary_changes() -> Tally:
+    """Each recorded temporary change and the condition that undoes it (olivercode.local.json's `temporary`).
+    The daily `maintain --fix` runs the undo once the condition is met."""
+    section("Temporary changes")
+    changes = temporary()
+    for record in changes:
+        info(f"{record.get('change')}: until {record.get('until')}")
+    return ok("no temporary change is recorded") if not changes else PASSED
 
 
 # shortcut: 3 s may miss a slow index, upgrade to an mdutil check if clean runs are wrong

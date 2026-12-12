@@ -796,15 +796,6 @@ def check_temporary(fix: bool) -> list[Problem]:
     return found
 
 
-def command_status() -> int:
-    changes = local_config.temporary()
-    for record in changes:
-        print(f"{record.get('change')}: until {record.get('until')}")
-    if not changes:
-        print("No temporary change is recorded.")
-    return 0
-
-
 def suite_record(code: int, out: str) -> dict:
     """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
     The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""

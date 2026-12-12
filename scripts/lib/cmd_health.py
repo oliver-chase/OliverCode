@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lib.health_checks import (
     _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder,
-    _check_temp_folder, _check_error_epic, _check_git_identity, role_line,
+    _check_temp_folder, _check_temporary_changes, _check_error_epic, _check_git_identity, role_line,
 )
 from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
@@ -109,6 +109,7 @@ def command_health(daily_run: bool = False, skip_settings: bool = False) -> int:
     total += _check_standards(OC_ROOT, private)
     total += _check_state_folder(hint=not daily_run)
     total += _check_temp_folder()
+    total += _check_temporary_changes()
 
     section("Activation links")
     total += _check_activation_links(_claude_dir())

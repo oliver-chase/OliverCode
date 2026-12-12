@@ -14,7 +14,7 @@ from unittest import mock
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_speed, cmd_status, report_days  # noqa: E402
+from lib import cmd_drain, cmd_status, report_days  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -28,10 +28,10 @@ def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
 
 class SpeedCommand(unittest.TestCase):
     def test_a_repo_with_nothing_landed_says_so(self):
-        with mock.patch.object(cmd_speed.status, "kept_rows", return_value=[]), \
-                mock.patch.object(cmd_speed, "_summaries", return_value=[]):
+        with mock.patch.object(report_days.status, "kept_rows", return_value=[]), \
+                mock.patch.object(report_days, "_summaries", return_value=[]):
             self.assertEqual(["No story landed in o/r in the last 7 day(s)."],
-                             cmd_speed.speed_lines("o/r", 7, 1_800_000_000.0))
+                             report_days.speed_lines("o/r", 7, 1_800_000_000.0))
 
 
 class TestRunLog(unittest.TestCase):

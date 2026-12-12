@@ -101,20 +101,17 @@ COMMANDS = [
      "only the run starts a drain for a repo it names"),
     ("olivercode watch [REPO] [--until-exit]", "Print one line per new stage row of the run log, such as `#169 in repo: validating`, and exit when a run ends or no drain holds the repo's run lock. With --until-exit, which needs REPO, print nothing while the drain runs and one line when it ends, with its landed and stopped counts and why. A session runs that form in the background. Reads only the run log, with no model or GitHub call"),
     ("olivercode owner add --session SID --step TEXT (--command CMD --error ERROR | --decision | --tab URL --after TEXT [--check TEXT]) | list | done ID|KIND [--answer TEXT] [--always ACTION] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, and done keeps the words --answer gives, and --always ACTION makes that kind of line a standing rule in .olivercode/policy.json; neither changes a session's title or pin. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
-    ("olivercode speed REPO [--days N]",
-     "Print the heads down report's speed and cost figures for REPO by day, or by 2-hour window"
-     " with --days 1, with the stories closed on GitHub and what each chat session on this machine"
-     " spent"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
-     " for the last N days (7 unset), catching up any day not yet saved"),
+     " for the last N days (7 unset), catching up any day not yet saved. With --days named,"
+     " also print each tracked repo's speed and cost for that window: stories closed on"
+     " GitHub, this machine's active time and cost, rework and chat session spend, the same"
+     " figures `watch` reads"),
     ("olivercode docs-check", "Compare the launcher's command table, the gates table and the skills index against README.md and the docs, and fail on every miss with its fix"),
     ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),
     ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
-    ("olivercode status", "List each temporary change and the condition that undoes it. The daily "
-     "maintain --fix runs the undo once the condition is met"),
     ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
     ("olivercode land WORKTREE STORY [--session SESSION_ID]",
