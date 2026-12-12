@@ -116,7 +116,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
     if project:
         argv += ["--setting-sources", "project,local"]
-    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": writes}}} if (writes := worktree_writes(cwd)) else FENCE
+    folder = os.path.realpath(run_scope.make_folder())  # the call's temp folder: without it in the fence, Python's tempfile falls back to the worktree (#2933)
+    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}}}
     argv += ["--settings", json.dumps({**fence, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
@@ -133,7 +134,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         known = str(uuid.uuid4())  # a session id we chose, so a run that times out can still be resumed
         argv += ["--session-id", known]
     try:
-        ran = run_scope.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env())
+        ran = run_scope.run(argv, folder=folder, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env())
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],

@@ -178,9 +178,14 @@ def temp_folder(base: str) -> tuple[int, int, list[tuple[str, int]]]:
     return len(names), size, prefixes.most_common(3)
 
 
+def make_folder() -> str:
+    """A run folder made ahead of its run, for a caller that must name it before the command starts, as the fence does (#2933)."""
+    return tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=BASE)
+
+
 class _Run:
-    def __init__(self):
-        self.folder = tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=BASE)
+    def __init__(self, folder: str | None = None):
+        self.folder = folder or make_folder()
         self.proc: subprocess.Popen | None = None
         self.closed = False
         self.lock = threading.RLock()  # the watcher, the caller and stop_all can end one run at once
@@ -256,17 +261,17 @@ def _current_python(env: dict, folder: str) -> dict:
 
 
 @contextlib.contextmanager
-def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, **kw):
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, **kw):
     """subprocess.Popen inside a run folder of its own. `timed_out` on the process is True once the run passed `timeout` seconds and was stopped.
     After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run.
-    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711)."""
+    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711). `folder` is one `make_folder` made, which the run uses and removes."""
     with _signals_unwind():
         run_ = None
         try:
             with _starting:
                 if _stopped:
                     raise SystemExit("The runner is stopping, so no new run starts.")
-                run_ = _Run()
+                run_ = _Run(folder)
                 _active.add(run_)
                 env = _current_python({**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}, run_.folder)
                 proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
@@ -285,9 +290,9 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 raise SystemExit("The runner is stopping, so the run has no result.")
 
 
-def run(argv: list[str], timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
+def run(argv: list[str], timeout: float | None = None, folder: str | None = None, **kw) -> subprocess.CompletedProcess:
     """subprocess.run inside a run folder of its own. Raises subprocess.TimeoutExpired once the run passed `timeout` seconds and was stopped."""
-    with popen(argv, timeout=timeout, **kw) as proc:
+    with popen(argv, timeout=timeout, folder=folder, **kw) as proc:
         out, err = proc.communicate(timeout=None if timeout is None else timeout + DRAIN)
     if proc.timed_out:
         raise subprocess.TimeoutExpired(argv, timeout, out, err)

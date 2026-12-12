@@ -23,7 +23,8 @@ class TestRunCli(unittest.TestCase):
 
     def call(self, stdout=REPLY, code=0, **kw):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")
-        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run:
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run, \
+                mock.patch.object(model.run_scope, "make_folder", return_value=str(self.home / "run")):
             out = model.run_cli("task", kw.pop("cwd", str(self.home)), session="s1", **kw)
         return run, out
 
@@ -66,7 +67,9 @@ class TestRunCli(unittest.TestCase):
         self.assertIn(str(common / "objects"), allowed)
         self.assertIn(str(common / "refs"), allowed)
         self.assertFalse({str(common / "hooks"), str(common / "config"), str(common)} & set(allowed))
-        self.assertNotIn("filesystem", fence(str(main)))  # a main checkout gets no extra path
+        self.assertEqual([str((self.home / "run").resolve())], fence(str(main))["filesystem"]["allowWrite"])  # a main checkout gets the call's temp folder and nothing else (#2933)
+        self.assertIn(str((self.home / "run").resolve()), allowed)
+        self.assertEqual(str((self.home / "run").resolve()), self.call(cwd=str(work))[0].call_args.kwargs["folder"])  # the run uses that folder, so tempfile never falls back to the worktree
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]
