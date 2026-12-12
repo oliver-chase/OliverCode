@@ -14,10 +14,13 @@ from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, storag
 from lib.storage import Problem, names, remove_temp, sweep, unchanged_since
 
 
-def _gone(paths: list[Path], what: str) -> str:
-    """"N what: names" for the `paths` that no longer exist, or "" when all of them do."""
-    gone = [p for p in paths if not os.path.lexists(p)]
-    return f"{len(gone)} {what}: {names(gone)}" if gone else ""
+def _gone(paths: list[Path], what: str) -> tuple[list[Path], str]:
+    """The `paths` that still exist, and "N what: names" for the rest, or "" when none are gone. One pass tells a caller
+    both whether its removal fully took (no path left) and what to report."""
+    left, gone = [], []
+    for p in paths:
+        (left if os.path.lexists(p) else gone).append(p)
+    return left, (f"{len(gone)} {what}: {names(gone)}" if gone else "")
 
 
 STATE_STEP = "state"
@@ -109,8 +112,9 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     found = []
     locks = [p for p in sorted(home.glob("*.lock")) if _free_lock(p, remove=fix)]
     if locks:
+        left, removed = _gone(locks, "lock file(s)")
         found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {names(locks)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in locks), removed=_gone(locks, "lock file(s)")))
+                             fixed=fix and not left, removed=removed))
     from lib.cmd_install import REMOVED_JOBS
     dead = [home / name for name in sorted({label[len(PREFIX):] + s for label in REMOVED_JOBS for s in OUTPUT_SUFFIXES}) if (home / name).is_file()]  # what a removed job wrote
     unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
@@ -126,7 +130,8 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         if fix:
             for path in paths:
                 shutil.rmtree(path) if tree and path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
-        found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix and not any(p.exists() for p in paths), removed=_gone(paths, what)))
+        left, removed = _gone(paths, what)
+        found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix and not left, removed=removed))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
     quiet = [p for p in logs if time.time() - _size_mtime(p)[1] >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
     big = [p for p in quiet if cap and _size_mtime(p)[0] > cap and p not in dead]
@@ -160,8 +165,7 @@ def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
         return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run: {names(dead)}", fixable=True)]
     for path in dead:
         run_scope.remove(path)
-    left = [p for p in dead if os.path.lexists(p)]
-    removed = _gone(dead, "run folder(s) left by a crashed run")
+    left, removed = _gone(dead, "run folder(s) left by a crashed run")
     if not left:
         return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {names(dead)}", fixable=True, fixed=True, removed=removed)]
     return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {names(left)}", fixable=True, removed=removed)]
@@ -177,15 +181,10 @@ def _is_old(path: Path, name: re.Pattern, folders_only: bool) -> bool:
     return bool(name.fullmatch(path.name)) and kind and info.st_uid == os.getuid() and unchanged_since(path, time.time() - OLD_SECONDS)
 
 
-def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
-    """`sweep` for the old temp entries of one name form."""
-    return sweep(fix, folders, what, lambda path: _is_old(path, name, folders_only), remove_temp, TEMP_SWEEP_STEP)
-
-
 def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     """Each file or folder in `folders` that a test of OliverCode left: this user's, named olivercode-, words and 8 random characters, unchanged
     for 3 days and held by no process. With --fix each is removed and counted."""
-    return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
+    return sweep(fix, folders, "old test leftover(s)", lambda path: _is_old(path, LEFTOVER_NAME, False), remove_temp, TEMP_SWEEP_STEP)
 
 
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:

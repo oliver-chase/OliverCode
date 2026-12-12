@@ -84,7 +84,7 @@ def check_links(fix: bool, install=None) -> list[Problem]:
         with contextlib.redirect_stdout(io.StringIO()):
             install()
         problem.fixed = not dangling()
-        problem.removed = _gone(broken, "dangling link(s)")
+        problem.removed = _gone(broken, "dangling link(s)")[1]
     return [problem]
 
 
@@ -302,7 +302,7 @@ def check_git_sync(cfg: placement.Config, fix: bool) -> list[Problem]:
         if fix:
             copies = list(repo.glob(".git [0-9]*"))
             problem.fixed = not (why := hygiene.protect_git(repo, cfg.archive))
-            problem.removed = _gone(copies, f"sync copy(ies) of .git in {repo.name}")
+            problem.removed = _gone(copies, f"sync copy(ies) of .git in {repo.name}")[1]
             problem.text += f" ({why})" if why else ""
     return found
 

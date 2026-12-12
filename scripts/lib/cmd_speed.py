@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import statistics
-import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -128,14 +127,8 @@ def _summed_lines(summed: list[dict]) -> list[str]:
 def _closed(slug: str, first: float) -> str:
     stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
               for at in (first, first + 86399)]
-    query = f"repo:{slug} is:issue is:closed reason:completed closed:{stamps[0]}..{stamps[1]}"
-    try:
-        found = subprocess.run(
-            ["gh", "api", "-X", "GET", "search/issues", "-f", f"q={query}", "--jq", ".total_count"],
-            capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return found.stdout.strip() if found.returncode == 0 else "unknown"
+    found = report_days._gh_count([slug], f"is:closed reason:completed closed:{stamps[0]}..{stamps[1]}")
+    return "unknown" if found is None else str(found)
 
 
 def _chat_lines(rows: list[dict], start: float, now: float) -> list[str]:

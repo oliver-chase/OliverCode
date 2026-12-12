@@ -88,15 +88,13 @@ def read_story(repo: Path, n: int) -> dict:
     return {"number": n, "title": issue["title"], "body": issue.get("body") or "", "labels": [l["name"] for l in issue["labels"]]}
 
 
-def tests_in(source: str) -> set[str]:
-    return {name for name in (land_gate.test_functions(source) or {}) if name.split("::")[-1].startswith("test")}
-
-
 def measure(tree: Path, start: str) -> dict:
     """The lines the build's commits added and removed, and the test functions they added."""
+    def tests_at(rev: str, path: str) -> set[str]:
+        found = land_gate.test_functions(gitfiles.out(tree, "show", f"{rev}:{path}")) or {}
+        return {name for name in found if name.split("::")[-1].startswith("test")}
     rows = [r.split("\t") for r in gitfiles.out(tree, "diff", "--numstat", "--no-renames", start, "HEAD").splitlines()]
-    tests = sum(len(tests_in(gitfiles.out(tree, "show", f"HEAD:{path}")) - tests_in(gitfiles.out(tree, "show", f"{start}:{path}")))
-                for added, _, path in rows if land_gate.COLLECTED.search(path))
+    tests = sum(len(tests_at("HEAD", path) - tests_at(start, path)) for added, _, path in rows if land_gate.COLLECTED.search(path))
     return {"added": sum(int(r[0]) for r in rows if r[0] != "-"), "removed": sum(int(r[1]) for r in rows if r[1] != "-"), "tests": tests}
 
 

@@ -37,13 +37,6 @@ def _read_rows(now: float, window: int) -> list[dict]:
     return rows
 
 
-def _row_age(line: str, now: float) -> float:
-    try:
-        return now - json.loads(line).get("t", now)
-    except ValueError:
-        return 0
-
-
 def note_before(key: str, fetch=None, now: float | None = None) -> None:
     """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call. The reading is the one the refusal
     check just saved while it is under POINTS_TTL old, so up to that many seconds of other agents' spending can be charged to this
@@ -89,7 +82,11 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
                 lines = log.read_text(encoding="utf-8").splitlines()
             except OSError:
                 lines = []
-            if lines and _row_age(lines[0], now) > COST_KEEP + 3600:  # the oldest line is over 25 hours old, so rewrite without old ones
+            try:
+                stale = lines and now - json.loads(lines[0]).get("t", now) > COST_KEEP + 3600
+            except ValueError:
+                stale = False
+            if stale:  # the oldest line is over 25 hours old, so rewrite without old ones
                 lines = [json.dumps(r) for r in _read_rows(now, COST_KEEP)]
                 failure_log.write_private(log, "".join(l + "\n" for l in lines))
             failure_log.append_private(log, json.dumps(row) + "\n")
