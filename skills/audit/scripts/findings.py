@@ -248,7 +248,7 @@ def file_issue(led, session, fid, issue, reason=""):
     _crossed(led, "run cross first, so no duplicate is filed")
     row = _find(led, fid)
     fid = row["id"]
-    if (row["verdict"] or {}).get("status") != "confirmed":
+    if not _confirmed(row):
         raise Refused(f"{fid} is not confirmed. Fix: a fresh reader gives it a verdict first, and only a confirmed finding is filed")
     if reason.strip():
         row["reason"] = reason.strip()
@@ -396,8 +396,7 @@ def _ready(led, session):
     _owner(led, session)
     _crossed(led, "run cross first")
     _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
-    unfiled = [f["id"] for f in led["findings"]
-               if f["verdict"]["status"] == "confirmed" and not f["issue"] and not f.get("reason")]
+    unfiled = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason")]
     if unfiled:
         raise Refused(f"findings with no issue or reason: {', '.join(unfiled)}. Fix: file each one, or run file --reason TEXT")
 
@@ -406,8 +405,7 @@ def report(led, session):
     """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
     _ready(led, session)
     unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
-    order = sorted((f for f in led["findings"] if f["verdict"]["status"] == "confirmed"),
-                   key=lambda f: (f["priority"], int(f["id"][1:])))
+    order = sorted((f for f in led["findings"] if _confirmed(f)), key=lambda f: (f["priority"], int(f["id"][1:])))
     seen = {f["lens"] for f in order + unproven}
     clean = _clean_rows(led["target"], led["chunks"])
     return "\n".join([*TABLE_HEAD, *map(_finding_row, order + unproven),
@@ -476,7 +474,7 @@ def _board_and_coverage(by_issue, unfiled, state):
         coverage.append(f"| #{issue} | {_cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {status} |")
     for f in unfiled:
         claim = _cell(f.get("claim") or f["id"])
-        if f["verdict"]["status"] == "confirmed":
+        if _confirmed(f):
             coverage.append(f"| {claim} | Dropped: {_cell(f['reason'])} | not filed |")
         else:
             coverage.append(f"| {claim} | Unproven: {_cell(f['verdict']['blocker'])} | unproven, not filed |")
@@ -536,8 +534,7 @@ def _clean(text):
 
 def group(found):
     """The findings that each become a story: confirmed, with no issue and no drop reason."""
-    return sorted((f for f in found if (f["verdict"] or {}).get("status") == "confirmed"
-                   and not f["issue"] and not f.get("reason")),
+    return sorted((f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")),
                   key=lambda f: (_folder(f), f["lens"], int(f["id"][1:])))
 
 
