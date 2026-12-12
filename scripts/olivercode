@@ -51,7 +51,6 @@ from lib.cmd_health import command_health  # noqa: E402
 from lib.cmd_status import command_watch  # noqa: E402
 from lib.cmd_speed import command_speed  # noqa: E402
 from lib.report_days import command_report  # noqa: E402
-from lib.cmd_replay import command_replay  # noqa: E402
 from lib.cmd_commit_check import command_commit_check  # noqa: E402
 from lib.wip import command_wip  # noqa: E402
 from lib.cmd_install import command_install, command_uninstall  # noqa: E402
@@ -128,8 +127,6 @@ def main() -> int:
         return command_watch(argv)
     if cmd == "speed":
         return command_speed(argv)
-    if cmd == "replay":
-        return command_replay(argv)
     if cmd == "report":
         return command_report(argv)
     if cmd == "validated":
