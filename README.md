@@ -4,14 +4,13 @@ OliverCode is a harness for Claude Code. It runs Claude Code headless on your si
 
 ## What it is for
 
-OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows six rules:
+OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows five rules:
 
 1. Find every place that does the job before changing it, whether it is code, a test, a rule, a guide or a setting
 2. Rewrite it whole, so one new version replaces the old ones. A small fix stays small once no other place needs it
 3. Say each rule once, in code, which tells the agent before it starts and then checks the work
 4. Prove what can do harm, such as lost money or data, a leaked secret or a wrong push
 5. Add weight only for a named new ability
-6. A shrink states its floor against a 60% cut and proves what stops it going lower
 
 | Stage | What it does |
 | --- | --- |

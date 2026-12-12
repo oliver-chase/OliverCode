@@ -20,7 +20,7 @@ A generated report or cache is ignored and never tracked. Downstream repos inher
 
 ## Execution
 
-Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec. The six rules every stage follows, and what each stage does with them, are in `scripts/lib/standard.py`.
+Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec. The five rules every stage follows, and what each stage does with them, are in `scripts/lib/standard.py`.
 
 1. **Measure the gap.** Count what exists, run what runs and read the live code and what calls it
 2. **Write the spec** as a story in the repo's board before any code: the failure it prevents, what is in scope and out, and the watch-out

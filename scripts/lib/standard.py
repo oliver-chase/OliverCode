@@ -1,16 +1,14 @@
-"""The one standard every stage follows: six rules and a short section each for the builder, the reader and the audit, said only here.
+"""The one standard every stage follows: five rules and a short section each for the builder, the reader and the audit, said only here.
 The refusals build their messages from the same words. `python3 standard.py build|read|audit` prints a stage's text."""
 
 import sys
 
-FLOOR_TARGET = "60%"  # the owner's cut target: a shrink's Floor line names it, and check_story_format reads it
-RULES = f"""The standard, for every stage:
+RULES = """The standard, for every stage:
 1. Find every place that does the job before changing it: code, tests, rules, guides and settings
 2. Rewrite it whole, so one version replaces the old ones in the same change. A small fix stays small, after a check that no other place needs it
 3. Say it once, in code: the agent is told before it starts, and the same code does the checking
 4. Prove what can do harm: lost data or money, a leaked secret, a wrong send, publish or push, spend past a limit, a skipped safety refusal
-5. Come out no bigger without a reason: a change that adds weight names the new ability it buys
-6. A shrink states its floor against the owner's target of {FLOOR_TARGET} fewer, and proves what stops it going lower: the lines before and after, the target, the floor it reaches, and each test, function or section left above the target with the harm it guards or the caller that needs it"""
+5. Come out no bigger without a reason: a change that adds weight names the new ability it buys"""
 
 # the words each refusal uses, which cmd_land, land_gate and drain_story write their messages from
 DIRTY = "has uncommitted files"
@@ -57,7 +55,6 @@ READ = f"""Your stage is the read. Check that the diff does what the story's sce
 - A wording or removal scenario that a live command proves needs no test
 - A line added to docs/AUDIT-ACCEPTED.md accepts only a row already accepted in the function's old file, or a reason that holds against the code
 - Never report style, ask to cut a safety check or ask for a document, link or docstring the code does not need
-- A shrink's floor, or its measured lines before and after, that the diff contradicts is a finding
 - Open the file when the diff cannot settle a point, or was cut: a doubt you did not check is no finding"""
 
 AUDIT = f"""Your stage is the audit.
@@ -71,7 +68,7 @@ STAGES = {"build": BUILD, "read": READ, "audit": AUDIT}
 
 
 def text(stage: str) -> str:
-    """The six rules and the stage's own section."""
+    """The five rules and the stage's own section."""
     return f"{RULES}\n\n{STAGES[stage]}"
 
 

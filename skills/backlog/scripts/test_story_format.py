@@ -234,19 +234,3 @@ class NamesAnotherRepo(unittest.TestCase):
             self.assertEqual(sf.name_problems(text, "o/OliverCode", None), [])
 
 
-class FloorLine(unittest.TestCase):
-    """A new shrink story states its floor against the owner's 60% target; a story that adds or fixes behavior needs none."""
-
-    def shrink(self):
-        return body("story-good.body").replace("a failed nightly backup to message me the same day", "the dead code to be removed")
-
-    def test_a_new_shrink_story_without_a_floor_line_is_refused_and_a_floor_line_passes(self):
-        self.assertIn("Floor line", parts_of(self.shrink(), new=True))
-        floor = "Floor: 3,525 lines now. The target is 60% fewer, 1,410 lines. The floor is 2,100 lines, because each kept test guards a refusal."
-        self.assertNotIn("Floor line", parts_of(self.shrink() + f"\n{floor}\n", new=True))
-        for line in ("Floor: 3,525 lines now.", "Floor: 3,525 lines now, 60% fewer, floor 2,100.", "Floor: the floor is 2,100 lines, because x"):
-            self.assertIn("Floor line", parts_of(self.shrink() + f"\n{line}\n", new=True), line)
-
-    def test_a_title_that_shrinks_code_needs_the_line_and_a_story_that_adds_behavior_does_not(self):
-        self.assertIn("Floor line", parts_of(body("story-good.body"), new=True, title="Remove the stale docs"))
-        self.assertNotIn("Floor line", parts_of(body("story-good.body"), new=True, title="Show the status"))

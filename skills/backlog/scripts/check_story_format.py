@@ -6,7 +6,7 @@ Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Pr
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable and Left out lines, and a Floor line when it shrinks code. `--config` names the repo the story
+for the first time and requires a story's Repeatable and Left out lines. `--config` names the repo the story
 changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
 change and a `Tests: none|add|change|new ...` line.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 # the origin slug and the open-stories read
-from lib import backlog_setup, intake, limits, standard  # noqa: E402
+from lib import backlog_setup, intake, limits  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
@@ -45,8 +45,6 @@ REPLACES = re.compile(r"\b(?:replac(?:es|ing|ed|e)|rework(?:s|ing|ed)?)\b(?!\s+(
 DELETES_LINE = re.compile(r"^[ \t*-]*Deletes:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what goes, or nothing and why
 REPEATABLE_LINE = re.compile(r"^[ \t*-]*Repeatable:[ \t*]*(?:yes|no)\b[^\w\n]*\w", re.I | re.M)  # an answer and its reason
 LEFT_OUT_LINE = re.compile(r"^[ \t*-]*Left out:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what a larger version adds, not a bare none
-# a shrink's lines now, the owner's target, the floor it reaches, and what stops it going lower
-FLOOR_LINE = re.compile(rf"^[ \t*-]*Floor:[^\n]*?\b\d[\d,]*\s+lines\s+now\b[^\n]*?\b{re.escape(standard.FLOOR_TARGET)}[^\n]*?\bbecause\s+\S", re.I | re.M)
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
 ASK_TEXT = re.compile(r"\bAs (?:the|an?)\s.*?\bI want\s+(.*?)(?=,?\s*\bso that\b|\n\s*\n|\Z)", re.I | re.S)
 SCENARIO_LINE = re.compile(r"^\s*(?:Scenario(?: Outline)?:|Given\b|When\b|Then\b|And\b|But\b).*$", re.M)
@@ -162,7 +160,7 @@ def named_code(body, answer):
     return any(n in where for n in names)
 
 
-def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, title=""):
+def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
     A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
@@ -171,7 +169,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
-    `new=True` requires a story's Repeatable and Left out lines, and a Floor line when its title or ask shrinks code; only the
+    `new=True` requires a story's Repeatable and Left out lines; only the
     command's `--new` sets it, so a filed story is not judged.
     """
     problems = []
@@ -215,9 +213,6 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     if new and kind == "Story" and not LEFT_OUT_LINE.search(body):
         problems.append(("Left out line", "add `Left out: <what a larger version would add>, because <why it is left out>`, "
                                           "as in " + TEMPLATE))
-    if new and kind == "Story" and intake.shrinks(title, body) and not FLOOR_LINE.search(body):
-        problems.append(("Floor line", f"add `Floor: N lines now. The target is {standard.FLOOR_TARGET} fewer, M lines. The floor is K lines, "
-                                       "because <what stops it going lower>.`, as in " + TEMPLATE))
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
@@ -305,7 +300,7 @@ def main(argv=None):
     ap.add_argument("body_file", nargs="?", default="-", help="issue body file, or - for stdin")
     ap.add_argument("--title", default="", help="issue title, so a rewrite of a filed story is no overlap with itself")
     ap.add_argument("--offline", action="store_true", help="skip the read of open stories that lists the overlaps")
-    ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable, Left out and, when it shrinks, Floor lines")
+    ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable and Left out lines")
     ap.add_argument("--config", help="the backlog config of the repo the story changes; without it the repo is the current directory's")
     args = ap.parse_args(argv)
     try:
@@ -321,7 +316,7 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as e:
         print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
         return 2
-    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new, title=args.title)
+    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new)
     problems += name_problems(body, slug, root)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):
