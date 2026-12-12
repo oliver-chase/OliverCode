@@ -366,6 +366,15 @@ class TestLand(Base):
         self.assertIn("noisy-detail", log)
         self.assertIn("gate 'smoke' started", log)
 
+    def test_a_validation_that_litters_an_untracked_folder_never_dirties_the_worktree_for_a_later_land(self):  # #2931
+        (self.wt / "scripts" / "validate.sh").write_text("mkdir -p debris-leftover && touch debris-leftover/f\nexit 1\n")
+        git(self.wt, "commit", "-qam", "a validation that litters and fails")
+        for _ in range(2):  # a stale dirty-worktree refusal would replace validate-failed on the second land
+            out = self.blocked()
+            self.assertIn("RESULT validate-failed", out)
+            self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
+            self.assertFalse((self.wt / "debris-leftover").exists())
+
 
 class TestLandChatTelemetry(Base):
     """A chat landing writes run-log rows from the session's transcripts (#1533)."""

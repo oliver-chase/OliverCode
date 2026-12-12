@@ -30,6 +30,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,10 +74,29 @@ class _Stop(Exception):
     """Ends a landing from inside its validation with the result word it carries."""
 
 
+def _untracked(wt: Path) -> set[str]:
+    """The `?? path` entries of `git status --porcelain` in wt, a directory's kept whole."""
+    return {line[3:] for line in gitfiles.run(wt, "status", "--porcelain").stdout.splitlines() if line.startswith("??")}
+
+
+def _clean_debris(wt: Path, before: set[str]) -> list[str]:
+    """Remove every path newly untracked since `before` (a read taken just ahead of the validation command), so a scratch folder a killed
+    test left behind is gone before it can dirty a later land's worktree check (#2931). Returns what it removed, sorted."""
+    left = sorted(_untracked(wt) - before)
+    for path in left:
+        target = wt / path.rstrip("/")
+        if not target.is_symlink() and target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        else:
+            target.unlink(missing_ok=True)
+    return left
+
+
 def _validates(wt: Path, log, after_wait=None) -> bool:
     """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit. Every
     line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
-    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log."""
+    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log.
+    Whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
         log.flush()
@@ -86,6 +106,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         with agent_loop.turn(waiting) as (waited, env):
             if waited and after_wait and after_wait(waited):
                 return True
+            before = _untracked(wt)
             began, output, code = time.monotonic(), [], None
             try:
                 with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
@@ -100,6 +121,8 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                     log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
             except OSError as exc:
                 log.write(f"validate: {exc}\n")
+            if left := _clean_debris(wt, before):
+                log.write(f"validate: removed its own untracked {', '.join(left)}\n")
             if code is not None:  # a command that never started has no exit code, so it gets no row
                 text = "".join(output)
                 tail = agent_loop.gate_tail(text)
