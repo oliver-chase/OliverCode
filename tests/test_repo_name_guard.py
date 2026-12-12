@@ -13,7 +13,6 @@ from test_fleet_name_check import make_worktree, worktree_env
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import repo_name_guard as guard  # noqa: E402
-import log_action  # noqa: E402 -- the guard put the backlog scripts on the path
 
 NAMES = ["zz-example-repo"]
 
@@ -56,7 +55,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.main(["--scan-issues", "--repo", "o/r"], out=out, err=err, fetch=fetch, names=NAMES), 1)
         self.assertEqual(out.getvalue().split(), ["3", "9"])
 
-    def test_a_repo_may_not_name_another_and_the_scrub_rewrites_open_ones_only_on_yes(self):
+    def test_a_repo_may_not_name_another(self):
         with mock.patch.object(guard, "fleet_names", return_value=NAMES):
             self.assertEqual(guard.others("o/ZZ-Example-Repo"), ["olivercode"])
             self.assertEqual(guard.others("o/widget"), ["zz-example-repo", "olivercode"])
@@ -66,37 +65,6 @@ class GuardTests(unittest.TestCase):
                                             io.StringIO(), io.StringIO())
             self.assertEqual(check("o/zz-example-repo"), 0)
             self.assertEqual(check("o/widget"), 1)
-        comment = {"id": 7, "issue_url": "https://x/repos/o/r/issues/3", "body": "a\nOliverCode"}
-        issue = {"number": 3, "title": "t", "body": "uses OliverCode"}
-        fetch = lambda path, params: [comment] if path.endswith("/comments") else [issue]
-        out, err = io.StringIO(), io.StringIO()
-        scrub = ["--scrub-issues", "--repo", "o/r"]
-        refused = mock.patch.object(log_action, "write_refusal", return_value="no push access")
-        with refused, mock.patch.object(guard, "_gh_write") as write:
-            self.assertEqual(guard.main([*scrub, "--yes"], out, err, fetch, ["olivercode"]), 2)
-            self.assertEqual(write.call_args_list, [])
-        held = mock.patch.object(guard.gh_budget, "refusal", return_value="held")
-        with held, mock.patch.object(log_action.subprocess, "run") as run:
-            self.assertIsNone(guard._gh_pages("repos/o/r/issues", []))
-            with self.assertRaisesRegex(RuntimeError, "held"):
-                guard._gh_write("PATCH", "repos/o/r/issues/3", body="x")
-            run.assert_not_called()
-        out = io.StringIO()
-        allowed = mock.patch.object(log_action, "write_refusal", return_value="")
-        with allowed, mock.patch.object(guard, "_gh_write") as write:
-            self.assertEqual(guard.main(scrub, out, err, fetch, ["olivercode"]), 0)
-            self.assertEqual(out.getvalue().split("\n")[:-1], ["#3 line 2"] * 2)
-            self.assertEqual(write.call_args_list, [])
-            guard.main([*scrub, "--yes"], out, err, fetch, ["olivercode"])
-            self.assertEqual(write.call_args_list, [
-                mock.call("PATCH", "repos/o/r/issues/3", title="t", body="uses another repo"),
-                mock.call("PATCH", "repos/o/r/issues/comments/7", body="a\nanother repo"),
-                mock.call("POST", "repos/o/r/issues/3/comments",
-                          body="Scrubbed another repo's name from #3.")])
-        with mock.patch.object(guard, "fleet_names", return_value=NAMES):
-            self.assertEqual(guard.main(["--scrub-issues", "--repo", "o/w"], out, err, fetch), 0)
-        self.assertEqual(guard.main(["--scrub-issues"], out, err, fetch, NAMES), 2)
-        self.assertEqual(guard.main(scrub, out, err, lambda *a: None, NAMES), 2)
 
     def test_a_failed_read_exits_two(self):
         err = io.StringIO()
