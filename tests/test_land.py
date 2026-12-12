@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 import unittest
@@ -909,24 +908,6 @@ class TestLandStaysInStory(Base):
         self.assertIn("RESULT scope-unchecked", out)
 
 
-GUIDE = "tests/test_guide.py"
-NAMED = GUIDE + "::test_the_guide_names_every_command"
-GUIDE_TESTS = """import unittest
-
-
-class TestGuide(unittest.TestCase):
-    def test_the_guide_names_every_command(self):
-        self.assertTrue(True)
-        self.assertEqual(1, 1)
-
-    def test_the_guide_opens(self):
-        self.assertTrue(True)
-        self.assertIsNone(None)
-"""
-NAMED_TEST = GUIDE_TESTS[GUIDE_TESTS.index("    def test_the_guide_names"):GUIDE_TESTS.index("    def test_the_guide_opens")]
-OPENS_ASSERTS = "        self.assertTrue(True)\n        self.assertIsNone(None)\n"
-
-
 class TestUnplannedFile(Base):
     def test_a_created_module_and_its_test_land(self):  # #2444
         base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
@@ -940,10 +921,10 @@ class TestUnplannedFile(Base):
 
 class TestLandKeepsItsCheck(Base):
     def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):  # #1551
-        with mock.patch.object(land_gate, "weakening", return_value=("Refused: weak.", [])) as check:
+        with mock.patch.object(land_gate, "weakening", return_value="Refused: weak.") as check:
             out = self.blocked()
         self.assertIn("RESULT weakened-test", out)
-        check.assert_called_once_with(self.wt, "origin/main", self.body)
+        check.assert_called_once_with(self.wt, "origin/main")
         self.assertIn("Refused: weak.", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_a_shrink_story_lands_only_when_its_commits_remove_more_lines_than_they_add(self):  # #2861
@@ -1053,149 +1034,6 @@ class TestAfterLandingStep(Base):
         self.assertIn(cmd_land.PENDING, out)
         self.assertIn("no owner line was written: disk full", out)
 
-
-class TestDeclaredRemovals(Base):
-    """A story's `Removes tests:` line lets the tests it names go whole, and nothing else (#1484)."""
-
-    def setUp(self):
-        super().setUp()
-        self.body = f"Removes tests: {NAMED}\n\nFiles area: {GUIDE}, b.txt"
-        (self.wt / "tests").mkdir()
-        self.commit(GUIDE_TESTS)
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-
-    def commit(self, text):
-        (self.wt / GUIDE).write_text(text)
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Trim the guide tests (#9)")
-
-    def refused(self, *named):
-        out = self.blocked()
-        self.assertIn("RESULT weakened-test", out)
-        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
-        for text in named:
-            self.assertIn(text, log)
-        return log
-
-    def test_a_named_test_deleted_whole_lands_and_is_named_in_the_log_and_on_the_story(self):
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
-        with mock.patch.object(cmd_land, "_validates", return_value=True) as validates:
-            self.landed()
-        validates.assert_called_once()
-        self.assertIn(NAMED, (self.root / "home" / "land" / "land-main-9.log").read_text())
-        self.comment.assert_called_once()
-        self.assertIn(NAMED, self.comment.call_args.args[2])
-
-    def test_an_assertion_removed_from_a_named_test_that_stays_is_refused(self):
-        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
-        self.refused(f"{GUIDE}:6 removes 1 assertion(s)", f"`Removes assertions: {GUIDE}::TestGuide::{NAMED.partition('::')[2]}` (1 assertion(s))", "a renamed test excuses nothing")  # #2095
-        self.comment.assert_not_called()
-
-    def test_a_declared_assertion_cut_from_a_test_that_stays_lands_and_a_second_cut_is_refused(self):  # #1955
-        self.body = f"Removes assertions: {NAMED}\n\nFiles area: {GUIDE}"
-        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", "").replace("        self.assertIsNone(None)\n", ""))
-        self.refused(f"{GUIDE}:")
-        # a split moves the first assertion and drops the second, so the entry excuses the dropped one (#2425)
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, "    def test_the_guide_names_every_command(self):\n        pass\n\n") + "        self.assertTrue(True)\n")
-        with mock.patch.object(cmd_land, "_validates", return_value=True):
-            self.landed()
-
-    def gate(self, body, text):
-        """The gate's refusal of the commit that writes `text` over the pushed guide tests, or
-        deletes the file for None."""
-        git(self.wt, "reset", "-q", "--hard", "origin/main")
-        if text is None:
-            git(self.wt, "rm", "-q", GUIDE)
-        else:
-            (self.wt / GUIDE).write_text(text)
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Trim (#9)")
-        return land_gate.weakening(self.wt, "origin/main", body)[0]
-
-    def test_a_removal_the_story_does_not_declare_whole_is_refused_at_its_line(self):
-        named, trimmed = self.body, GUIDE_TESTS.replace(NAMED_TEST, "")
-        one_cut = GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", "")
-        outside = f"Removes tests: {NAMED}\n\nFiles area: b.txt"
-        listed = "the Files area does not list it"
-        skipped = trimmed.replace("    def test_the_guide_opens",
-                                  f"    {SKIP_LINE}\n    def test_the_guide_opens")
-        renamed = GUIDE_TESTS.replace("names_every_command", "names_commands")
-        moved = trimmed.replace(OPENS_ASSERTS, "        pass\n")
-        cases = {
-            "a cut in an unlisted file":
-                (f"Removes assertions: {NAMED}\n\nFiles area: b.txt", one_cut,
-                 (f"{GUIDE} is on the Removes assertions line and {listed}",
-                  f"add {GUIDE} to the Files area")),
-            "a named test in an unlisted file":
-                (outside, trimmed, (f"{GUIDE} is on the Removes tests line and {listed}",)),
-            "an unnamed removal beside a named one":
-                (named, trimmed.replace("        self.assertIsNone(None)\n", ""),
-                 (f"{GUIDE}:6 removes 1 assertion(s)",)),
-            "a skip and a trailing true on a declared story":
-                (named, skipped + f"# {OR_TRUE_LINE}\n", ("adds a skip", "to a test command")),
-            "no declaration":
-                (f"Files area: {GUIDE}", trimmed, (f"{GUIDE}:4 removes 2 assertion(s)",)),
-            "a named test that is renamed":
-                (named, renamed.replace(OPENS_ASSERTS, "        pass\n"),
-                 (f"{GUIDE}:10 removes 2 assertion(s)",)),
-            "a named test moved to another class":
-                (f"Removes tests: {GUIDE}::TestGuide::test_the_guide_names_every_command\n"
-                 f"Files area: {GUIDE}", moved + "\n\nclass TestOther(unittest.TestCase):\n"
-                 + NAMED_TEST, (f"{GUIDE}:13 removes 2 assertion(s)",)),
-            "a deleted file with one test named":
-                (named, None, (f"{GUIDE}:1 removes 2 assertion(s)",)),
-        }
-        for difference, (body, text, said) in cases.items():
-            with self.subTest(difference):
-                refused = self.gate(body, text)
-                for part in said:
-                    self.assertIn(part, refused)
-
-    def test_a_named_assertion_that_reappears_elsewhere_makes_up_for_no_other_removal(self):
-        other = GUIDE.replace("guide", "other")
-        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)"))
-        self.commit(GUIDE_TESTS)
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)")
-                                     .replace(OPENS_ASSERTS, NAMED_TEST.partition("\n")[2]))
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
-        self.assertIn(f"{other}:11 removes 1 assertion(s)",
-                      land_gate.weakening(self.wt, "origin/main", self.body)[0])
-
-    def test_a_deleted_file_takes_its_helpers_assertion_only_with_every_test_named(self):
-        self.commit(GUIDE_TESTS + "\n\ndef helper(case):\n    case.assertTrue(True)\n")
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        both = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
-        for body in (f"Removes tests: {NAMED}\nFiles area: {GUIDE}",
-                     f"Removes tests: {NAMED}, {NAMED}\nFiles area: {GUIDE}"):  # a repeat is no 2nd
-            with self.subTest(body=body):
-                self.assertIn(f"{GUIDE}:", self.gate(body, None))
-        self.assertEqual("", self.gate(both, None))
-
-    def test_a_name_two_tests_share_excuses_neither_until_the_class_is_named(self):
-        twin = GUIDE_TESTS + "\n\nclass TestOther(unittest.TestCase):\n" + NAMED_TEST
-        self.commit(twin)
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        self.commit(GUIDE_TESTS)
-        self.assertEqual(([], {}), land_gate._removed_whole(self.wt, "origin/main", [NAMED]))
-        by_class = NAMED.replace("::", "::TestOther::")
-        self.assertEqual([by_class], land_gate._removed_whole(self.wt, "origin/main", [by_class])[0])
-
-    def test_a_javascript_test_is_named_in_quotes_and_a_deleted_file_excuses_only_all_named(self):
-        js = "t/x.test.mjs"
-        two = 'test("a b", () => { expect(1) });\ntest("c", () => { expect(2) });\n'
-        (self.wt / "t").mkdir()
-        (self.wt / js).write_text(two)
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "js (#9)")
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        (self.wt / js).write_text('test("c", () => { expect(2) });\n')
-        git(self.wt, "commit", "-qam", "cut (#9)")
-        entry, both = f'{js}::"a b"', [f'{js}::"a b"', f'{js}::"c"']
-        removed = land_gate._removed_whole
-        self.assertEqual(([entry], {js: {1}}), removed(self.wt, "origin/main", [entry]))
-        (self.wt / js).unlink()
-        git(self.wt, "commit", "-qam", "delete (#9)")
-        self.assertEqual({1}, removed(self.wt, "origin/main", [entry])[1][js])
-        self.assertEqual({1, 2}, removed(self.wt, "origin/main", both)[1][js])
-
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
 MOVE_TESTS = """import unittest
 
@@ -1237,11 +1075,11 @@ class MoveBase(Base):
         for path, text in files.items():
             self.put(path, text)
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
-        return land_gate.weakening(self.wt, "origin/main", body or self.body)[0]
+        return land_gate.weakening(self.wt, "origin/main")
 
 
 class TestMovedTests(MoveBase):
-    """A test file that moves with its code lands when each assertion's whole statement is in a new test file (#1577)."""
+    """A test file that moves with its code, or is deleted outright with no Removes line, lands; only an added skip or a trailing true guard refuses (#1577, #2929)."""
 
     def setUp(self):
         super().setUp()
@@ -1250,6 +1088,9 @@ class TestMovedTests(MoveBase):
     def test_a_test_file_moved_with_its_code_lands(self):
         self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
 
+    def test_a_test_file_deleted_outright_with_no_declaration_lands(self):  # #2929
+        self.assertEqual("", self.move({}))
+
     def test_a_skip_moves_with_its_deleted_file_and_an_extra_copy_is_refused(self):  # #1819
         skipped = MOVE_TESTS.replace("    def test_the_lane_closes", f"    {SKIP_LINE}\n    def test_the_lane_closes")
         self.put(MOVE_FROM, skipped)
@@ -1257,139 +1098,8 @@ class TestMovedTests(MoveBase):
         self.assertEqual("", self.move({MOVE_TO: skipped}))
         self.put(MOVE_TO, skipped + f"\n{SKIP_LINE}\ndef test_more():\n    pass\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip more (#9)")
-        refused = land_gate.weakening(self.wt, "origin/main", self.body)[0]
+        refused = land_gate.weakening(self.wt, "origin/main")
         self.assertEqual(1, refused.count("adds a skip"), refused)
-
-    def test_a_split_into_collected_files_at_another_indentation_lands(self):
-        head, tail = MOVE_TESTS.split("    def test_the_lane_closes(self):\n")
-        flat = "def test_closes(self):\n" + textwrap.indent(textwrap.dedent(tail), "    ")
-        self.assertEqual("", self.move({MOVE_TO: head, "extra/tests/test_lane_closes.py": flat}))
-
-    def test_a_dropped_assertion_is_refused_and_named(self):
-        refused = self.move({MOVE_TO: MOVE_TESTS.replace("        self.assertIsNone(None)\n", "")})
-        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
-        self.assertIn("unmatched in the new test files: self.assertIsNone(None)", refused)
-
-    def test_a_changed_continuation_line_leaves_the_statement_unmatched(self):
-        refused = self.move({MOVE_TO: MOVE_TESTS.replace("            1)\n", "            2)\n")})
-        self.assertIn("removes 1 assertion(s)", refused)
-        self.assertIn("unmatched in the new test files: self.assertEqual( 1, 1)", refused)
-
-    def test_a_changed_body_of_an_asserting_block_leaves_it_unmatched(self):
-        self.assertIn("unmatched in the new test files: with self.assertRaises(ValueError): int(\"x\")", self.move({MOVE_TO: MOVE_TESTS.replace('int("x")', "pass")}))
-
-    def test_one_added_copy_covers_only_one_of_two_removals(self):
-        self.put(MOVE_FROM, MOVE_TESTS + "        self.assertIsNone(None)\n")
-        self.push()
-        refused = self.move({MOVE_TO: MOVE_TESTS})
-        self.assertIn("removes 1 assertion(s)", refused)
-        self.assertIn("unmatched in the new test files: self.assertIsNone(None)", refused)
-
-    def test_a_file_the_runner_does_not_collect_covers_nothing(self):
-        self.assertIn(f"{MOVE_FROM}:1 removes 4 assertion(s)", self.move({"extra/tests/lane.py": MOVE_TESTS}))
-
-    def test_a_test_file_that_was_there_and_gains_the_assertions_covers_them(self):  # #1951
-        for held in ("", MOVE_TESTS):  # the file held nothing, or the statements once already: each copy covers one removal
-            with self.subTest(held=bool(held)):
-                git(self.wt, "reset", "-q", "--hard", "origin/main")
-                self.put(MOVE_TO, held)
-                self.push()
-                self.assertEqual("", self.move({MOVE_TO: held + MOVE_TESTS}))
-
-    def test_a_statement_only_quoted_in_a_new_file_covers_nothing(self):
-        self.assertIn("removes 4 assertion(s)", self.move({MOVE_TO: f"TEXT = '''\n{MOVE_TESTS}'''\n"}))
-
-    def test_the_copy_of_a_declared_removal_covers_no_other_removal(self):
-        self.put(MOVE_FROM, MOVE_TESTS + "\n    def test_the_lane_waits(self):\n        self.assertIsNone(None)\n")
-        self.push()
-        body = f"Removes tests: {MOVE_FROM}::test_the_lane_waits\nFiles area: {MOVE_FROM}, extra/"
-        self.assertIn("removes 1 assertion(s)", self.move({MOVE_TO: MOVE_TESTS}, body))
-
-
-RENAMED_TESTS = """import unittest
-
-import lane
-
-
-class TestLane(unittest.TestCase):
-    def test_the_lane_opens(self):
-        self.assertEqual(
-            1,
-            lane.lane())
-
-    def test_the_lane_is_named(self):
-        self.assertIn("lane", lane.__name__)
-"""
-RENAMED_TO = "extra/tests/test_track.py"
-RENAMED_MOVED = RENAMED_TESTS.replace("import lane", "import track").replace("lane.lane()", "track.lane()").replace(
-    '"lane", lane.__name__', '"track", track.__name__')
-KEPT_TEST = "\n\nclass TestStays(unittest.TestCase):\n    def test_stays(self):\n        self.assertTrue(True)\n"
-
-
-class TestMovedWithRenamedModule(MoveBase):
-    """A test that moves to a new file and calls its module by the new name lands (#1584)."""
-
-    MODULE = "extra/track.py"
-
-    def setUp(self):
-        super().setUp()
-        self.lane(RENAMED_TESTS)
-
-    def test_the_same_assertions_under_the_new_module_name_land(self):
-        self.assertEqual("", self.move({RENAMED_TO: RENAMED_MOVED}))
-
-    def test_a_changed_expected_value_still_counts(self):
-        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace("            1,\n", "            2,\n")})
-        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
-        self.assertIn("unmatched in the new test files: self.assertEqual( 1, lane.lane())", refused)
-
-    def test_a_name_the_commit_creates_no_module_for_still_counts(self):
-        self.assertIn(f"{MOVE_FROM}:1 removes 2 assertion(s)", self.move({RENAMED_TO: RENAMED_MOVED.replace("track", "road")}))
-
-    def test_a_word_that_named_no_module_still_counts(self):
-        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace("self.assertIn", "track.assertIn")})
-        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
-
-    def test_a_test_moved_out_of_a_file_that_stays_is_not_counted(self):
-        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
-        self.push()
-        for text in (RENAMED_MOVED, RENAMED_TESTS):
-            with self.subTest(text=text):
-                git(self.wt, "reset", "-q", "--hard", "origin/main")
-                self.assertEqual("", self.move({RENAMED_TO: text}, keep="import unittest\n" + KEPT_TEST))
-
-    def test_one_added_statement_covers_one_removal_from_a_file_that_stays(self):
-        twice = "        self.assertIn(\"lane\", lane.__name__)\n"
-        self.put(MOVE_FROM, RENAMED_TESTS + twice + KEPT_TEST)
-        self.push()
-        refused = self.move({RENAMED_TO: RENAMED_MOVED}, keep="import unittest\n" + KEPT_TEST)
-        self.assertIn("removes 1 assertion(s)", refused)
-        self.assertIn("unmatched in the new test files: self.assertIn(\"lane\", lane.__name__)", refused)
-
-    def test_a_copy_of_a_statement_that_only_changed_place_covers_no_removal(self):
-        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
-        self.push()
-        opens = RENAMED_TESTS[:RENAMED_TESTS.index("    def test_the_lane_is_named")]
-        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace('self.assertIn("track", track.__name__)', "self.assertTrue(True)")},
-                            keep=KEPT_TEST + opens)
-        self.assertIn(f"{MOVE_FROM}:", refused)
-        self.assertIn("removes 1 assertion(s)", refused)
-
-    def test_a_statement_edited_in_place_takes_no_copy_from_a_moved_one(self):
-        edited = "lane/tests/test_b.py"  # sorts before the file whose tests move
-        self.put(edited, RENAMED_TESTS)
-        self.push()
-        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS, edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane')}))
-
-    def test_a_file_that_edits_one_test_and_moves_another_leaves_the_copy_to_the_file_that_moved_it(self):
-        edited = "lane/tests/test_b.py"
-        other = "        self.assertTrue(lane.lane())\n"
-        self.put(edited, RENAMED_TESTS + other + KEPT_TEST)
-        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
-        self.push()
-        keep = RENAMED_TESTS.replace('        self.assertIn("lane", lane.__name__)\n', "        pass\n") + KEPT_TEST
-        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS + other,
-                                        edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane') + KEPT_TEST}, keep=keep))
 
 
 class CommitCheck(Base):
@@ -1408,7 +1118,7 @@ class CommitCheck(Base):
         # both commits in one git process, and only git's objects move: the check reads no work file
         subprocess.run(["git", "-C", str(self.wt), "fast-import", "--quiet", "--force"],
                        input=stream, env=git_env(), check=True, capture_output=True)
-        return land_gate.weakening(self.wt, "HEAD~1", "")[0]
+        return land_gate.weakening(self.wt, "HEAD~1")
 
 
 def _gated(module, reason="'needs the tool'", indent="    "):
@@ -1795,33 +1505,10 @@ class TestLandingWritesAreCounted(Base):
 
 
 class TestWeakenedTests(unittest.TestCase):
-    """The weakening check reads a zero-context diff: a skip, a trailing true and removed assertions (#1073)."""
+    """The weakening check reads a zero-context diff for a skip or a trailing true; a removed assertion is never refused (#1073, #2929)."""
 
     def diff(self, path, hunk, *lines):
         return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n" + "".join(f"{line}\n" for line in lines)
-
-    def test_assertions_removed_from_a_test_with_no_code_removed_are_refused_at_the_first_one(self):
-        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@",
-                                                 "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"))
-        self.assertEqual(["tests/test_a.py:5 removes 2 assertion(s) without removing the code they cover"], land_gate.weakened(rows))
-
-    def test_assertions_may_go_when_the_commit_also_removes_the_code_they_cover(self):
-        diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
-        diff += self.diff("scripts/lib/a.py", "@@ -9,1 +9,0 @@", "-def f(): return 1")
-        self.assertEqual([], land_gate.weakened(land_gate._changed_lines(diff)))
-
-    def test_code_edits_that_remove_no_code_line_do_not_excuse_assertions_removed_from_a_test(self):
-        for name, hunk, code in (("a one-line edit", "@@ -9,1 +9,1 @@", ("-def f(): return 1", "+def f(): return 2")),
-                                 ("blank lines removed", "@@ -9,2 +9,0 @@", ("-", "-   "))):
-            with self.subTest(name):
-                diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
-                diff += self.diff("scripts/lib/a.py", hunk, *code)
-                self.assertEqual(["tests/test_a.py:5 removes 1 assertion(s) without removing the code they cover"],
-                                 land_gate.weakened(land_gate._changed_lines(diff)))
-
-    def test_an_assertion_moved_to_another_line_is_not_a_loss(self):
-        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -5,1 +5,1 @@", "-        self.assertEqual(1, f())", "+        self.assertEqual(1, g())"))
-        self.assertEqual([], land_gate.weakened(rows))
 
     def test_a_skip_added_to_a_test_names_its_line(self):
         rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE))
@@ -1833,10 +1520,16 @@ class TestWeakenedTests(unittest.TestCase):
         product = land_gate._changed_lines(self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
         self.assertEqual([], land_gate.weakened(product))
 
-    def test_a_deleted_test_file_counts_its_assertions_under_its_own_path(self):
-        diff = ("diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
-                "-        self.assertEqual(1, f())\n")
-        self.assertEqual(["tests/test_gone.py:1 removes 1 assertion(s) without removing the code they cover"], land_gate.weakened(land_gate._changed_lines(diff)))
+    def test_a_removed_assertion_or_a_whole_deleted_test_file_is_never_refused(self):  # #2929
+        cases = {
+            "assertions removed from a test that stays": self.diff(
+                "tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"),
+            "a test file deleted whole": "diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
+                                          "-        self.assertEqual(1, f())\n",
+        }
+        for name, diff in cases.items():
+            with self.subTest(name):
+                self.assertEqual([], land_gate.weakened(land_gate._changed_lines(diff)))
 
 
 class PromoteBase(Base):

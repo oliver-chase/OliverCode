@@ -85,8 +85,6 @@ def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str
         kept.append(f"#{add}")
     new = ", ".join(kept) + "." if kept else "none."
     return body[:line.start(1)] + new + body[line.end(1):], old, new
-REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
-CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 
 
 def is_rewrite(body: str) -> bool:
@@ -127,21 +125,6 @@ def _listed(line: re.Pattern, body: str) -> list[str]:
 def files_area(body: str) -> list[str]:
     """The paths on the story's `Files area:` line, or [] when it has none."""
     return _listed(AREA, body)
-
-
-def named_tests(line: re.Pattern, body: str) -> list[str]:
-    """The `file::test` names on every line `line` matches in a story body (REMOVES or CUTS), or [] when it has none."""
-    return [t for found in line.findall(body or "") for t in _tokens(found) if "::" in t]
-
-
-def removed_tests(body: str) -> list[str]:
-    """The `file::test` names on the story's `Removes tests:` lines, the tests it removes by design."""
-    return named_tests(REMOVES, body)
-
-
-def removed_assertions(body: str) -> list[str]:
-    """The `file::test` names on the story's `Removes assertions:` lines."""
-    return named_tests(CUTS, body)
 
 
 def folders(area: list[str], root) -> list[str]:

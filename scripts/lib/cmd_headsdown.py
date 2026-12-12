@@ -478,8 +478,7 @@ def refused_waiting(io, record: dict) -> list[str]:
             if n in open_ and reason.startswith("Close refused:"):
                 found.append(f"{name} landed and stays open: {reason.splitlines()[0]}")
             elif n in open_ and "weakened-test" in reason:
-                found.append(f"{name} needs the `Removes tests:` or `Removes assertions:` entry"
-                             " its refusal comment names")
+                found.append(f"{name} needs the skip or `|| true` its refusal comment names undone")
     return found
 
 

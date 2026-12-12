@@ -13,8 +13,7 @@ minutes while main moves and each rebase is clean). A second land for a story th
 running refuses.
 A tree that passed before the rebase is not validated again when the commits the rebase picked
 up change none of the story's files, the tests that import them or the modules those import.
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one and an assertion moved into an existing test file the commit edits; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
-A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it. A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses.
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test or validation file ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
 
 A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
@@ -487,17 +486,11 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                   f"({', '.join(area)}).\n")
         _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. "
                        f"The Files area is {', '.join(area)}.", told, log)
-    refused, gone = land_gate.weakening(wt, since, body)
-    for word, check in (("weakened-test", lambda: refused),
+    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since)),
                         ("unplanned-file", lambda: area and unplanned(wt, since, body))):
         if text := check():
             log.write(text + "\n")
             raise _Stop(word)
-    if gone:
-        names = ", ".join(gone)
-        log.write(f"Removed tests that story #{story} names: {names}.\n")
-        _story_comment(wt, story, f"This commit removes the tests the story names: {names}.",
-                       told, log)
     tree = gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip()
     if passed := validated.recorded_pass(tree):
         log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses "

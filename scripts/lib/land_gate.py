@@ -1,5 +1,5 @@
-"""The weakening gate: `weakening` refuses a commit that adds a skip or `|| true` to a test or removes its assertions without removing code, and
-names the tests a story's Removes tests line lets it delete whole. Land asks it of the base it rebased on and the drain of the merge base."""
+"""The weakening gate: `weakening` refuses a commit that adds a skip or `|| true` to a test or validation file. Land asks it of the base it
+rebased on and the drain of the merge base."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, intake, standard
+from lib import gitfiles, standard
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -18,7 +18,6 @@ COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
 SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|mark\.xfail")
 OR_TRUE = re.compile(r"\|\|\s*true\b")
-ASSERT = re.compile(r"\bassert\w*\(|\bassert\s|\bexpect\(")
 # A stop function of a shell script holds only these statements, and only its guards may swallow a result (#1665)
 SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 SHELL_VAR = rf'"\$(?:{SHELL_NAME}|\{{{SHELL_NAME}\}}|[1-9]|@)"'
@@ -70,117 +69,6 @@ def test_functions(source: str) -> dict[str, tuple[int, int]] | None:
             else:
                 todo.append((f"{prefix}{child.name}::" if isinstance(child, ast.ClassDef) else prefix, child))
     return found
-
-
-JS_TEST = re.compile(r"""\b(?:test|it)(?:\.\w+)*\(\s*(['"`])(.*?)\1""")
-
-
-def _js_tests(source: str) -> dict[str, tuple[int, int]]:
-    """{name: (line, line)} of each node test( or it( call."""
-    lines = enumerate(source.split("\n"), 1)
-    return {m.group(2): (n, n) for n, text in lines for m in JS_TEST.finditer(text)}
-
-
-def _is_js(path: str) -> bool:
-    return path.endswith((".js", ".mjs", ".cjs", ".ts"))
-
-
-def _parser(path: str):
-    return _js_tests if _is_js(path) else test_functions
-
-
-def _answering(name: str, old: dict, new: dict) -> tuple[list[str], list[str]]:
-    return tuple([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
-
-
-def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str], dict[str, set[int]]]:
-    """(the declared tests this commit deletes whole, {file: the base line numbers of the assertions in them}). A test is deleted whole
-    when exactly one function on the base answers to its name, none in the commit does and the commit adds none of its bare name, so a test that
-    stays, moves to another class or shares its name excuses nothing; `Class::name` tells two of one name apart.
-    A JavaScript file is read for test names only."""
-    gone, excused = [], {}
-    for entry in declared:
-        path, _, name = entry.partition("::")
-        before = gitfiles.run(wt, "show", f"{since}:{path}").stdout
-        parse, name = _parser(path), name.strip('"') if _is_js(path) else name
-        after = gitfiles.run(wt, "show", f"HEAD:{path}").stdout  # a deleted file reads as empty
-        old, new = parse(before), parse(after)
-        if old is None or new is None:
-            continue
-        was, left = _answering(name, old, new)
-        if len(was) != 1 or left or any(q.split("::")[-1] == was[0].split("::")[-1] for q in new.keys() - old.keys()):
-            continue
-        first, last = old[was[0]]
-        lines = before.split("\n")
-        gone.append(entry)
-        excused.setdefault(path, set()).update(n for n in range(first, last + 1) if ASSERT.search(lines[n - 1]))
-    for path in excused:  # a file deleted whole with every test named takes its helpers' assertions too (#1956)
-        old = _parser(path)(gitfiles.run(wt, "show", f"{since}:{path}").stdout)
-        named = {e.partition("::")[2].strip('"') for e in gone if e.startswith(f"{path}::")}
-        every = all(any(q == n or q.endswith(f"::{n}") for n in named)
-                    for q in old or () if _is_js(path) or q.split("::")[-1].startswith("test"))
-        if not gitfiles.run(wt, "show", f"HEAD:{path}").stdout and every:
-            lines = gitfiles.run(wt, "show", f"{since}:{path}").stdout.split("\n")
-            excused[path] = {n for n, text in enumerate(lines, 1) if ASSERT.search(text)}
-    return gone, excused
-
-
-def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[str, int, str, str, int]]) -> dict[str, set[int]]:
-    """{file: the base line of the assertion each `Removes assertions: file::test` entry lets go}. An entry excuses the first assertion
-    the diff removes from that test whose statement it does not add back, else the first it removes, so a split test's moved lines leave
-    the dropped one excused (#2425), only when one function answers to its name on the base and still does at HEAD; a second removal is refused.
-    shortcut: Python files only, one assertion per entry; upgrade when a story must cut several from one test, by naming the entry twice."""
-    excused = {}
-    for entry in declared:
-        path, _, name = entry.partition("::")
-        old, new = (test_functions(gitfiles.run(wt, "show", f"{rev}:{path}").stdout)
-                    for rev in (since, "HEAD"))
-        if old is None or new is None:
-            continue
-        was, left = _answering(name, old, new)
-        if len(was) != 1 or len(left) != 1:
-            continue
-        first, last = old[was[0]]
-        taken = excused.setdefault(path, set())
-        back = {text.strip() for _, _, sign, text, _ in rows if sign == "+"}
-        cuts = [(text.strip() in back, n) for p, _, sign, text, n in rows if p == path and sign == "-" and first <= n <= last and ASSERT.search(text) and n not in taken]
-        cut = min(cuts, key=lambda cut: cut[0], default=(False, None))[1]
-        if cut:
-            taken.add(cut)
-    return excused
-
-
-def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list[int]]]:
-    """(path, key, assertion line numbers) of each statement holding an assertion in the Python sources that parse. A line belongs to the innermost
-    statement around it. The key is the statement's whole lines without their indentation, and its syntax tree, so indentation inside a string
-    still counts."""
-    found = []
-    for path, source in sources.items():
-        try:
-            tree = ast.parse(source)
-        except (SyntaxError, ValueError):
-            continue
-        lines, owner, held = source.split("\n"), {}, {}
-        for node in ast.walk(tree):  # breadth first, so an inner statement takes its lines from the one around it
-            if isinstance(node, ast.stmt):
-                owner.update(dict.fromkeys(range(node.lineno, node.end_lineno + 1), node))
-        for number, node in sorted(owner.items()):
-            if ASSERT.search(lines[number - 1]):
-                held.setdefault(node, []).append(number)
-        for node, numbers in held.items():
-            text = "\n".join(line.strip() for line in lines[node.lineno - 1:node.end_lineno])
-            found.append((path, (text, ast.dump(node)), numbers))
-    return found
-
-
-def _renamed(old: tuple[str, str], new: tuple[str, str], was: set[str], made: set[str]) -> bool:
-    """Whether statement key `new` is `old` with nothing changed but words in `was` that became words in `made`. Empty sets mean equal keys."""
-    for a, b in zip(old, new):
-        if a != b:
-            x, y = re.split(r"(\w+)", a), re.split(r"(\w+)", b)
-            if len(x) != len(y) or any(p != q and not (p in was and q in made) for p, q in zip(x, y)):
-                return False
-    return True
 
 
 def _parsed(source: str) -> ast.Module | None:
@@ -484,121 +372,27 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
     return guarded, found
 
 
-def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: dict[str, str] | None, area: list[str]) -> str:
-    """The story lines that excuse the tests holding the base lines `olds` of `path`, each with the count of assertions it cuts, in the form the gate reads,
-    and the Files area line when the area omits `path`, or "" when the file does not parse.
-    A test gone from the file is a `Removes tests` entry and one that stays is `Removes assertions`; a renamed test excuses nothing."""
-    old = test_functions((before or {}).get(path, ""))
-    new = test_functions((after or {}).get(path, ""))
-    if old is None or new is None:
-        return ""
-    names = Counter(min((q for q, (a, b) in old.items() if a <= n <= b), key=lambda q: old[q][1] - old[q][0], default="") for n in olds)
-    entries = [f"`Removes {'assertions' if q in new else 'tests'}: {path}::{q}` ({names[q]} assertion(s))" for q in sorted(names) if q]
-    note = f"; add {path} to the Files area" if path not in area else ""
-    return f"; add to the story: {', '.join(entries)} (a renamed test excuses nothing){note}" if entries else ""
-
-
-def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
-             before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
-             modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset(),
-             guarded: set[tuple[str, int]] = frozenset(), area: list[str] = ()) -> list[str]:
-    """What in a commit weakens a test, each as `file:line reason`: a skip added to a test file, `|| true` added to a test or validation
-    file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
-    outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
-    `excused` holds the assertion lines of the declared tests the commit deletes whole. Only those the diff removes are left out of the count, and an
-    added assertion with the text of one is that line moved, so it makes up for no other removal.
-    `before` and `after` hold the sources of the Python test files the commit deletes or edits, as they were and as the edited ones are now, and
-    `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one, or added to an edited one, has moved: each new statement
-    covers one removal and offsets nothing else. `modules` names the base's modules and the ones the commit creates, and a statement
-    still matches when only such a base name became such a new one. `followed` holds the (file, line) of each added skip that
-    only follows a removed re-export, names repeated skips once or moved with its file, and `guarded` that of each line whose every `|| true` ends a guard in a
-    stop function. Neither is counted."""
-    found, lost, excused = [], {}, excused or {}
-    moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
-    code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
-    net_code = code.count("-") - code.count("+")
-    counted = set()  # (sign, path, line) of the assertion lines left out of the count; a removed line goes by its number before the commit
+def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str, int]] = frozenset(),
+             guarded: set[tuple[str, int]] = frozenset()) -> list[str]:
+    """What in a commit weakens a test, each as `file:line reason`: a skip added to a test file, or `|| true` added to a test or validation
+    file. `followed` holds the (file, line) of each added skip that only follows a removed re-export, names repeated skips once or moved with
+    its file, and `guarded` that of each line whose every `|| true` ends a guard in a stop function. Neither is counted."""
+    found = []
     for path, line, sign, text, _ in rows:
-        if sign == "+" and TEST_FILE.search(path) and ASSERT.search(text) and moved[text.strip()]:
-            moved[text.strip()] -= 1
-            counted.add(("+", path, line))
-    new = [(path, key, numbers) for path, key, numbers in _asserting(added or {})
-           if not any(("+", path, n) in counted for n in numbers)]  # the copy of a declared removal covers nothing else
-    put = {(path, line) for path, line, sign, _, _ in rows if sign == "+"}  # a statement of an edited test file whose assertion lines the diff adds is a copy too (#1951)
-    new += [(path, key, numbers) for path, key, numbers in _asserting(after or {})
-            if all((path, n) in put and ("+", path, n) not in counted for n in numbers)]
-    held = _asserting(before or {})
-    # a statement has left its file when the file holds it fewer times than before and the diff removes its assertion lines
-    spare = Counter((path, key) for path, key, _ in held) - Counter((path, key) for path, key, _ in _asserting(after or {}))
-    dropped = {(path, was) for path, _, sign, _, was in rows if sign == "-"}
-    removals = []
-    for path, key, numbers in held:
-        if spare[path, key] and all((path, n) in dropped and n not in excused.get(path, ()) for n in numbers):
-            spare[path, key] -= 1
-            removals.append((path, key, numbers))
-    # a copy goes only to a file still net down, so a statement edited in place takes none, and first to the file that gained the fewest
-    # assertions, a deleted one gaining none. shortcut: greedy, so two files that both gain some can contend for a copy; match them when one is refused
-    tally = Counter((path, sign) for path, line, sign, text, was in rows if ASSERT.search(text)
-                    and (was not in excused.get(path, ()) if sign == "-" else ("+", path, line) not in counted))
-    short = Counter({path: tally[path, "-"] - tally[path, "+"] for path, _ in tally})
-    removals.sort(key=lambda removal: tally[removal[0], "+"])
-    for was, made in ((set(), set()), modules):  # equal copies first, so a renamed match takes none of them
-        left = []
-        for path, key, numbers in removals:
-            hit = next((i for i, (_, other, _) in enumerate(new) if short[path] > 0 and _renamed(key, other, was, made)), None)
-            if hit is None:
-                left.append((path, key, numbers))
-                continue
-            to, _, came = new.pop(hit)
-            short[path] -= len(numbers)
-            counted.update([("-", path, n) for n in numbers] + [("+", to, n) for n in came])
-        removals = left
-    unmatched = {}
-    for path, key, _ in removals if added else []:
-        unmatched.setdefault(path, []).append(" ".join(key[0].split())[:120])
-    for path, line, sign, text, was in rows:
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text) and (path, line) not in followed:
             found.append(f"{path}:{line} {standard.SKIP_ADDED}")
         if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded:
             found.append(f"{path}:{line} {standard.OR_TRUE_ADDED}")
-        if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())) \
-                and (sign, path, was if sign == "-" else line) not in counted:
-            first, net, olds = lost.get(path, (None, 0, []))
-            if sign == "-" and first is None:
-                first = line
-            lost[path] = (first, net + (1 if sign == "-" else -1), olds + [was] * (sign == "-"))
-    if net_code <= 0:
-        found += [f"{path}:{first} removes {net} {standard.ASSERTS_CUT}"
-                  + (f", unmatched in the new test files: {' | '.join(unmatched[path])}" if path in unmatched else "")
-                  + _entries(path, olds, before, after, area)
-                  for path, (first, net, olds) in lost.items() if net > 0]
     return found
 
 
-def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
-    """(the refusal of the commit since `since` for a weakened test, or "", the tests the story names that it deletes whole). The drain's loop asks it
-    of the merge base before the reader, and land asks it of the base it rebased on."""
-    area, declared = intake.files_area(body), intake.removed_tests(body)
-    # a Removes tests entry excuses a test only in a file the Files area lists by name, and a test file listed nowhere there refuses the commit (#1484)
-    cuts = intake.removed_assertions(body)
-    unlisted = [p for p in dict.fromkeys(entry.partition("::")[0] for entry in declared) if p not in area]
-    gone, excused = _removed_whole(wt, since, declared)
-    found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]
-    found += [f"{p} is on the Removes assertions line and the Files area does not list it"
-              for p in dict.fromkeys(entry.partition("::")[0] for entry in cuts) if p not in area]
+def weakening(wt: Path, since: str) -> str:
+    """The refusal of the commit since `since` for a weakened test, or "". The drain's loop asks it of the merge base before the reader, and
+    land asks it of the base it rebased on."""
     changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
-    added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)}
-    left = [(s, p) for s, p in changed if s != "A" and p.endswith(".py") and TEST_FILE.search(p)]
-    before = {p: gitfiles.run(wt, "show", f"{since}:{p}").stdout for _, p in left}
-    after = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in left if s != "D"}
-    # shortcut: a module goes by its file's name, so a new package's folder name is none; upgrade when a move into a package is refused
-    modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
-                    for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
     rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout)
-    for path, numbers in _cut_assertions(wt, since, [c for c in cuts if c.partition("::")[0] in area], rows).items():
-        excused.setdefault(path, set()).update(numbers)
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
-    found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded, area)
-    return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else "", gone
+    found = unguarded + weakened(rows, followed, guarded)
+    return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else ""

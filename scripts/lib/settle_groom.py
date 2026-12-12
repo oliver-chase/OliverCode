@@ -26,7 +26,7 @@ GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read onc
                "MOVE: #N to P1 or P2 | a move between P1 and P2 so the run builds in a sound order\n"
                "BLOCK: #N by #M | N must wait for M, which is open and in this repo\n"
                "UNBLOCK: #N from #M | M is closed as completed and N still names it\n"
-               "DUPLICATE: #N of #M | every scenario, Files area path and Removes tests, Removes assertions, Creates and Renames line of N already stands word for word in M\n"
+               "DUPLICATE: #N of #M | every scenario, Files area path and Creates and Renames line of N already stands word for word in M\n"
                "ASK: #N | the question only the owner can answer | the option you recommend, for any other merge or cut, a change to or from P0, or the "
                "removal of an open blocker\n"
                "Reply with `VERDICT: groom` on the first line when you propose any operation, or `VERDICT: nothing` when none is needed, then the lines. "
@@ -111,7 +111,7 @@ def depends(fresh: dict, start: int, target: int, slug: str) -> bool:
 
 
 def same_work(dup: str, kept: str) -> bool:
-    """True when every scenario, Files area path and Removes tests, Creates and Renames line of `dup` already stands word for word in `kept` (#1667)."""
+    """True when every scenario, Files area path and Creates and Renames line of `dup` already stands word for word in `kept` (#1667)."""
     lines = dup.replace("\r\n", "\n").splitlines()  # each scenario as one text: its title line and the Given, When, Then and And lines under it
     steps = []
     for i, line in enumerate(lines):
@@ -127,7 +127,7 @@ def same_work(dup: str, kept: str) -> bool:
     if set(intake.files_area(dup)) - set(intake.files_area(kept)):
         return False
     dup_parts, kept_parts = frozen(dup), frozen(kept)
-    return all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Removes tests", "Removes assertions", "Renames", "Creates"))
+    return all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Renames", "Creates"))
 
 
 def groomable(io, issue: dict, snapshot: str | None) -> str:
@@ -236,7 +236,7 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     closed = io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"])
     if closed.returncode:
         return f"GitHub refused to close #{n}, so it stays open."
-    text = (f"Closed as a duplicate by the heads down run's backlog groom: every scenario, Files area path and Removes tests, Creates and Renames line of "
+    text = (f"Closed as a duplicate by the heads down run's backlog groom: every scenario, Files area path and Creates and Renames line of "
             f"this story already stands word for word in #{m}, which keeps the work.")
     io.comment(n, text)
     io.set_card(n, {"status": "Complete"})

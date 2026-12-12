@@ -22,9 +22,6 @@ open stories the repo's own people wrote (#1658). A not met verdict is queued fo
 
 A stop whose report says `n of m items` done, with some left, is split instead of judged (#2042): the story's finished part is commented on it, and each
 batch of at most 20 remaining scenarios is filed as a story of its own. No reviewer starts for it.
-
-A weakened-test refusal that names one `Removes` entry is fixed once, not judged (#2567): when the second reviewer agrees the story's Do list or scenarios
-already describe that test change, the entry goes above Files area and the card goes to Ready to build once more. A second refusal goes to the owner.
 """
 
 from __future__ import annotations
@@ -54,7 +51,7 @@ FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
 FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE|WAITS ON)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
 NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
-KEPT_LINES = ("Epic", "Blocked by", "Removes tests", "Removes assertions", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
+KEPT_LINES = ("Epic", "Blocked by", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
 FIELD_VALUE = re.compile(r"\b(Priority|Size|Work type):[ \t*]*(\w+)", re.I)
 SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.*?)\s*$", re.M)
 OWNER_CATEGORIES = "release, permission, spending, deleting, public change, account change or outside write"
@@ -63,7 +60,7 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "Removes tests, Removes assertions, Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path "
+               "Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path "
                "and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
@@ -93,8 +90,6 @@ SPLIT = "Split into smaller stories by the heads down run"  # how the comment on
 SPLIT_BATCH = 20  # the most scenarios one split story names (#2042)
 PROGRESS = re.compile(r"\b(\d+) of (\d+) items\b")  # a builder's report of the items it finished out of all (#2042)
 GHERKIN = re.compile(r"^```gherkin\n(.*?)^```", re.M | re.S)  # the fence a story's scenarios sit in (#2042)
-WEAK_HOLD = "its landing was refused for a weakened test"  # the hold a weakened-test refusal puts on a story's retry
-REMOVES_NAMED = re.compile(r"`((?:Removes (?:tests|assertions)): [^`]+)`")  # the entry a weakened-test refusal names for the story (#2567)
 FAULT = re.compile(r"Operation not permitted|triggers\.\w+ answered this builder's commit with \w+")  # what a stop says of the environment and not of its story
 
 
@@ -222,8 +217,6 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
     bodies = [body for body in (c.get("body") or "" for c in comments) if not body.startswith(drain_io.JUDGED)]
     if any(drain_story.SAVED in body for body in bodies):
         return "partial work is saved on its branch"
-    if any(f"{drain_io.REFUSED} weakened-test" in body for body in bodies):
-        return WEAK_HOLD
     return ""
 
 def has_security_label(issue: dict) -> bool:
@@ -380,43 +373,6 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
                   "This story stays in Backlog.")  # shortcut: a part filed before a refused one is not undone, so a later stop may file it twice
     return f"#{n} is split into {nums}"
 
-def fix_removes(repo: dict, io, issue: dict, comments: list, rows: list, second) -> bool:
-    """True once a weakened-test refusal's one Removes entry is added and the story is Ready."""
-    n, texts = issue["number"], [c.get("body") or "" for c in comments]
-    refusal = next((t for t in reversed(texts) if not t.startswith(drain_io.JUDGED)
-                    and f"{drain_io.REFUSED} weakened-test" in t), "")
-    named = REMOVES_NAMED.findall(refusal)
-    body = (issue.get("body") or "").replace("\r\n", "\n")
-    area = intake.AREA.search(body)
-    if len(named) != 1 or not area or named[0] in body or "to the Files area" in refusal:
-        return False
-    new = body[:area.start()] + f"{named[0]}\n" + body[area.start():]
-    policy = any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
-    if never_lifted(io.slug, n, policy, comments) not in ("", WEAK_HOLD) or check_body(
-            new, line_numbers=True, root=io.repo, files=True, fit=True):
-        return False
-    reply = second(f"The refusal names the entry `{named[0]}`, which the story's Do list or "
-                   f"scenarios already describe. The new body adds only that line, above Files "
-                   f"area:\n{new}")
-    word = reply and agent_loop.verdict_line(reply["text"], r"verdict (?:agree|disagree)")[0]
-    if (word != "verdict agree" or unsafe(reply["text"], repo)
-            or not NO_CHANGE.match(fields(reply["text"]).get("category", ""))):
-        return False
-    now = read_open(io) or {}  # the review took minutes, so the story is read again before writing
-    if (n not in now or (now[n].get("body") or "") != (issue.get("body") or "")
-            or left_alone(io, now[n], set(now)) or not write_body(io, n, new)):
-        return False
-    io.comment(n, f"{drain_io.JUDGED}, after a heads down run stopped this story. Its landing was "
-                  f"refused as a weakened test and named `{named[0]}`, and the second reviewer "
-                  "agrees that the story's Do list or scenarios already describe that test change. "
-                  "So the entry is added above Files area, and the story goes back to Ready once "
-                  "to build again. A second refusal goes to the owner.")
-    io.set_card(n, {"status": "Ready"})
-    record_change(repo, n, "Removes", "none", named[0])
-    if issue["status"] != "Ready":
-        record_change(repo, n, "Status", issue["status"], "Ready")
-    return True
-
 def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments: list,
                 question: dict | None, allowed, review) -> tuple[str, bool, bool]:
     """Review one stopped story and act on it: (outcome, comment posted, usage limit met)."""
@@ -444,8 +400,6 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
             return None
         return review_with(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
 
-    if not question and fix_removes(repo, io, issue, comments, rows, second):
-        return "removes", True, limited
     reply = review_with(JUDGE_BRIEF, tail)
     if question and reply["verdict"] != "none" and parse(reply["text"]):
         repo.setdefault("answers", []).append(question["id"])  # no verdict keeps it for later
@@ -521,7 +475,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             record, repo, io, issues[n], rows, comments, question, allowed, review)
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
-        if outcome in ("retry", "rewrite", "waits", "removes"):
+        if outcome in ("retry", "rewrite", "waits"):
             returned.append(n)
     if any(q["id"] in repo.get("answers", []) for q in answered.values()):
         returned += [n for n in sorted(issues) if n not in returned and buildable(io, issues[n], set(issues))]

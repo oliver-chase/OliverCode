@@ -167,7 +167,6 @@ class TestRealIo(unittest.TestCase):
 
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
         for tests, code, refused, *body in (
-            (ONE_TEST, "scripts/a.py", "weakened-test\n\nRefused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing)."),  # #2095
             (TWO_TESTS, "scripts/b.py", "unplanned-file\n\nRefused: this commit adds scripts/b.py, which no Creates line names, so nothing landed. Put the code in an existing file, or add a Creates line with its Fit reason."),  # #2447
             (TWO_TESTS, "scripts/a.py", "grew\n\nRefused: this story is meant to shrink the code, and its commits add 3 code and test lines and remove 0, so nothing landed. The build is 3 lines over: remove that many more than you add.", "Rewrite: a"),  # #2916
         ):
@@ -175,10 +174,10 @@ class TestRealIo(unittest.TestCase):
                 sessions, out = self.read_commit(tests, code=code, body=(body or [''])[0])
                 self.assertEqual((["story-7"], False, refused), (sessions, out["done"], out["refused"]))
 
-    def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
+    def test_a_clean_commit_or_one_that_deletes_a_test_starts_the_reader(self):  # #1551, #2929
         for name, tests, kwargs in (
             ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
-            ("removals the story names", ONE_TEST, {"body": "Removes tests: tests/test_a.py::test_two"}),
+            ("a test deleted with no declaration", ONE_TEST, {}),
         ):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
@@ -1266,21 +1265,6 @@ class DrainCase(Patched):
             self.assertEqual(ok, "Files area:" in story["body"])
         with mock.patch.object(drain_io.model, "run_cli", side_effect=drain_io.model.ModelError("no")):
             self.assertFalse(io.add_files_area({**OWN, "number": 8, "body": ""}))
-
-    def test_declare_adds_a_named_test_file_and_no_other_file_to_the_files_area(self):  # #2421
-        calls = []
-        io = drain_io.Io(temp_dir(self), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
-        story = "As the owner\nFiles area: a.py\n"
-        rows = (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"),
-                ("Removes assertions: b.py::x", None))
-        for line, added in rows:
-            with self.subTest(line):
-                calls.clear()
-                with mock.patch.object(drain_io.cmd_land, "story_body", return_value=story):
-                    io.declare(7, [line])
-                body = calls[0][-1].removeprefix("body=")
-                self.assertEqual(["a.py", added] if added else ["a.py"], cmd_drain.intake.files_area(body))
-                self.assertEqual(2 if added else 1, len(calls))  # the body edit, then the comment naming the file
 
     def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
         repo = temp_dir(self)

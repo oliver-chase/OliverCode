@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-# the origin slug and the open-stories read; intake is also the land gate's Removes reader
+# the origin slug and the open-stories read
 from lib import backlog_setup, intake, limits, standard  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 
@@ -69,11 +69,6 @@ SHRINK = re.compile(
     + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
     r"\s+(?:removed|cut|merged|consolidated|rewritten|shrunk|shrinks?)" + NOUN_ENDS, re.I)
 GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else
-REMOVES_ASSERTIONS = re.compile(r"^\W*Removes assertions:", re.I | re.M)
-# shortcut: a bullet that names any assert word, so a cut that only mentions one is refused too; tighten when one is filed.
-CUTS_ASSERTION = re.compile(r"^\s*[-*]\s*(?i:remove|delete|cut|drop)\b[^\n]*?\bassert\w*", re.M)
-DO_LIST = re.compile(r"^\*\*Do\*\*[ \t]*$(.*?)(?=^\*\*[^*\n]+\*\*[ \t]*$|\Z)", re.M | re.S)
-DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
@@ -154,21 +149,10 @@ def overlap_problems(body, stories):
 
 
 def do_problems(body):
-    """(part, fix) for a line-count target in a scenario, and for each removal a Do list names with no line that declares it."""
-    problems = []
+    """(part, fix) for a line-count target in a scenario."""
     target = LINE_TARGET.search(QUOTED.sub("", "\n".join(SCENARIO_LINE.findall(body))))
-    if target:
-        problems.append((f"Line target \"{target.group(0)}\" in a scenario",
-                         "state the behavior to keep, with no line target"))
-    do = DO_LIST.search(body)
-    if do and DELETES_TEST.search(do.group(1)) and not intake.REMOVES.search(body):
-        problems.append(("Removes tests line for the tests the Do list deletes",
-                         "write `Removes tests: tests/test_x.py::test_a_thing, or tests/test_x.py::Class::test_a_thing` above "
-                         "`Files area:`, naming each test it deletes, as in " + TEMPLATE))
-    if do and CUTS_ASSERTION.search(do.group(1)) and not REMOVES_ASSERTIONS.search(body):
-        problems.append(("Removes assertions line for the assertions the Do list cuts",
-                         "write `Removes assertions: file::test` above `Files area:`, naming the test each cut assertion stays in, as in " + TEMPLATE))
-    return problems
+    return [(f"Line target \"{target.group(0)}\" in a scenario",
+             "state the behavior to keep, with no line target")] if target else []
 
 
 def named_code(body, answer):
@@ -176,12 +160,6 @@ def named_code(body, answer):
     names = re.findall(r"`([^`\n]+)`", answer) + re.findall(r"[\w.-]*[/.][\w./-]*\w", answer)
     where = " ".join(m.group(1) for m in (AREA.search(body), COVERAGE_TEXT.search(body)) if m)
     return any(n in where for n in names)
-
-
-def removes_form_problems(body):
-    """(part, fix) for each Removes tests entry without "::", which the land gate drops without a word."""
-    return [(f"Removes tests entry \"{t}\" has no file", "write it as FILE.py::test_a_thing, or FILE.py::Class::test_a_thing")
-            for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
 
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, title=""):
@@ -263,7 +241,6 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems.append(("Files area", "add a `Files area:` line naming the files the story changes, not a folder, as in " + TEMPLATE))
     if kind == "Story":
         problems += do_problems(body)
-    problems += removes_form_problems(body)
     for entry in files_of(body):
         if entry.endswith("/") or (root is not None and (Path(root) / entry).is_dir()):
             problems.append((f"Files area names the folder {entry}",

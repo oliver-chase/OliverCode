@@ -665,7 +665,7 @@ class Io:
 
             for word, refusal in (
                     ("grew", grew),
-                    ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
+                    ("weakened-test", lambda: land_gate.weakening(worktree, since)),
                     ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
@@ -809,25 +809,6 @@ class Io:
                 quote = "\n".join(gate) or agent_loop.gate_tail(text) or out.stdout.strip()
                 return False, f"{REFUSED} {word}\n\n{quote}"
         return out.returncode == 0, (out.stdout + out.stderr).strip()[-300:]
-
-    def declare(self, n: int, lines: list[str]) -> None:
-        """Append the builder's Removes lines to story n's body, so the landing reads them. A test
-        file they name that the Files area leaves out joins that line in the same edit and a
-        comment names it; any other
-        file stays out, since the Files area bounds what the story changes."""
-        body = cmd_land.story_body(self.repo, str(n))
-        if not lines or body is None:
-            return
-        said = "\n".join(lines)
-        area = intake.AREA.search(body)
-        tests = intake.removed_tests(said) + intake.removed_assertions(said)
-        named = dict.fromkeys(e.partition("::")[0] for e in tests)
-        extra = [p for p in named if area and cmd_land.TEST_FILE.search(p) and p not in intake.files_area(body)]
-        if extra:
-            body = body[:area.end(1)] + ", " + ", ".join(extra) + body[area.end(1):]
-        done = self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "body=" + body.rstrip() + "\n" + said])
-        if extra and done.returncode == 0:
-            self.comment(n, f"The drain added {', '.join(extra)} to this story's Files area, as the builder's Removes line names it.")
 
     def stack(self, items: list[tuple[Path, int]]) -> bool:
         """Validate several committed stories once as a stack, so each one's land reuses the pass."""

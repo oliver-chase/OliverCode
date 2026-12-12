@@ -222,7 +222,7 @@ class DrainCase(Patched):
         self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
-        weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
+        weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 adds a skip."
         for word, ways in (("weakened-test", drain_story.WAYS_OUT), ("unplanned-file", drain_story.AGAIN)):  # #2447: the gate names the check that refused
             with self.subTest(word):
                 io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": f"{word}\n\n{weak}", "reason": weak}] * 2})
@@ -233,24 +233,6 @@ class DrainCase(Patched):
                 self.assertEqual([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} {word}\n\n{weak}")], io.comments)
                 self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
                 self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
-
-    def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal(self):
-        weak = "Refused: tests/t.py:1 removes 1 assertion(s)."
-        rm = "Removes assertions: tests/t.py::test_a"
-        brief = f"{drain_story.WAYS_OUT}\n\n{weak}"
-        for name, refusal, replies, briefs, declared in (
-                ("removes after WAYS_OUT", weak, [None, rm], ["", brief], [rm]),
-                ("a Removes line on a first build", None, [rm], [""], [])):
-            with self.subTest(name):
-                said = [{"summary": f"Fixed.\n{r}\nRun output: ok"} if r else {} for r in replies]
-                builds = [{"done": True, **x} for x in said]
-                io = FakeIo([issue(1)], builds={1: builds})
-                io.land_refusals = [refusal] if refusal else []
-                notes = self.notes_seen(io)
-                self.run_drain(io)
-                self.assertEqual(briefs, notes)
-                got = [x for _, ls in getattr(io, "declared", []) for x in ls]
-                self.assertEqual(([1], [], declared), (io.closed, io.comments, got))
 
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
         io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})

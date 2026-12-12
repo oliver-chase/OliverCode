@@ -175,11 +175,6 @@ class TestFit(unittest.TestCase):
         for path in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"):
             self.assertFalse(intake.in_area(path, area), path)
 
-    def test_every_line_is_read_and_a_mention_in_prose_is_not(self):
-        body = "**Removes tests:** `t/a.py::test_a`, tests/b.py::B::test_b.\nRemoves tests: tests/c.py::test_c (wording only)\n"
-        self.assertEqual(["t/a.py::test_a", "tests/b.py::B::test_b", "tests/c.py::test_c"], intake.removed_tests(body))
-        self.assertEqual([], intake.removed_tests('    Given a story body with the line "Removes tests: tests/a.py::test_a"\n'))
-
     def test_a_dot_file_is_printed_with_its_dot_only_when_origin_main_lacks_it(self):  # #1680
         for held, line in ((".env.example", []), ("env.example", ["names .env.example"])):
             with self.subTest(held=held):

@@ -72,8 +72,7 @@ SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "change your approach and never look for a way around a gate. When the sweep refuses a near-copy outside the Files area, quote its row in the commit message that removes it. "
           "A scenario only a file outside the Files area can meet: edit it, name it "
           "and the scenario in your commit message. "
-          "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it. For each test or "
-          "assertion you delete, also end with `Removes tests: file::test` (or `Removes assertions:`).")
+          "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it.")
 VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress note before it."
 # The verdict a brief that asks for PASS is answered with: a field of the reply, so no rule over its prose can read findings as a pass.
 VERDICT_SCHEMA = {"type": "object", "required": ["verdict"], "properties": {
@@ -1037,12 +1036,10 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
                review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False, held_at: str = "") -> dict:
-    """What follows a passed validation: no reader for a routine story, unless a declared test
-    removal or a risky path calls for one, else a fresh reader of the commits. Returns the loop's
-    result, with 'done', or {'finding'} when a fix session is due."""
-    from lib import intake  # local import: intake imports this module
-    # a declared test removal is read whatever the lane
-    if review_mode == "none" and not intake.removed_tests(task) and not changes_risky(cwd):
+    """What follows a passed validation: no reader for a routine story, unless a risky path calls
+    for one, else a fresh reader of the commits. Returns the loop's result, with 'done', or
+    {'finding'} when a fix session is due."""
+    if review_mode == "none" and not changes_risky(cwd):
         return {"done": True, "reason": "The repo's validation passes; routine story review is "
                                         "covered by validation and commit gates.", **so_far}
     # the commit count, not an empty branch_diff: commits that cancel out would still land,

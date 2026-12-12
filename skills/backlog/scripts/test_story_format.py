@@ -52,8 +52,6 @@ class CheckBody(unittest.TestCase):
         self.assertEqual([], parts_of(FULL, files=True, fit=True, new=True))
 
     def test_each_missing_or_malformed_part_is_named(self):
-        tail = "\n**Do**\n- Delete `test_old_thing` from `tests/test_a.py`.\n"
-        cut = "\n**Do**\n- Remove the `assertEqual` line that checks the reply.\n"
         rows = {
             "no gherkin": (body("story-no-gherkin.body"), {}, ["Gherkin Feature"]),
             "no story sentence": (body("story-no-sentence.body"), {}, ["User story sentence"]),
@@ -82,17 +80,6 @@ class CheckBody(unittest.TestCase):
             "no left out line": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M), {"new": True}, ["Left out line"]),
             "a bare left out answer": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M) + "\nLeft out: none.\n", {"new": True}, ["Left out line"]),
             "without --new a missing left out line is not reported": (re.sub(r"^Left out:.*\n", "", GOOD, flags=re.M), {}, []),
-            "a removes tests entry with no file": (GOOD.replace("Files area: skills/backlog/scripts/check_story_format.py",
-                                                                 "Removes tests: test_a_thing\nFiles area: tests/test_x.py"),
-                                                    {}, ['Removes tests entry "test_a_thing" has no file']),
-            "a do bullet that deletes a test with no removes line": (GOOD + tail, {}, ["Removes tests line for the tests the Do list deletes"]),
-            "a do bullet that deletes a test, declared": (GOOD.replace("Files area: skills/backlog/scripts/check_story_format.py",
-                                                                        "Removes tests: tests/test_a.py::test_old_thing\nFiles area: tests/test_a.py") + tail, {}, []),
-            "a do bullet that deletes non-test code needs no removes line": (
-                GOOD + "\n**Do**\n- Delete the unused helper `_make_row` and the import of `os`.\n", {}, []),
-            "a do bullet that cuts an assertion with no removes-assertions line": (GOOD + cut, {}, ["Removes assertions line for the assertions the Do list cuts"]),
-            "a do bullet that cuts an assertion, declared": (GOOD.replace("Files area: skills/backlog/scripts/check_story_format.py",
-                                                                          "Removes assertions: tests/test_a.py::test_a_thing\nFiles area: tests/test_a.py") + cut, {}, []),
         }
         for name, (text, flags, expect) in rows.items():
             with self.subTest(name):

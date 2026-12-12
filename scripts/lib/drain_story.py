@@ -18,8 +18,7 @@ def is_audit(issue: dict) -> bool:
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts
 POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts
 SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts
-WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: restore each removed assertion in the file and test named, or add the "
-            "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round
+WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or `|| true` the refusal names."  # the builder's one second round
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
@@ -148,32 +147,12 @@ def restart_hold(io, state: dict, say) -> str:
     return need
 
 
-class _Declaring:
-    """The builder's io for one story. After a fix round on a weakened test, the reply's Removes lines join the story."""
-
-    def __init__(self, io):
-        vars(self)["io"] = io
-
-    def __getattr__(self, name):
-        return getattr(self.io, name)
-
-    def __setattr__(self, name, value):  # state the story sets on io stays on io
-        setattr(self.io, name, value)
-
-    def build(self, issue: dict, worktree, note: str) -> dict:
-        out = self.io.build(issue, worktree, note)
-        if note.startswith(WAYS_OUT):
-            lines = out.get("summary", "").splitlines()
-            self.io.declare(issue["number"], [x.strip() for x in lines if re.match(r"\s*Removes (tests|assertions):", x, re.I)])
-        return out
-
-
 def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
     try:
-        closed, used = _work_story(_Declaring(io), issue, state, queue)
+        closed, used = _work_story(io, issue, state, queue)
         handed = closed is None
         if closed is False:
             io.keep_open(n)  # a story that did not land stays open with its card in Ready

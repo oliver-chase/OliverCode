@@ -608,9 +608,6 @@ class TestRunLogHistory(unittest.TestCase):
         self.assertTrue(self.log.read_text().startswith(old))
 
 
-NAMED = "tests/test_guide.py::test_the_guide_names_every_command"  # a test the story removes, named on its Removes tests line
-
-
 class TestLoop(unittest.TestCase):
     def setUp(self):
         self.repo = repo_with_validation(self)
@@ -1203,15 +1200,3 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((False, 0), (out["done"], out["rounds"]))
         self.assertIn("Over its budget", out["reason"])
 
-    def test_a_routine_story_that_removes_tests_is_read_and_the_brief_asks_about_each(self):  # #1484
-        briefs = []
-
-        def run(prompt, cwd, **kw):
-            briefs.append(prompt)
-            return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
-
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
-            for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
-                agent_loop.run_loop(task, self.home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
-        self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
-        self.assertIn(NAMED, briefs[2])

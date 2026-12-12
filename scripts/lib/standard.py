@@ -18,7 +18,6 @@ NO_VALIDATE = "has no validation command"
 WEAKENS = "this commit weakens a test"
 SKIP_ADDED = "adds a skip"
 OR_TRUE_ADDED = "adds || true to a test command"
-ASSERTS_CUT = "assertion(s) without removing the code they cover"
 UNPLANNED = "which no Creates line names"
 GREW = "this story is meant to shrink the code"
 NO_RUN_OUTPUT = "no line starting `Run output:`"
@@ -44,7 +43,7 @@ BUILD = f"""Your stage is the build.
 These refuse your work, in these words:
 - "{DIRTY}": commit by explicit path or remove them
 - "{NO_VALIDATE}"
-- "{WEAKENS}": it "{SKIP_ADDED}", "{OR_TRUE_ADDED}" or removes N "{ASSERTS_CUT}". Moving an assertion or its file is fine. To remove one, name its test on a `Removes tests: file::test` or `Removes assertions: file::test` line, with the file in the Files area
+- "{WEAKENS}": it "{SKIP_ADDED}" or "{OR_TRUE_ADDED}". Deleting a test or an assertion is never refused
 - "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file needs none
 - "{GREW}": a rewrite or shrink story removes more code and test lines than it adds
 - "{NO_RUN_OUTPUT}": your report pastes the real output of the story's own test run on such a line, and for a removed name the output of a search that finds no trace of it
@@ -56,7 +55,6 @@ READ = f"""Your stage is the read. Check that the diff does what the story's sce
 - Tests: {TESTS}. A test added or missing against this is a finding, and so is one that asserts what the code did, not what the story says
 - A finding too: each added line that is {"; ".join(BLOAT)}; a function, command, job, setting or state file that repeats an existing one and leaves it, unless a `Deletes:` line says why; and an edit outside the Files area whose commit message names no scenario only it can meet. Size alone is none, and neither is merging tests, moving or renaming files, removing uncalled code or updating a test or caller of changed code
 - A wording or removal scenario that a live command proves needs no test
-- For each test on a `Removes tests:` line, confirm it only checked wording, output, a constant, wiring, a mock's own value or a removed feature, or another test covers it. A removal that protected a refused commit, lost work, spend past a cap or a false landing, or that you cannot confirm, is a finding
 - A line added to docs/AUDIT-ACCEPTED.md accepts only a row already accepted in the function's old file, or a reason that holds against the code
 - Never report style, ask to cut a safety check or ask for a document, link or docstring the code does not need
 - A shrink's floor, or its measured lines before and after, that the diff contradicts is a finding

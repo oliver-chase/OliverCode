@@ -139,7 +139,6 @@ class FakeIo:
             self.on_main.add(n)
         return self.land_ok, "RESULT pushed abc1234" if self.land_ok else "RESULT validate-failed"
     def comment(self, n, body): self.comments.append((n, body))
-    def declare(self, n, lines): self.declared = [*getattr(self, "declared", []), (n, lines)]
     def close_by_script(self, wt, n, why, stage="landed"):
         self.close_args = (why, stage)
         if self.refuse_close:

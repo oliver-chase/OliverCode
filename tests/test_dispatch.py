@@ -10,7 +10,6 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 from lib import cmd_dispatch  # noqa: E402
 
-NAMED = "tests/test_guide.py::test_the_guide_names_every_command"  # a test the story removes, named on its Removes tests line
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
 OWN = {"author_association": "OWNER"}
@@ -106,13 +105,6 @@ class TestBriefRules(unittest.TestCase):
                 brief = cmd_dispatch.headless_brief(77, story)
                 self.assertIn(line, brief)
                 self.assertNotIn(absent, brief)
-
-    def test_the_builder_brief_of_a_routine_story_that_removes_tests_names_the_reader(self):
-        story = {"title": "Trim", "body": "Files area: docs/RULES.md", "labels": [{"name": "S"}, {"name": "P2"}]}
-        with mock.patch.object(cmd_dispatch.agent_loop, "review_mode", return_value="none"):
-            self.assertIn("commit gates check the commit", cmd_dispatch.headless_brief(9, story))
-            story["body"] += f"\nRemoves tests: {NAMED}"
-            self.assertIn("reader reads the commit", cmd_dispatch.headless_brief(9, story))
 
 
 if __name__ == "__main__":

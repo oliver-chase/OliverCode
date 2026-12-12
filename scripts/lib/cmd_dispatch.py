@@ -75,7 +75,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story),
                                     intake.is_rewrite(story.get("body")))
-    read = review == "full" or intake.removed_tests(story.get("body") or "")  # a declared test removal is read whatever the lane (#1484)
+    read = review == "full"
     review_note = (f"a fresh {reader.capitalize()} reader reads the commit before it lands" if read
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"

@@ -121,7 +121,7 @@ class TestHeadsDown(HeadsDownCase):
                 mock.patch.object(cmd_headsdown.settle_stopped.intake, "runner", return_value="drain"):
             record = self.run_it(io, repos=self.repos[:1])
         self.assertTrue(record["why"].startswith("Stopped, not done"))
-        self.assertIn("#7 (o/a) needs the `Removes tests:`", record["why"])
+        self.assertIn("#7 (o/a) needs the skip or `" + "|" + "| true`", record["why"])
         self.assertIn("#8 (o/a) landed and stays open: Close refused: no commit.",
                       record["why"])
         self.assertNotIn("#9", record["why"])
