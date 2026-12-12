@@ -26,20 +26,16 @@ PACKAGE_TOOLS = {"npm", "npm-cli.js", "pnpm", "pnpm.cjs", "yarn", "yarn.js"}
 CHECK_NAMES = re.compile(r"(test|validate|check)(:.*)?")
 
 
-def _when(value) -> float | None:
-    try:
-        return usage_sessions.iso_epoch(value)
-    except (AttributeError, ValueError):
-        return None
-
-
 def track_agents(row: dict, agents: dict, launched: dict) -> None:
     """Update AGENTS, the (description, start time) of each background agent
     still running by its id, from one transcript row. LAUNCHED keeps each
     description ever launched, so a resumed agent counts again."""
     attachment = row.get("attachment") or {}
     result = row.get("toolUseResult")
-    at = _when(row.get("timestamp")) or 0.0
+    try:
+        at = usage_sessions.iso_epoch(row.get("timestamp")) or 0.0
+    except (AttributeError, ValueError):
+        at = 0.0
     if isinstance(result, dict):
         if result.get("status") == "async_launched" and result.get("agentId"):
             launched[result["agentId"]] = str(result.get("description") or "")

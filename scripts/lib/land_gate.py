@@ -97,14 +97,6 @@ def _bindings(tree: ast.Module, word: str) -> list[ast.AST]:
     return found
 
 
-def _imported(tree: ast.Module, word: str) -> str | None:
-    """The module `word` names, when each of its bindings is a top-level `import module as word`, alias optional. Else None."""
-    top = {id(alias): alias.name for stmt in tree.body if isinstance(stmt, ast.Import)
-           for alias in stmt.names if alias.asname or "." not in alias.name}
-    modules = {top.get(id(node)) for node in _bindings(tree, word)}
-    return modules.pop() if len(modules) == 1 else None
-
-
 def _decorated(tree: ast.Module) -> dict[int, str]:
     """{line: qualified name} of the decorators of each class or function that shares its qualified name with no other."""
     names, lines, todo = Counter(), {}, [("", tree)]
@@ -120,51 +112,51 @@ def _decorated(tree: ast.Module) -> dict[int, str]:
     return {line: name for line, name in lines.items() if names[name] == 1}
 
 
-def _swapped(old: str, new: str) -> tuple[str, str, str] | None:
-    """(a, b, name) when each line is a whole one-line decorator and `new` is `old` with one `a.name` outside every string become `b.name`."""
+def _follows_re_export(wt: Path, since: str, path: str, gone: tuple[int, str], came: tuple[int, str]) -> bool:
+    """Whether skip decorator `came` (line, text) is `gone` calling `name` from the module the old one only re-exported it from."""
+    old, new = gone[1], came[1]
+    # (a, b, name) when each line is a whole one-line decorator and `new` is `old` with one `a.name` outside every string become `b.name`
     x, y = re.split(r"(\w+)", old), re.split(r"(\w+)", new)
     changed = [i for i, (p, q) in enumerate(zip(x, y)) if p != q]
     if len(x) != len(y) or len(changed) != 1 or not old.lstrip().startswith("@"):
-        return None
+        return False
     i = changed[0]
     column = len("".join(x[:i]).lstrip().encode())  # ast counts columns in bytes
     names = []
     for line, word in ((old, x[i]), (new, y[i])):
         try:
-            tree = ast.parse(f"{line.strip()}\ndef _(): pass")  # a decorator that runs on to another line does not parse
+            swap_tree = ast.parse(f"{line.strip()}\ndef _(): pass")  # a decorator that runs on to another line does not parse
         except (SyntaxError, ValueError):
-            return None
-        quoted = {id(inner) for node in ast.walk(tree) if type(node).__name__ in ("JoinedStr", "TemplateStr") for inner in ast.walk(node)}
-        names.append([node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            return False
+        quoted = {id(inner) for node in ast.walk(swap_tree) if type(node).__name__ in ("JoinedStr", "TemplateStr") for inner in ast.walk(node)}
+        names.append([node.attr for node in ast.walk(swap_tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
                       and (node.value.id, node.value.lineno, node.value.col_offset) == (word, 1, column) and id(node) not in quoted])
-    return (x[i], y[i], names[0][0]) if names[0] and names[0] == names[1] else None
-
-
-def _module_files(paths: list[str], module: str) -> list[str]:
-    """The paths that are module `module`: its file or its package, under any folder."""
-    stem = "/" + module.replace(".", "/")
-    return [path for path in paths if f"/{path}".endswith((f"{stem}.py", f"{stem}/__init__.py"))]
-
-
-def _follows_re_export(wt: Path, since: str, path: str, gone: tuple[int, str], came: tuple[int, str]) -> bool:
-    """Whether skip decorator `came` (line, text) is `gone` calling `name` from the module the old one only re-exported it from."""
-    swap = _swapped(gone[1], came[1])
-    if not swap:
+    if not (names[0] and names[0] == names[1]):
         return False
-    *words, name = swap
+    words, name = (x[i], y[i]), names[0][0]
     sides = []
     for rev, (number, text), word in zip((since, "HEAD"), (gone, came), words):
         source = gitfiles.run(wt, "show", f"{rev}:{path}").stdout
         tree = _parsed(source)
         if tree is None or source.split("\n")[number - 1:number] != [text]:
             return False
-        sides.append((_decorated(tree).get(number), _imported(tree, word)))
+        # the module `word` names, when each of its bindings is a top-level `import module as word`, alias optional
+        top = {id(alias): alias.name for stmt in tree.body if isinstance(stmt, ast.Import)
+               for alias in stmt.names if alias.asname or "." not in alias.name}
+        modules = {top.get(id(node)) for node in _bindings(tree, word)}
+        sides.append((_decorated(tree).get(number), modules.pop() if len(modules) == 1 else None))
     (was, a), (now, b) = sides
     if not (was and was == now and a and b):
         return False
+
+    def module_files(paths: list[str], module: str) -> list[str]:
+        """The paths that are module `module`: its file or its package, under any folder."""
+        stem = "/" + module.replace(".", "/")
+        return [p for p in paths if f"/{p}".endswith((f"{stem}.py", f"{stem}/__init__.py"))]
+
     base, head = (gitfiles.run(wt, "ls-tree", "-r", "-z", "--name-only", rev).stdout.split("\0") for rev in (since, "HEAD"))
-    exporters, defining = _module_files(base, a), _module_files(base, b)
-    if len(exporters) != 1 or len(defining) != 1 or defining != _module_files(head, b):
+    exporters, defining = module_files(base, a), module_files(base, b)
+    if len(exporters) != 1 or len(defining) != 1 or defining != module_files(head, b):
         return False
     tree = _parsed(gitfiles.run(wt, "show", f"{since}:{exporters[0]}").stdout)
     if tree is None:
@@ -207,23 +199,6 @@ def _moved_skips(rows: list[tuple[str, int, str, str, int]], changed: list[list[
     return moved
 
 
-def _outside_names(call: ast.expr) -> set[str]:
-    """The names an expression reads that no lambda or comprehension inside it binds."""
-    inner = set()
-    for node in ast.walk(call):
-        if isinstance(node, ast.Lambda):
-            bound, parts = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}, [node.body]
-        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-            bound = {name.id for loop in node.generators for name in ast.walk(loop.target) if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)}
-            parts = [part for part in ast.iter_child_nodes(node) if not isinstance(part, ast.comprehension)]
-            for i, loop in enumerate(node.generators):
-                parts += [loop.target, *loop.ifs, *([loop.iter] if i else [])]  # the first iterable is read outside
-        else:
-            continue
-        inner |= {id(name) for part in parts for name in ast.walk(part) if isinstance(name, ast.Name) and name.id in bound}
-    return {node.id for node in ast.walk(call) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in inner}
-
-
 def _shares_skip(path: str, line: int, before: str, after: dict[str, str], removed: set[int]) -> bool:
     """Whether added line `line` of test file `path` only names a skip that two or more removed decorators held, and each use of the name takes the
     place of one of them. `after` holds the commit's Python files and `removed` the numbers of the lines it takes out of `path`."""
@@ -242,7 +217,21 @@ def _shares_skip(path: str, line: int, before: str, after: dict[str, str], remov
     if word.search(unicodedata.normalize("NFKC", before)):  # Python reads an identifier in this form
         return False
     imports = {id(alias) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)) and node.end_lineno < line for alias in node.names}
-    for read in _outside_names(call):
+    # the names `call` reads that no lambda or comprehension inside it binds
+    inner = set()
+    for node in ast.walk(call):
+        if isinstance(node, ast.Lambda):
+            shadowed, parts = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}, [node.body]
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            shadowed = {name.id for loop in node.generators for name in ast.walk(loop.target) if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)}
+            parts = [part for part in ast.iter_child_nodes(node) if not isinstance(part, ast.comprehension)]
+            for i, loop in enumerate(node.generators):
+                parts += [loop.target, *loop.ifs, *([loop.iter] if i else [])]  # the first iterable is read outside
+        else:
+            continue
+        inner |= {id(name) for part in parts for name in ast.walk(part) if isinstance(name, ast.Name) and name.id in shadowed}
+    outside = {node.id for node in ast.walk(call) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in inner}
+    for read in outside:
         bound = _bindings(tree, read)
         if not (len(bound) == 1 and id(bound[0]) in imports if bound else hasattr(builtins, read)):
             return False

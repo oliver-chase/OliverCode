@@ -96,40 +96,6 @@ def groom_ops(text: str) -> list[dict] | None:
     return ops
 
 
-def depends(fresh: dict, start: int, target: int, slug: str) -> bool:
-    """True when story `start` waits on `target` through the open stories' Blocked by lines."""
-    seen, todo = set(), [start]
-    while todo:
-        number = todo.pop()
-        if number == target:
-            return True
-        if number in seen or number not in fresh:
-            continue
-        seen.add(number)
-        todo += intake.named_blockers(fresh[number].get("body") or "", slug)
-    return False
-
-
-def same_work(dup: str, kept: str) -> bool:
-    """True when every scenario, Files area path and Creates and Renames line of `dup` already stands word for word in `kept` (#1667)."""
-    lines = dup.replace("\r\n", "\n").splitlines()  # each scenario as one text: its title line and the Given, When, Then and And lines under it
-    steps = []
-    for i, line in enumerate(lines):
-        if re.match(r"\s*Scenario(?: Outline)?:", line):
-            block = [line]
-            for step in lines[i + 1:]:
-                if not STEP.match(step):  # shortcut: an Examples table is compared as its rows, and a scenario's steps end at the first other line
-                    break
-                block.append(step)
-            steps.append(" ".join(" ".join(block).split()))
-    if not steps or not all(step in " ".join(kept.split()) for step in steps):
-        return False
-    if set(intake.files_area(dup)) - set(intake.files_area(kept)):
-        return False
-    dup_parts, kept_parts = frozen(dup), frozen(kept)
-    return all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Renames", "Creates"))
-
-
 def groomable(io, issue: dict, snapshot: str | None) -> str:
     """Why a groom may not write to the story now, or ''. `snapshot` is its body when the reviewer read it, which the groom checks again before each write."""
     if why := card_check(io, issue):
@@ -176,8 +142,15 @@ def groom_block(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int) -> 
         return f"Not blocked: #{n} and #{m} must both be open."
     if why := groomable(io, issue, snapshot.get(n)):
         return f"#{n} is left alone, since {why}."
-    if depends(fresh, m, n, io.slug):
-        return f"Not blocked: #{n} would wait on #{m} in a cycle."
+    seen, todo = set(), [m]  # true when #m already waits on #n through the open stories' Blocked by lines, which a block would turn into a cycle
+    while todo:
+        number = todo.pop()
+        if number == n:
+            return f"Not blocked: #{n} would wait on #{m} in a cycle."
+        if number in seen or number not in fresh:
+            continue
+        seen.add(number)
+        todo += intake.named_blockers(fresh[number].get("body") or "", io.slug)
     body, old, new = intake.blocker_edit(issue.get("body") or "", io.slug, add=m)
     if not body or new == old:
         return f"Not blocked: #{n} has no Blocked by line to add #{m} to."
@@ -219,7 +192,23 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     pn, pm = priority(issue), priority(kept)
     if has_security_label(issue) or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
         return ask(io, repo, n, question, reason)
-    if n in intake.named_blockers(kept.get("body") or "", io.slug) or not same_work(issue.get("body") or "", kept.get("body") or ""):
+    dup, kept_body = issue.get("body") or "", kept.get("body") or ""
+    lines = dup.replace("\r\n", "\n").splitlines()  # each scenario as one text: its title line and the Given, When, Then and And lines under it
+    steps = []
+    for i, line in enumerate(lines):
+        if re.match(r"\s*Scenario(?: Outline)?:", line):
+            block = [line]
+            for step in lines[i + 1:]:
+                if not STEP.match(step):  # shortcut: an Examples table is compared as its rows, and a scenario's steps end at the first other line
+                    break
+                block.append(step)
+            steps.append(" ".join(" ".join(block).split()))
+    dup_parts, kept_parts = frozen(dup), frozen(kept_body)
+    # whether every scenario, Files area path and Creates and Renames line of #n already stands word for word in #m (#1667)
+    same = (steps and all(step in " ".join(kept_body.split()) for step in steps)
+            and not set(intake.files_area(dup)) - set(intake.files_area(kept_body))
+            and all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Renames", "Creates")))
+    if n in intake.named_blockers(kept_body, io.slug) or not same:
         return ask(io, repo, n, question, reason)
     edits = {}
     for x in sorted(x for x in fresh if x != n and n in intake.named_blockers(fresh[x].get("body") or "", io.slug)):
@@ -245,6 +234,12 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     return f"Closed #{n} as a duplicate of #{m}."
 
 
+def skip(state: dict, slug: str, why: str, say) -> None:
+    """Keep why the backlog was not groomed, for the run report, and say it."""
+    state["skipped"] = why
+    say(f"The backlog of {slug} was not groomed: {why}.")
+
+
 def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
     """Groom the repo's open stories once when the run starts, and once more when their number has grown by a quarter (#1667). One fresh reviewer, never
     below Sonnet, reads the repo's own stories and the board sweep's findings, and proposes operations. Each is read again and its claim checked before it
@@ -253,18 +248,47 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     which the growth groom counts as the run's one."""
     if gh_budget.refusal() or (issues := read_open(io)) is None:
         return False
-    if (changed := pending(repo, io, issues, may_review, say)) is None:
+    # the stories the reviewer reads now, gated the same way `pending` once was: a restart reads the last groom back from disk, and a groom less
+    # than a day old holds unless the backlog has grown by a quarter, with only one growth groom a run
+    state = repo.setdefault("groom", {})
+    count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
+    if not state:
+        state.update(recorded(io.slug))
+    recent = "count" in state and time.time() - state["at"] < DAY
+    grew = recent and count > state["count"] and count >= state["count"] * GROW
+    if state.get("grown") or (recent and not grew):
+        when = local_config.local_time(state["at"], "%H:%M %Z")
+        why = ("it was groomed once more already in this run" if state.get("grown") else
+               f"it was groomed at {when}, less than a day ago, and has not grown by a quarter")
+        skip(state, io.slug, why, say)
         return False
+    if why := io.write_refusal():
+        say(f"The backlog of {io.slug} is not groomed: {why}.")
+        return False
+    stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
+    if not stories:
+        return False
+    changed = {n: issue for n, issue in stories.items() if state.get("read", {}).get(str(n)) != digest(issue)}
+    if not changed:
+        when = local_config.local_time(state["at"], "%H:%M %Z")
+        skip(state, io.slug, f"none of its {len(stories)} stories changed since the groom at {when}", say)
+        return False
+    if not may_review():
+        return False
+    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
+    state.pop("skipped", None)
+    if grew:
+        state["grown"] = True
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     findings = sweep(repo)
     if findings is None:
         tail = "The board sweep did not run."
     else:
         tail = "\n".join(f"- {line}" for line in findings) or "The board sweep found nothing."
-    stories = [f"Story #{n}: {issue.get('title', '')}\n"
-               f"Card: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
-               for n, issue in sorted(changed.items())]
-    task = f"Repo: {io.slug}\n\n" + "\n\n".join(stories)
+    task_stories = [f"Story #{n}: {issue.get('title', '')}\n"
+                     f"Card: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
+                     for n, issue in sorted(changed.items())]
+    task = f"Repo: {io.slug}\n\n" + "\n\n".join(task_stories)
     # the reviewer's cost counts toward this repo's spending
     agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug
     reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF,
@@ -275,80 +299,15 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     if ops is None:
         say(f"The backlog groom of {io.slug} gave no verdict, so nothing changed.")
         return True
-    remember(io, repo["groom"])  # a reply with no verdict leaves no record, so it is read again
+    # a reply with no verdict leaves no record above, so it is read again; this one is kept now that it parsed
+    grooms = failure_log.read_json(record_path())
+    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
+    failure_log.write_private(record_path(), json.dumps(grooms))
     if why := unsafe(reply["text"], repo):
         say(f"The backlog groom of {io.slug} is not applied, since {why}.")
         return True
     changes = len(repo.get("changes", []))
-    apply_ops(io, repo, ops, snapshot, say)
-    if len(repo.get("changes", [])) > changes:
-        io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
-    return True
-
-
-def skip(state: dict, slug: str, why: str, say) -> None:
-    """Keep why the backlog was not groomed, for the run report, and say it."""
-    state["skipped"] = why
-    say(f"The backlog of {slug} was not groomed: {why}.")
-
-
-def due(state: dict, slug: str, count: int, say) -> bool | None:
-    """None when the backlog is skipped now, else whether it has grown by a quarter.
-    A groom less than a day old holds unless it has grown, and only one growth groom
-    runs in a run."""
-    fresh = "count" in state and time.time() - state["at"] < DAY
-    grew = fresh and count > state["count"] and count >= state["count"] * GROW
-    if state.get("grown") or (fresh and not grew):
-        when = local_config.local_time(state["at"], "%H:%M %Z")
-        why = ("it was groomed once more already in this run" if state.get("grown") else
-               f"it was groomed at {when}, less than a day ago, and has not grown by a quarter")
-        skip(state, slug, why, say)
-        return None
-    return grew
-
-
-def pending(repo: dict, io, issues: dict, may_review, say) -> dict | None:
-    """The stories the reviewer reads now, or None when no groom runs. The run's state is
-    set once the reviewer may start, so a first groom without a budget is not spent
-    and a restart reads the last groom back."""
-    state = repo.setdefault("groom", {})
-    count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
-    if not state:  # a restart: the last groom of this backlog is read back from disk
-        state.update(recorded(io.slug))
-    if (grew := due(state, io.slug, count, say)) is None:
-        return None
-    if why := io.write_refusal():
-        say(f"The backlog of {io.slug} is not groomed: {why}.")
-        return None
-    stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
-    if not stories:
-        return None
-    changed = {n: issue for n, issue in stories.items()
-               if state.get("read", {}).get(str(n)) != digest(issue)}
-    if not changed:
-        when = local_config.local_time(state["at"], "%H:%M %Z")
-        skip(state, io.slug, f"none of its {len(stories)} stories changed since the groom at "
-             f"{when}", say)
-        return None
-    if not may_review():
-        return None
-    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
-    state.pop("skipped", None)
-    if grew:
-        state["grown"] = True
-    return changed
-
-
-def remember(io, state: dict) -> None:
-    """Keep what the groom read and when, so a restart does not read the whole backlog again."""
-    grooms = failure_log.read_json(record_path())
-    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
-    failure_log.write_private(record_path(), json.dumps(grooms))
-
-
-def apply_ops(io, repo: dict, ops: list[dict], snapshot: dict, say) -> None:
-    """Apply the reviewer's operations in order, reading the board again before each one."""
-    for op in ops:
+    for op in ops:  # the reviewer's operations in order, reading the board again before each one
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
             break
@@ -363,3 +322,6 @@ def apply_ops(io, repo: dict, ops: list[dict], snapshot: dict, say) -> None:
             say(groom_unblock(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
         else:
             say(groom_duplicate(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
+    if len(repo.get("changes", [])) > changes:
+        io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
+    return True
