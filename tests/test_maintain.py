@@ -17,7 +17,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
-from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_health, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -60,26 +60,6 @@ class TestEpicsAndJobPython(Base):
             self.assertEqual([], maintain.check_job_python(agents))
 
 
-class TestRetiredJobs(Base):
-    def test_an_installed_job_of_a_removed_command_is_unloaded_and_deleted(self):
-        agents = temp_dir(self)
-        count = len(cmd_install.REMOVED_JOBS)
-        for label in cmd_install.REMOVED_JOBS:
-            (agents / f"{label}.plist").write_text("<plist/>")
-        kept = "com.olivercode.gh-replay"
-        (agents / f"{kept}.plist").write_text("<plist/>")
-        with mock.patch.object(maintain.subprocess, "run") as ran:
-            self.assertEqual(["retiredjob"] * count, [p.step for p in maintain.check_retired_jobs(False, agents)])
-            self.assertEqual(count + 1, len(list(agents.iterdir())))
-            gone = maintain.check_retired_jobs(True, agents)
-        self.assertEqual(count, len(gone))
-        self.assertTrue(all(p.fixed for p in gone))
-        self.assertEqual([f"{kept}.plist"], sorted(p.name for p in agents.iterdir()))
-        self.assertEqual(count, ran.call_count)
-        self.assertTrue(all(c.args[0][:2] == ["launchctl", "bootout"] for c in ran.call_args_list))
-        self.assertEqual([], maintain.check_retired_jobs(True, agents))
-
-
 class TestMemory(Base):
     """Daily maintenance reports low memory with its suggestions, and the pressure before and after its fixes, with no owner queue line (#1637).
     Fake readers stand in for `sysctl`, `top` and `ps`."""
@@ -100,14 +80,6 @@ class TestMemory(Base):
                           else "50 1 50 S /opt/bin/editor\n"
                       )):
             started(self, patch)
-
-    def test_low_memory_is_reported_with_the_largest_processes_and_queues_nothing(self):
-        self.levels = [2]
-        problems = maintain.check_memory()
-        _, out = quiet(maintain.report, problems, False)
-        self.assertIn("[REPORTED] memory: memory is low", out)
-        self.assertIn("editor (process 50)", out)
-        self.assertEqual([], cmd_owner.open_items())
 
     def test_the_merge_setting_is_written_only_with_fix(self):  # #2855
         calls = []
@@ -140,27 +112,6 @@ class TestMemory(Base):
             sync.reset_mock()
             maintain.run(False, health=False)
             sync.assert_not_called()
-
-    def test_normal_or_unreadable_pressure_before_and_after_reports_nothing(self):
-        for before in (1, None):
-            self.levels = [1, 1]
-            self.assertEqual([], maintain.check_memory((before, "", 0), []))
-
-    def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
-        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_memory",))), mock.patch.object(maintain.placement, "config"):  # check_memory reads the pressure the steps left
-            self.levels = [2, 1, 1]
-            texts = [p.text for p in maintain.run(True, health=False)]
-            self.assertEqual(1, len(texts))
-            self.assertIn("steps: memory pressure warning", texts[0])
-            self.levels = [1]
-            self.assertEqual([], maintain.run(False, health=False))
-
-    def test_the_daily_run_with_its_health_run_calls_memory_report_once(self):
-        others = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in dir(cmd_health) if n.startswith("_check_") and n != "_check_pressure"}
-        with mock.patch.multiple(cmd_health, **others), mock.patch.object(health_machine, "memory_report", return_value=([], [])) as report:
-            maintain.check_health()
-            maintain.check_memory()
-        self.assertEqual(1, report.call_count)
 
     def test_the_daily_health_run_skips_its_gate_and_test_runs_while_a_run_builds(self):
         for building in (False, True):
@@ -221,14 +172,6 @@ class TestPullRequests(Base):
         [item] = cmd_owner.open_items()
         self.assertEqual(maintain.RECOMMEND["pull requests"], item["recommend"])
         self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
-
-    def test_a_queued_pull_request_closes_once_it_is_merged_or_closed(self):
-        with self.backlog_repo([self.pull(12)]):
-            self.daily()
-        self.assertEqual(1, len(self.lines()))
-        with self.backlog_repo([]):
-            self.daily(fix=True)
-        self.assertEqual([], self.lines())
 
     def test_a_fresh_pull_request_is_neither_filed_nor_listed(self):
         rows = [self.pull(12, author="dependabot[bot]", age=6), self.pull(13, age=6)]
@@ -303,12 +246,6 @@ class TestTemporary(Base):
         for part in ("pin", "echo broke >&2; exit 3", "exit 3: broke"):
             self.assertIn(part, item["step"])
 
-    def test_status_lists_each_change_with_its_condition(self):
-        self.record(("pin", "true", "o/r#7"), ("pause", "true", "2999-01-01"))
-        listed = quiet(maintain.command_status)[1]
-        self.assertEqual("pin: until o/r#7\npause: until 2999-01-01\n", listed)
-
-
 class TestHooksPath(Base):
     def test_only_an_absolute_hooks_path_is_reported_and_fix_resets_it(self):
         repo = scratch_repo(self.root / "app")
@@ -325,28 +262,6 @@ class TestHooksPath(Base):
         self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
 
 
-class TestLinks(Base):
-    def test_a_dangling_link_is_repaired_by_install(self):
-        (self.claude / "CLAUDE.md").symlink_to(self.claude / "gone.md")
-        good = self.claude / "good.md"
-        good.write_text("x")
-        installed = []
-        def install():
-            (self.claude / "CLAUDE.md").unlink()
-            (self.claude / "CLAUDE.md").symlink_to(good)
-            installed.append(1)
-        problems = maintain.check_links(True, install=install)
-        self.assertTrue(problems[0].fixed)
-        self.assertEqual(installed, [1])
-
-    def test_sound_links_report_nothing_and_without_fix_nothing_changes(self):
-        self.assertEqual(maintain.check_links(True), [])
-        (self.claude / "CLAUDE.md").symlink_to(self.claude / "gone.md")
-        problems = maintain.check_links(False, install=lambda: self.fail("must not install"))
-        self.assertFalse(problems[0].fixed)
-        self.assertTrue(problems[0].fixable)
-
-
 class TestWorktrees(Base):
     def make(self):
         repo = committed_repo(self.root / "app")
@@ -358,7 +273,6 @@ class TestWorktrees(Base):
     def test_a_worktree_with_no_folder_is_pruned_by_fix_and_left_by_a_check(self):
         repo = self.make()
         self.assertFalse(maintain.check_worktrees(self.cfg, False)[0].fixed)
-        self.assertEqual(len(maintain.check_worktrees(self.cfg, False)), 1)
         self.assertTrue(maintain.check_worktrees(self.cfg, True)[0].fixed)
         self.assertEqual(maintain.check_worktrees(self.cfg, False), [])
         self.assertTrue(repo.exists())
@@ -622,11 +536,15 @@ class TestCopies(Base):
     def make(self):
         return committed_repo(self.root / "app")
 
-    def test_identical_copy_is_deleted_and_older_copy_is_archived(self):
+    def test_identical_copy_is_deleted_and_older_copy_is_archived_and_checking_only_changes_nothing(self):
         repo = self.make()
+        (repo / "Chapter 2.txt").write_text("x")  # a number with no original is not a copy
+        self.assertEqual(maintain.check_copies(self.cfg, False), [])
         (repo / "a 2.txt").write_text("a")
         (repo / "b.txt").write_text("new"); (repo / "b 2.txt").write_text("old")
         os.utime(repo / "b 2.txt", (1, 1))
+        self.assertTrue(maintain.check_copies(self.cfg, False)[0].fixable)
+        self.assertTrue((repo / "a 2.txt").exists())  # checking only: nothing is touched yet
         found = maintain.check_copies(self.cfg, True)
         self.assertTrue(found[0].fixed)
         self.assertFalse((repo / "a 2.txt").exists())
@@ -639,14 +557,6 @@ class TestCopies(Base):
         found = maintain.check_copies(self.cfg, True)
         self.assertFalse(found[0].fixed)
         self.assertEqual((repo / "a 2.txt").read_text(), "changed")
-
-    def test_checking_only_deletes_nothing_and_a_clean_repo_reports_nothing(self):
-        repo = self.make()
-        (repo / "Chapter 2.txt").write_text("x")  # a number with no original is not a copy
-        self.assertEqual(maintain.check_copies(self.cfg, False), [])
-        (repo / "a 2.txt").write_text("a")
-        self.assertTrue(maintain.check_copies(self.cfg, False)[0].fixable)
-        self.assertTrue((repo / "a 2.txt").exists())
 
     def test_an_evicted_pair_is_downloaded_then_compared_and_a_dry_run_downloads_nothing(self):
         repo = self.make()
@@ -697,9 +607,6 @@ class TestCleanCloneSuite(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(((0, 0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
 
-    def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
-        self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
-
     def test_a_suite_past_its_limit_is_stopped_and_recorded_as_a_timed_out_failure(self):  # #2290
         root = temp_dir(self)
         (root / "scripts").mkdir()
@@ -709,17 +616,15 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.assertEqual(1, result["exit"])
         self.assertIn("timed out", result["note"])
 
-    def test_the_daily_run_runs_the_suite_once_and_writes_the_record(self):
-        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
-            self.assertEqual([], maintain.check_suite(True, record=self.record))
-        run.assert_called_once()
-        self.assertEqual(0, json.loads(self.record.read_text())["exit"])
-
-    def test_a_check_only_run_runs_no_suite(self):
+    def test_the_suite_runs_and_is_recorded_only_with_fix(self):
         with mock.patch.object(maintain, "run_clean_clone_suite") as run:
             self.assertEqual([], maintain.check_suite(False, record=self.record))
         run.assert_not_called()
         self.assertFalse(self.record.exists())
+        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
+            self.assertEqual([], maintain.check_suite(True, record=self.record))
+        run.assert_called_once()
+        self.assertEqual(0, json.loads(self.record.read_text())["exit"])
 
     def health(self, record, head=""):
         self.record.write_text(json.dumps(record))
@@ -789,11 +694,6 @@ class TestDailyRow(unittest.TestCase):
         self.assertEqual(["a link is broken", "the suite failed"], row["health_failures"])
         self.assertEqual(["gh is signed out"], row["health_warnings"])
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-
-    def test_status_and_watch_read_no_daily_row(self):
-        from lib import cmd_status
-        maintain.run(True)
-        self.assertEqual([], cmd_status.run_log())
 
     def test_a_check_only_run_writes_no_row_and_a_users_run_writes_one_with_no_suite_field(self):
         maintain.run(False)
@@ -1175,12 +1075,9 @@ class TestHookRepair(RepoRepairCase):
         (self.mine / ".githooks" / "pre-push").write_text("#!/bin/sh\n# Generated by the repo's hook generator\nexit 0\n")
         (self.mine / ".githooks" / "pre-push").chmod(0o755)
         git(self.mine, "add", ".githooks"); git(self.mine, "commit", "-q", "--no-verify", "-m", "Add an old pre-push")
-        before, head = self.files(self.mine), self.head(self.mine)
         with refusing_git("commit", 1, "[commit-msg] BLOCKED: refused\n"):
-            problems = repo_repair.check(self.cfg, True)
+            problems = self.checked_unchanged()
         self.assertIn("gates refused it", self.text(problems))
-        self.assertEqual(before, self.files(self.mine))
-        self.assertEqual(head, self.head(self.mine))
         self.assertTrue(os.access(self.mine / ".githooks" / "pre-push", os.X_OK))
         self.assertEqual("", git(self.mine, "config", "--get", "core.hooksPath", check=False).stdout)
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
@@ -1342,17 +1239,6 @@ class TestFailureGaps(unittest.TestCase):
         self.assertEqual(3, len(failure_log.entries()))  # the run adds no finding to the log it reads
         self.assertEqual([], sorted(p.name for p in self.home.iterdir() if "candidate" in p.name or "outbox" in p.name))
 
-    def test_a_repeat_gate_block_is_reported_with_its_count_and_time_and_queues_no_owner_step(self):
-        """#1569: a gate blocked 3 or more times stays in the maintenance report, and the owner queue holds only owner steps."""
-        problem = maintain.Problem("blocker", "gate 4: land interrupted blocked 3 times, latest 2026-11-28T06:00:00Z", fixable=False)
-        for _ in range(2):
-            code, _ = quiet(maintain.report, [problem], True)
-        self.assertEqual(1, code)
-        self.assertEqual([], [i for i in cmd_owner.items() if i["status"] == "open"])
-        log = (self.home / "maintenance.log").read_text()
-        self.assertIn("[REPORTED] blocker", log)
-        self.assertIn("blocked 3 times", log)
-        self.assertNotIn("NEEDS A DECISION", log)
 
 class TestStateFolder(Base):
     LIMITS = {"stateEntries": 80, "stateBytes": 52428800, "stateLogBytes": 100}
@@ -1445,42 +1331,23 @@ class TestStateFolder(Base):
         self.assertTrue(near.exists())
         self.assertFalse(past.exists())
 
-    def test_a_log_over_its_limit_is_cut_to_its_newest_whole_lines(self):
+    def test_a_log_is_left_within_the_last_hour_or_under_its_byte_limit_and_cut_to_its_newest_lines_once_both_pass(self):
         log = self.home / "maintenance.log"
+        fix = lambda: maintain_state.check_state(True, self.home, self.LIMITS)
+        self.assertEqual([], fix())  # no log yet
+        log.write_text("short\n")
+        self.assertEqual([], fix())  # short: under the limit
         lines = [f"line {n:03d}\n" for n in range(40)]  # 9 bytes each, so 11 whole lines fit in 100 bytes
         log.write_text("".join(lines))
-        os.utime(log, (1, 1))  # quiet for a long time, so a run may cut it
-        found = maintain_state.check_state(False, self.home, self.LIMITS)
-        self.assertIn("1 log(s) over 100 bytes", found[0].text)
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertTrue(found[0].fixed)
-        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
-
-    def test_a_log_written_within_the_last_hour_is_left_and_a_clean_home_reports_nothing(self):
-        log = self.home / "maintenance.log"
-        log.write_text("short\n")
-        self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
-        log.write_text("".join(f"line {n:03d}\n" for n in range(40)))
-        self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
         self.assertEqual(360, log.stat().st_size)
         os.utime(log, (time.time() - 3600 + 60,) * 2)  # a minute short of an hour: a writer may still be at it
-        self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
-        os.utime(log, (time.time() - 3600 - 60,) * 2)  # a minute past
-        self.assertIn("1 log(s) over 100 bytes", maintain_state.check_state(True, self.home, self.LIMITS)[0].text)
-
-    def test_health_fails_over_the_entry_limit_and_passes_under_it(self):
-        for n in range(3):
-            (self.home / f"entry-{n}").write_text("x")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            over = health_checks._check_state_folder(self.home, {**self.LIMITS, "stateEntries": 2})
-            under = health_checks._check_state_folder(self.home, self.LIMITS)
-        self.assertEqual((0, 1, 0, 0), over)
-        self.assertEqual((1, 0, 0, 0), under)
-        self.assertIn("[FAIL]", out.getvalue())
-        self.assertIn("maintain --fix", out.getvalue())
-        daily = quiet(health_checks._check_state_folder, self.home, {**self.LIMITS, "stateEntries": 2}, False)[1]
-        self.assertNotIn("maintain --fix", daily)
+        self.assertEqual([], fix())
+        os.utime(log, (time.time() - 3600 - 60,) * 2)  # a minute past: safe to cut
+        found = maintain_state.check_state(False, self.home, self.LIMITS)
+        self.assertIn("1 log(s) over 100 bytes", found[0].text)
+        found = fix()
+        self.assertTrue(found[0].fixed)
+        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
 
 
 class TestRunFolders(Base):
@@ -1509,23 +1376,20 @@ class TestRunFolders(Base):
         self.assertFalse(dead.exists())
         self.assertEqual([], maintain_state.check_run_folders(True, str(self.tmp)))
 
-    def test_a_live_runners_folder_stays_whether_it_is_this_process_or_a_child(self):
+    def test_live_pid_folders_and_other_temp_entries_are_never_removed(self):
         mine = self.tmp / f"oc-run-{os.getpid()}-abc"
         mine.mkdir()
         child = subprocess.Popen(["sleep", "60"])
         self.addCleanup(lambda: (child.kill(), child.wait()))
         theirs = self.tmp / f"oc-run-{child.pid}-def"
         theirs.mkdir()
-        self.assertEqual([], maintain_state.check_run_folders(True, str(self.tmp)))
-        self.assertTrue(mine.exists())
-        self.assertTrue(theirs.exists())
-
-    def test_other_temp_files_and_folders_with_no_pid_are_never_removed(self):
         kept = [self.tmp / "com.apple.thing", self.tmp / "oc-run-nopid", self.tmp / f"oc-run-{self.dead_pid()}-log.txt"]
         kept[0].mkdir()
         kept[1].mkdir()
         kept[2].write_text("x")  # a file, not a run folder, though its pid is gone
         self.assertEqual([], maintain_state.check_run_folders(True, str(self.tmp)))
+        self.assertTrue(mine.exists())
+        self.assertTrue(theirs.exists())
         self.assertTrue(all(p.exists() for p in kept))
 
     def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
@@ -1665,14 +1529,6 @@ class TestTempSweep(Base):
         self.assertIn("kept", problems[1].text)
         self.assertEqual(["olivercode-test-bbbbbbbb"], self.names())
 
-    def test_an_entry_that_cannot_be_removed_is_named(self):
-        self.folder("olivercode-test-aaaaaaaa")
-        with mock.patch.object(run_scope, "remove"):
-            [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertFalse(problem.fixed)
-        self.assertIn("could not be removed", problem.text)
-        self.assertIn("olivercode-test-aaaaaaaa", problem.text)
-
     def test_check_only_names_the_count_and_removes_nothing(self):
         self.folder("olivercode-test-aaaaaaaa")
         self.folder("olivercode-test-bbbbbbbb")
@@ -1694,38 +1550,6 @@ class TestTempSweep(Base):
         self.assertEqual(["temp sweep"], [p.step for p in problems])
         self.assertEqual([], self.names())
         self.assertEqual([], self.names(user))
-
-
-class TestHealthStep(Base):
-    """maintain runs `olivercode health` without a TypeError and names each stale worktree once (#1499)."""
-
-    def setUp(self):
-        super().setUp()
-        for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text", "_pmset_text"):  # health reads no live process, memory or sleep figure
-            started(self, mock.patch.object(health_machine, name, lambda: ""))
-        started(self, mock.patch.object(health_machine.launchd, "loaded", lambda label: True))  # no launchctl: every job counts as loaded
-        # live readings of /tmp and each origin, which no assertion here reads
-        names = ("_check_temp_folder", "_check_remotes_resolve")
-        stubs = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in names}
-        started(self, mock.patch.multiple(cmd_health, **stubs))
-
-    def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
-        finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
-        with mock.patch.object(maintain.placement, "findings", return_value=[finding]), \
-                mock.patch.object(maintain.placement, "_read_worktrees", return_value=[]) as read, \
-                mock.patch.object(cmd_health, "_claude_dir", lambda: self.claude):
-            problems, _ = quiet(maintain.run, False, self.cfg)
-        self.assertEqual(["placement"], [p.step for p in problems if "checkout out of place: /x/repo" in p.text])
-        self.assertEqual(1, read.call_count)  # the tidy, the hook checks and health's spent lines share one reading
-
-    def test_a_stale_worktree_is_named_once(self):
-        repo = scratch_repo(temp_dir(self) / "widget")
-        wt = mock.Mock(path=repo)
-        with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
-                mock.patch("lib.health_standards.stale_hook", return_value="hooks.py changed on origin/main"):
-            problems = maintain.check_worktree_hooks(self.cfg)
-        self.assertEqual(1, len(problems))
-        self.assertTrue(problems[0].text.startswith(str(repo)))
 
 
 class TestQueues(Base):

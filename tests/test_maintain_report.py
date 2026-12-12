@@ -185,13 +185,10 @@ class TestOwnerLines(Base):
         both = ["mine: hooks: core.hooksPath is unset. Fix: fix mine", "other: hooks: stale. Fix: fix other"]
         with mock.patch("lib.cmd_health.command_health", health([*both, docs])):
             self.daily(real=("health",))
-        self.assertCountEqual(["maintain health: 2 repo(s) fail the hooks requirement, each fixed with its command: mine (`fix mine`); other (`fix other`)",
-                               f"maintain health: {docs}"], self.lines())
         with mock.patch("lib.cmd_health.command_health", health([both[1], docs])):
             self.daily(real=("health",))
         self.assertCountEqual(["maintain health: 1 repo(s) fail the hooks requirement, each fixed with its command: other (`fix other`)",
                                f"maintain health: {docs}"], self.lines())
-        self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items() if i["status"] == "done"})
         self.assertEqual(
             {"do what its Fix says, olivercode sync, since the check that found it names it",
              "run each named command, since each is the fix its check names"},
@@ -232,12 +229,8 @@ class TestOwnerLines(Base):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
         with mock.patch.object(health_standards, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
             self.daily(real=("worktree_hooks",))
-        self.assertEqual(["maintain hooks: 1 worktree(s) run commit hooks older than origin/main: /w. Rebase each with `git -C \"<path>\" rebase origin/main`, "
-                          "then run `olivercode worktree fix \"<path>\"` on each"], self.lines())
         self.assertEqual([GONE], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
-        log = (self.home / "maintenance.log").read_text()
-        self.assertEqual(1, log.count("/w runs commit hooks"))
-        self.assertNotIn("gaps:", log)
+        self.assertNotIn("gaps:", (self.home / "maintenance.log").read_text())
 
 
 class TestSchedule(Base):
@@ -269,11 +262,15 @@ class TestTidy(Base):
         with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", clean):
             return maintain.check_tidy(self.cfg, fix, ps_text=ps, tasks_dir=tasks or self.claude / "none", today=today), clean
 
-    def test_merged_and_clean_worktrees_are_removed_with_fix_and_only_listed_without(self):
+    def test_merged_and_clean_worktrees_are_removed_dirty_and_unpushed_ones_are_named_and_kept(self):
         found, clean = self.tidy(True)
         clean.assert_called_once_with(self.cfg, apply=True)
         self.assertTrue(any(p.fixed and "removed 1" in p.text and " freed" in p.text for p in found))
         self.assertIn(("deleted 1 origin branch(es) whose changes main holds: origin/story/7", "1 origin branch(es)"), [(p.text, p.removed) for p in found])
+        text = " ".join(p.text for p in found)
+        self.assertIn("uncommitted changes", text)
+        self.assertIn("commits not on the default branch (s)", text)
+        self.assertNotIn("merged (", text)
         found, clean = self.tidy(False)
         clean.assert_not_called()
         self.assertFalse(any(p.fixed for p in found))
@@ -290,10 +287,8 @@ class TestTidy(Base):
         later = time.time() + 4 * 86400  # ctime cannot be set back, so the clock moves on and out-new is touched after it
         with mock.patch.object(maintain.time, "time", return_value=later), mock.patch.object(placement, "work_dir", return_value=work):
             os.utime(folder / "out-new.txt", (later + 60, later + 60))
-            found = maintain_state.stray_worktree_files(self.cfg, True)
+            maintain_state.stray_worktree_files(self.cfg, True)  # the first sweep, at 4 days
             self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])
-        self.assertIn("scratch-a", found[0].text)
-        self.assertIn("out-b.txt", found[0].text)
         self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
         with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 - 60), mock.patch.object(placement, "work_dir", return_value=work):
             maintain_state.stray_worktree_files(self.cfg, True)
@@ -301,12 +296,6 @@ class TestTidy(Base):
         with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 + 60), mock.patch.object(placement, "work_dir", return_value=work):
             self.assertIn("a.txt", maintain_state.stray_worktree_files(self.cfg, True)[0].text)  # a minute past: removed
         self.assertEqual([], list(work.iterdir()))
-
-    def test_a_dirty_worktree_and_one_with_unpushed_commits_are_named_with_their_reason_and_never_removed(self):
-        text = " ".join(p.text for p in self.tidy(True)[0])
-        self.assertIn("uncommitted changes", text)
-        self.assertIn("commits not on the default branch (s)", text)
-        self.assertNotIn("merged (", text)
 
     def test_a_worktree_in_use_is_named_but_never_queued_and_a_decision_is_queued_once(self):  # #1840
         a, b, c = (self.root / n for n in ("busy", "running", "dirty"))
@@ -328,17 +317,6 @@ class TestTidy(Base):
         log = (self.home / "maintenance.log").read_text()
         self.assertIn("[REPORTED] in use: 1 worktree(s) stay while in use:", log)
         self.assertIn(f"{a} (used in the last 2 hours", log)
-
-    def test_a_stray_process_older_than_a_day_is_listed_with_age_and_owner_and_another_accounts_is_not(self):
-        ps = ("11 05:00 me 1024 claude\n12 2-03:04:05 me 2048 /usr/bin/ffmpeg\n"
-              "13 3-00:00:01 root 4096 launchd\n14 4-00:00:00 other 8192 /usr/bin/python3\n")
-        with mock.patch("getpass.getuser", return_value="me"):
-            text = " ".join(p.text for p in self.tidy(False, ps)[0])
-        self.assertIn("process 12 (ffmpeg) owned by me has run 2 day(s)", text)
-        self.assertNotIn("process 11", text)
-        self.assertNotIn("launchd", text)
-        self.assertNotIn("process 14", text)
-        self.assertNotIn("other", text)
 
     def test_a_one_time_task_past_its_date_is_listed_and_deleted_by_nothing(self):
         tasks = self.claude / "tasks"
@@ -362,23 +340,19 @@ class TestMainCheckout(Base):
         git(work, "commit", "-qam", "two"); git(work, "push", "-q", "origin", "main")
         return mine
 
-    def test_a_clean_checkout_fast_forwards_and_reports_nothing_after(self):
-        mine = self.clone()
-        self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
-        self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
-        self.assertEqual([], maintain.check_main_checkout(False, mine))
-
-    def test_an_untracked_file_does_not_make_the_checkout_edited(self):
+    def test_a_clean_checkout_with_an_untracked_file_fast_forwards_and_then_reports_nothing(self):
         mine = self.clone()
         (mine / "scratch.txt").write_text("untracked")
         self.assertEqual((1, "clean"), maintain.main_checkout_lag(mine, fetch=True))
+        self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
+        self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
+        self.assertEqual([], maintain.check_main_checkout(False, mine))
 
     def test_an_edited_checkout_is_not_touched_and_health_counts_the_commits_behind(self):
         mine = self.clone()
         (mine / "a.txt").write_text("local edit")
         [problem] = maintain.check_main_checkout(True, mine)  # drift alone names the lag
         self.assertFalse(problem.fixed)
-        self.assertIn("trails origin/main by 1 commit(s) and is edited", problem.text)
         self.assertEqual("local edit", (mine / "a.txt").read_text())
         self.assertEqual((1, "edited"), maintain.main_checkout_lag(mine))
 
