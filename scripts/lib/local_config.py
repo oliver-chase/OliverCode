@@ -14,16 +14,16 @@ from __future__ import annotations
 import copy
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
-    from lib import failure_log
+    from lib import failure_log, gitfiles
 except ImportError:  # loaded bare, with scripts/lib on the path
     import failure_log  # type: ignore[no-redef]
+    import gitfiles  # type: ignore[no-redef]
 
 OC_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -180,7 +180,7 @@ def add_allow_rules() -> bool:
 
 
 def default_builders() -> int:
-    """The builder limit with no saved value: half the cores or the memory in GB less 4, whichever is smaller, never below 1.
+    """The builder limit with no saved value: half the cores or the memory in GB less 4, whichever is smaller, never below 1, and the drain caps it at 4 (max_builders).
     A builder session holds 150 to 350 MB and mostly waits on the model, and 4 GB stays free for the system and the one validation run (#1055)."""
     cores = os.cpu_count() or 1
     try:
@@ -276,10 +276,8 @@ def backlog_config(repo: Path) -> dict:
         found = repo_state.origin(repo, timeout=30, any_host=True) or ""
         mine = repo_state.origin(OC_ROOT, timeout=30, any_host=True) or ""
         if found and found.lower() == mine.lower():
-            shown = subprocess.run(
-                ["git", "-C", str(OC_ROOT), "show", f"{branch}:{BACKLOG_CONFIG}"],
-                capture_output=True, text=True, timeout=30)
-            base = json.loads(shown.stdout) if shown.returncode == 0 else None
+            shown = gitfiles.out(OC_ROOT, "show", f"{branch}:{BACKLOG_CONFIG}", timeout=30)
+            base = json.loads(shown) if shown else None
     if base is None:
         has_tracked = tracked.is_file() or not local.is_file()
         base = json.loads(tracked.read_text(encoding="utf-8")) if has_tracked else {}

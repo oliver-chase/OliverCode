@@ -68,21 +68,12 @@ def shipped_hook(oc_root: Path, copy: Path) -> bool:
 
 
 def repo_root(path: Path) -> Path | None:
-    try:
-        out = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    top = gitfiles.out(path, "rev-parse", "--show-toplevel", timeout=5).strip()
+    return Path(top) if top else None
 
 
 def hooks_path(root: Path) -> str:
-    try:
-        out = subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"],
-                             capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return out.stdout.strip()
+    return gitfiles.out(root, "config", "--get", "core.hooksPath", timeout=5).strip()
 
 
 def has_gates(root: Path) -> bool:

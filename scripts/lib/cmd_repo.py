@@ -100,10 +100,7 @@ def command_discover(oc_root: Path, roots: list[Path]) -> int:
             if repo_state.skipped(repo.name, repo):
                 continue
             rules = next((n for n in ("CLAUDE.md", "AGENTS.md", ".cursorrules") if (repo / n).is_file()), "none")
-            hooks = subprocess.run(
-                ["git", "-C", str(repo), "config", "--get", "core.hooksPath"],
-                capture_output=True, text=True,
-            ).stdout.strip() or "unset"
+            hooks = gitfiles.out(repo, "config", "--get", "core.hooksPath").strip() or "unset"
             found.append((repo.name, repo, rules, hooks))
 
     if not found:

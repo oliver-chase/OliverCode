@@ -17,10 +17,11 @@ import time
 from pathlib import Path
 
 try:
-    from lib import failure_log, gh_budget
+    from lib import failure_log, gh_budget, gitfiles
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
     import failure_log  # type: ignore[no-redef]
     import gh_budget  # type: ignore[no-redef]
+    import gitfiles  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
@@ -37,12 +38,7 @@ def _gh(args: list[str]) -> tuple[int, str]:
 
 def origin(repo_path: Path | str, *, timeout: float = 1.5, any_host: bool = False) -> str | None:
     """`owner/name` of the checkout's GitHub origin, or of any origin with `any_host`, else None."""
-    try:
-        done = subprocess.run(["git", "-C", str(repo_path), "remote", "get-url", "origin"],
-                              capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    found = (ANY_ORIGIN if any_host else GITHUB_ORIGIN).search(done.stdout.strip()) if done.returncode == 0 else None
+    found = (ANY_ORIGIN if any_host else GITHUB_ORIGIN).search(gitfiles.out(Path(repo_path), "remote", "get-url", "origin", timeout=timeout).strip())
     return f"{found.group(1)}/{found.group(2)}" if found else None
 
 

@@ -62,16 +62,21 @@ def _reversed_lines(f):
     yield rest
 
 
+def json_objects(lines):
+    """The JSON objects among LINES, in order. A line that is not one is skipped."""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            yield row
+
+
 def rows(path: Path, newest_first: bool = False):
     """Each JSON object line of a transcript, in order or newest first; a line still being written or of another shape is skipped. Raises OSError."""
     with path.open("rb") as f:
-        for raw in _reversed_lines(f) if newest_first else f:
-            try:
-                row = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                yield row
+        yield from json_objects(_reversed_lines(f) if newest_first else f)
 
 
 def messages(path: Path):

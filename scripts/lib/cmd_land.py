@@ -221,7 +221,7 @@ def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
     """`olivercode worktree add N`: create story/N from base, then prepare it. Returns what failed, empty when it is ready to commit."""
     base = base or f"origin/{agent_loop.default_branch(repo)}"
     wt.parent.mkdir(parents=True, exist_ok=True)
-    made = subprocess.run(["git", "-C", str(repo), "worktree", "add", str(wt), "-b", f"story/{n}", base], capture_output=True, text=True)
+    made = gitfiles.run(repo, "worktree", "add", str(wt), "-b", f"story/{n}", base)
     if made.returncode:
         return [f"the worktree was not created: {(made.stderr or made.stdout).strip()}"]
     return prepare_worktree(wt, repo)
@@ -792,7 +792,7 @@ def _detached(repo: Path, commit: str):
 
 def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
     """Push refspec from wt to origin, which the push hook allows for a release."""
-    return subprocess.run(["git", "-C", str(wt), "push", "origin", refspec], env={**os.environ, "ALLOW_BRANCH_PUSH": "1"}, capture_output=True, text=True)
+    return gitfiles.run(wt, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
 
 
 def promote(repo: Path) -> int:

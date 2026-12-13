@@ -14,7 +14,6 @@ import ast
 import io
 import json
 import re
-import subprocess
 import sys
 import tokenize
 from pathlib import Path
@@ -40,7 +39,7 @@ REPLACED_BY = re.compile(r"#\d+")  # a story or commit number the line cites as 
 
 def tracked(dir_: str, *patterns: str) -> list[str] | None:
     """The tracked files (optionally matching pathspecs), or None when dir_ is not a git repository."""
-    if subprocess.run(["git", "-C", dir_, "rev-parse", "--show-toplevel"], capture_output=True).returncode != 0:
+    if gitfiles.run(Path(dir_), "rev-parse", "--show-toplevel").returncode != 0:
         return None
     return gitfiles.tracked_files(Path(dir_), *(["--", *patterns] if patterns else []))
 

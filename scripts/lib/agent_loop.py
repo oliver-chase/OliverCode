@@ -25,6 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from lib import cmd_owner, failure_log, gitfiles, model, policy, process_table, repo_state, run_scope, smoke_runner, standard, usage_sessions, validated
+from lib.usage_sessions import json_objects  # the one JSON line reader, re-exported for cmd_status and report_days
 from lib import health_checks
 from lib import local_config
 from lib.local_config import OC_ROOT, setting
@@ -926,17 +927,6 @@ def run_log_lines() -> list[str]:
         except OSError:
             pass
     return lines
-
-
-def json_objects(lines):
-    """The JSON objects among LINES, in order. A line that is not one is skipped."""
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            yield row
 
 
 def run_log_rows() -> list[dict]:

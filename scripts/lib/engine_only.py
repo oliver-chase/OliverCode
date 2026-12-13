@@ -9,10 +9,10 @@ on the staged files, and on the whole checkout.
 from __future__ import annotations
 
 import fnmatch
-import subprocess
 import sys
 from pathlib import Path
 
+from lib import gitfiles
 from lib.fleet_name_check import fleet_names, name_pattern
 
 # Paths that only ever hold one owner's data.
@@ -26,8 +26,7 @@ FIX = "move it to the private fleet repo and keep it out of this checkout"
 
 
 def _read(root: Path, rel: str) -> str:
-    done = subprocess.run(["git", "-C", str(root), "show", f":{rel}"], capture_output=True, text=True, errors="replace", check=False)
-    return done.stdout if done.returncode == 0 else ""
+    return gitfiles.out(root, "show", f":{rel}")
 
 
 def _names_fleet(pattern, text: str) -> bool:

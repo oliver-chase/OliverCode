@@ -16,11 +16,10 @@ import json
 import os
 import re
 import shlex
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import failure_log
+from lib import failure_log, gitfiles
 
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
@@ -475,20 +474,13 @@ def commands_by_folder(command: str, here: str = "."):
 
 def _current_branch(folder: str) -> str:
     """The branch checked out in `folder`; empty on a detached head or outside a repo."""
-    try:
-        done = subprocess.run(["git", "-C", folder, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return done.stdout.strip()
+    return gitfiles.out(Path(folder), "symbolic-ref", "--quiet", "--short", "HEAD", timeout=5).strip()
 
 
 def _is_tag(folder: str, name: str) -> bool:
     """True when `name` is a tag in `folder` and no branch, which `git push REMOTE NAME` then pushes as a tag."""
     def has(ref: str) -> bool:
-        try:
-            return subprocess.run(["git", "-C", folder, "show-ref", "--verify", "--quiet", ref], capture_output=True, timeout=5).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+        return gitfiles.run(Path(folder), "show-ref", "--verify", "--quiet", ref, timeout=5).returncode == 0
     return has(f"refs/tags/{name}") and not has(f"refs/heads/{name}")
 
 

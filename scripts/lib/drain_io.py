@@ -177,8 +177,7 @@ class Io:
 
     def code_head(self) -> str:
         """The commit OliverCode's own checkout is on, which is the code a drain started now would run, or "" when git cannot say."""
-        ran = subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
-        return ran.stdout.strip() if ran.returncode == 0 else ""
+        return gitfiles.out(OC_ROOT, "rev-parse", "HEAD").strip()
 
     def update_checkout(self) -> bool:
         """Run `olivercode update` on the installed checkout, True when it succeeded."""
@@ -226,10 +225,9 @@ class Io:
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
         """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "". A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now, and a timeout is rerun once and then read as unknown. The log says when the validation starts and how it ended, or that a recorded pass or an earlier failure of the same commit answered, and names `story` when its failed validation is what asked. A failed check saves its whole output to a file the closing line names.
         shortcut: a base that cannot be fetched or checked out counts as passing, upgrade when a drain needs to stop on an unreadable base."""
-        git = ["git", "-C", str(self.repo)]
-        if subprocess.run([*git, "fetch", "-q", "origin", self.branch()], capture_output=True, text=True).returncode:
+        if gitfiles.run(self.repo, "fetch", "-q", "origin", self.branch()).returncode:
             return ""
-        commit = subprocess.run([*git, "rev-parse", f"origin/{self.branch()}"], capture_output=True, text=True).stdout.strip()
+        commit = gitfiles.out(self.repo, "rev-parse", f"origin/{self.branch()}").strip()
         if commit in self.base_failed:
             print(f"Base validation: the recorded base failure for origin/{self.branch()} at {commit[:8]} answered.")
             return self.base_failed[commit]
@@ -541,7 +539,7 @@ class Io:
         """Fetch origin's default branch once for story n."""
         if n not in self.fetched:
             self.fetched.add(n)
-            subprocess.run(["git", "-C", str(self.repo), "fetch", "-q", "origin", self.branch()], capture_output=True, text=True)
+            gitfiles.run(self.repo, "fetch", "-q", "origin", self.branch())
 
     def story_path(self, n: int) -> Path:
         """story/N's worktree path: the one a restart finds in either worktrees folder, else a new one in the current folder."""
@@ -738,8 +736,7 @@ class Io:
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
         to it, unless `saved` counts that work too."""
-        done = subprocess.run(["git", "-C", str(worktree), "log", "--format=%s", f"origin/{self.branch()}..HEAD"], capture_output=True, text=True)
-        subjects = done.stdout.splitlines() if done.returncode == 0 else []
+        subjects = gitfiles.out(worktree, "log", "--format=%s", f"origin/{self.branch()}..HEAD").splitlines()
         return 0 if not saved and subjects and subjects[0].startswith(cmd_land.PARTIAL) else len(subjects)
 
     def pending(self, n: int) -> bool:
@@ -770,8 +767,7 @@ class Io:
         if not area:
             return None
         branch = self.branch()
-        ran = subprocess.run(["git", "-C", str(self.repo), "log", f"origin/{branch}", "-n", "400", "--name-only", "--format=COMMIT%x09%H%x09%s"],
-                             capture_output=True, text=True)
+        ran = gitfiles.run(self.repo, "log", f"origin/{branch}", "-n", "400", "--name-only", "--format=COMMIT%x09%H%x09%s")
         if ran.returncode != 0:
             return None
         rows: list[tuple[str, str, set[str]]] = []
@@ -866,7 +862,7 @@ class Io:
         if met:
             evidence = f"No commit: {MET}, and a fresh reader passed this report of {self.agent}'s builder.\n\n{why}"
         else:
-            files = subprocess.run(["git", "-C", str(self.repo), "diff-tree", "--no-commit-id", "--name-only", "-r", sha], capture_output=True, text=True).stdout.split()
+            files = gitfiles.out(self.repo, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).split()
             logged = subprocess.run([sys.executable, str(scripts / "log_action.py"), "--config", str(config), "--story", str(n), "--agent", self.agent,
                                      "--role", "builder", "--commit", sha, "--files", str(len(files)), "--result", f"landed from {worktree.name}"],
                                     capture_output=True, text=True, cwd=self.repo, env=drain_env())
@@ -940,8 +936,7 @@ class Io:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree
         makes no commit and returns []. Nothing is pushed, and nothing lands until a story built from it passes validation and review.
         shortcut: --no-verify, since partial work cannot pass the commit hooks, and the landing runs validation and review before anything reaches main."""
-        status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain", "-z"], capture_output=True, text=True)
-        entries, files = iter(status.stdout.split("\0") if status.returncode == 0 else []), []
+        entries, files = iter(gitfiles.out(worktree, "status", "--porcelain", "-z").split("\0")), []
         for entry in entries:
             if entry:
                 files.append(entry[3:])
@@ -951,8 +946,7 @@ class Io:
             return []
         steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"])
         for step in steps:
-            done = subprocess.run(["git", "-C", str(worktree), *step], capture_output=True, text=True)
-            if done.returncode != 0:
+            if gitfiles.run(worktree, *step).returncode != 0:
                 return []
         self.saved.add(n)
         return files
