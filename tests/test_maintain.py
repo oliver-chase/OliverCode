@@ -285,10 +285,29 @@ class TestWorktrees(Base):
         self.assertEqual([], maintain.check_worktrees(cfg, True))
 
 
+    def test_a_stray_work_checkout_is_saved_as_a_patch_before_it_goes(self):
+        repo = committed_repo(self.root / "app")
+        work = temp_dir(self) / "work"
+        work.mkdir()
+        wt = work / "wip"
+        git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
+        (wt / "new.txt").write_text("unsaved")
+        home = temp_dir(self)
+        with mock.patch.object(placement, "work_dir", return_value=work), mock.patch.object(failure_log, "home", return_value=home), \
+                mock.patch.object(maintain_state.time, "time", return_value=time.time() + 8 * 86400):  # ctime cannot be set back, so the clock moves on
+            maintain_state.stray_worktree_files(self.cfg, True)
+        self.assertFalse(wt.exists())
+        self.assertIn("unsaved", next((home / "rescued").glob("*.patch")).read_text())
+
+
 class TestBranches(Base):
     def make(self):
         repo = committed_repo(self.root / "app")
         git(repo, "branch", "-M", "main")
+        origin = temp_dir(self) / "origin.git"  # remove_branch asks origin's main to hold a branch
+        git(repo, "init", "-q", "--bare", str(origin))
+        git(repo, "remote", "add", "origin", str(origin))
+        git(repo, "push", "-q", "origin", "main")
         git(repo, "branch", "done")  # at main's tip, so merged
         git(repo, "checkout", "-q", "-b", "old")
         (repo / "b.txt").write_text("b")

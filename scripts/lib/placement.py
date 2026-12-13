@@ -317,6 +317,11 @@ def remove_branch(repo: Path, name: str, where: str, saved: bool = False) -> str
     return f"KEEP   {where} branch {name} ({why})"
 
 
+def forget_missing(repo: Path) -> bool:
+    """Drop git's records of worktrees whose folders are gone, which hold no work. True when git did."""
+    return gitfiles.run(repo, "worktree", "prune", timeout=60).returncode == 0
+
+
 _reading: list[list[Worktree] | None] = []  # the list read once inside one_reading, for every step that needs it
 
 

@@ -102,7 +102,7 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
             continue
         problem = Problem("worktrees", f"{repo.name}: {len(gone)} worktree(s) with no folder: {', '.join(gone[:3])}", fixable=True)
         if fix:
-            gitfiles.run(repo, "worktree", "prune", timeout=60)
+            placement.forget_missing(repo)
             problem.fixed = not (left := _missing(repo))
             if len(gone) > len(left):
                 problem.removed = f"{repo.name}: {len(gone) - len(left)} record(s) of worktrees with no folder"
@@ -147,7 +147,7 @@ def _open_story_numbers(repo: Path) -> set[int] | None:
 
 
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
-    """Merged local branches are clutter, and with --fix only those are deleted (`git branch -d` refuses an unmerged one).
+    """Merged local branches are clutter, and with --fix only those are deleted, each through `placement.remove_branch`, which keeps one it cannot clear.
     An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
     now = time.time() if now is None else now
     found, swept = [], swept_repos(cfg)
@@ -163,7 +163,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             problem = Problem("branches", f"{repo.name}: {text}", fixable=True)
             if fix:
                 for name in mergeable:
-                    gitfiles.run(repo, "branch", "-d", name, timeout=60)
+                    placement.remove_branch(repo, name, "local")
                 after = set(gitfiles.run(repo, "branch", "--format=%(refname:short)", timeout=60).stdout.split())
                 problem.fixed = not (set(mergeable) & after)
                 if deleted := [name for name in mergeable if name not in after]:

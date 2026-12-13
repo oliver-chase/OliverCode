@@ -202,7 +202,12 @@ def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
         if path.parent == work:
             return unchanged_since(path, time.time() - WORK_SECONDS)
         return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
-    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove_temp, TEMP_SWEEP_STEP)
+    def remove(path: Path) -> None:
+        if (path / ".git").exists():
+            placement.remove_checkout(path)  # saves its changes first and keeps it when it cannot
+        else:
+            remove_temp(path)
+    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
 
 
 def clear_leftovers() -> list[Problem]:
