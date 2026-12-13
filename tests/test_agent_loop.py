@@ -1037,6 +1037,25 @@ class TestLoop(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(["findings"], [r["review"] for r in self.rows() if r.get("story") == "s1"])
 
+    def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):  # #2972
+        marker = self.repo / "pwned"
+        cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
+                 ("Then `test -f nope.txt` exists", "findings", True),
+                 ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),  # an absence check is evidence only
+                 ("Then `wc -l scripts/validate.sh` counts lines", "pass", True))
+        for line, verdict, ran in cases:
+            with self.subTest(line=line):
+                run, seen = self.reader_seen()
+                out = agent_loop.review(f"Scenario: x\n  {line}\n", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertFalse(marker.exists())
+                if "touch" in line:
+                    self.assertEqual("pass", out["verdict"])
+                    self.assertIn("not run", seen["prompt"])
+                else:
+                    self.assertEqual(verdict, out["verdict"])
+                    if verdict == "pass":
+                        self.assertIn("evidence only", seen["prompt"])
+
     def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
         cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),
                  ("Scenario: x\n  Then it works\n", None))
