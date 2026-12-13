@@ -36,6 +36,7 @@ BUILD = f"""Your stage is the build.
 - Clean up scratch with a temporary directory the test removes itself, or `git rm` by named path, never `rm -rf`
 - The fence refuses every write to a `.git/config` or `.git/hooks`, so a test that makes a scratch git repo fails in it with `Operation not permitted`. Run the tests that can run and commit; the report names each test that could not run, and the landing validates the commit outside the fence
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`
+- A command that can outlast the session saves its progress as it goes and resumes from it; adding this is part of the story
 - For L or XL work, state a short plan first
 - Avoid: {"; ".join(BLOAT)}
 These refuse your work, in these words:
