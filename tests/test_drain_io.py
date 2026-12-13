@@ -438,12 +438,13 @@ class TestRealIo(unittest.TestCase):
 
     def test_keep_open_reopens_a_closed_story_and_queues_its_card_to_ready_or_to_backlog_when_owner_gated(self):
         owner_gated = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        for name, reply, status, reopened in (("closed", json.dumps({**OWN, "state": "closed"}), "Ready", True), ("owner-gated", owner_gated, "Backlog", False)):
+        for name, reply, status, reopened, who in (("closed", json.dumps({**OWN, "state": "closed"}), "Ready", True, "builder"), ("owner-gated", owner_gated, "Backlog", False, "owner")):
             with self.subTest(name):
                 calls, cfg = [], {"repoOwner": "o"}
                 gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
-                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued:
+                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged:
                     self.io.keep_open(9, "claude exited 1")
+                logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who)
                 self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
                 self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
                 self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": status}}]}], queued)

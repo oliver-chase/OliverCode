@@ -164,7 +164,7 @@ def digest(data: dict) -> str:
                  f"{figures.text(oldest.get('recommend') or 'none', 200)}"]
     lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
     if waiting or slow:
-        stops = Counter(figures.stop_kind(str(r.get("reason", "")))
+        stops = Counter(figures.stop_kind(str(r.get("reason", "")), str(r.get("code", "")))
                         for _, r in figures.usage_stops(recent))
         lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
         lines += ["Slower than usual: " + " ".join(slow)] if slow else []

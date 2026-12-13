@@ -7,7 +7,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from _drain_case import END_AT, DrainStubs, FakeIo, Patched, issue, state
-from lib import drain_io, drain_story
+from lib import drain_io, drain_story, story_state
 
 
 class UsageLimitStop(DrainStubs):
@@ -64,6 +64,16 @@ class EndTime(DrainStubs):
         said_lines = []
         self.assertEqual([True, True], [drain_story.past_end(io, st, said_lines.append) for _ in range(2)])
         self.assertEqual(1, len(said_lines))
+
+
+class StoryMoves(unittest.TestCase):
+    def test_a_move_the_list_does_not_name_is_refused_and_logged_and_writes_nothing(self):
+        io = mock.Mock()
+        with mock.patch.object(story_state.agent_loop, "log_stage") as logged, self.assertRaises(ValueError):
+            story_state.move(story_state.Story(io, 4, "open"), "stopped", "the drain", "crashed", "none")
+        self.assertEqual("refused-move", logged.call_args.args[2])
+        io.stopped.assert_not_called()
+        io.set_card.assert_not_called()
 
 
 class CloseByScript(unittest.TestCase):

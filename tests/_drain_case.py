@@ -59,7 +59,7 @@ class FakeIo:
     def newly_gated(self, issues): return []
     def staged(self): return False
     def write_refusal(self): return ""
-    def stopped(self, n, reason): self.stops_logged = getattr(self, "stops_logged", []) + [(n, reason)]
+    def stopped(self, n, stop): self.stops_logged = getattr(self, "stops_logged", []) + [(n, stop.text)]
 
     def blockers(self, i, still_open):
         """The blockers of a story that are still open, as GitHub's dependency link would name them."""

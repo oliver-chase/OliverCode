@@ -20,6 +20,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
 from lib import failure_log  # noqa: E402
+from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -1551,10 +1552,10 @@ class LandingDrought(DrainStubs):
                 (self.home / "run-log.jsonl").unlink(missing_ok=True)
                 io, told = self.io(), []
                 io.comment, io.send_cards = lambda n, body: told.append((n, body)), lambda: None
-                quiet(io.stopped, 1, "Landing refused: unplanned-file")
-                quiet(io.stopped, 1, "Landing refused: unplanned-file")  # one story twice is no repeat
+                quiet(io.stopped, 1, Stop("refused-landing", "reader", "Landing refused: unplanned-file"))
+                quiet(io.stopped, 1, Stop("refused-landing", "reader", "Landing refused: unplanned-file"))  # one story twice is no repeat
                 self.assertEqual([], told)
-                quiet(io.stopped, 2, f"Drain blocked: {drain_io.REFUSED} unplanned-file")
+                quiet(io.stopped, 2, Stop("end-or-cap", "builder", f"Drain blocked: {drain_io.REFUSED} unplanned-file"))
                 self.assertEqual(filed, file_story.call_count)
                 line = ("RESULT unplanned-file refused #1 and #2 at landing within 2 hours: "
                         "filed #9 to fix it.")

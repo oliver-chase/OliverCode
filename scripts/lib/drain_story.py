@@ -10,6 +10,7 @@ from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, drain_io, gh_budget, local_config, placement, run_scope, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
+from lib.story_state import stop_from
 
 def is_audit(issue: dict) -> bool:
     """An audit story: its title starts with Audit and it names the audit skill."""
@@ -110,7 +111,7 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
     if not closed:
         if not repeat:
             io.comment(n, f"Close refused by complete_story.py: {reason}")
-            io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix
+            io.stopped(n, stop_from(f"Close refused: {reason}", "none"))  # the refusal is the reason status shows, and bug intake reads its prefix
         # no notification: the gate's message stays in the comment and the stopped row
         raise CloseRefused(reason)
 

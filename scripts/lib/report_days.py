@@ -66,7 +66,7 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
         if row.get("model") and row.get("kind") in figures.KINDS:
             models[row["model"]] = models.get(row["model"], 0) + int(row.get("output") or 0)
     checks = [r for r in mine if r.get("check") == "validation"]
-    stops = [figures.stop_kind(str(r.get("reason") or ""))
+    stops = [figures.stop_kind(str(r.get("reason") or ""), str(r.get("code") or ""))
              for r in mine if r.get("stage") == "stopped"]
     costed = [r for r in figures.priced(mine) if "round" in r]
     values = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{day}"),

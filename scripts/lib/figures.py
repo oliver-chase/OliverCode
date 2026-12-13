@@ -31,6 +31,9 @@ STOP_KINDS = (  # (pattern in a stopped row's reason, the reason the heads down 
     (r"drain was stopped", "drain stopped by hand"),
 )
 
+CODE_KINDS = {"close-refused": "close refused", "reader-held": "held by the reader", "idle": "stuck, rounds changed nothing", "usage-limit": "usage limit",
+              "crashed": "builder crashed or timed out"}  # a stopped row's logged code, counted under the same words its pattern gives
+
 
 def epoch(value) -> float:
     """A run-log row's time in epoch seconds, or 0 for a row that has none (older rows carry no time)."""
@@ -123,8 +126,10 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
     return found
 
 
-def stop_kind(reason: str) -> str:
-    """The short reason a stopped row is counted under: its STOP_KINDS match, else the first clause of its first line."""
+def stop_kind(reason: str, code: str = "") -> str:
+    """The short reason a stopped row is counted under: its logged code's CODE_KINDS entry, else its STOP_KINDS match (older rows have no code), else the first clause of its first line."""
+    if code in CODE_KINDS:
+        return CODE_KINDS[code]
     for pattern, kind in STOP_KINDS:
         if found := re.search(pattern, reason):
             return found.expand(kind)
@@ -214,7 +219,7 @@ def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since
         unknown = f", unknown for {len(calls) - known} of {len(calls)} calls" if 0 < known < len(calls) else ""
         lines.append(f"Model {model}: {counts} calls, output {token_words(sum(int(r.get('output') or 0) for r in calls))}, {dollars}{unknown}.")
     lines += line_figures(stories)
-    lines.append(f"Stops by reason: {count_words([stop_kind(str(r.get('reason') or '')) for r in stops]) or 'none recorded' + after}.")
+    lines.append(f"Stops by reason: {count_words([stop_kind(str(r.get('reason') or ''), str(r.get('code') or '')) for r in stops]) or 'none recorded' + after}.")
     return lines
 
 

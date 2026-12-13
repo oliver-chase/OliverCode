@@ -2,7 +2,7 @@
   "layers": {
     "basics": ["board_api", "board_mirror", "claude_settings", "cli", "failure_log", "fleet_name_check", "gh_budget", "gh_cost", "gitfiles", "health_report", "hygiene", "launchd", "limits", "local_config", "model", "open_issues", "outsiders", "process_table", "quality_checks", "repo_gates", "repo_state", "run_lock", "schedules", "skill_links", "skills_catalog", "smoke_runner", "standard", "usage_sessions", "validate_gates", "wip"],
     "guards": ["cmd_commit_check", "context_budget", "engine_only", "health_checks", "health_machine", "health_standards", "health_topology", "land_gate", "layer_check", "main_checkout", "placement", "placement_gate", "policy", "reference_check", "rename_check", "repo_checks", "repo_name_guard", "repo_repair", "run_scope", "validated"],
-    "work": ["agent_loop", "backlog_setup", "bug_intake", "drain_io", "drain_story", "figures", "intake", "maintain", "maintain_state", "report_days", "settle_groom", "settle_stopped", "slowdowns", "storage", "update_state"],
+    "work": ["agent_loop", "backlog_setup", "bug_intake", "drain_io", "drain_story", "figures", "intake", "maintain", "maintain_state", "report_days", "settle_groom", "settle_stopped", "slowdowns", "storage", "story_state", "update_state"],
     "commands": ["cmd_dispatch", "cmd_drain", "cmd_fleet", "cmd_ghreplay", "cmd_guide", "cmd_headsdown", "cmd_health", "cmd_install", "cmd_land", "cmd_owner", "cmd_repo", "cmd_status", "health_chat", "launcher"]
   },
   "baseline": [

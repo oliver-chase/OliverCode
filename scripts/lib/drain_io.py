@@ -20,6 +20,7 @@ from lib import (agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, fail
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
                  model, policy, run_lock, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
+from lib.story_state import Stop, Story, move, stop_from
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 from lib import placement
@@ -797,7 +798,8 @@ class Io:
             self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
-            self.stopped(n, f"Landing refused: {word}")
+            parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
+            self.stopped(n, stop_from(f"Landing refused: {word}", "reader" if word in parked else "builder"))
             text = ""
             if log := re.search(r"\(log: (.+?)\)", out.stdout):
                 try:  # land prints only the result, so the validation's tail and the gate's refusal are read from its log
@@ -807,7 +809,6 @@ class Io:
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
                 return False, f"RESULT {word}: {failing_line(agent_loop.gate_tail(text))[:300]}"
-            parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
             if word in parked:  # a rebuild meets these again, so after one fix round: Backlog
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if line.startswith("Refused:")]
@@ -888,9 +889,10 @@ class Io:
         Its writes count in the drain's share."""
         bug_intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
 
-    def stopped(self, n: int, reason: str) -> None:
+    def stopped(self, n: int, stop: Stop) -> None:
         """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""
-        agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason)
+        reason = stop.text
+        agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason, code=stop.reason, next=stop.next)
         word = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
         others = [s for s, k in self.holds(REPEAT).items() if s != n and f"refused for {word}" in k]
         named = re.compile(rf"RESULT {re.escape(word)}\b")  # the form this story's body and title carry, so an open story that only uses the word does not count
@@ -920,9 +922,6 @@ class Io:
     def keep_open(self, n: int, reason: str = "") -> None:
         """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready.
         An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner."""
-        self.stopped(n, reason or self.said.get(n, ""))
-        if reason:
-            self.comment(n, f"Builder stopped without landing: {reason}")
         done = self.gh(["api", f"repos/{self.slug}/issues/{n}"])
         try:
             story = json.loads(done.stdout) if done.returncode == 0 else {}
@@ -930,8 +929,9 @@ class Io:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
-        status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
-        self.set_card(n, {"status": status})
+        who = "owner" if owner_gated(story) else "reader" if n in self.saved else "builder"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
+        stop = stop_from(reason or self.said.get(n, ""), who)
+        move(Story(self, n, "building"), "stopped", "the drain", stop.reason, stop.next, stop.text, f"Builder stopped without landing: {reason}" if reason else "")
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree

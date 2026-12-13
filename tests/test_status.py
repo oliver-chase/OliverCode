@@ -273,7 +273,7 @@ class TestReportDays(HomeCase):
     DAY = "2026-12-07"
 
     def rows(self):
-        stopped = {**stage("story-9", "stopped", "12:00", repo="a"), "reason": "usage limit",
+        stopped = {**stage("story-9", "stopped", "12:00", repo="a"), "reason": "no words a pattern reads", "code": "usage-limit",
                    "at": f"{self.DAY}T12:00:00Z"}
         validated = {"check": "validation", "at": f"{self.DAY}T11:00:00Z", "seconds": 300,
                     "waited": 20}
