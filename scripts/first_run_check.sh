@@ -239,10 +239,10 @@ code=${PIPESTATUS[0]}
 
 echo "=== olivercode drain ==="
 newuser "$CLI" drain "$APP" 2>&1
-code=$?
-[ "$code" -eq 0 ] || gap "$DRAIN_PY" "drain exited $code"
+drain=$?
+[ "$drain" -eq 0 ] || gap "$DRAIN_PY" "drain exited $drain"
 # shortcut: no time limit on the wait, add one when a plain issue is seen to start a builder that hangs.
-[ "$code" -ne 0 ] || newuser "$CLI" watch "$APP" --until-exit 2>&1 | tee "$WORK/watch.log"
+[ "$drain" -ne 0 ] || newuser "$CLI" watch "$APP" --until-exit 2>&1 | tee "$WORK/watch.log"
 waited=0  # shortcut: 600 s wait limit, raise it when a real drain is seen to run longer
 while pgrep -f "$WORK/" >/dev/null; do
   [ "$waited" -lt 600 ] || { gap "$DRAIN_PY" "the wait for the builders under $WORK ended after 600 s with a process still running"; break; }
@@ -259,8 +259,10 @@ grep -q "Traceback" "$LOG" 2>/dev/null && gap "$DRAIN_PY" "the drain log holds a
 numbers="$(newuser gh api "repos/$SLUG/issues?state=open&per_page=100" --jq '.[] | select(([.labels[]?.name] | index("epic") | not) and ((.body // "") | test("Work type:\\s*epic"; "i") | not)) | .number')" || die "the sandbox issues could not be read"
 for n in $numbers; do
   grep -qE "^((Skipped|Story) )?#$n(:| )" "$LOG" 2>/dev/null || gap "$DRAIN_PY" "the drain log says nothing about open issue #$n"
-  grep -qE "#$n([^0-9]|$)" "$WORK/watch.log" "$WORK/notifications.log" 2>/dev/null ||
+  # A drain that failed never ran watch, and its own gap above says why, so only a finished drain is held to watch and the notification.
+  if [ "$drain" -eq 0 ] && ! grep -qE "#$n([^0-9]|$)" "$WORK/watch.log" "$WORK/notifications.log" 2>/dev/null; then
     gap "$DRAIN_PY, scripts/lib/cmd_status.py" "neither \`olivercode watch\` nor the notification says why open issue #$n was not built"
+  fi
 done
 
 echo "=== nothing outside the new HOME ==="

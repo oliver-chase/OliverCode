@@ -234,6 +234,7 @@ A maintainer releases with `olivercode promote`, which fast-forwards main to sta
 | Validation | `bash scripts/validate.sh` | yes |
 | Install rehearsal | `bash scripts/qa/rehearse-install.sh`. CI runs it on staging's head, and promote requires CI to pass | yes (through CI) |
 | Upgrade rehearsal | `bash scripts/qa/rehearse-upgrade.sh REPO REF`, where REPO is a clone with origin/main fetched and REF is staging's head. It tests the update a main user runs | yes |
+| First-run check | `bash scripts/first_run_check.sh`, run in a checkout with `gh` signed in with the repo and project scopes. It runs a new user's first run against GitHub and files each gap it finds | — |
 | Update | Run `olivercode update` on a user install and on a maintainer install, and confirm each finishes with no error | — |
 | Live run | Run `olivercode drain REPO`, `olivercode land` and `olivercode watch REPO` on a real story | — |
 | Daily record | Seven daily rows in a row with the suite passing and no OliverCode health failure or warning | — |

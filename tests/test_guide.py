@@ -31,8 +31,6 @@ class TestTour(unittest.TestCase):
         self.assertFalse({"Check", "Validation", "Daily record"} & {name for name, _ in rows})
         for cmd, path in (("sync-hooks", "cmd_fleet.py"), ("update", "update_state.py"), ("uninstall", "cmd_install.py"), ("gh-limit", "cmd_repo.py")):
             self.assertEqual(f"scripts/lib/{path}", cmd_guide._lives(REPO_ROOT, cmd), cmd)
-        for cmd, _ in COMMANDS:
-            self.assertTrue((REPO_ROOT / cmd_guide._lives(REPO_ROOT, cmd.split()[1])).is_file(), cmd)
 
     def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):
         listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]

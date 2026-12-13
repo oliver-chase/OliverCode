@@ -6,8 +6,8 @@
 # must print no unknown-command error and name the registry repo. Update must name the
 # adopted repo with the command that syncs it (or as current) and change no file in it. Each fix health prints for it
 # runs and is committed in the sandbox, then health must pass. Every hook command in the sandbox's settings.json and
-# every file in ~/.local/bin must still name a file that exists, and every launchd job the install scheduled must name
-# a command the launcher still has. Nothing outside the sandbox is touched.
+# every file in ~/.local/bin must still name a file that exists, and every launchd job the install scheduled, before the
+# update and after it, must name a command the launcher still has. Nothing outside the sandbox is touched.
 #
 # Usage: bash scripts/qa/rehearse-upgrade.sh REPO REF   (REPO is a clone with origin/main fetched; REF is a commit that descends from it)
 # Exit codes: 0 = the update works, 1 = a step failed (its name and output are printed).
@@ -50,6 +50,7 @@ out="$(git -C "$ADOPTED" add -A && git -C "$ADOPTED" commit -q -m "Adopt main's 
 step "sync-hooks from main" oc sync-hooks
 out="$(git -C "$UP" fetch -q "$REPO" "$REF:refs/heads/main" 2>&1)" || fail "put staging's head in the sandbox origin" "$out"
 BEFORE="$(snapshot "$ADOPTED")" || fail "read the adopted repo" "$BEFORE"
+mkdir -p "$ROOT/agents-before" && cp "$H"/Library/LaunchAgents/*.plist "$ROOT/agents-before/" 2>/dev/null  # the jobs as the install scheduled them; the update may rewrite them
 UPDATED="$(cd "$OC" && HOME="$H" oc update 2>&1)" || fail "olivercode update" "$UPDATED"
 case "$UPDATED" in *"is not a valid command"*) fail "olivercode update printed an unknown-command error" "$UPDATED" ;; esac
 case "$UPDATED" in *rehearsal-repo*) ;; *) fail "olivercode update neither synced nor named the registry repo" "$UPDATED" ;; esac
@@ -75,7 +76,7 @@ fi
 out="$(cd "$OC" && HOME="$H" oc health 2>&1)" || fail "olivercode health" "$(printf '%s\n' "$out" | grep -F '[FAIL]' || printf '%s\n' "$out")"
 step "olivercode sync-hooks" oc sync-hooks
 
-out="$(cd "$OC" && HOME="$H" python3 - <<'PY' 2>&1
+out="$(cd "$OC" && HOME="$H" python3 - "$ROOT/agents-before" <<'PY' 2>&1
 import json, plistlib, shlex, sys
 from pathlib import Path
 sys.path.insert(0, "scripts")
@@ -96,11 +97,12 @@ for entry in sorted((home / ".local" / "bin").glob("*")):
             if token.startswith(str(Path.cwd())) and not Path(token).exists():
                 bad.append(f"{entry} runs {token}, which does not exist")
 launcher_commands = {row.split()[1] for row, _ in cli.COMMANDS}
-for plist in sorted((home / "Library" / "LaunchAgents").glob("*.plist")):
-    args = plistlib.loads(plist.read_bytes()).get("ProgramArguments", [])
-    if len(args) > 2 and args[2] not in launcher_commands:
-        bad.append(f"{plist.name} runs `olivercode {args[2]}`, which the launcher no longer has")
-print("\n".join(bad))
+for folder in (Path(sys.argv[1]), home / "Library" / "LaunchAgents"):  # the jobs before the update, then after it
+    for plist in sorted(folder.glob("*.plist")):
+        args = plistlib.loads(plist.read_bytes()).get("ProgramArguments", [])
+        if len(args) > 2 and args[2] not in launcher_commands:
+            bad.append(f"{plist.name} runs `olivercode {args[2]}`, which the launcher no longer has")
+print("\n".join(dict.fromkeys(bad)))  # a job in both folders is named once
 sys.exit(1 if bad else 0)
 PY
 )" || fail "settings.json hooks and launchd jobs" "$out"
