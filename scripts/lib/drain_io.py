@@ -18,7 +18,7 @@ from pathlib import Path
 
 from lib import (agent_loop, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
-                 model, policy, repo_state, run_lock, standard, storage, validated)
+                 model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move, stop_from
 from lib.validate_gates import PROGRESS
@@ -355,10 +355,10 @@ class Io:
         path = gh_budget.home() / "drain-owner-told.json"
         gated = sorted(i["number"] for i in issues if owner_gated(i))
         with failure_log.locked(path):  # two repos' drains share the file
-            told = failure_log.read_json(path)
+            told = saved_state.read(path)
             before = told.get(self.slug, [])
             if gated != before:
-                failure_log.write_private(path, json.dumps({**told, self.slug: gated}))
+                saved_state.write(path, {**told, self.slug: gated})
         return [n for n in gated if n not in before]
 
     def add_files_area(self, issue: dict) -> bool:

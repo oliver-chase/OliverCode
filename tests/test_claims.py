@@ -48,7 +48,13 @@ class SharedState(StateCase):
         together(*[lambda i=i: cmd_dispatch.write_claim("o/r", i, 1000.0, f"agent-{i}")
                    for i in range(8)])
         claims = json.loads((self.home / "dispatch-claims.json").read_text())
-        self.assertEqual(8, len(claims))
+        self.assertEqual((8, 1), (len(claims) - 1, claims["v"]))
+
+    def test_an_unreadable_claims_file_is_set_aside_not_read_as_no_claims(self):
+        (self.home / "dispatch-claims.json").write_text('{"o/r#1": {"agent": "a"')
+        self.assertEqual({}, gh_budget.read_claims())
+        (saved,) = (self.home / "backups").glob("dispatch-claims.json.bad-*")
+        self.assertEqual('{"o/r#1": {"agent": "a"', saved.read_text())
 
     def test_two_noted_limits_written_at_once_both_stay(self):
         together(lambda: gh_budget.note_limit(seconds=100, resources=("rest",), fetch=lambda: {}),

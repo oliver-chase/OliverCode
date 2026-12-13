@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import datetime
-import json
 import re
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gitfiles, open_issues
+from lib import agent_loop, cmd_owner, failure_log, gitfiles, open_issues, saved_state
 from lib.slowdowns import (
     close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
@@ -58,12 +57,9 @@ def seen_path() -> Path:
 
 def read_seen() -> dict:
     """bug-seen.json: {'created': stamp, 'seen': {signature: entry}}. It is made on the first read, so the first run reads only what was written after it."""
-    try:
-        data = json.loads(seen_path().read_text(encoding="utf-8"))
-        if isinstance(data.get("seen"), dict):
-            return data
-    except (OSError, ValueError, AttributeError):
-        pass
+    data = saved_state.read(seen_path())
+    if isinstance(data.get("seen"), dict):
+        return data
     return {"created": failure_log.stamp(), "seen": {}}
 
 
@@ -396,7 +392,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         for sig in [k for k, e in seen.items() if not e.get("story") and not e.get("body") and "then" not in e and isinstance(e.get("at"), str) and e["at"] < old]:
             del seen[sig]  # a record that old (not-a-bug, covered or unfiled) only costs one more read if the failure comes back
         try:
-            failure_log.write_private(seen_path(), json.dumps(data, indent=1))
+            saved_state.write(seen_path(), data)
         except OSError:
             pass
     return new

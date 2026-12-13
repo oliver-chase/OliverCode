@@ -38,6 +38,13 @@ class TestOwnerQueue(unittest.TestCase):
             cmd_owner._append({"id": 99, "status": "done"})  # a row with no created line no longer breaks summary (#1901)
             self.assertIn("1 open, 2 added and 1 done", cmd_owner.summary())
             self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "1"])[0])  # closes the open command step by id
+            queue = cmd_owner.path()
+            with queue.open("a", encoding="utf-8") as fh:
+                fh.write("not json\n")  # a line no reader takes stays through a cut
+            cmd_owner._append({"id": 50, "status": "done", "closed": "2020-01-01T00:00:00"})
+            self.assertTrue(cmd_owner.compact())
+            self.assertIn("not json", queue.read_text())
+            self.assertEqual((0o600, True), (queue.stat().st_mode & 0o777, '"v": 1' in queue.read_text()))
 
     def test_a_repeated_key_is_queued_once_and_a_block_closes_on_one_answer(self):
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))

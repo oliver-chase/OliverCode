@@ -79,13 +79,14 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], runner.calls)
         self.assertIn("queued 1", out.getvalue())
 
-    def test_a_truncated_queue_is_kept_in_a_bad_copy(self):
+    def test_a_truncated_queue_is_set_aside_in_backups(self):
         (Path(self.tmp.name) / "gh-project-queue.json").write_text('[{"cfg": {')
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             self.send(ready(1), runner=Runner(), out=io.StringIO())
-        self.assertEqual('[{"cfg": {', (Path(self.tmp.name) / "gh-project-queue.json.bad").read_text())
-        self.assertIn("kept as gh-project-queue.json.bad", stderr.getvalue())
+        (saved,) = (Path(self.tmp.name) / "backups").glob("gh-project-queue.json.bad-*")
+        self.assertEqual('[{"cfg": {', saved.read_text())
+        self.assertIn(f"kept as {saved}", stderr.getvalue())
 
     def test_a_hung_gh_call_times_out_and_the_change_stays_queued(self):
         err = io.StringIO()

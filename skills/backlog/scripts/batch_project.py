@@ -12,7 +12,6 @@ line names; an input value that differs from that line is printed and the input 
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import re
 import subprocess
@@ -24,7 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import board_mirror  # noqa: E402
 from check_story_format import PRIORITY, SIZE, WORK_TYPE, field  # noqa: E402  the format check's reader of a story's own fields line
-from lib import gh_budget  # noqa: E402
+from lib import failure_log, gh_budget, saved_state  # noqa: E402
 
 CHUNK = 15
 
@@ -61,30 +60,21 @@ def normalize(data, cfg):
 
 
 def with_queue(fn):
-    home = gh_budget.home()
-    home.mkdir(parents=True, exist_ok=True)
-    path = home / "gh-project-queue.json"
-    with open(path, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+    path = gh_budget.home() / "gh-project-queue.json"
+    with failure_log.locked(path):
         try:
-            fh.seek(0)
-            try:
-                queue = json.load(fh) or []
-            except ValueError:
-                fh.seek(0)
-                damaged = fh.read()
-                queue = []
-                if damaged.strip():  # an empty file is a new queue
-                    (home / "gh-project-queue.json.bad").write_text(damaged, encoding="utf-8")
-                    print("batch_project: the queue could not be parsed; a copy is kept as gh-project-queue.json.bad", file=sys.stderr)
-            result, queue = fn(queue)
-            fh.seek(0)
-            fh.truncate()
-            json.dump(queue, fh, sort_keys=True)
-            fh.write("\n")
-            return result
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        queue = []
+        try:
+            queue = json.loads(text) or [] if text.strip() else []  # an empty file is a new queue
+        except ValueError:
+            saved = saved_state.set_aside(path)
+            print(f"batch_project: the queue could not be parsed; a copy is kept as {saved}", file=sys.stderr)
+        result, queue = fn(queue)
+        failure_log.write_private(path, json.dumps(queue, sort_keys=True) + "\n")
+        return result
 
 
 def request(runner, query, write=True):

@@ -696,10 +696,12 @@ class TestReplay(Isolated):
 
     def rows(self):
         path = self.home / gh_budget.QUEUE
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [json.loads(line) for line in path.read_text().splitlines() if line.startswith("{")] if path.exists() else []
 
     def test_a_sent_write_is_never_sent_again_and_a_failed_one_is_retried(self):
         self.queue(1, 2, 3)
+        with (self.home / gh_budget.QUEUE).open("a", encoding="utf-8") as fh:
+            fh.write("not json\n")  # a line no reader takes stays through every rewrite
         calls = []
 
         def run(argv, cwd):
@@ -712,6 +714,8 @@ class TestReplay(Isolated):
         (row,) = self.rows()
         self.assertEqual("3", row["argv"][-1])
         self.assertEqual(2, row["attempts"])
+        self.assertIn("not json", (self.home / gh_budget.QUEUE).read_text())
+        self.assertEqual(1, row["v"])
 
     def test_a_write_that_fails_three_times_moves_to_the_owner_queue(self):
         self.queue(5)

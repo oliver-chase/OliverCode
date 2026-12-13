@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local_config
+from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local_config, saved_state
 from lib import repo_checks
 from lib.local_config import OC_ROOT
 
@@ -267,7 +267,7 @@ def write_claim(slug: str, n: int, now: float, agent: str, owed: bool = False) -
         claims[key] = {"agent": agent, "at": now}
         if owed:
             claims[key] = {**(mine or claims[key]), "release": True}
-        failure_log.write_private(path, json.dumps(claims))
+        saved_state.write(path, claims)
 
 
 def clear_claim(slug: str, n: int) -> None:
@@ -277,7 +277,7 @@ def clear_claim(slug: str, n: int) -> None:
     with failure_log.locked(path):
         claims = gh_budget.read_claims()
         claims.pop(key, None)
-        failure_log.write_private(path, json.dumps(claims))
+        saved_state.write(path, claims)
 
 
 def live_claim(slug: str, n: int, story: dict, now: float) -> str:

@@ -24,14 +24,15 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from pathlib import Path
 
 try:
-    from lib import failure_log
+    from lib import failure_log, saved_state
     from lib.failure_log import home
 except ImportError:  # loaded bare, with scripts/lib on the path
     import failure_log
+    import saved_state
     from failure_log import home
 
 HOLD_SECONDS = 1200
@@ -71,7 +72,9 @@ def claims_path() -> Path:
 
 def read_claims() -> dict:
     """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
-    return failure_log.read_json(claims_path())
+    claims = saved_state.read(claims_path())
+    claims.pop("v", None)
+    return claims
 
 
 def _state() -> dict:
@@ -178,15 +181,8 @@ REPLAY_LOCK = "gh-replay.lock"
 OWNER_AFTER = 3
 
 
-@contextmanager
-def _locked_queue():
-    """Open the queue file for append and read under an exclusive lock, and release the lock on exit."""
-    with open(home() / QUEUE, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield fh
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+def _queue() -> Path:
+    return home() / QUEUE
 
 
 def enqueue(argv: list[str], cwd: str = "", lane: str = "") -> int:
@@ -194,48 +190,49 @@ def enqueue(argv: list[str], cwd: str = "", lane: str = "") -> int:
     Returns the queue length."""
     if not argv or os.path.basename(argv[0]) != "gh":
         raise ValueError("only gh commands are queued")
-    with _locked_queue() as fh:
-        fh.write(json.dumps({"id": uuid.uuid4().hex, "argv": argv, "cwd": cwd or os.getcwd(), "queued": time.time(), "lane": lane}) + "\n")
-        fh.seek(0)
-        return len(fh.read().splitlines())
+    with failure_log.locked(_queue()):
+        saved_state.append(_queue(), {"id": uuid.uuid4().hex, "argv": argv, "cwd": cwd or os.getcwd(), "queued": time.time(), "lane": lane})
+        return len(_queue().read_text(encoding="utf-8").splitlines())
 
 
-def _parse(text: str) -> list[dict]:
-    """The queued rows in file order. A row written before ids existed takes the hash of its line as its id."""
-    rows = []
+def _parse(text: str) -> tuple[list[dict], list[str]]:
+    """The queued rows in file order, and the lines that cannot be read, which stay in the file. A row written before ids existed
+    takes the hash of its line as its id."""
+    rows, unread = [], []
     for line in text.splitlines():
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except ValueError:
-            continue
+            row = None
         if isinstance(row, dict):
             rows.append({**row, "id": row.get("id") or hashlib.sha1(line.encode("utf-8")).hexdigest()})
-    return rows
+        else:
+            unread.append(line)
+    return rows, unread
 
 
 def _read() -> list[dict]:
     try:
-        return _parse((home() / QUEUE).read_text(encoding="utf-8"))
+        return _parse(_queue().read_text(encoding="utf-8"))[0]
     except OSError:
         return []
 
 
 def _settle(row_id: str, attempts: int | None = None) -> None:
     """Under the queue's lock, drop the row with this id, or record its failed attempts when `attempts` is given. The file is read
-    again here, so a command queued while the replay runs is kept."""
-    with _locked_queue() as fh:
-        fh.seek(0)
-        rows = _parse(fh.read())
+    again here, so a command queued while the replay runs is kept, and so is a line that cannot be read."""
+    with failure_log.locked(_queue()):
+        try:
+            rows, unread = _parse(_queue().read_text(encoding="utf-8"))
+        except OSError:
+            return
         if attempts is None:
             rows = [r for r in rows if r["id"] != row_id]
         else:
             rows = [{**r, "attempts": attempts} if r["id"] == row_id else r for r in rows]
-        fh.seek(0)
-        fh.truncate()
-        fh.write("".join(json.dumps(r) + "\n" for r in rows))
-        fh.flush()
+        failure_log.write_private(_queue(), "".join(json.dumps(r) + "\n" for r in rows) + "".join(line + "\n" for line in unread))
 
 
 def _to_owner(argv: list[str], err: str) -> bool:

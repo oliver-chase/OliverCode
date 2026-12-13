@@ -19,7 +19,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import failure_log
+from lib import failure_log, saved_state
 from lib.cli import flags as _flags
 
 USAGE = """Usage:
@@ -40,26 +40,30 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _lines() -> list[dict]:
+def _read() -> tuple[list[dict], list[str]]:
+    """The queue's rows, and the lines it cannot read, which stay in the file."""
     p = path()
     if not p.is_file():
-        return []
-    out = []
+        return [], []
+    rows, unread = [], []
     for line in p.read_text(encoding="utf-8").splitlines():
         try:
             item = json.loads(line)
         except ValueError:
-            continue
+            item = None
         if isinstance(item, dict) and isinstance(item.get("id"), int):
-            out.append(item)
-    return out
+            rows.append(item)
+        elif line.strip():
+            unread.append(line)
+    return rows, unread
+
+
+def _lines() -> list[dict]:
+    return _read()[0]
 
 
 def _append(item: dict) -> None:
-    p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(item) + "\n")
+    saved_state.append(path(), item)
 
 
 _FIX = re.compile(r"Fix: `?([^`]+?)`?\.?\s*$")  # the command a step's trailing `Fix:` names
@@ -154,7 +158,7 @@ def compact() -> int:
     and so does a maintain answer whose problem is still reported, so it is not asked again."""
     cutoff = (_now() - KEEP_CLOSED).isoformat(timespec="seconds")
     with failure_log.locked(path()):
-        lines, latest = _lines(), {}
+        (lines, unread), latest = _read(), {}
         for line in lines:
             latest[line["id"]] = {**latest.get(line["id"], {}), **line}
         top = max(latest, default=0)
@@ -166,7 +170,7 @@ def compact() -> int:
             if i == top or held or not closed or since >= cutoff:
                 kept.append(item)
         if len(kept) < len(lines):
-            text = "".join(json.dumps(i) + "\n" for i in kept)
+            text = "".join(json.dumps(i) + "\n" for i in kept) + "".join(line + "\n" for line in unread)
             failure_log.write_private(path(), text)
     return len(lines) - len(kept)
 
