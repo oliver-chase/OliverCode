@@ -355,3 +355,29 @@ class NamesAnotherRepo(unittest.TestCase):
             self.assertEqual(sf.name_problems(text, "o/OliverCode", None), [])
 
 
+
+
+class HomeAndOrder(unittest.TestCase):
+    MAP = "| Job | What | Places | Guarded by |\n|---|---|---|---|\n| Story format | Checks stories | skills/a.py, skills/b.py | tests/t.py |\n"
+
+    def test_a_mapped_repo_needs_a_home_line_and_an_unmapped_one_is_not_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "SYSTEM-MAP.md").write_text(self.MAP, encoding="utf-8")
+            rows = {"": ["Home line"], "Home: Story format.": ["Home line"], "Home: Billing, skills/a.py.": ["Home line"],
+                    "Home: Story format, skills/a.py.": [], "Home: new job, because no job checks it.": [], "Home: new job": ["Home line"]}
+            for line, parts in rows.items():
+                self.assertEqual(parts, [p for p, _ in sf.home_problems(GOOD + line, tmp)], line)
+            self.assertEqual("Home: Story format, skills/a.py.", sf.home_for("skills/a.py", tmp))
+            self.assertIn("new job", sf.home_for("skills/z.py", tmp))
+        with tempfile.TemporaryDirectory() as bare:
+            self.assertEqual([], sf.home_problems(GOOD, bare))
+            self.assertEqual("", sf.home_for("skills/a.py", bare))
+
+    def test_a_story_on_an_open_redesign_stage_waits_for_it_or_says_why(self):
+        stories = {5: {"title": "Redesign the check", "body": "Work type: Epic."},
+                   6: {"title": "Stage 1", "body": "Epic: #5\nFiles area: skills/backlog/scripts/check_story_format.py"}}
+        self.assertEqual(["Open redesign stage #6 \"Stage 1\" touches the same files"], [p for p, _ in sf.order_problems(GOOD, stories)])
+        self.assertEqual([], sf.order_problems(GOOD.replace("Blocked by: none.", "Blocked by: #6."), stories))
+        self.assertEqual([], sf.order_problems(GOOD + "Builds first: the stage only renames a flag.\n", stories))
+        self.assertEqual([], sf.order_problems(GOOD, {6: {**stories[6], "body": "Epic: #9\nFiles area: skills/backlog/scripts/check_story_format.py"}}))

@@ -628,19 +628,23 @@ def _design_size(target, files):
     return "XL"
 
 
-def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None):
+def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None):
     """The one story template, for the findings `fs` of one job, each with its id, evidence and test. `near` names the open
     stories sharing a file, as Related, not blockers. `new` names the files it creates. `rewrite` is the issue number of
     the rewrite story that will remove this code, for a P0 patch the target design otherwise holds: the story says the
     patch is temporary. A target design `row` makes the story its removal or merge, opening with a Removed section.
-    `stage` is "zero" for the stage 0 of a rewrite over size M, or that rewrite's size for the epic of its stages."""
+    `stage` is "zero" for the stage 0 of a rewrite over size M, or that rewrite's size for the epic of its stages.
+    `target` is the audited checkout, whose system map names the story's Home line."""
+    sys.path.insert(0, str(BACKLOG_SKILL / "scripts"))
+    from check_story_format import home_for  # noqa: PLC0415
+    home = home_for((row["files"] if row else files)[0], target) if target else ""
     if row:
         what = row["what"].rstrip(".")
         if stage == "zero":
             sys.path.insert(0, str(ROOT / "scripts"))
             from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
             return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
-                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n")
+                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n", home)
         fs = [{"id": "design", "priority": "P1", "lens": "", "defect": what, "evidence": row["evidence"],
                "fix": row["replaces"], "where": files,
                "scenario": f"The design's {row['label']} {'lands in stages' if stage else 'lands'}"}]
@@ -679,7 +683,7 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None):
             f"Work type: {'Epic' if stage else 'Story'}.\n\n"
             f"{temporary}"
             f"Existing coverage checked: {coverage}.\n\n"
-            f"{fit}\n\n{deletes}Repeatable: no: one set of defects, one fix.\n\n"
+            f"{fit}\n\n{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
             f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
             f"Tests: change, run {'; '.join(f'`{_clean(f['evidence'])}`' for f in fs)} before and after the fix, which shows behavior "
@@ -727,7 +731,7 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
     target = led["target"]
     files = list(dict.fromkeys(files + sorted({n for f in fs for n in FILE_NAME.findall(f["fix"])})))
     new = [p for p in files if not (Path(target) / p).exists()]
-    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite), encoding="utf-8")
+    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target), encoding="utf-8")
     if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
         raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
     fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
@@ -737,7 +741,7 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
         out = ""
     near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
     if near:
-        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite), encoding="utf-8")
+        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target), encoding="utf-8")
     _gate(fmt, f"{title}: story format", target)
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
           f"{title}: repo name check", target)
@@ -844,12 +848,12 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                 if size in ("L", "XL"):
                     stage_title = f"Stage {title}"[:80]
                     if key not in stage_epics:  # recorded before stage 0 files, so a rerun reuses it
-                        stage_epics[key] = _file_design_story(text, stage_title, body(target, None, row["files"], row=row, stage=size),
+                        stage_epics[key] = _file_design_story(text, stage_title, body(target, None, row["files"], row=row, stage=size, target=led["target"]),
                                                               led["target"], repo, target)
                         save(path, led)
                     stage_epic = stage_epics[key]
                     opened.append((stage_epic, "P1", size))
-                    number = _file_design_story(text, title, body(stage_epic, None, row["files"], row=row, stage="zero"),
+                    number = _file_design_story(text, title, body(stage_epic, None, row["files"], row=row, stage="zero", target=led["target"]),
                                                 led["target"], repo, stage_epic)
                     rewrites[key] = number
                     save(path, led)
@@ -857,7 +861,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     print(f"filed #{stage_epic} as a stage epic ({size}) and #{number} as its stage 0 "
                           f"(design row {i}, Ready)")
                     continue
-                number = _file_design_story(text, title, body(target, None, row["files"], row=row), led["target"], repo, target)
+                number = _file_design_story(text, title, body(target, None, row["files"], row=row, target=led["target"]), led["target"], repo, target)
                 rewrites[key] = number
                 save(path, led)
                 deletions.append((number, "P1", "M"))

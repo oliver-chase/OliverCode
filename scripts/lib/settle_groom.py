@@ -11,7 +11,7 @@ from lib import cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
 
-from check_story_format import STAGE_SIZES, check_body, UNSPLITTABLE_LINE  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
+from check_story_format import STAGE_SIZES, check_body, home_for, UNSPLITTABLE_LINE  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 
 EPIC_NUMBER = re.compile(r"^\s*Epic:\s*#(\d+)\s*$", re.M)  # a story's own same-repo Epic line; stage 0 files under the same epic (#2966)
@@ -36,10 +36,10 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
     return f"Asked the owner about #{n}: {question}"
 
 
-def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: str, given: str, coverage: str) -> str:
+def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: str, given: str, coverage: str, home: str = "") -> str:
     """Stage 0 of a job over size M, the story template's "A job over size M": its only job is the impact table of each
     file, function and test the job touches, which keeps its own size at most M regardless of the job's size.
-    `subject` names the job, `given` is the scenario's Given line and `coverage` the whole coverage paragraph."""
+    `home` is the story's Home line, "" for a repo with no system map. `subject` names the job, `given` is the scenario's Given line and `coverage` the whole coverage paragraph."""
     changes = "".join(f"Change: edit {p}, list its impact in the table below\n" for p in files)
     joined = ", ".join(files)
     return (f"**As the owner**, I want stage 0 of {subject} to name the exact files, functions and tests it touches, "
@@ -49,7 +49,7 @@ def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: st
             f"    When the builder lists each file, function and test it touches\n"
             f"    Then the table names the change to each, and stage 1 is filed from it\n```\n\n"
             f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: S. Work type: Story.\n\n"
-            f"{coverage}"
+            f"{coverage}{home and home + chr(10) * 2}"
             f"Fit: extends {joined}, to table its impact before any stage edits it. Nothing runs only for the maintainer.\n\n"
             f"Deletes: nothing, because stage 0 only tables the impact; the stages filed from it remove the code.\n\n"
             f"Repeatable: no: one job, one impact table.\n\n"
@@ -87,8 +87,8 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
     coverage = (f"Existing coverage checked: #{n} already names {joined} in its own Files area; the backlog groom's own "
                 f"size and Unsplittable check is the second reading. Second opinion skipped: that check is the second reading.\n\n")
     stage_body = stage0_body(epic.group(1), f"#{n}", title, files, priority(issue) or "P2",
-                             f"#{n} is sized L or XL with no Unsplittable line", coverage)
-    if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True):
+                             f"#{n} is sized L or XL with no Unsplittable line", coverage, home_for(files[0], io.repo))
+    if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True, home=True):
         return f"Not staged: stage 0's own body fails its format check: {'; '.join(part for part, _ in problems)}."
     number = intake.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))
     if number is None:

@@ -122,15 +122,15 @@ def format_failure(problems: list) -> str:
     return f"the story fails the format check ({', '.join(part for part, _ in problems)})"
 
 
-def story_text(rest: str, candidate: dict, epic: int, repairs: str) -> tuple[str, str]:
+def story_text(rest: str, candidate: dict, epic: int, repairs: str, home: str = "") -> tuple[str, str]:
     """(title, body): the reader's story with the lines the runner owns: the second-opinion result, a Fit line when the reader wrote none,
-    Epic, Blocked by, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
+    Epic, Blocked by, the Home line HOME, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
     title = re.search(r"^Title:\s*(.+)$", rest, re.M)
     body = re.sub(r"^(?:Title:|[ \t*-]*Repairs:).*\n?", "", rest, flags=re.M).strip()
     body = re.sub(r"^(\W*Existing coverage checked:.*)$", r"\1 Second opinion skipped: bug intake's one fresh reader wrote this story.", body, count=1, flags=re.M)
     if not re.search(r"^\W*Fit:", body, re.M):
         body += "\n\nFit: the smallest change at the root cause, in the code that exists."
-    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{repairs}\nPriority: {'P1' if candidate['branch'] or 'series' in candidate else 'P2'}."
+    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{home}\n{repairs}\nPriority: {'P1' if candidate['branch'] or 'series' in candidate else 'P2'}."
             f"\n\nFound by bug intake ({candidate['sig']}):\n{candidate['text']}\n")
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
 
@@ -196,7 +196,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read.
     A scheduled task's rise is read once across all repos and files no story: its line carries the proposed fix and says why.
     A slow test run is one such rise, so the slowdown rule of slowdowns.py is the only one that says validation is slower than usual. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
-    from check_story_format import check_body  # noqa: PLC0415
+    from check_story_format import check_body, home_for  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
     maintainer = is_maintainer()
@@ -252,11 +252,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     def draft(c: dict, rest: str, where: Path) -> dict:
         """The entry fields of the reader's story for repo WHERE, whose epic is #0 until that repo names an errorEpic."""
         found = epic_of(where, root, gh, asked=asked)
-        title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0, repaired_by(where, rest))
+        cause = root_cause(rest)
+        home = home_for(cause[0], where) if cause else ""
+        title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0, repaired_by(where, rest), home)
         return {"repo": str(where), "title": title, "body": body}
 
     def format_problems(entry: dict) -> list:
-        return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True)
+        return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True, home=True)
 
     def report_slowdown(c: dict, answer: str, rest: str) -> bool:
         """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed."""

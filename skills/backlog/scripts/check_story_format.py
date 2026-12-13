@@ -6,7 +6,7 @@ Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Pr
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable and Left out lines. `--config` names the repo the story
+for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage. `--config` names the repo the story
 changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
 change and a `Tests: none|add|change|new ...` line.
 """
@@ -52,6 +52,11 @@ SCENARIO_LINE = re.compile(r"^\s*(?:Scenario(?: Outline)?:|Given\b|When\b|Then\b
 QUOTED = re.compile(r'"[^"\n]*"|`[^`\n]*`')
 LINE_TARGET = re.compile(r"\b(?:under|below|within|(?:fewer|less|no more) than|at most|(?:in|to) (?:about|around|roughly))\s+"
                          r"(?:(?:about|around|roughly)\s+)?~?\d[\d,]*\s+lines?\b|\b\d[\d,]*\s+lines?\s+or\s+(?:fewer|less)\b", re.I)
+
+HOME_LINE = re.compile(r"^[ \t*-]*Home:(.*)$", re.I | re.M)
+NEW_JOB = re.compile(r"\bnew job\b[^\n]*\bbecause\s+\S", re.I)
+BUILDS_FIRST = re.compile(r"^[ \t*-]*Builds first:[ \t*]*\S[^\n]*\w", re.I | re.M)
+EPIC_NUMBER = re.compile(r"^\s*Epic:\s*#(\d+)\s*$", re.M)
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
@@ -138,6 +143,54 @@ def do_problems(body):
              "state the behavior to keep, with no line target")] if target else []
 
 
+def map_jobs(root):
+    """{job: {places}} of the repo's docs/SYSTEM-MAP.md, or {} when it has none."""
+    try:
+        text = (Path(root) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
+    except (OSError, TypeError):
+        return {}
+    rows = [[c.strip() for c in line.split("|")[1:-1]] for line in text.splitlines() if line.startswith("| ")]
+    return {r[0]: set(re.split(r"[,\s`]+", r[2])) for r in rows if len(r) >= 3 and r[0] not in ("Job", "---") and not r[0].startswith("-")}
+
+
+def home_for(path, root):
+    """The `Home:` line for a story whose rule lives in PATH: the map job that lists it, else a new job. "" when the repo has no map."""
+    jobs = map_jobs(root)
+    job = next((j for j, places in jobs.items() if path in places), None)
+    if job:
+        return f"Home: {job}, {path}."
+    return f"Home: new job, because no job in docs/SYSTEM-MAP.md lists {path}." if jobs else ""
+
+
+def home_problems(body, root):
+    """(part, fix) when the repo has a system map and the body's `Home:` line neither names a map job with one of its files nor says why a new job is needed."""
+    jobs = map_jobs(root)
+    if not jobs:
+        return []
+    found = HOME_LINE.search(body)
+    text = found.group(1) if found else ""
+    words = {w.rstrip(".") for w in re.findall(r"[\w./-]+", text)}
+    if NEW_JOB.search(text) or any(job.lower() in text.lower() and places & words for job, places in jobs.items()):
+        return []
+    return [("Home line", "add `Home: <job in docs/SYSTEM-MAP.md>, <the one file that owns the rule>`, or `Home: new job, because <why no job fits>`, as in " + TEMPLATE)]
+
+
+def order_problems(body, stories):
+    """(part, fix) for each open story that shares a file with the body and belongs to an open epic titled a redesign, unless the body is
+    blocked by it or a `Builds first:` line says why building first adds no copy."""
+    epics = {n for n, s in stories.items() if kind_of(s.get("body") or "") == "Epic" and re.search(r"redesign", s.get("title") or "", re.I)}
+    blocked = {int(n) for v in intake.BLOCKED_BY.findall(body) for n in re.findall(r"#(\d+)", v)}
+    if BUILDS_FIRST.search(body):
+        return []
+    problems = []
+    for n in intake.related_to(body, stories):
+        epic = EPIC_NUMBER.search(stories[n].get("body") or "")
+        if epic and int(epic.group(1)) in epics and n not in blocked:
+            problems.append((f"Open redesign stage #{n} \"{stories[n].get('title') or ''}\" touches the same files",
+                             f"add `Blocked by: #{n}`, or `Builds first: <why building first adds no copy>`"))
+    return problems
+
+
 def named_code(body, answer):
     """True when the Fit answer names a path, or a backticked name, that the Files area or the coverage line also names."""
     names = re.findall(r"`([^`\n]+)`", answer) + re.findall(r"[\w.-]*[/.][\w./-]*\w", answer)
@@ -145,7 +198,7 @@ def named_code(body, answer):
     return any(n in where for n in names)
 
 
-def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False):
+def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
     A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
@@ -154,6 +207,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
+    `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
     `new=True` requires a story's Repeatable and Left out lines; only the
     command's `--new` sets it, so a filed story is not judged.
     """
@@ -192,6 +246,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         elif fit_text and EXTENDS.search(fit_text.group(1)) and not named_code(body, fit_text.group(1)):
             problems.append(("Fit names no code", "name the file or function extended in `Fit:`, which the Files area or coverage line also names, "
                                                   "or add a `Creates:` line and say why no home fits, as in " + TEMPLATE))
+    if home and kind == "Story":
+        problems += home_problems(body, root)
     if new and kind == "Story" and not REPEATABLE_LINE.search(body):
         problems.append(("Repeatable line", "add `Repeatable: yes, <how it applies again>` or `Repeatable: no, <why it is one time>`, "
                                             "as in " + TEMPLATE))
@@ -363,7 +419,7 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as e:
         print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
         return 2
-    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new)
+    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new, home=args.new)
     problems += name_problems(body, slug, root)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):
@@ -379,6 +435,8 @@ def main(argv=None):
             if args.title and not args.new:  # a rewrite of a filed story is not an overlap with itself
                 stories = {n: s for n, s in stories.items() if s.get("title") != args.title}
             problems += overlap_problems(body, stories)
+            if args.new:
+                problems += order_problems(body, stories)
         except RuntimeError as e:
             problems.append(("Overlap check", f"the open stories could not be read ({e}), so this story cannot be checked against them; "
                                               "run it again once gh can reach GitHub"))
