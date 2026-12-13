@@ -228,7 +228,9 @@ class TestRealIo(unittest.TestCase):
     def test_the_claim_posts_through_the_runner_as_the_agent_and_a_held_budget_queues_the_card(self):
         posted = []
         self.io = drain_io.Io(self.repo, "o/r", "dispatch", lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", ""))
-        self.io.claim(7)
+        with queued_stories({"repoOwner": "o"}) as moved:
+            self.io.claim(7)
+        self.assertEqual([7], [c["issues"][0]["number"] for c in moved])  # the card moves to In Progress on every claim
         self.assertIn("Claim\n- Session: dispatch", " ".join(posted[0]))
         result = claims.read("o/r", 7, cmd_drain.time.time())
         self.assertEqual("held by dispatch", result)
@@ -438,9 +440,9 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(("story-8", "Run output:\nOK", drain_io.REPORT_BRIEF), (session, tail, review.call_args.kwargs["brief"]))
         self.assertIn("Scenario: A", drain_io.REPORT_BRIEF.format(task=task, diff="", tail=tail))
 
-    def test_keep_open_reopens_a_closed_story_and_queues_its_card_to_ready_or_to_backlog_when_owner_gated(self):
+    def test_keep_open_reopens_a_closed_story_and_queues_its_card_to_backlog(self):
         owner_gated = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        for name, reply, status, reopened, who in (("closed", json.dumps({**OWN, "state": "closed"}), "Ready", True, "builder"), ("owner-gated", owner_gated, "Backlog", False, "owner")):
+        for name, reply, status, reopened, who in (("closed", json.dumps({**OWN, "state": "closed"}), "Backlog", True, "builder"), ("owner-gated", owner_gated, "Backlog", False, "owner")):
             with self.subTest(name):
                 calls, cfg = [], {"repoOwner": "o"}
                 gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
@@ -529,9 +531,9 @@ class TestRealIo(unittest.TestCase):
                 ("rebase-conflict", "$ git rebase origin/main\nCONFLICT (content): a.py\n$ git rebase --abort\nRESULT rebase-conflict\n", "Backlog", "CONFLICT (content): a.py"),
                 ("unplanned-file", "Refused: 71.\nRESULT unplanned-file\n", "Backlog", "Refused: 71."),
                 ("unplanned-file", "Refused: a\nRESULT unplanned-file\n", "Backlog", "Refused: a"),
-                ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Ready", ""),
-                ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Ready", ""),
-                ("pushed", "RESULT pushed abc1234\n", "Ready", ""))
+                ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Backlog", ""),
+                ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Backlog", ""),
+                ("pushed", "RESULT pushed abc1234\n", "Backlog", ""))
         for n, (word, text, status, quoted) in enumerate(rows, start=7):
             with self.subTest(word):
                 log.write_text(text)
@@ -672,7 +674,8 @@ class RunnerWrites(unittest.TestCase):
                 self.assertEqual([int] * writes, [type(t) for t in recorded_writes(self.home)])
 
     def test_a_claim_and_a_release_comment_each_record_one_write(self):
-        self.io.claim(7)
+        with queued_stories():
+            self.io.claim(7)
         self.assertEqual(1, len(recorded_writes(self.home)))
         self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
         self.assertEqual(2, len(recorded_writes(self.home)))
@@ -1190,7 +1193,8 @@ class NotTheStorysFailure(DrainStubs):
                 {"story": "story-51", "round": 1, "cost_usd": 9.0, "slug": "o/r"}]
         (self.home / "run-log.jsonl.1").write_text(json.dumps(rows[0]) + "\n")
         (self.home / "run-log.jsonl").write_text("not json\n" + "".join(json.dumps(r) + "\n" for r in rows[1:]))
-        self.io.claim(5, "S")
+        with queued_stories():
+            self.io.claim(5, "S")
         self.assertAlmostEqual(11.80, cmd_drain.agent_loop.SPEND["story-5"])
         sessions = []
         reply = {"code": 0, "text": "done", "tokens": 1, "session_id": "", "cost_usd": 0.25}

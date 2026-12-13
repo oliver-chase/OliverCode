@@ -80,7 +80,7 @@ def stall_line(n: str, mine: dict, minutes: int, holder: dict | None) -> str:
         return f"Warning: the runner has stalled on #{n}. Nothing has moved for {minutes} minutes. Resume it with `olivercode drain REPO`."
     pid = holder.get("pid")
     return (f"Warning: #{n} holds a claim by {mine.get('agent')} with no progress for {minutes} minutes, while process {pid} holds the repo. "
-            f"Stop that run with `kill {pid}`: its SIGTERM releases the claim and the run lock, and the story goes back to Ready. Then `olivercode drain REPO` builds it again.")
+            f"Stop that run with `kill {pid}`: its SIGTERM releases the claim and the run lock, and the story stops on Backlog until a reader, the owner or the run puts it on Ready.")
 
 
 def _story_rows(log: list[dict], story: str, upto: str = "") -> list[dict]:

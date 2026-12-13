@@ -300,7 +300,7 @@ class DrainCase(Patched):
         io = FakeIo([issue(1)], cap=1)
         io.claimed_at[7] = 1.0  # taken, and left claimed by a held validation turn
         code, _, _ = self.run_drain(io)
-        self.assertEqual((0, [1, 7], {}), (code, sorted(io.released), io.claimed_at))
+        self.assertEqual((0, [1, 7], {}, []), (code, sorted(io.released), io.claimed_at, [c for c in getattr(io, "cards", []) if c[1].get("status") == "Ready"]))
 
     def test_only_the_fields_line_or_the_label_marks_an_epic(self):  # #1514
         quoting = ("Scenario: A real epic\n    Given a body reading `Priority: P1. Size: L. Work type: Epic.`\n"
@@ -612,8 +612,8 @@ class DrainCase(Patched):
         for verdict, refuse, closed, saved, cards, said in (
                 ({"verdict": "pass", "text": "PASS"}, "", [1], set(), None, ""),
                 ({"verdict": "findings", "text": "Scenario B has no run output"}, "", [], {1}, [(1, {"status": "Backlog"})], "Unproven:\nScenario B has no run output"),
-                ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Ready"}), (1, {"status": "Backlog"})], "holds a commit"),
-                ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), [(1, {"status": "Ready"})], "reader failed")):
+                ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Backlog"}), (1, {"status": "Backlog"})], "holds a commit"),
+                ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), [(1, {"status": "Backlog"})], "reader failed")):
             with self.subTest(verdict=verdict["verdict"], refuse=refuse):
                 io = FakeIo([issue(1)], builds={1: [dict(built)] * 2})  # a findings verdict gives the builder one more round (#1957)
                 io.verdict, io.refuse_close = verdict, refuse
@@ -1012,13 +1012,13 @@ class StoppedRun(Patched):
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()  # a stopped run refuses later runs for the life of its process (#1615)
         self.addCleanup(mock.patch.stopall)
 
-    def test_a_stop_releases_the_stories_in_flight_and_returns_them_to_ready(self):
+    def test_a_stop_releases_the_stories_in_flight_and_writes_no_ready_card(self):
         """#1076: Ctrl-C or SIGTERM releases the claim on every story the run was building and does not wait for their builders."""
         io = Held([issue(1), issue(2)], cap=2)
         self.addCleanup(io.gate.set)
         with mock.patch.object(cmd_drain, "wait", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
-        self.assertEqual(([1, 2], [1, 2]), (sorted(io.kept), sorted(io.released)))
+        self.assertEqual(([1, 2], [1, 2], []), (sorted(io.kept), sorted(io.released), [c for c in getattr(io, "cards", []) if c[1].get("status") == "Ready"]))
 
     def test_a_stop_during_a_landing_batch_counts_the_landed_story_and_names_the_refused_one(self):  # #1875
         io = FakeIo([issue(1), issue(2)], cap=2)

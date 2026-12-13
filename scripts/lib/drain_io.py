@@ -940,8 +940,7 @@ class Io:
         batch_project.replay(out=sys.stdout, err=sys.stderr)
 
     def keep_open(self, n: int, reason: str, next: str, text: str, owner: dict | None = None, note: str = "") -> bool:
-        """After a builder that did not land: reopen the story when something closed it, then stop it through move for REASON with NEXT acting. An owner-gated story's
-        card goes to Backlog, so it never shows as Ready while it waits on the owner. Returns False, the story's closed value."""
+        """After a builder that did not land: reopen the story when something closed it, then stop it through move for REASON with NEXT acting, which puts its card on Backlog and never on Ready. An owner-gated story acts next as the owner. Returns False, the story's closed value."""
         done = self.gh(["api", f"repos/{self.slug}/issues/{n}"])
         try:
             story = json.loads(done.stdout) if done.returncode == 0 else {}

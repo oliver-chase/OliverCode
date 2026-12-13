@@ -39,13 +39,13 @@ class Stop(NamedTuple):
 
 
 def hold(io, n: int) -> None:
-    """The writes of a move to claimed: the local claim, then the claim comment, or the card's move to In Progress while REST is held or the drain is at its write share."""
+    """The writes of a move to claimed: the local claim, the card's move to In Progress, then the claim comment unless REST is held or the drain is at its write share."""
     now = time.time()
     with io.claim_lock:
         claims.write(io.slug, n, now, io.agent)
         io.claimed_at[n] = io.claim_start[n] = now
+    io.set_card(n, {"status": "In Progress"})
     if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
-        io.set_card(n, {"status": "In Progress"})
         return
     try:
         log_action.post_comment(io.slug, n, io.claim_body(now), io.api)
@@ -89,7 +89,7 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
     A move to close-waits files HELD, (worktree, why, stage), in io.waiting for the limit's end and keeps the claim. A move to closed with HELD writes the close and returns
     the gate's refusal, or "" once it closed. A move from a held state to open or closed ends the claim and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
     stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
-    (Backlog while the reader or the owner acts next, else Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value."""
+    (always to Backlog, since only a reader, the owner or the run puts a story back on Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")
@@ -121,7 +121,7 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
         if next == "owner" and owner:
             io.queue_owner(n, owner)
     finally:
-        io.set_card(n, {"status": "Backlog" if next in ("reader", "owner") else "Ready"})
+        io.set_card(n, {"status": "Backlog"})
         if next != "builder" and n in io.claimed_at:
             io.release(n)
     return False

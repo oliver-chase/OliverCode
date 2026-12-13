@@ -92,7 +92,7 @@ class StopMoves(unittest.TestCase):
     def test_a_stop_for_each_reason_counts_the_story_once_comments_moves_the_card_and_ends_the_claim_unless_the_builder_acts_next(self):
         for reason in story_state.REASONS:
             for next, queued, card, released in (("owner", [mock.call(1, {"why": "w"})], "Backlog", [mock.call(1)]), ("reader", [], "Backlog", [mock.call(1)]),
-                                                 ("limit", [], "Ready", [mock.call(1)]), ("none", [], "Ready", [mock.call(1)]), ("builder", [], "Ready", [])):
+                                                 ("limit", [], "Backlog", [mock.call(1)]), ("none", [], "Backlog", [mock.call(1)]), ("builder", [], "Backlog", [])):
                 io = mock.Mock(blocked=[], claimed_at={1: 0.0})
                 self.assertFalse(story_state.move(story_state.Story(io, 1, "building"), "stopped", "the drain", reason, next, "why it stopped", owner={"why": "w"}), (reason, next))
                 self.assertEqual(([1], [mock.call(1, story_state.Stop(reason, next, "why it stopped"))], [mock.call(1, "why it stopped")], queued, [mock.call(1, {"status": card})], released),

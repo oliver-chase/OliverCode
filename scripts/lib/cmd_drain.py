@@ -166,7 +166,7 @@ def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None)
 
 
 def stop_builders(io, running: dict, reasons: dict) -> None:
-    """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
+    """Stop each story this run was building, which puts its card on Backlog, and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
         why = reasons.get(n, "drain was stopped before the builder landed")
@@ -297,6 +297,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state["blocked"].remove(n)
         state.setdefault("fix", {})[n] = brief
         io.saved.discard(n)
+        io.set_card(n, {"status": "In Progress"})  # its stop moved the card to Backlog, and the retry claims again
         running[pool.submit(work_story, io, issue, state, enqueue)] = issue
         return True
 
@@ -322,7 +323,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 move(Story(io, n, "landing"), "close-waits", "the drain", held=note)
             elif status == "blameless":
                 attempt(lambda: put_back(io, state, n, note))
-            if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
+            if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story stops with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
                 attempt(lambda: io.keep_open(n, "refused-landing" if status == "failed" else "crashed", "reader" if n in io.saved else "builder", f"Drain blocked: {why}"))  # saved work waits for a split, and a refused landing for a fix, not a rebuild
             if status not in ("waits", "closed") and (status not in ("failed", "crashed") or n in io.claimed_at):  # a landed story that waits on the limit keeps its claim until its close, a close ended it, and a stop the reader or owner acts on released it already
@@ -572,7 +573,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     state["closed"].append(issue["number"])
                     unfinished.pop(issue["number"], None)
         stop_builders(io, unfinished, reasons)
-        say(f"Drain stopped: {len(unfinished)} building stories released to Ready. Their builders are not waited for.")
+        say(f"Drain stopped: {len(unfinished)} building stories released to Backlog. Their builders are not waited for.")
         raise
     finally:
         pool.shutdown(wait=not stopped)
