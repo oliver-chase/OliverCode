@@ -65,7 +65,8 @@ def remote_and_work(tmp, branch):
     """A bare remote whose default branch is BRANCH and a clone of it; returns the clone's path and a git runner."""
     remote = scratch_repo(os.path.join(tmp, "remote"), bare=True, branch=branch)
     work = os.path.join(tmp, "work")
-    git(tmp, "clone", "-q", str(remote), work)
+    scratch_repo(work, branch=branch)
+    git(work, "remote", "add", "origin", str(remote))
     return work, lambda *a, cwd=work: git(cwd, *a).stdout.strip()
 
 
