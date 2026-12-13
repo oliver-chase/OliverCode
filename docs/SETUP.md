@@ -95,7 +95,7 @@ git -C <repo> push -u origin HEAD
 ### 4.7 Probe
 
 ```bash
-bash "$OC/scripts/qa/probe-secret-gate.sh"
+cd <repo> && bash ~/Developer/Repos/OliverCode/scripts/qa/probe-secret-gate.sh
 ```
 
 The probe writes a fake secret, commits, and expects a block. If it succeeds, hooks are not installed.
@@ -126,7 +126,7 @@ Confirm moved files exist, tell the user what could not be classified, and remov
 
 ## Staying current
 
-Track the `stable` tag. `olivercode update` fast-forwards, re-runs install, and re-syncs hooks.
+To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/tags/stable` in the OliverCode checkout. From then on `olivercode update` moves the checkout to the tag and not by a pull. On a branch, it fast-forwards. Either way it re-runs install and re-syncs hooks.
 
 ## Keep the machine awake
 
@@ -138,7 +138,7 @@ If `pmset -g` shows a sleep timer, open System Settings > Battery or Energy and 
 scripts/olivercode uninstall
 ```
 
-It removes what `install` wrote and can be restored from Trash on macOS.
+It removes what `install` wrote in `~/.claude` and restores the newest backup of each file it replaced. Only the OliverCode home folder (`~/.olivercode`) goes to the Trash on macOS, so only it can be restored from there.
 
 ## Restoring on a new machine
 
@@ -156,7 +156,7 @@ scripts/olivercode sync-hooks
 
 Use relative `.githooks`, never absolute paths.
 
-If `validate.sh` fails with "not a git repository", extract archives with `git init`.
+A repo unpacked from an archive has no `.git`, and `validate.sh` and `run-tests.sh` need a repo with a commit. In the unpacked folder, run `git init && git add -A && git commit -m "Import"`.
 
 For gate edits, run `scripts/olivercode sync-hooks` or `update` to re-sync adopted repos.
 

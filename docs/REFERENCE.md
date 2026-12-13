@@ -24,17 +24,18 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `temporary`: the temporary changes, such as a pin, a pause or a removed hook. Record each as `{"change": "what was changed", "undo": "shell command", "until": "2026-12-31"}`, where `until` is a date that must pass or `owner/repo#N`, an issue that must close. `olivercode health` lists them
 - `dailyCapDollars`: once a day, a prompt in a chat gets one warning line when the sessions on this computer, chats, helpers and builds, have recorded more than this many US dollars at API prices since local midnight, which is not a bill and stops nothing. Unset, it is 100
 - `maxHelpers`: how many helpers one chat runs at once. See `docs/GATES.md`, Helper limit
-- `dailyRepoChanges`: off by default, so the daily job fast-forwards and commits in no adopted repo, and files a story there only for a `hooks` or `validation` health failure. Finished epics still close. Set it to `true` to turn on what "What daily maintenance changes when you turn it on" lists
+- `dailyRepoChanges`: off by default, so the daily job fast-forwards and commits in no adopted repo, and files a story there only for a `hooks` or `validation` health failure. Finished epics still close. Set it to `true` to turn on what `docs/CONTRACT.md`, "What repairs itself", lists
 - `clearToolCaches`: the tool caches the daily job may clear, any of `"npm"`, `"pip"` and `"brew"`, such as `["npm", "brew"]`. It ships empty, so no cache is cleared, because your other work shares them. See "What daily maintenance removes and reports"
+- `addAllowRules`: `false` keeps `install` from adding the session tools to `permissions.allow`. Rules an earlier install added stay
+- `fixedLimits`: the limits a run may not adjust, any of `"maxBuilders"` and `"validationTurns"`
+- `neverShip`: terms, such as a company name, that the owner-identifiers gate refuses in a file of any repo. `olivercode never-ship` prints them
+- `repoPaths`: the moved folders of repos in an older release's list. `install` re-points an entry whose folder is gone to the checkout under `repoRoot` with that origin, and warns when there is none
+- `standing`: your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`
 - `~/.olivercode/skills`: your own skills, which win over a shipped skill of the same name. `install` removes allow rules it retired, and `uninstall` names this folder before the home folder goes to the Trash
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
-
-## What daily maintenance changes when you turn it on
-
-What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT.md`, "What repairs itself".
 
 ## What daily maintenance repairs
 
@@ -55,6 +56,11 @@ What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT
 - **temporary**: the undo command of each `temporary` record whose condition is met runs from the OliverCode root, and the record is removed. A failed undo keeps the record and adds one owner queue line
 - **checkout**: a clean OliverCode checkout is fast-forwarded to `origin/main`
 - **delete-on-merge**: an adopted repo with a GitHub origin that keeps merged branches has delete branch after merge turned on, whatever `dailyRepoChanges` says
+- **pull requests**: an open pull request with no update for 7 days, in a repo with a backlog config, gets a story to land or close it when OliverCode or a bot opened it (a `story/` branch counts) and no open story names it. Without `--fix` the line says it would file one. A person's idle pull request gets one owner line that recommends review, or close for a draft. Nothing is merged or closed
+- **epics**: with `--fix`, a finished epic of each repo with a backlog config naming its origin is closed
+- **outsiders**: an issue or comment from the last 7 days by an author outside the repo's own people is listed with whether it holds a link, and queues no owner line
+- **queues**: an owner question whose story closed is closed
+- **dead weight**: on the monthly day, one owner question per repo names its blank CSV columns, unread files and replaced v1 twins
 - **update**: when the branch the OliverCode checkout tracks has new commits and no drain or landing runs, `olivercode update` pulls and installs them. A refused update is one owner queue line with the computer and the fix
 
 ## What daily maintenance removes and reports
@@ -85,7 +91,7 @@ Each validation `drain` starts, the base branch's and a batch's one included, an
 
 Each run `olivercode land` makes adds the same row, and a landing that reuses a recorded pass adds none. A builder's own test runs and a validation script started by hand get no row.
 
-A story gets one fresh reader after its validation passes when it is M or larger, is P0, is labeled `design` or `security`, or touches a safety file. The safety files are `cmd_land.py`, `land_gate.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `agent_loop.py`, `log_action.py`, `complete_story.py`, `live_check.py`, anything under `core/hooks` or `scripts/hooks`, and `policy.py`, `main_checkout.py`, `placement.py`, `placement_gate.py`, `repo_gates.py`, `repo_state.py`, `gh_budget.py` and `gh_cost.py` under `scripts/lib`. The runner checks both the Files area and the files the build's commits change, while the builder's brief names the reader from the story alone.
+A story gets one fresh reader after its validation passes when it is M or larger, is labeled `design` or `security`, or touches a risky file. Priority, P0 included, forces no reader. The risky files are the lists `RISKY_FILES`, `RISKY_DIRS` and `RISKY_LIBS` in `scripts/lib/agent_loop.py`. The runner checks both the Files area and the files the build's commits change, while the builder's brief names the reader from the story alone. The reader gets three tools, Read, Grep and Glob, and 20 turns, or 40 for a cut or rewrite diff.
 
 A finding sends the story back: one short fix session gets the story, the diff and the finding, and the reader reads the commit again. A changed validation failure earns another fix session. The builder stops when two rounds in a row change nothing in the worktree, which moves the story to Backlog and queues it for you, when two rounds in a row fail validation with the same failing tests or output, or when the story's spend, carried across drains, reaches $12. A second findings verdict from the reader in the same build, in any wording, holds the story. Nothing is pushed, the branch stays in its worktree, the story goes back to Ready and one comment on it names both the earlier and the latest finding. A reader that cannot run holds nothing.
 
@@ -108,7 +114,7 @@ When a drain's check finds origin's default branch failing validation, it builds
 
 A story whose earlier session stopped keeps its branch story/N. A second `drain` reuses that branch: it attaches the worktree when it is missing, keeps the commits and uncommitted changes, rebases onto origin's default branch when that is clean (a conflict leaves the branch as it was, and the brief says to merge that branch in, resolve and commit) and tells the new session in its brief to read `git status` and `git log` first.
 
-A session that stops on the turn cap (30 turns) or the 900-second round limit is resumed on the same Claude Code session, up to 3 times, before the round counts as failed. Any other non-zero exit, and a round that exhausts its resumes, is reported with the CLI's own stop reason and the tail of its stderr, in the run log and in the story comment.
+A builder's turn cap per round is 30 for an XS or S story, 45 for M, 60 for L and 90 for XL, and 90 for a rewrite whatever its size. A session that stops on that cap or the 900-second round limit is resumed on the same Claude Code session, up to 3 times, before the round counts as failed. Any other non-zero exit, and a round that exhausts its resumes, is reported with the CLI's own stop reason and the tail of its stderr, in the run log and in the story comment.
 
 ## Disk space and leftovers
 

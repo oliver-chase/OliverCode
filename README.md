@@ -4,13 +4,7 @@ OliverCode is a harness for Claude Code. It runs Claude Code headless on your si
 
 ## What it is for
 
-OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows five rules:
-
-1. Find every place that does the job before changing it, whether it is code, a test, a rule, a guide or a setting
-2. Rewrite it whole, so one new version replaces the old ones. A small fix stays small once no other place needs it
-3. Say each rule once, in code, which tells the agent before it starts and then checks the work
-4. Prove what can do harm, such as lost money or data, a leaked secret or a wrong push
-5. Add weight only for a named new ability
+OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows five rules, which `scripts/lib/standard.py` states once and the builder, reader and audit all follow.
 
 | Stage | What it does |
 | --- | --- |
@@ -69,12 +63,11 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, maintenance and run costs |
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | How the version moves and a release is cut |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed |
-| [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
+| [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle. The five rules above live in `scripts/lib/standard.py` |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
 | [`docs/VOICE.md`](docs/VOICE.md) | Writing rules |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
-| [`docs/STYLE.md`](docs/STYLE.md) | Lean code style |
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
 | [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | How the system works and the tests that guard it |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
