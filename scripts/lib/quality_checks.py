@@ -90,8 +90,7 @@ GH_SHELL = re.compile(r"(?:^|[\s($`|&;])gh\s+(?:api|pr|issue|auth|repo|project|r
 DIRECT_GH_BASELINE = {
     "scripts/hooks/status_hint.py", "scripts/lib/board_api.py", "scripts/lib/cli.py", "scripts/lib/health_checks.py",
     "scripts/lib/health_topology.py", "scripts/lib/placement.py", "scripts/lib/repo_state.py", "scripts/lib/report_days.py",
-    "skills/audit/scripts/done_check.py", "skills/audit/scripts/findings.py", "skills/backlog/scripts/batch_project.py",
-    "skills/backlog/scripts/check_board_hygiene.py", "skills/backlog/scripts/check_kanban_baseline.py",
+    "skills/audit/scripts/done_check.py", "skills/audit/scripts/findings.py",
     "core/hooks/gates/commit-msg.sh", "core/hooks/gates/owner-identifiers.sh"}
 # It runs gh as a new user in a new HOME to test the real tool, so it stays.
 DIRECT_GH_EXEMPT = {"scripts/first_run_check.sh"}

@@ -5,7 +5,6 @@ It runs as `check_board_hygiene.py --verify-baseline`.
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -26,10 +25,9 @@ def load_baseline():
 def read_fields_from_gh(config):
     if refusal := gh_budget.points_refusal():
         sys.exit(f"The baseline read did not run. {refusal}")
-    result = subprocess.run(
-        ["gh", "project", "field-list", str(config["projectNumber"]),
-         "--owner", config["projectOwner"], "--format", "json", "--limit", "100"],
-        capture_output=True, text=True)
+    result = gh_budget.run(
+        ["project", "field-list", str(config["projectNumber"]),
+         "--owner", config["projectOwner"], "--format", "json", "--limit", "100"])
     if result.returncode != 0:
         sys.exit(f"gh project field-list failed: {result.stderr.strip()}")
     return json.loads(result.stdout)

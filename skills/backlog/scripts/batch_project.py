@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -190,11 +189,8 @@ def drain(cfg, issues, runner, sent, dropped, err):
 
 
 def run_gh(args):
-    try:
-        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        # A failed result keeps the work queued through the usual path in send().
-        return subprocess.CompletedProcess(args, 1, "", "gh timed out after 120 seconds")
+    # A failed result keeps the work queued through the usual path in send(). send() counts its writes, so none is recorded here.
+    return gh_budget.run(args, lane=None, timeout=120)
 
 
 def merge_issues(issues):

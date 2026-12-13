@@ -95,7 +95,7 @@ Source: a search of every `.py` and `.sh` file for a `gh` command run, tests lef
 | 1 Door and check | quality_checks, validate_gates | new `direct_gh_calls` | The check and its baseline | tests/test_validate_checks.py |
 | 2 Backlog scripts | skills/backlog/scripts/batch_project | `run_gh` | Call `gh_budget.run` with its 120 seconds | skills/backlog/scripts/test_batch_project.py |
 | 2 Backlog scripts | skills/backlog/scripts/check_board_hygiene | `run_gh_soft` | Call `gh_budget.run` | skills/backlog/scripts/test_board_hygiene.py |
-| 2 Backlog scripts | skills/backlog/scripts/check_kanban_baseline | `read_fields_from_gh` | Call `gh_budget.run`; its `points_refusal` check moves into `run` | skills/backlog/scripts/test_kanban_baseline.py |
+| 2 Backlog scripts | skills/backlog/scripts/check_kanban_baseline | `read_fields_from_gh` | Call `gh_budget.run`; the `points_refusal` check stays in the read, since `run` checks only the recorded hold | skills/backlog/scripts/test_kanban_baseline.py |
 | 2 Backlog scripts | skills/backlog/scripts/complete_story | `main`, `log_landed_builder` | Import `gh_api` from log_action as now; no direct call, so the row is the check | skills/backlog/scripts/test_complete_story.py |
 | 3 Board and queue wrappers | board_api | `default_runner` | Call `gh_budget.run` and keep the (code, out, err) shape | tests/test_backlog_setup.py |
 | 3 Board and queue wrappers | backlog_setup | `_process`, `Api` | No direct call; runs through board_api | tests/test_backlog_setup.py |

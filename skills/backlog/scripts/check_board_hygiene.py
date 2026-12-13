@@ -40,7 +40,7 @@ REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lo
 
 def run_gh_soft(args):
     """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback."""
-    result = subprocess.run(["gh"] + args, capture_output=True, text=True)
+    result = gh_budget.run(args)
     return result.stdout if result.returncode == 0 else None
 
 

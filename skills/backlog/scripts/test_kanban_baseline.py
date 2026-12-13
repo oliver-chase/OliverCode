@@ -85,7 +85,7 @@ class Baseline(unittest.TestCase):
 class BudgetAndFileMode(unittest.TestCase):
     def test_a_read_refused_for_graphql_points_stops_with_its_message_and_calls_no_gh(self):
         with mock.patch.object(kb.gh_budget, "points_refusal", return_value="GitHub has 10 GraphQL points left."), \
-                mock.patch.object(kb.subprocess, "run") as run, self.assertRaises(SystemExit) as stop:
+                mock.patch.object(kb.gh_budget.subprocess, "run") as run, self.assertRaises(SystemExit) as stop:
             kb.read_fields_from_gh({"projectNumber": 1, "projectOwner": "o"})
         self.assertIn("The baseline read did not run. GitHub has 10 GraphQL points left.", str(stop.exception))
         run.assert_not_called()

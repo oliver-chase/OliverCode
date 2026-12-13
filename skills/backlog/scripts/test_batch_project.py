@@ -90,7 +90,7 @@ class BatchProject(unittest.TestCase):
 
     def test_a_hung_gh_call_times_out_and_the_change_stays_queued(self):
         err = io.StringIO()
-        with mock.patch.object(bp.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)) as run:
+        with mock.patch.object(bp.gh_budget.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)) as run:
             self.send(ready(1), err=err, out=io.StringIO())
         self.assertEqual(120, run.call_args.kwargs["timeout"])
         self.assertIn("kept #1 queued", err.getvalue())
