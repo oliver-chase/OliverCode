@@ -133,7 +133,7 @@ def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, lis
     if not path:
         return 0, []
     # shortcut: a subagent transcript that cannot be read adds nothing, so its run reads low; have usage_between say it failed if one is seen.
-    found = [usage_sessions.usage_between(p, 0, math.inf, seen=seen) for p in [path, *sorted(path.with_suffix("").glob("subagents/**/*.jsonl"))]]
+    found = [usage_sessions.usage_between(p, 0, math.inf, seen=seen) for p in [path, *usage_sessions.subagents(path)]]
     totals = [sum(used[key] for key in usage_sessions.TOKENS) for used in found]
     return (sum(totals), sorted({used["model"] for used in found if used["model"]})) if totals[0] else (0, [])
 

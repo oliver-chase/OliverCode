@@ -645,7 +645,7 @@ def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) 
                 earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
                 counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
                 start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
-                for runner, path in [("thread", lead), *(("subagent", p) for p in sorted((lead.parent / session / "subagents").rglob("*.jsonl")))]:  # a workflow's agents sit a folder deeper
+                for runner, path in [("thread", lead), *(("subagent", p) for p in usage_sessions.subagents(lead))]:  # a workflow's agents sit a folder deeper
                     tokens = usage_sessions.usage_between(path, start, end, counted, seen)
                     if tokens["model"]:
                         agent_loop.append_run_log({"story": key, "repo": repo, "size": size, **named, "runner": runner, "session": session, "round": 1,
