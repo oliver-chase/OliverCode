@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, board_api, cmd_dispatch, cmd_drain, cmd_owner, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, repo_name_guard
+from lib import agent_loop, board_api, cmd_dispatch, cmd_drain, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -117,7 +117,7 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
 def answers(repo: dict, since: float) -> dict[int, dict]:
     """The questions about the repo's stories that the owner answered since `since` and `repo` has not judged on, by story number (#1659)."""
     found = {}
-    for item in cmd_owner.items():
+    for item in owner_queue.items():
         key = QUESTION_KEY.fullmatch(str(item.get("key")))
         if (key and key[1] == repo["slug"] and item.get("answer")
                 and item["id"] not in repo.get("answers", [])
@@ -202,7 +202,7 @@ def record_change(repo: dict, story: int, field: str, old, new) -> None:
 def unsafe(text: str, repo: dict) -> str:
     """Why text may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
     leaves out the story's own repo. A reviewer's reply is scrubbed first, so the name check reads what an owner's answer or a report names."""
-    if cmd_owner.holds_secret(text):
+    if owner_queue.holds_secret(text):
         return "it holds a secret"
     if repo_name_guard.refusal(text, repo_name_guard.others(repo["slug"])):
         return "it names a private repo"
@@ -212,7 +212,7 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
     """Why only the owner may move this stopped story, or ''. An owner label and an open Blocked by line are `left_alone`'s."""
     if policy:
         return "a policy ask stopped it"
-    if any(i["status"] == "open" and str(i.get("key", "")).endswith(f":{slug}#{n}") for i in cmd_owner.items()):
+    if any(i["status"] == "open" and str(i.get("key", "")).endswith(f":{slug}#{n}") for i in owner_queue.items()):
         return "a question for the owner is open"
     bodies = [body for body in (c.get("body") or "" for c in comments) if not body.startswith(drain_io.JUDGED)]
     if any(drain_story.SAVED in body for body in bodies):
@@ -409,9 +409,9 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
     reply = review_with(JUDGE_BRIEF, tail)
     if question and reply["verdict"] != "none" and parse(reply["text"]):
         repo.setdefault("answers", []).append(question["id"])  # no verdict keeps it for later
-        for item in cmd_owner.open_items():
+        for item in owner_queue.open_items():
             if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the ask the owner has answered
-                cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
+                owner_queue.close(item["id"], f"Answered with owner step #{question['id']}.")
     outcome, posted = act(repo, io, issue, rows, comments, reply, second,
                           question["answer"] if question else "")
     return outcome, posted, limited
@@ -575,7 +575,7 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
         return unknown("The reviewer gave no verdict with its evidence.")
     verdict = found.group(1)
     if verdict == "not met":
-        cmd_owner.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
+        owner_queue.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
                       key=f"goal:{int(record['start'])}")
     say(f"The goal was checked: {verdict}.")
     return {"verdict": verdict, "evidence": evidence}

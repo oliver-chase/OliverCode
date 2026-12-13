@@ -248,9 +248,9 @@ def _to_owner(argv: list[str], err: str) -> bool:
     """Put a write that keeps failing in the owner queue with the command and its error. False when the owner queue refuses the
     text, which leaves the write queued."""
     try:
-        from lib import cmd_owner
-        cmd_owner.add("gh-replay", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it",
-                      command=" ".join(argv)[:200], error=err[:200] or "no output")
+        from lib import owner_queue
+        owner_queue.add("gh-replay", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it",
+                        command=" ".join(argv)[:200], error=err[:200] or "no output")
     except (ImportError, ValueError):  # ImportError: loaded bare, where the owner queue is not on the path
         return False
     return True

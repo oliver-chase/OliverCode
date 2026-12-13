@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gitfiles, open_issues, saved_state
+from lib import agent_loop, failure_log, gitfiles, open_issues, owner_queue, saved_state
 from lib.slowdowns import (
     close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
@@ -383,7 +383,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                     stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it
                     entry.update(reason=rest, not_filed=format_failure(problems))
                     cause = cmd_status.safe(stated[1] if stated else rest or "none given", 400)
-                    cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status.safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
+                    owner_queue.add("bug-intake", f"Bug in {slug}: {cmd_status.safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
                                   key=c["sig"])
                     continue
                 entry.update(drafted)

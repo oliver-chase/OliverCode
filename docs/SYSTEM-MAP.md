@@ -4,7 +4,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 
 | Job | What it does | Places | Guarded by |
 |---|---|---|---|
-| Secret scanning | Stops a secret at commit and push and redacts it in reports | core/hooks/secret-patterns.sh, core/hooks/gates/secrets.sh, core/hooks/pre-push.sh, scripts/qa/probe-secret-gate.sh, skills/audit/scripts/portability.py, scripts/lib/cmd_owner.py, scripts/lib/cmd_status.py | tests/test_gate_secrets.py, tests/test_precommit_gates.py, tests/test_owner_queue.py |
+| Secret scanning | Stops a secret at commit and push and redacts it in reports | core/hooks/secret-patterns.sh, core/hooks/gates/secrets.sh, core/hooks/pre-push.sh, scripts/qa/probe-secret-gate.sh, skills/audit/scripts/portability.py, scripts/lib/owner_queue.py, scripts/lib/cmd_status.py | tests/test_gate_secrets.py, tests/test_precommit_gates.py, tests/test_owner_queue.py |
 | Personal data and owner names | Keeps owner identifiers, addresses and other repos' names out of commits | core/hooks/gates/pii.sh, core/hooks/gates/owner-identifiers.sh, core/hooks/pii-rows.sh, scripts/qa/leak_scan.py, scripts/lib/repo_name_guard.py, scripts/lib/engine_only.py, scripts/lib/fleet_name_check.py, skills/audit/scripts/portability.py | tests/test_owner_identifiers.py, tests/test_leak_scan.py, tests/test_repo_name_guard.py, tests/test_engine_only.py, tests/test_fleet_name_check.py |
 | Commit message check | Requires a story reference, a standard co-author line and the voice | core/hooks/gates/commit-msg.sh, scripts/lib/cmd_commit_check.py, scripts/build-hooks.py | tests/test_commit_msg.py |
 | Hook assembly and deployment | Builds each hook from its sources and keeps every repo's copy current | scripts/build-hooks.py, core/hooks, scripts/lib/repo_gates.py, scripts/lib/cmd_fleet.py, scripts/lib/backlog_setup.py, scripts/lib/repo_repair.py, scripts/lib/health_standards.py | tests/test_build_hooks.py, tests/test_launcher_sync_hooks.py, tests/test_hook_install_health.py, tests/test_repo_hooks_path.py |
@@ -31,7 +31,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Close and done means live | Closes a story only when the change is committed and running | skills/backlog/scripts/complete_story.py, skills/backlog/scripts/live_check.py, scripts/lib/drain_io.py, scripts/lib/maintain.py | skills/backlog/scripts/test_complete_story.py, skills/backlog/scripts/test_live_check.py |
 | Board setup and hygiene | Creates the Project, caches reads and reports drift and gaps | scripts/lib/backlog_setup.py, scripts/lib/board_api.py, scripts/lib/board_mirror.py, skills/backlog/scripts/batch_project.py, skills/backlog/scripts/board_rest.py, skills/backlog/scripts/check_board_hygiene.py, skills/backlog/scripts/board_grooming.py, skills/backlog/scripts/check_kanban_baseline.py, shared/kanban-baseline.json | tests/test_backlog_setup.py, tests/test_board_mirror.py, skills/backlog/scripts/test_batch_project.py, skills/backlog/scripts/test_board_hygiene.py, skills/backlog/scripts/test_board_rest.py, skills/backlog/scripts/test_kanban_baseline.py |
 | Who may write and be heard | Writes only with push access and ignores outsiders | skills/backlog/scripts/log_action.py, scripts/lib/outsiders.py, scripts/lib/maintain.py, scripts/lib/cmd_dispatch.py, scripts/lib/backlog_setup.py | tests/test_outsiders.py, skills/backlog/scripts/test_log_action.py, tests/test_dispatch.py |
-| Owner queue | Holds decisions for the owner and closes answered ones | scripts/lib/cmd_owner.py, scripts/lib/maintain.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_headsdown.py, scripts/lib/bug_intake.py | tests/test_owner_queue.py |
+| Owner queue | Holds decisions for the owner and closes answered ones | scripts/lib/owner_queue.py, scripts/lib/cmd_owner.py, scripts/lib/maintain.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_headsdown.py, scripts/lib/bug_intake.py | tests/test_owner_queue.py |
 | Bugs and slowdowns | Files bugs and slow runs as stories | scripts/lib/bug_intake.py, scripts/lib/slowdowns.py, scripts/lib/intake.py | tests/test_intake.py |
 | Status and reports | Shows progress, speed and token cost | scripts/lib/cmd_status.py, scripts/lib/figures.py, scripts/lib/report_days.py, scripts/lib/usage_sessions.py, core/mods/status-band/hooks/register.tsx | tests/test_status.py, core/mods/status-band/register.test.tsx |
 | Health | Checks the machine, repos, chat setup, voice copies and context size | scripts/lib/cmd_health.py, scripts/lib/health_checks.py, scripts/lib/health_chat.py, scripts/lib/health_machine.py, scripts/lib/health_standards.py, scripts/lib/health_topology.py, scripts/lib/context_budget.py | tests/test_health_checks.py, tests/test_context_budget.py, tests/test_voice_copies.py |
@@ -47,21 +47,13 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 
 ## Upward imports
 
-Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 36 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
+Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 28 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
 
 | Stage | Entry | Function | Change |
 |---|---|---|---|
 | 4 Basics | fleet_name_check → placement | top of file | Move `main_checkout`, `config` and `checkouts` to repo_state.py |
 | 4 Basics | schedules → placement | check | Move `config` to repo_state.py |
 | 4 Basics | update_state → cmd_fleet | top of file | Move `FROM_UPDATE_ENV` to local_config.py |
-| 5 Owner queue | gh_budget → cmd_owner | _to_owner | Move the queue (`add`, `items`, `close`, `close_key`, `open_items`, `mark_gone`, `compact`, `holds_secret`) to a new owner_queue.py in the basics layer; cmd_owner keeps the command |
-| 5 Owner queue | agent_loop → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
-| 5 Owner queue | bug_intake → cmd_owner | top of file | Import `add` from owner_queue.py |
-| 5 Owner queue | slowdowns → cmd_owner | top of file | Import `open_items`, `close` and `add` from owner_queue.py |
-| 5 Owner queue | drain_io → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
-| 5 Owner queue | maintain → cmd_owner | close_resolved, _owner_step, sync_restart, _queue_decision, _close_gone | Import `items`, `close`, `add`, `holds_secret`, `mark_gone` and `_FIX` from owner_queue.py |
-| 5 Owner queue | maintain_state → cmd_owner | top of file | Import `compact` from owner_queue.py |
-| 5 Owner queue | settle_stopped → cmd_owner | top of file | Import `items`, `holds_secret`, `open_items`, `close` and `add` from owner_queue.py |
 | 6 Status helpers | agent_loop → cmd_status | run_loop | Move `PRICE_NOTE` and `stop_kind` to a new status_rows.py in the basics layer; cmd_status keeps the display |
 | 6 Status helpers | bug_intake → cmd_status | bugs | Import `safe` from status_rows.py |
 | 6 Status helpers | slowdowns → cmd_status | slowdowns, slowdown_task | Import `kept_rows`, `epoch`, `CLEAN_STOPS`, `text` and `safe` from status_rows.py |
@@ -91,7 +83,7 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 
 Source: a search of every `.py` and `.sh` file for a `gh` command run, tests left out. 20 modules run `gh` themselves, one row each below, then the modules that reach it through a wrapper. Names are in scripts/lib unless a folder is given. Each stage is one story at size M or below. Stages 1 to 5 are filed from this table when #3025 closes, by the backlog filing step per "The backlog" in docs/RULES.md, not by this change or by stage 1.
 
-**The door** is `gh_budget.py`, which already holds the cap, the hold, the queue and the report. It gains `run(args, lane, refuse, timeout, input)`, the one `subprocess.run` of `gh`: it counts the call, refuses it while a hold is on, records a write in its lane, and turns a timeout or a missing gh into a failed result. `log_action.gh` and its timeout move into it, and every row below calls it. Shell files call `olivercode gh-limit run -- gh ...`, which runs the same function. `gh_budget` imports `cmd_owner` upward (stage 5 of the upward imports above), so stage 1 waits on that row or moves the queue first.
+**The door** is `gh_budget.py`, which already holds the cap, the hold, the queue and the report. It gains `run(args, lane, refuse, timeout, input)`, the one `subprocess.run` of `gh`: it counts the call, refuses it while a hold is on, records a write in its lane, and turns a timeout or a missing gh into a failed result. `log_action.gh` and its timeout move into it, and every row below calls it. Shell files call `olivercode gh-limit run -- gh ...`, which runs the same function. 
 
 **The check** is `direct_gh_calls` in `quality_checks.py`, run by `validate_gates.py`. It refuses a `.py` file outside gh_budget.py that puts `"gh"` first in a `subprocess` call, and a `.sh` file that runs `gh` with no `gh-limit run`. Its baseline lists the files below, and each stage removes its own, as `layer_check.py` does. One row in `tests/test_validate_checks.py` proves a new direct call is refused. `scripts/first_run_check.sh` stays on the list for good: it runs `gh` as a new user in a new HOME to test the real tool.
 
@@ -170,8 +162,8 @@ Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `set
 | stopped | settled | the settle pass | `settle_stopped.settle`, `act` |
 | stopped | open | `act`, `split_stopped` or a restart | `Io.set_card`, `settle_groom` |
 | stopped, settled | owner-waits | the drain or the settle pass | `Io.queue_owner`, `drain_io.queue`, `act` |
-| owner-waits | settled | the owner's answer | `cmd_owner.close`, `settle_stopped.judge_answer` |
-| owner-waits | open | the owner, or maintenance once it is not reported | `cmd_owner.close_key`, `maintain` |
+| owner-waits | settled | the owner's answer | `owner_queue.close`, `settle_stopped.judge_answer` |
+| owner-waits | open | the owner, or maintenance once it is not reported | `owner_queue.close_key`, `maintain` |
 | any open state | closed | the owner, by hand | the issue |
 
 A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits` and ends only on a move to `open`, `closed` or `stopped`, so no exit leaves a story held.
@@ -196,7 +188,7 @@ A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits
 | 6 Settling | settle_stopped | `stopped_stories`, `settle`, `left_alone`, `card_check`, `buildable` | Read `stopped` rows with `next == "reader"`; `seen` and `judgements` are the `settled` record | tests/test_settle_stopped.py |
 | 6 Settling | settle_stopped | `act`, `split_stopped`, `write_body`, `shared_faults` | Each outcome is a move: `retry`, `rewrite` and `waits` to `open`, `owner` to `owner-waits`, `fault` to `owner-waits` once for all | tests/test_settle_stopped.py |
 | 6 Settling | settle_groom | `groom`, `groom_stage`, `groom_plans`, `ask` | Stage 0 of an oversized story is a Blocked by and card change on an `open` story, refused on a claimed one | tests/test_settle_stopped.py |
-| 7 Owner waits | cmd_owner | `add`, `close`, `close_key`, `items`, `open_items`, `mark_gone` | Stay the queue (moved to owner_queue.py by the upward stage 5); `add` for a story comes only from `move` | tests/test_owner_queue.py |
+| 7 Owner waits | owner_queue | `add`, `close`, `close_key`, `items`, `open_items`, `mark_gone` | Stay the queue; `add` for a story comes only from `move` | tests/test_owner_queue.py |
 | 7 Owner waits | drain_io | `queue`, `Io.queue_owner` | Call `move(..., "owner-waits")`; one open line per `kind:slug#N` stays | tests/test_owner_queue.py |
 | 7 Owner waits | settle_stopped | `answers`, `judge_answer`, `QUESTION_KEY` | The answer is the `owner-waits → settled` move | tests/test_settle_stopped.py |
 | 7 Owner waits | maintain | `close_resolved`, `_close_gone`, `_queue_decision` | Close a story's line through `move` when its cause clears | tests/test_owner_queue.py |
@@ -215,7 +207,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 
 | File | Form | Writers | Readers | Limit today | Losing it loses work |
 |---|---|---|---|---|---|
-| `owner-queue.jsonl` | rows | `cmd_owner._append` (plain open) | `cmd_owner`, `cmd_status`, `status_hint`, `drain_io`, `settle_stopped`, `cmd_land`, `agent_loop` | none | Yes: a decision the owner has not answered |
+| `owner-queue.jsonl` | rows | `owner_queue._append` (plain open) | `owner_queue`, `cmd_owner`, `cmd_status`, `status_hint`, `drain_io`, `settle_stopped`, `cmd_land`, `agent_loop` | none | Yes: a decision the owner has not answered |
 | `gh-queue.jsonl` | rows | `gh_budget` (plain `a+` open), `cmd_ghreplay` | `gh_budget`, `cmd_ghreplay` | none | Yes: a GitHub write not yet sent |
 | `gh-project-queue.json` | object | `batch_project` (copies a bad file to `.bad`) | `batch_project` | none | Yes: card changes not yet sent |
 | `dispatch-claims.json` | object | `claims.write`, `claims.clear`, `drain_io` | `gh_budget.read_claims`, `claims.read`, `drain_io` | entries past `CLAIM_HOURS` | No: a story may be taken twice until the issue comment is read |
@@ -254,7 +246,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 - Every `object` file gets `"v": 1` on its next write, and every `rows` line gets `"v": 1`. A file or line with no `v` is version 0, which is the format today: it is read as it is and written back with `v`. So an update never needs a bulk move.
 - A `v` above the one the code knows is read as far as its known keys go and never written: the writer says the file came from a newer version and leaves it. An older checkout cannot overwrite a newer file.
 - A file that cannot be parsed is moved to `backups/NAME.bad-TIME` before the read returns empty, as `batch_project` does today for its queue. `failure_log.read_json` today returns `{}` and the next write replaces the file, which is how `dispatch-claims.json` or `gh-limit.json` would be lost silently.
-- A `rows` line that cannot be parsed or lacks its key stays in the file. The reader skips it, as `cmd_owner._lines` does, and a cut moves the lines it removes to `backups/`. `cut_log` and `roll` today drop theirs.
+- A `rows` line that cannot be parsed or lacks its key stays in the file. The reader skips it, as `owner_queue._lines` does, and a cut moves the lines it removes to `backups/`. `cut_log` and `roll` today drop theirs.
 - A `folder` entry or `text` log has no version. Its limit is its age or size, and what a cut removes moves to `backups/` when the row says it loses work.
 - An `owner` file is read only. No code writes it, and a malformed one is named in `olivercode health`, not repaired.
 
@@ -263,7 +255,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 1 The list | saved_state (new) | `FILES`, `read`, `write`, `append`, `set_aside` | One row per file above; versioned read and write; an unparsed file goes to `backups/NAME.bad-TIME` first; a `v` above the known one is read and not written | tests/test_failure_log.py |
 | 1 The list | failure_log | `read_json`, `write_private`, `locked` | `read_json` calls `read`; no caller keeps its own copy | tests/test_failure_log.py |
 | 1 The list | quality_checks, validate_gates | new `home_files` | A home path in code with no `FILES` row fails, with a baseline for the files still unlisted | tests/test_validate_checks.py |
-| 2 Files that hold work | cmd_owner | `_append`, `_lines` | `append` with `v` and mode 600; a line it cannot read stays in the file | tests/test_owner_queue.py |
+| 2 Files that hold work | owner_queue | `_append`, `_lines` | `append` with `v` and mode 600; a line it cannot read stays in the file | tests/test_owner_queue.py |
 | 2 Files that hold work | gh_budget, cmd_ghreplay | the `QUEUE` append and rewrite | `append` with `v`; the rewrite after a replay keeps unread lines | tests/test_gh_budget.py |
 | 2 Files that hold work | batch_project | the `gh-project-queue.json` read | Call `set_aside` in place of its own `.bad` copy | skills/backlog/scripts/test_batch_project.py |
 | 2 Files that hold work | claims, gh_budget, drain_io | `claims.write`, `claims.clear`, `read_claims`, `drain-owner-told.json` | `read` and `write`; an unreadable claims file is set aside, not read as no claims | tests/test_claims.py |

@@ -15,7 +15,7 @@ from _support import REPO_ROOT, HomeCase
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
-from lib import claims, cmd_owner, gh_budget
+from lib import claims, gh_budget, owner_queue
 import log_action  # noqa: E402
 
 
@@ -40,8 +40,8 @@ class StateCase(HomeCase):
 
 class SharedState(StateCase):
     def test_two_owner_steps_added_at_once_get_two_ids(self):
-        together(*[lambda i=i: cmd_owner.add("s", f"step {i}", command="c", error="e") for i in range(8)])
-        ids = [i["id"] for i in cmd_owner.items()]
+        together(*[lambda i=i: owner_queue.add("s", f"step {i}", command="c", error="e") for i in range(8)])
+        ids = [i["id"] for i in owner_queue.items()]
         self.assertEqual(sorted(ids), list(range(1, 9)))
 
     def test_two_local_claims_both_stay(self):

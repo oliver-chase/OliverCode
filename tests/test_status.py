@@ -125,7 +125,7 @@ class TestWhere(unittest.TestCase):
         with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "claims", return_value={}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
-                mock.patch.object(cmd_status.cmd_owner, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
                 mock.patch("lib.cmd_drain.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
         return code, lines

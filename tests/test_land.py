@@ -17,7 +17,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
 from lib import land_gate, placement, run_scope  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
@@ -627,10 +627,10 @@ class TestAfterLandingStep(Base):
     BODY = "Intro.\r\n\r\n## After landing\r\n\r\nA lead converts the live data\r\nwith convert.py.\r\n\r\n## Notes\r\nNot part of it."
 
     def lines(self):
-        return [i for i in cmd_owner.open_items() if str(i.get("key", "")).startswith("after-landing:")]
+        return [i for i in owner_queue.open_items() if str(i.get("key", "")).startswith("after-landing:")]
 
     def assertNoneQueued(self):
-        self.assertEqual([], cmd_owner.items())
+        self.assertEqual([], owner_queue.items())
 
     def test_a_drain_landing_names_the_step_in_the_owner_queue_one_notification_and_one_log_line(self):
         self.body = self.BODY
@@ -673,7 +673,7 @@ class TestAfterLandingStep(Base):
         self.assertNotIn("abc123", item["step"] + out)
 
     def test_a_queue_that_cannot_be_written_fails_nothing_and_says_the_step_is_pending(self):
-        with mock.patch.object(cmd_owner, "add", side_effect=OSError("disk full")):
+        with mock.patch.object(owner_queue, "add", side_effect=OSError("disk full")):
             out = self.step(self.BODY)
         self.assertIn(cmd_land.PENDING, out)
         self.assertIn("no owner line was written: disk full", out)

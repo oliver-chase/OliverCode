@@ -15,7 +15,7 @@ for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
 from lib import (  # noqa: E402
-    cmd_owner, failure_log, gitfiles, maintain, maintain_state,
+    failure_log, gitfiles, maintain, maintain_state, owner_queue,
     run_scope, process_table, storage
 )
 
@@ -259,7 +259,7 @@ class Sizes(Case):
         log = (self.home / "maintenance.log").read_text()
         self.assertEqual(len(found), log.count("[REPORTED] storage:"))
         self.assertEqual([], failure_log.entries())
-        self.assertEqual([], cmd_owner.items())
+        self.assertEqual([], owner_queue.items())
         self.assertTrue(all(f.exists() for f in files))
 
     def test_under_the_floor_after_the_cleanups_one_line_says_builders_cannot_start_and_names_the_three_largest(self):

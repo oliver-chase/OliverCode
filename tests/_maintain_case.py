@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from _support import git, quiet, scratch_repo, temp_dir
-from lib import cmd_owner, health_machine, maintain, placement, repo_repair
+from lib import health_machine, maintain, owner_queue, placement, repo_repair
 
 
 class Base(unittest.TestCase):
@@ -55,4 +55,4 @@ class Base(unittest.TestCase):
             quiet(maintain.report, problems, fix)
 
     def lines(self, status="open"):
-        return [i["step"] for i in cmd_owner.items() if i["status"] == status]
+        return [i["step"] for i in owner_queue.items() if i["status"] == status]

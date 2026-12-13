@@ -8,7 +8,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import quiet, started
-from lib import cmd_owner, maintain, outsiders
+from lib import maintain, outsiders, owner_queue
 from log_action import gh_budget  # the module the one gh runner reads its hold from
 
 
@@ -83,7 +83,7 @@ class TestOutsideWarnings(Base):
             _, out = quiet(maintain.report, found, True)
         self.assertEqual([("outsiders", True, False)], [(p.step, p.fixable, p.fixed) for p in found])
         self.assertIn("[NOT FIXED] outsiders: outside comment on o/r#7 by stranger", out)
-        self.assertEqual([], cmd_owner.items())
+        self.assertEqual([], owner_queue.items())
 
     def test_a_forks_local_overlay_names_the_board_the_outsider_check_reads(self):  # #2489
         (self.root / "docs").mkdir()

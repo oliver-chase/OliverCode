@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
@@ -154,7 +154,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     if real:
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()
-        if fix and (dropped := cmd_owner.compact()):
+        if fix and (dropped := owner_queue.compact()):
             text = f"{dropped} owner queue line(s) of closed questions dropped"
             found.append(Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text))
         found += [*storage.prune(fix, home / "land", cfg.worktrees, repo_state.fleet_repos(cfg.root)),

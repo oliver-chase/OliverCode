@@ -19,7 +19,7 @@ from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude C
 from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_owner, drain_io, drain_story, settle_groom, settle_stopped  # noqa: E402
+from lib import agent_loop, drain_io, drain_story, owner_queue, settle_groom, settle_stopped  # noqa: E402
 
 
 class SettleIo(FakeIo):
@@ -77,7 +77,7 @@ class SettleStoppedCase(unittest.TestCase):
         return settle_stopped.settle(self.record, self.repo, io, lambda *_: may, review=self.review, say=self.said.append)
 
     def queued(self):
-        return [i for i in cmd_owner.items() if i["status"] == "open"]
+        return [i for i in owner_queue.items() if i["status"] == "open"]
 
 
 OLD_BODY = """**As the owner**, I want the thing to print its name, so that I can tell it ran.
@@ -185,7 +185,7 @@ class TestRewrite(SettleStoppedCase):
                    "a condition": second_opinion("agree if the limit stays"), "a secret": second_opinion(reason="password: hunter2")}
         for name, reply in replies.items():
             with self.subTest(name):
-                cmd_owner.path().unlink(missing_ok=True)
+                owner_queue.path().unlink(missing_ok=True)
                 io = RewriteIo()
                 self.assertEqual([], self.judge(io, rewrite(), reply))
                 self.assertKept(io)
@@ -227,7 +227,7 @@ class TestRewrite(SettleStoppedCase):
     def test_added_owner_scope_is_refused_and_queued_under_its_category(self):
         for verdict in ("disagree", "agree"):
             with self.subTest(verdict):
-                cmd_owner.path().unlink(missing_ok=True)
+                owner_queue.path().unlink(missing_ok=True)
                 io = RewriteIo()
                 self.assertEqual([], self.judge(io, rewrite(), second_opinion(verdict, "It buys a licence.", category="spending")))
                 self.assertKept(io)
@@ -503,7 +503,7 @@ class TestGroom(unittest.TestCase):
         return settle_groom.groom(self.repo, io, say=self.said.append)
 
     def queued(self, n):
-        return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
+        return [i for i in owner_queue.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
 
     def test_a_start_writes_nothing_about_priority_blockers_duplicates_or_state_and_asks_no_reviewer(self):  # #3105
         shared = "Scenario: a thing\n  Given x\nCreates: scripts/a.py\nFiles area: scripts/a.py"
@@ -634,7 +634,7 @@ class TestOneMoreJudgement(SettleStoppedCase):
         io_ = SettleIo([_drain_case.issue(1, "Do it.", status="Backlog"), _drain_case.issue(2, status="Backlog")])
         self.stop(1, f"{drain_story.POLICY}: a gate.")
         self.stop(2)
-        cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
+        owner_queue.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
         self.settle(io_)
         question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
         del self.asked[:]
@@ -750,7 +750,7 @@ class SettleStopped(SettleStoppedCase):
 
     def test_a_groom_answer_is_judged_once_and_restarts_the_repo_only_when_a_story_can_build(self):  # #1788
         def answer(n, status):
-            cmd_owner.close(cmd_owner.add("headsdown", f"Story #{n} needs your decision: keep?", extra={"key": f"groom:o/r#{n}", "story": n})["id"], answer="Yes, keep it.")
+            owner_queue.close(owner_queue.add("headsdown", f"Story #{n} needs your decision: keep?", extra={"key": f"groom:o/r#{n}", "story": n})["id"], answer="Yes, keep it.")
             return SettleIo([issue(n, status=status)])
 
         with self.subTest("the answer sends the story back to Ready"):
@@ -767,14 +767,14 @@ class SettleStopped(SettleStoppedCase):
         with self.subTest("a judged answer is not read again"):
             self.assertEqual(([], 3), (self.settle(SettleIo([issue(1)])), len(self.asked)))
         with self.subTest("a review with no verdict keeps the answer and the policy line for the next run"):
-            cmd_owner.close(cmd_owner.add("headsdown", "Story #4 needs your decision: keep?", extra={"key": "settle:o/r#4", "story": 4})["id"], answer="Yes, keep it.")
-            cmd_owner.add("drain", "Story #4 waits on you.", extra={"key": "policy-stop:o/r#4"})
+            owner_queue.close(owner_queue.add("headsdown", "Story #4 needs your decision: keep?", extra={"key": "settle:o/r#4", "story": 4})["id"], answer="Yes, keep it.")
+            owner_queue.add("drain", "Story #4 waits on you.", extra={"key": "policy-stop:o/r#4"})
             io = SettleIo([issue(4, status="Backlog")])
             self.replies["story-4"] = {"verdict": "none", "text": "no reply"}
             self.assertEqual(([], {4}), (self.settle(io), set(settle_stopped.answers(self.repo, self.record["start"]))))
-            self.assertEqual(["policy-stop:o/r#4"], [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"])
+            self.assertEqual(["policy-stop:o/r#4"], [i["key"] for i in owner_queue.open_items() if i.get("key") == "policy-stop:o/r#4"])
             self.replies["story-4"] = RETRY
-            self.assertEqual(([4], []), (self.settle(io), [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"]))
+            self.assertEqual(([4], []), (self.settle(io), [i["key"] for i in owner_queue.open_items() if i.get("key") == "policy-stop:o/r#4"]))
 
     def test_a_stuck_blocker_this_run_stopped_is_the_one_judged(self):
         io = SettleIo([issue(1, status="Backlog"), issue(2)])
@@ -892,7 +892,7 @@ class SettleStopped(SettleStoppedCase):
                 io = SettleIo([issue(1, status="Backlog")])
                 io.notes[1] = said(note) if note else []
                 if key:
-                    cmd_owner.add("drain", "Story #1 waits on you.", key=key)
+                    owner_queue.add("drain", "Story #1 waits on you.", key=key)
                 self.replies["story-1"] = RETRY
                 self.stop(1)
                 self.assertEqual([], self.settle(io))

@@ -16,8 +16,8 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log, figures,
-                 gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
+from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, failure_log, figures,
+                 gh_budget, gitfiles, intake, land_gate, local_config, maintain_state, owner_queue,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move
@@ -212,9 +212,9 @@ class Io:
         elif state == "edited" or behind:
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
-            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", key="checkout-blocked")
+            owner_queue.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", key="checkout-blocked")
             return why
-        cmd_owner.close_key("checkout-blocked", "the installed checkout can take a landing again")  # the check passes, so the owner's line on it closes (#2589)
+        owner_queue.close_key("checkout-blocked", "the installed checkout can take a landing again")  # the check passes, so the owner's line on it closes (#2589)
         return ""
 
     def validation(self) -> list[str] | None:
@@ -1005,9 +1005,9 @@ def queue(io, kind: str, n: int, step: str, **extra) -> None:
     the card check, points at the story instead, so the question is never lost."""
     key = f"{kind}:{io.slug}#{n}"
     try:
-        cmd_owner.add(io.agent, step, extra={"story": n, **extra}, key=key)
+        owner_queue.add(io.agent, step, extra={"story": n, **extra}, key=key)
     except ValueError:
-        cmd_owner.add(io.agent, f"Story #{n} waits on you: read it in the story", extra={"story": n, **extra}, key=key)
+        owner_queue.add(io.agent, f"Story #{n} waits on you: read it in the story", extra={"story": n, **extra}, key=key)
 
 
 def policy_stop_in(repo: str, start: str) -> dict | None:

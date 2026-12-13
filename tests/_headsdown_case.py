@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _support import HomeCase, quiet, temp_dir
-from lib import agent_loop, cmd_headsdown, cmd_owner
+from lib import agent_loop, cmd_headsdown, cmd_owner, owner_queue
 
 
 class FakeProcess:
@@ -136,7 +136,7 @@ class HeadsDownCase(HomeCase):
 
 def ask(n=7, slug="o/a", **extra):
     """A question as a run queues it."""
-    return cmd_owner.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
+    return owner_queue.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
                          extra={"key": f"settle:{slug}#{n}", "story": n, **extra})
 
 

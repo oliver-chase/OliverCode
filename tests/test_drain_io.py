@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain_state, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_status, drain_io, drain_story, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -1305,7 +1305,7 @@ class DrainCase(Patched):
                 with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
                     io.queue_owner(n, stop)
                     io.queue_owner(n, stop)
-                    open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+                    open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
                 self.assertEqual(1, len(open_steps))
                 for fragment in fragments:
                     self.assertIn(fragment, open_steps[0])
@@ -1317,8 +1317,8 @@ class DrainCase(Patched):
                                                    ((0, "unknown"), True, 0, "", 0), (None, True, 0, "", 0)]:
             with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(drain_io.repo_state, "main_checkout_lag", return_value=lag or (3, "off main")), \
                     mock.patch.object(drain_io.agent_loop, "is_engine_repo", return_value=lag is not None), \
-                    mock.patch.object(drain_io.gitfiles, "out", return_value="a.py\n"), mock.patch.object(drain_io.cmd_owner, "add") as add, \
-                    mock.patch.object(drain_io.cmd_owner, "close_key") as close:
+                    mock.patch.object(drain_io.gitfiles, "out", return_value="a.py\n"), mock.patch.object(drain_io.owner_queue, "add") as add, \
+                    mock.patch.object(drain_io.owner_queue, "close_key") as close:
                 io.update_checkout.reset_mock(return_value=True)
                 io.update_checkout.return_value = update_ok
                 self.assertIn(want, drain_io.Io.checkout_blocker(io))
@@ -1337,11 +1337,11 @@ class DrainCase(Patched):
         git(tmp / "oc", "rm", "-q", "a.py")  # a staged deletion: `olivercode update` changes nothing
         io = mock.Mock(agent="a", repo=Path("/repo"))
         with mock.patch.object(drain_io, "OC_ROOT", tmp / "oc"), mock.patch.object(drain_io.agent_loop, "is_engine_repo", return_value=True), \
-                mock.patch.object(drain_io.cmd_owner, "add") as add:
+                mock.patch.object(drain_io.owner_queue, "add") as add:
             blocker = drain_io.Io.checkout_blocker(io)
             drain_io.Io.checkout_blocker(io)
         self.assertIn("edited (a.py)", blocker)
-        self.assertEqual(2, add.call_count)  # cmd_owner.add dedupes by its key, so asking twice leaves one question
+        self.assertEqual(2, add.call_count)  # owner_queue.add dedupes by its key, so asking twice leaves one question
         self.assertEqual({"checkout-blocked"}, {c.kwargs["key"] for c in add.call_args_list})
 
     def test_board_cards_keeps_the_reason_the_board_read_stopped_with(self):  # #1310

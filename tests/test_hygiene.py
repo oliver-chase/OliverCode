@@ -8,7 +8,7 @@ from datetime import datetime
 
 from _maintain_case import Base
 from _support import git, git_env, scratch_repo
-from lib import cmd_owner, hygiene, maintain
+from lib import hygiene, maintain, owner_queue
 
 
 class TestStrayCopies(Base):
@@ -77,7 +77,7 @@ class TestDeadWeight(Base):
         found = maintain.check_dead_weight(self.cfg, True, datetime(2027, 3, maintain.MONTHLY_DAY))
         self.assertTrue(all(f"data/gone{i}.txt" in found[0].text for i in range(12)))
         maintain._queue_decision(maintain._owner_step(found[0]))
-        self.assertEqual(len(cmd_owner.items()), 1)
+        self.assertEqual(len(owner_queue.items()), 1)
 
 
 class TestStaleDocs(Base):

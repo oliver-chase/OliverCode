@@ -8,7 +8,6 @@ log, with no model call. `figures.window_split` splits a window's time, tokens a
 from __future__ import annotations
 
 import contextlib
-import functools
 import json
 import os
 import re
@@ -18,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, local_config, intake, open_issues, run_lock, saved_state
+from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, intake, local_config, open_issues, owner_queue, run_lock, saved_state
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -359,7 +358,7 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     lines = activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
         lines.insert(0, where_banner(stamp, held, log, slug))
-    needs = [f"#{i['id']} {i['step']}" for i in cmd_owner.open_items()]
+    needs = [f"#{i['id']} {i['step']}" for i in owner_queue.open_items()]
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = figures.spend_words(figures.row_tokens(today), figures.row_cost(today)) or "none recorded"
     problem = problem_line()
@@ -543,21 +542,13 @@ def report_path() -> Path:
     return saved_state.path("headsdown/report.md")
 
 
-@functools.cache
-def secret_shapes() -> list[re.Pattern]:
-    """The commit gate's secret patterns, read from the file it is built from, in Python's spelling."""
-    text = (OC_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text(encoding="utf-8")
-    block = text.partition("SECRET_PATTERNS=(\n")[2].partition("\n)\n")[0]
-    return [re.compile(found[1].replace("'\\''", "'").replace("[:space:]", r"\s")) for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
-
-
 def safe(value, limit: int | None = 160) -> str:
     """VALUE as text gives it, for text a person or a tool wrote: an email address is left
     out, and so is the whole of a value that looks like it holds a secret. Both are checked
     before the cut, so no part of one slips through."""
     flat = " ".join(str(value or "").split())
     try:
-        held = cmd_owner.holds_secret(flat)
+        held = owner_queue.holds_secret(flat)
     except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes
         return "(left out, since the secret patterns could not be read)"
     if held:
@@ -827,7 +818,7 @@ def write_report(record: dict, opened=board_open) -> Path:
             boards[repo["slug"]] = opened(repo)
         except Exception as exc:  # noqa: BLE001 -- one board that cannot be read never loses the report
             boards[repo["slug"]] = None, f"{type(exc).__name__}: {exc}"
-    text = build_report(record, read(kept_rows), boards, read(cmd_owner.open_items), read(lambda: maintenance_changes(record["start"], record["ended"])))
+    text = build_report(record, read(kept_rows), boards, read(owner_queue.open_items), read(lambda: maintenance_changes(record["start"], record["ended"])))
     path = report_path()
     failure_log.write_private(path, text)
     failure_log.write_private(path.with_suffix(".unshown"), "")

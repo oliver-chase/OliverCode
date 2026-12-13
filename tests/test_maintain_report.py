@@ -11,7 +11,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import fake_health, git, looked, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
-from lib import cmd_owner, failure_log, health_checks, health_standards, launchd, maintain, maintain_state, placement, repo_repair, repo_state
+from lib import failure_log, health_checks, health_standards, launchd, maintain, maintain_state, owner_queue, placement, repo_repair, repo_state
 
 
 class TestReport(Base):
@@ -20,7 +20,7 @@ class TestReport(Base):
         self.assertEqual(failure_log.entries(), [])
         kept = maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")
         self.assertIn("[REPORTED] tidy: 1 worktree(s) stay", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
-        self.assertEqual([], cmd_owner.open_items())
+        self.assertEqual([], owner_queue.open_items())
         self.assertEqual(quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it")], True)[0], 1)
         notes = failure_log.log_path().with_name("health-notes.log").read_text()
         self.assertIn("\tmaintain\tplacement: repo out of place", notes)
@@ -39,16 +39,16 @@ class TestOwnerLines(Base):
     def test_a_line_stays_while_its_problem_is_reported_and_closes_once_when_it_is_gone(self):
         for step in ("health", "tidy", "branches"):
             self.daily(**{step: [maintain.Problem(step, "still there")]})
-            self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in cmd_owner.open_items()])
+            self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in owner_queue.open_items()])
             self.daily()
             self.assertEqual([], self.lines(), step)
-        before = cmd_owner.path().read_text()
+        before = owner_queue.path().read_text()
         self.daily()
-        self.assertEqual(before, cmd_owner.path().read_text())
-        self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items()})
+        self.assertEqual(before, owner_queue.path().read_text())
+        self.assertEqual({GONE}, {i["reason"] for i in owner_queue.items()})
 
     def test_a_suite_line_closes_only_when_the_suite_ran(self):
-        cmd_owner.add("maintain", "maintain suite: the clean-clone suite failed on commit abc: m")
+        owner_queue.add("maintain", "maintain suite: the clean-clone suite failed on commit abc: m")
         self.daily()
         self.assertEqual(1, len(self.lines()))
         with mock.patch.object(maintain.local_config, "setting", return_value="main"), \
@@ -58,10 +58,10 @@ class TestOwnerLines(Base):
 
     def test_a_step_that_did_not_run_and_a_check_only_run_close_nothing(self):
         for step in ("checkout", "gaps", "outsiders", "health"):
-            cmd_owner.add("maintain", f"maintain {step}: x")
+            owner_queue.add("maintain", f"maintain {step}: x")
         self.daily(cfg=self.cfg, with_health=False)  # a caller's own config runs none of this machine's steps, and health is off
         self.assertEqual(4, len(self.lines()))
-        cmd_owner.add("maintain", LINE)
+        owner_queue.add("maintain", LINE)
         self.daily(fix=False)
         self.assertEqual(5, len(self.lines()))
 
@@ -71,7 +71,7 @@ class TestOwnerLines(Base):
                  ("queues", "queues", mock.patch("lib.maintain.close_resolved", side_effect=failed)),
                  ("outsiders", "outsiders", mock.patch("lib.outsiders.warn", side_effect=failed)))
         for step, check, patch in reads:
-            cmd_owner.add("maintain", f"maintain {step}: an earlier line")
+            owner_queue.add("maintain", f"maintain {step}: an earlier line")
             with patch:
                 self.daily(real=(check,))
             self.assertIn(f"maintain {step}: an earlier line", self.lines())
@@ -83,7 +83,7 @@ class TestOwnerLines(Base):
                     mock.patch("lib.outsiders.warn", return_value=[text]):
                 self.daily(real=("outsiders",))
             self.assertIn("maintain outsiders: an earlier line", self.lines(), text)
-        cmd_owner.add("maintain", "maintain checkout: an earlier line")
+        owner_queue.add("maintain", "maintain checkout: an earlier line")
         scratch_repo(self.root / "oc")
         git(self.root / "oc", "remote", "add", "origin", str(self.root / "no-such-repo"))
         with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"):
@@ -94,20 +94,20 @@ class TestOwnerLines(Base):
         others = [("maintain", "outsider o/r#4 (issue, open) by someone: https://example.com/4"), ("s1", "maintain placement: asked by a chat"),
                   ("maintain", "maintain a step no job runs: x")]
         for session, step in others:
-            cmd_owner.add(session, step)
+            owner_queue.add(session, step)
         self.daily()
         self.assertEqual([step for _, step in others], self.lines())
-        cmd_owner.add("maintain", LINE)
+        owner_queue.add("maintain", LINE)
         self.cfg = placement.Config(root=self.root / "unmounted", worktrees=self.cfg.worktrees, archive=self.cfg.archive, watch=[], allow=[])
         self.daily()
         self.assertEqual([step for _, step in others] + [LINE], self.lines())
 
     def test_an_answered_problem_is_queued_again_only_after_a_run_stopped_reporting_it_and_an_unanswered_one_at_once(self):
         self.daily(placement=[OUT])
-        cmd_owner.close(1)
+        owner_queue.close(1)
         self.daily(placement=[OUT])
         self.assertEqual([LINE], self.lines())
-        cmd_owner.close(2, answer="Leave it.")
+        owner_queue.close(2, answer="Leave it.")
         self.daily(placement=[OUT])
         report = (self.home / "maintenance.log").read_text()
         self.assertEqual([], self.lines())
@@ -119,7 +119,7 @@ class TestOwnerLines(Base):
         self.daily(placement=[OUT])
         self.daily(placement=[OUT])
         self.assertEqual([LINE], self.lines())
-        self.assertEqual(["Leave it."], [i["answer"] for i in cmd_owner.items() if i.get("answer")])
+        self.assertEqual(["Leave it."], [i["answer"] for i in owner_queue.items() if i.get("answer")])
 
     def test_a_list_is_named_on_one_line_and_a_secret_one_by_its_first_line(self):
         listed = maintain.Problem("tidy", "2 worktree(s) stay:\n    /a (dirty)\n    /b (dirty)")
@@ -147,12 +147,12 @@ class TestOwnerLines(Base):
             self.daily(tidy=tidy, health=[suite])
 
         day("11 months ago", 3)
-        cmd_owner.close(1, answer="Keep it.")
+        owner_queue.close(1, answer="Keep it.")
         queued = self.lines()
         day("1 year, 1 month ago", 4)
         self.assertEqual(2, len(queued))
         self.assertEqual(queued, self.lines())
-        self.assertEqual(3, len(cmd_owner.items()))
+        self.assertEqual(3, len(owner_queue.items()))
 
     def test_several_repos_failing_hooks_hold_one_question_that_names_the_rest_once_one_is_fixed(self):  # #1841
         def health(lines):
@@ -169,7 +169,7 @@ class TestOwnerLines(Base):
         self.assertEqual(
             {"do what its Fix says, olivercode sync, since the check that found it names it",
              "run each named command, since each is the fix its check names"},
-            {i["recommend"] for i in cmd_owner.open_items()})
+            {i["recommend"] for i in owner_queue.open_items()})
 
     def test_a_failure_a_commit_fixes_is_filed_once_and_asks_the_owner_nothing(self):
         mine = self.root / "mine"
@@ -192,17 +192,17 @@ class TestOwnerLines(Base):
                     mock.patch.object(repo_repair.open_issues, "fetch", return_value=opened), \
                     mock.patch.object(maintain.board_api, "file_story", return_value=42) as filed:
                 self.daily(real=("health",))
-                self.assertEqual((files, asks), (filed.call_count, len(cmd_owner.open_items())))
+                self.assertEqual((files, asks), (filed.call_count, len(owner_queue.open_items())))
                 if files:
                     body = filed.call_args.args[3]
                     self.assertEqual(opened != part, hooks in body)
                     self.assertIn(validation, body)
 
     def test_a_stale_worktree_is_reported_once_under_the_hooks_step(self):
-        cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
+        owner_queue.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
         with mock.patch.object(health_standards, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
             self.daily(real=("worktree_hooks",))
-        self.assertEqual([GONE], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
+        self.assertEqual([GONE], [i["reason"] for i in owner_queue.items() if i["status"] == "done"])
         self.assertNotIn("gaps:", (self.home / "maintenance.log").read_text())
 
 
@@ -281,7 +281,7 @@ class TestTidy(Base):
                 mock.patch.object(placement, "runs_olivercode", side_effect=lambda p: p == b):
             for _ in range(2):
                 quiet(maintain.report, maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none"), True)
-        open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+        open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
         self.assertEqual(1, len(open_steps))
         self.assertTrue(open_steps[0].startswith("maintain tidy: 1 worktree(s) stay for the owner's decision"))
         self.assertIn(str(c), open_steps[0])

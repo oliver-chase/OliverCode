@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
-from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, saved_state, usage_sessions  # noqa: E402
+from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, owner_queue, saved_state, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
 import audit  # noqa: E402
 
@@ -71,7 +71,7 @@ def handed_back(data: dict) -> list[tuple[Path, dict]]:
     chat (#1532, #1695)."""
     if not owner_typed(data):
         return []
-    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in cmd_owner.open_items() if item.get("story") or item.get("slowdown"))
+    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story") or item.get("slowdown"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     return new[:STOPS_PER_PROMPT]
 
@@ -150,7 +150,7 @@ def digest(data: dict) -> str:
     yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
     state = saved_state.read(shown.with_name("spend-day.json"))  # read on before spend_line
     state, partial = usage_sessions.day_spend(state, yesterday, SPEND_SECONDS)
-    waiting = [i for i in cmd_owner.open_items() if not i.get("slowdown")]  # oldest first
+    waiting = [i for i in owner_queue.open_items() if not i.get("slowdown")]  # oldest first
     slow = [line for line, one in slowdowns.confirmed(slowdowns.figure_series(rows))
             if one["what"].endswith(" minutes")]
     lines = []

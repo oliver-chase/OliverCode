@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, board_api, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, backlog_setup, board_api, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, owner_queue, placement, repo_gates, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -379,10 +379,10 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     line = f"{PENDING} for story #{story}: {step}"
     try:
         try:
-            cmd_owner.add("land", line, key=key)
+            owner_queue.add("land", line, key=key)
         except ValueError:  # the queue refuses text that reads as a secret, so the line points at the story instead
             line = f"{PENDING} for story #{story}: read it in the story"
-            cmd_owner.add("land", line, key=key)
+            owner_queue.add("land", line, key=key)
     except OSError as exc:
         line += f" (no owner line was written: {exc})"
     log.write(line + "\n")

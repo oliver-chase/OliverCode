@@ -537,13 +537,13 @@ def check_job_python(agents: Path | None = None) -> list[Problem]:
 
 def close_resolved() -> int:
     """Close each open owner question whose story closed on GitHub, except after-landing steps, which the owner runs after the story closes. Returns how many closed."""
-    from lib import cmd_owner, settle_stopped
+    from lib import owner_queue, settle_stopped
     done = 0
-    for item in cmd_owner.items():
+    for item in owner_queue.items():
         key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
         if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
                 and key and board_api.epic_state(key[1], int(key[2])) == "closed"):
-            cmd_owner.close(item["id"], answer="Closed: the story it waits on is closed")
+            owner_queue.close(item["id"], answer="Closed: the story it waits on is closed")
             done += 1
     return done
 
@@ -856,11 +856,11 @@ def _same(step: str) -> str:
 
 def _owner_step(p: Problem) -> str:
     """The owner line that asks about a problem: its lines joined into one step, or its first line alone when the queue refuses that text."""
-    from lib import cmd_owner
+    from lib import owner_queue
     first, *rest = (line.strip() for line in p.text.splitlines())
     head = f"maintain {p.step}: {first}"
     joined = f"{head} {'; '.join(rest)}" if rest else head
-    return head if cmd_owner.holds_secret(joined) else joined
+    return head if owner_queue.holds_secret(joined) else joined
 
 
 def _hooks_step(problems: list[Problem]) -> str:
@@ -893,26 +893,26 @@ RECOMMEND = {
 def sync_restart(text: str) -> None:
     """The one owner line that says a restart is required: added when `text` is not empty and none is open, closed when it is empty. Its figures are
     not compared, so a second reading while it is open adds none (#2157)."""
-    from lib import cmd_owner
-    opened = [i for i in cmd_owner.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
+    from lib import owner_queue
+    opened = [i for i in owner_queue.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
     if text and not opened:
         with contextlib.suppress(ValueError):
-            cmd_owner.add("maintain", f"{RESTART_STEP} {text}",
+            owner_queue.add("maintain", f"{RESTART_STEP} {text}",
                           extra={"recommend": RECOMMEND["restart"]})
     for item in opened if not text else []:
-        cmd_owner.close(item["id"], GONE_REASON)
+        owner_queue.close(item["id"], GONE_REASON)
 
 
 def _queue_decision(step: str) -> None:
     """Queue a problem only the owner can settle, once: not while a line with its text is open, nor while the latest such line holds an answer
     and no run has stopped reporting it."""
-    from lib import cmd_owner
-    same = [i for i in cmd_owner.items() if _same(str(i.get("step", ""))) == _same(step)]
+    from lib import owner_queue
+    same = [i for i in owner_queue.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
     name = step.removeprefix("maintain ").partition(":")[0]
     advice = RECOMMEND.get(name, "leave it until you have read it, since no safe change is known")
-    if fix := cmd_owner._FIX.search(step):
+    if fix := owner_queue._FIX.search(step):
         advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"
     elif "fail the hooks requirement" in step:
         advice = "run each named command, since each is the fix its check names"
@@ -920,13 +920,13 @@ def _queue_decision(step: str) -> None:
     if name in OWN_CODE_STEPS and step.partition(": ")[2].startswith(f"{OC_ROOT.name}:") and not local_config.is_maintainer():
         advice = USER_ADVICE
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
-        cmd_owner.add("maintain", step, extra={"recommend": advice})
+        owner_queue.add("maintain", step, extra={"recommend": advice})
 
 
 def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -> None:
     """Close each open owner line of a step in `ran` whose text no problem carries, and record that on an answered one. A step that reports a
     failed read keeps its lines, and so does every step when the repo root cannot be listed."""
-    from lib import cmd_owner
+    from lib import owner_queue
     try:
         os.listdir(cfg.root)
     except OSError:
@@ -935,14 +935,14 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks"}
     if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does
         carried.add(_same(hooks))
-    for item in cmd_owner.items():
+    for item in owner_queue.items():
         step = str(item.get("step", ""))
         if item.get("session") != "maintain" or not step.startswith(read) or _same(step) in carried:
             continue
         if item["status"] == "open":
-            cmd_owner.close(item["id"], GONE_REASON)
+            owner_queue.close(item["id"], GONE_REASON)
         elif item.get("answer") and not item.get("gone"):
-            cmd_owner.mark_gone(item["id"])
+            owner_queue.mark_gone(item["id"])
 
 
 def report(problems: list[Problem], fix: bool) -> int:

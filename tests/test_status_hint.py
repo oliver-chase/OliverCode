@@ -14,7 +14,7 @@ from unittest import mock
 from _support import REPO_ROOT, load_script, looked, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
-from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
+from lib import health_checks, owner_queue, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
 import audit  # noqa: E402  (the hint's load puts skills/audit/scripts on the path too)
 
 def run_in_process(case, data, **env):
@@ -200,11 +200,11 @@ class DailyDigest(unittest.TestCase):
     def test_the_first_prompt_of_the_day_names_what_waits_and_slips_in_five_lines_once(self):
         self.log([240] * 15 + [480] * 15)
         self.spend()
-        first = cmd_owner.add("maintain", "maintain branches: delete one?",
+        first = owner_queue.add("maintain", "maintain branches: delete one?",
                               extra={"recommend": "delete it"})
         for step in ("branches: two?", "branches: three?", "tidy: a?", "tidy: b?", "hooks: c?",
                      "hooks: d?", "backups: e?"):
-            cmd_owner.add("maintain", f"maintain {step}")
+            owner_queue.add("maintain", f"maintain {step}")
         lines = self.added().split("\n")
         self.assertEqual(["Tell the owner this daily digest. 8 open decisions, the largest kinds "
                           "3 maintain-branches, 2 maintain-tidy, 2 maintain-hooks; the oldest, "
@@ -233,7 +233,7 @@ class HandedBack(unittest.TestCase):
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
-        return cmd_owner.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
+        return owner_queue.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
 
     def added(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd), "transcript_path": str(self.tmp / "t.jsonl")}
@@ -245,11 +245,11 @@ class HandedBack(unittest.TestCase):
     def test_a_new_item_adds_one_line_per_story_and_is_not_repeated(self):
         self.hand_back(7)
         self.hand_back(8)
-        cmd_owner.add("maintain", "a step that names no story")
+        owner_queue.add("maintain", "a step that names no story")
         self.assertEqual(f"{self.line(7)}\n{self.line(8)}", self.added())
         self.assertEqual("", self.added())
         self.assertEqual("", self.added(session="s2"))
-        cmd_owner.close(self.hand_back(9)["id"])
+        owner_queue.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
 
     def test_two_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
@@ -266,7 +266,7 @@ class HandedBack(unittest.TestCase):
 
     def test_a_slowdown_line_is_said_once_with_its_figures_and_fix_and_names_no_handed_back_story(self):  # #1695
         step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."
-        cmd_owner.add("bug-intake", step, extra={"key": "slowdown:o/r:S:building minutes", "slowdown": True})
+        owner_queue.add("bug-intake", step, extra={"key": "slowdown:o/r:S:building minutes", "slowdown": True})
         (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")  # no title is read for it
         out = self.added(cwd=self.tmp)
         self.assertEqual(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {step}", out)

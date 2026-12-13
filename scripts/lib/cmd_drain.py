@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_owner, cmd_status, drain_io, figures, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, close_held, finish,
@@ -363,7 +363,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             claimed = io.claim_start.get(n, began)
             seen = [figures.epoch(r.get("at")) for r in cmd_status.own_rows(log, io.slug, str(n)) if r.get("story") == f"story-{n}"]
             building.append((issue["title"], claimed, max([claimed, *seen])))
-        needs = [i["step"] for i in cmd_owner.open_items()]
+        needs = [i["step"] for i in owner_queue.open_items()]
         lead = lead or (f"Needs you: {needs[0]}" + (f" and {len(needs) - 1} more." if len(needs) > 1 else "") if needs else "")
         left = open_now - len(running) - len(committed)
         drain_io.notify(cmd_status.banner(now, began, (len(state["closed"]), len(blamed(state)), max(0, left)), building, lead))

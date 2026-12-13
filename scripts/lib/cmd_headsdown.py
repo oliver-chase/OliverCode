@@ -44,8 +44,8 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status,
-                 failure_log, figures, gh_budget, intake, local_config, maintain, run_lock, saved_state,
+from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_status,
+                 failure_log, figures, gh_budget, intake, local_config, maintain, owner_queue, run_lock, saved_state,
                  settle_groom, settle_stopped)
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
@@ -344,9 +344,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         awake = io.keep_awake(process.pid)
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
     maintain.close_resolved()
-    for item in cmd_owner.open_items():
+    for item in owner_queue.open_items():
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
-            cmd_owner.close(item["id"], "a newer heads down run started")
+            owner_queue.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     held = f"a spending cap of {figures.cost_words(cap)}" if cap else "no spending cap"
     own = (" It answers open items with their recommendations, and holds the story"
@@ -666,7 +666,7 @@ def owner_verdict(record: dict, item: dict) -> str:
     if not record.get("autonomous") or OWNER_ONLY.search(str(item.get("step", ""))):
         return ""
     if item.get("recommend"):
-        return "" if cmd_owner.holds_secret(item["recommend"]) else "answer"
+        return "" if owner_queue.holds_secret(item["recommend"]) else "answer"
     return "hold" if settle_stopped.key_slug(item) in {r["slug"] for r in record["repos"]} else ""
 
 
@@ -674,10 +674,10 @@ def answer_own(io, record: dict) -> None:
     """Close each open item `owner_verdict` says to answer with its recommendation, through the owner queue.
     One it says to hold has its story commented on and closes, so the run queues no question for it.
     An item whose comment is not posted stays open."""
-    for item in cmd_owner.open_items():
+    for item in owner_queue.open_items():
         verdict = owner_verdict(record, item)
         if verdict == "answer":
-            cmd_owner.close(item["id"], "answered by its recommendation: an autonomous run",
+            owner_queue.close(item["id"], "answered by its recommendation: an autonomous run",
                             answer=item["recommend"])
             record.setdefault("answered", []).append(
                 {"id": item["id"], "step": item["step"], "answer": item["recommend"]})
@@ -686,7 +686,7 @@ def answer_own(io, record: dict) -> None:
             key = settle_stopped.QUESTION_KEY.fullmatch(str(item["key"]))
             repo, n = next(r for r in record["repos"] if r["slug"] == key[1]), int(key[2])
             if io.hold(repo, n, item["step"]):
-                cmd_owner.close(item["id"], "held by an autonomous run: no recommendation")
+                owner_queue.close(item["id"], "held by an autonomous run: no recommendation")
                 print(f"Held #{n} with no recommendation, and said why on it: {item['step']}")
 
 
@@ -795,7 +795,7 @@ def follow(after: int = 0, io=None) -> int:
     while True:
         record = reap(io.now(), io)
         over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
-        new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after
+        new = [i for i in owner_queue.open_items() if i["session"] == "headsdown" and i["id"] > after
                and figures.epoch(i["created"]) >= int(start)
                and owner_verdict(record, i) != "answer"]  # the run answers these itself
         if new or over:

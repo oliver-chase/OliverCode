@@ -12,8 +12,8 @@ from unittest import mock
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status,  # noqa: E402
-                 drain_story, failure_log, figures, run_lock, settle_stopped)
+from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
+                 drain_story, failure_log, figures, owner_queue, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -191,8 +191,8 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io)
         for key in ("goal:1", "other:1"):
-            cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", key=key)
-        still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
+            owner_queue.add("headsdown", f"line {key}", key=key)
+        still_open = lambda: [i["key"] for i in owner_queue.open_items()]
         code, out = self.start(io)
         self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain
         self.assertIn("already holds o/a, o/b", out)
@@ -200,7 +200,7 @@ class TestHeadsDown(HeadsDownCase):
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
         self.assertEqual(["other:1"], still_open())
-        self.assertEqual("a newer heads down run started", cmd_headsdown.cmd_owner.items()[0]["reason"])
+        self.assertEqual("a newer heads down run started", owner_queue.items()[0]["reason"])
 
     def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
@@ -811,8 +811,8 @@ class TestFollow(HeadsDownCase):
 
     def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
         def others(io_):
-            cmd_owner.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
-            cmd_owner.add("s1", "Pick a price")
+            owner_queue.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
+            owner_queue.add("s1", "Pick a price")
 
         quiet_so_far = []
 
@@ -856,22 +856,22 @@ class TestAutonomous(HeadsDownCase):
         held = []
         io_.hold = lambda repo, n, why: held.append((n, why)) or True
         question = "Story #8 needs your decision: should it still delete a.txt?"
-        scope = cmd_owner.add("headsdown", question,
+        scope = owner_queue.add("headsdown", question,
                               extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."})
         owner = ask(recommend="Allow it once.")
-        bare = cmd_owner.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
+        bare = owner_queue.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
                              extra={"key": "groom:o/a#9", "story": 9})
-        bare_owner = cmd_owner.add("headsdown", "Story #10 waits on your answer (release): ship?",
+        bare_owner = owner_queue.add("headsdown", "Story #10 waits on your answer (release): ship?",
                                    extra={"key": "settle:o/a#10", "story": 10})
-        fix = cmd_owner.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
-        plain = cmd_owner.add("maintain", "maintain branches: y is stale")
+        fix = owner_queue.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
+        plain = owner_queue.add("maintain", "maintain branches: y is stale")
         cmd_headsdown.answer_own(io_, {**cmd_headsdown.read(), "autonomous": False})
         ids = [scope["id"], owner["id"], bare["id"], bare_owner["id"], fix["id"], plain["id"]]
         # off unless the flag is given
-        self.assertEqual(ids, [i["id"] for i in cmd_owner.open_items()])
+        self.assertEqual(ids, [i["id"] for i in owner_queue.open_items()])
         record = cmd_headsdown.read()
         cmd_headsdown.answer_own(io_, record)
-        open_ids = [i["id"] for i in cmd_owner.open_items()]
+        open_ids = [i["id"] for i in owner_queue.open_items()]
         # owner-only items, and items with no story, stay open
         self.assertEqual([owner["id"], bare_owner["id"], plain["id"]], open_ids)
         # the story of a question with no recommendation is held once, and its question closes
@@ -887,7 +887,7 @@ class TestAutonomous(HeadsDownCase):
         self.start(FakeDrains(), autonomous=True)
         item = ask(recommend="Use password: hunter2hunter2")
         cmd_headsdown.answer_own(FakeDrains(), cmd_headsdown.read())
-        self.assertEqual([item["id"]], [i["id"] for i in cmd_owner.open_items()])
+        self.assertEqual([item["id"]], [i["id"] for i in owner_queue.open_items()])
 
 
 if __name__ == "__main__":

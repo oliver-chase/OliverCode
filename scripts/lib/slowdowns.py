@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, cmd_status, failure_log, figures, gitfiles, schedules, smoke_runner, usage_sessions
+from lib import agent_loop, cmd_status, failure_log, figures, gitfiles, owner_queue, schedules, smoke_runner, usage_sessions
 from lib.intake import landing
 from lib.local_config import OC_ROOT, claude_dir, local_time
 
@@ -235,9 +235,9 @@ def close_recovered(seen: dict, series: list[dict]) -> None:
         now = middle(sides(one["points"], one["newest"])[1], one["floor"])
         if not inside_mark(now, entry["then"], one["floor"]):
             continue
-        for item in cmd_owner.open_items():
+        for item in owner_queue.open_items():
             if item.get("key") == one["sig"]:
-                cmd_owner.close(item["id"], f"Recovered: the newest {one['newest']} are at {one['words'](now)} against {one['words'](entry['then'])} at the first reading.")
+                owner_queue.close(item["id"], f"Recovered: the newest {one['newest']} are at {one['words'](now)} against {one['words'](entry['then'])} at the first reading.")
         entry["recovered"] = failure_log.stamp()
 
 
@@ -320,7 +320,7 @@ def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: st
     where = f"{series['size']} stories, " if series["size"] else ""
     subject = f"scheduled task {series['task']}" if "task" in series else slug
     step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
-    cmd_owner.add("bug-intake", step, extra={"slowdown": True}, key=series["sig"])
+    owner_queue.add("bug-intake", step, extra={"slowdown": True}, key=series["sig"])
 
 
 def _since(seconds: float) -> str:

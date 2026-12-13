@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, board_api, bug_intake, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
+from lib import backlog_setup, board_api, bug_intake, cmd_dispatch, failure_log, intake, owner_queue, slowdowns  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -430,7 +430,7 @@ class TestBugIntake(unittest.TestCase):
             self.assertEqual(3, bug_intake.bugs(Path("."), gh=self.gh, read=read, now=now, say=print))
             self.assertEqual(1, bug_intake.bugs(Path("."), gh=self.gh, read=read, now=now.replace(day=2), say=print))
         self.assertEqual(4, filed.call_count)
-        self.assertEqual([], cmd_owner.open_items())
+        self.assertEqual([], owner_queue.open_items())
 
     def test_a_bug_story_that_fails_the_format_check_keeps_the_verdict_and_queues_one_line(self):  # #1813
         self.prime()
@@ -438,7 +438,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(0, self.run_bugs(bad))
         self.assertEqual(0, self.run_bugs(bad))  # a later run does not read it again
         entry = json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]
-        line, = [i["step"] for i in cmd_owner.open_items()]
+        line, = [i["step"] for i in owner_queue.open_items()]
         self.assertEqual(("bug", 1, [], 'the story fails the format check (Scenario "y" lacks Then)'), (entry["verdict"], len(self.prompts), self.bodies, entry["not_filed"]))
         self.assertIn("Close refused: no commit", line)
         self.assertIn('the story fails the format check (Scenario "y" lacks Then)', line)
@@ -738,7 +738,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         return json.loads(bug_intake.seen_path().read_text())["seen"] if bug_intake.seen_path().exists() else {}
 
     def lines(self) -> list[str]:
-        return [i["step"] for i in cmd_owner.open_items()]
+        return [i["step"] for i in owner_queue.open_items()]
 
     def posted(self, ending: str) -> list:
         return [c for c in self.calls if "POST" in c and c[2].endswith(ending)]
@@ -774,7 +774,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         for part in ("Epic: #5\n", "Priority: P1.", "Root cause: scripts/lib/a.py:1", "read it once"):
             self.assertIn(part, body)
         self.assertEqual({"status": "Ready"}, self.queued[0]["issues"][0]["fields"])
-        item, = cmd_owner.open_items()
+        item, = owner_queue.open_items()
         self.assertEqual("Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: "
                          "scripts/lib/a.py reads every row twice, so read it once.", item["step"])
         self.assertTrue(item["slowdown"])
@@ -826,7 +826,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         for prepare, answer, why in cases:
             with self.subTest(why=why):
                 bug_intake.seen_path().unlink(missing_ok=True)
-                cmd_owner.path().unlink(missing_ok=True)
+                owner_queue.path().unlink(missing_ok=True)
                 self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
                 prepare()
                 self.assertEqual(0, self.bugs(answer))
@@ -849,7 +849,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         for answer in ("REGRESSION\nProposed fix: stop reading password=hunter2 twice.\n" + BODY, "COVERED #12\nIt logs password=hunter2 twice."):
             with self.subTest(answer=answer[:10]):
                 bug_intake.seen_path().unlink(missing_ok=True)
-                cmd_owner.path().unlink(missing_ok=True)
+                owner_queue.path().unlink(missing_ok=True)
                 self.keep()
                 self.bugs(answer, opened=[{"number": 12, "title": "t"}])
                 line, = self.lines()
@@ -884,8 +884,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
             fh.write("".join(json.dumps(r) + "\n" for n in range(60, 75) for r in self.story(n, build=299)))  # under 1.25 times the first 240
         self.bugs()
         self.assertEqual([], self.lines())
-        self.assertIn("Recovered:", cmd_owner.items()[0]["reason"])
-        self.assertIn("5.0 minutes", cmd_owner.items()[0]["reason"])
+        self.assertIn("Recovered:", owner_queue.items()[0]["reason"])
+        self.assertIn("5.0 minutes", owner_queue.items()[0]["reason"])
         self.assertEqual(1, len(self.prompts))
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
             fh.write("".join(json.dumps(r) + "\n" for n in range(75, 90) for r in self.story(n, build=900)))
@@ -954,7 +954,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.assertEqual((([], []), ["Slowdown in scheduled task nightly, tokens per run: 1,000 tokens before, 2,000 tokens now. No story was filed, since a task "
                                      "names no repo to file under. Proposed fix: its instructions list every ticket twice, so list them once."]),
                          ((self.calls, self.queued), self.lines()))
-        self.assertTrue(cmd_owner.open_items()[0]["slowdown"])
+        self.assertTrue(owner_queue.open_items()[0]["slowdown"])
 
     def test_a_task_rise_is_read_once_for_every_repo(self):  # #1696
         self.task()
@@ -970,8 +970,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.task([1249] * 10, first=40)  # inside 1.25 times the 1,000 kept at the first reading
         self.bugs(self.TASK_FIX)
         self.assertEqual([], self.lines())
-        self.assertIn("Recovered:", cmd_owner.items()[0]["reason"])
-        self.assertIn("1,249 tokens", cmd_owner.items()[0]["reason"])
+        self.assertIn("Recovered:", owner_queue.items()[0]["reason"])
+        self.assertIn("1,249 tokens", owner_queue.items()[0]["reason"])
         self.task([4000] * 10, first=50)
         self.bugs(self.TASK_FIX)
         self.assertEqual((2, 1), (len(self.prompts), len(self.lines())))

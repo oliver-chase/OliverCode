@@ -17,7 +17,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
-from lib import board_api, cmd_fleet, cmd_health, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import board_api, cmd_fleet, cmd_health, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -98,9 +98,9 @@ class TestMemory(Base):
     def test_one_restart_line_is_open_while_a_restart_is_required_and_closes_when_it_is_clear(self):  # #2157
         maintain.sync_restart("A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB")
         maintain.sync_restart("A restart of the computer is required: x holds 5.1 GB, swap 2.9 GB")
-        self.assertEqual(["maintain restart: A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB"], [i["step"] for i in cmd_owner.open_items()])
+        self.assertEqual(["maintain restart: A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB"], [i["step"] for i in owner_queue.open_items()])
         maintain.sync_restart("")
-        self.assertEqual([], cmd_owner.open_items())
+        self.assertEqual([], owner_queue.open_items())
 
     def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
         need = "A restart of the computer is required: x holds 5.0 GB"
@@ -159,7 +159,7 @@ class TestPullRequests(Base):
             self.daily()
         self.assertEqual(1, len(self.lines()))
         self.assertIn("o/r#12", self.lines()[0])
-        [item] = cmd_owner.open_items()
+        [item] = owner_queue.open_items()
         self.assertEqual(maintain.RECOMMEND["pull requests"], item["recommend"])
         self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
 
@@ -167,7 +167,7 @@ class TestPullRequests(Base):
         mine = f"maintain docs: {maintain.OC_ROOT.name}: README.md names a function that is gone"
         for step, engine, user in [(mine, None, True), (mine, "staging", False), ("maintain docs: other: README.md names a function that is gone", None, False)]:
             with self.subTest(step=step, engine=engine), mock.patch.object(maintain.local_config, "setting", return_value=engine), \
-                    mock.patch.object(cmd_owner, "items", return_value=[]), mock.patch.object(cmd_owner, "add") as add:
+                    mock.patch.object(owner_queue, "items", return_value=[]), mock.patch.object(owner_queue, "add") as add:
                 maintain._queue_decision(step)
             self.assertEqual(maintain.USER_ADVICE if user else maintain.RECOMMEND["docs"], add.call_args.kwargs["extra"]["recommend"])
 
@@ -235,7 +235,7 @@ class TestTemporary(Base):
         self.daily()
         self.daily()
         self.assertEqual(["pin"], [r["change"] for r in local_config.temporary()])
-        [item] = cmd_owner.open_items()
+        [item] = owner_queue.open_items()
         for part in ("pin", "echo broke >&2; exit 3", "exit 3: broke"):
             self.assertIn(part, item["step"])
 
@@ -476,7 +476,7 @@ class TestClosedStorySweep(Base):
         self.assertEqual((["story/10", "story/9"], ["story/10", "story/9"]), self.left(repo))  # 7 is saved and gone; 10 stays, used in the last two hours
         self.assertFalse(tree7.exists())
         note = str(tree7)
-        self.assertEqual([], [i["step"] for i in cmd_owner.open_items() if note in i["step"]])  # nothing is asked
+        self.assertEqual([], [i["step"] for i in owner_queue.open_items() if note in i["step"]])  # nothing is asked
         rescued = list((self.home / "rescued").glob("story-7-*.patch"))
         self.assertEqual(1, len(rescued))
         self.assertIn("work", rescued[0].read_text())
@@ -571,7 +571,7 @@ class TestStashes(Base):
         self.assertEqual([third, kept], git(repo, "stash", "list", "--format=%H").stdout.split())
         bundle = self.home / "backups" / "stashes" / f"app-{landed[:12]}.bundle"
         self.assertIn(landed, git(repo, "bundle", "list-heads", str(bundle)).stdout)
-        lines = " ".join(i["step"] for i in cmd_owner.open_items())
+        lines = " ".join(i["step"] for i in owner_queue.open_items())
         for part in ("app", kept[:8], third[:8], "new.txt", "a.txt"):
             self.assertIn(part, lines)
 
@@ -907,7 +907,7 @@ class TestRepoRepair(RepoRepairCase):
         self.file.assert_not_called()
         self.assertIn("no errorEpic", " | ".join(p.text for p in problems))
         self.assertEqual(2, self.epic.call_count)
-        self.assertEqual([], [i for i in cmd_owner.items() if i["status"] == "open"])
+        self.assertEqual([], [i for i in owner_queue.items() if i["status"] == "open"])
 
     def test_an_archived_repo_or_one_of_another_device_is_skipped_and_one_without_a_baseline_is_not_adopted(self):
         self.push_one_more()
@@ -1030,8 +1030,8 @@ class TestSetupRepair(RepoRepairCase):
             _, out = quiet(maintain.report, maintain.check_health(), True)
         for line in lines:
             self.assertIn(f"[REPORTED] repair: {line}", out)
-        self.assertEqual(1, len([item for item in cmd_owner.items() if item["status"] == "open"]))
-        self.assertIn("mine (`x`)", [item["step"] for item in cmd_owner.items() if item["status"] == "open"][0])
+        self.assertEqual(1, len([item for item in owner_queue.items() if item["status"] == "open"]))
+        self.assertIn("mine (`x`)", [item["step"] for item in owner_queue.items() if item["status"] == "open"][0])
 
     def test_a_multi_line_health_row_files_and_reports_only_its_first_line(self):
         daily = {}
@@ -1058,7 +1058,7 @@ class TestHookRepair(RepoRepairCase):
             (templates / name).write_text(f"#!/bin/sh\n# Generated by the repo's hook generator\nGATE_NAME=\"{name}\"\nexit 0\n")
             (templates / name).chmod(0o755)
         git(self.oc, "add", "."); git(self.oc, "commit", "-q", "-m", "ship the hooks")
-        cmd_status.secret_shapes()  # read from the real tree and cached, before the scratch root stands in
+        owner_queue.secret_shapes()  # read from the real tree and cached, before the scratch root stands in
         started(self, mock.patch.object(local_config, "OC_ROOT", self.oc))
 
     def install_current(self, repo):
@@ -1462,7 +1462,7 @@ class TestRunFolders(Base):
         code, out = quiet(maintain.report, problems, True)
         self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))
         self.assertIn("[REPORTED] temp", (self.home / "maintenance.log").read_text())
-        self.assertEqual(([], []), (cmd_owner.open_items(), failure_log.entries()))
+        self.assertEqual(([], []), (owner_queue.open_items(), failure_log.entries()))
 
 
 class TestTempSweep(Base):
