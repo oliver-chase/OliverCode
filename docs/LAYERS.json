@@ -35,7 +35,6 @@
     "intake -> cmd_dispatch",
     "intake -> cmd_status",
     "main_checkout -> agent_loop",
-    "main_checkout -> maintain",
     "main_checkout -> update_state",
     "maintain -> cmd_health",
     "maintain -> cmd_install",

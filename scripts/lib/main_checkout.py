@@ -99,14 +99,40 @@ def ahead_refusal(root: Path) -> str:
             f"and leave the checkout level with {up}")
 
 
+def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
+    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
+    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
+    if fetch:
+        gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
+    behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
+    if behind.returncode:
+        return 0, "unknown"
+    if gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).stdout.strip() != branch:
+        state = "off main"
+    elif gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=60).stdout.strip():
+        state = "edited"
+    elif gitfiles.run(root, "rev-list", "--count", f"origin/{branch}..HEAD", timeout=60).stdout.strip() != "0":
+        state = "diverged"
+    else:
+        state = "clean"
+    return int(behind.stdout.strip() or 0), state
+
+
+def fast_forward(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str, bool]:
+    """Fast-forward the checkout to origin/main when it is clean. Returns (commits behind before, state, whether it moved);
+    an edited, diverged or off-main checkout is left alone."""
+    behind, state = main_checkout_lag(root, fetch=fetch, branch=branch)
+    moved = bool(behind) and state == "clean" and gitfiles.run(root, "merge", "-q", "--ff-only", f"origin/{branch}", timeout=60).returncode == 0
+    return behind, state, moved
+
+
 def stale_refusal(root: Path) -> str:
     """The reason a checkout behind origin/main cannot fast-forward (edited or off main), with its fix, or empty (#823).
     A diverged checkout is named by ahead_refusal."""
-    from lib import maintain
     if (root / ".git").is_file():  # a story worktree sits off main by design and is never the installed checkout
         return ""
     branch = agent_loop.default_branch(root)  # the install's own branch: staging for an engineBranch owner (#2599)
-    behind, state = maintain.main_checkout_lag(root, branch=branch)
+    behind, state = main_checkout_lag(root, branch=branch)
     if not behind or state in ("clean", "unknown", "diverged"):
         return ""
     head = f"{root.name} trails origin/{branch} by {behind} commit(s) and is {state}, so it cannot fast-forward and the merged fixes are not live. "

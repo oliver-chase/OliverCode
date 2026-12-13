@@ -27,6 +27,7 @@ from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
+from lib.main_checkout import fast_forward, main_checkout_lag
 from lib.storage import STORAGE_STEP, Problem
 from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
 
@@ -346,33 +347,6 @@ def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = N
         if lines := hygiene.dead_weight(repo, now.timestamp()):
             found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
     return found
-
-
-def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
-    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
-    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
-    if fetch:
-        gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
-    behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
-    if behind.returncode:
-        return 0, "unknown"
-    if gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).stdout.strip() != branch:
-        state = "off main"
-    elif gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=60).stdout.strip():
-        state = "edited"
-    elif gitfiles.run(root, "rev-list", "--count", f"origin/{branch}..HEAD", timeout=60).stdout.strip() != "0":
-        state = "diverged"
-    else:
-        state = "clean"
-    return int(behind.stdout.strip() or 0), state
-
-
-def fast_forward(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str, bool]:
-    """Fast-forward the checkout to origin/main when it is clean. Returns (commits behind before, state, whether it moved);
-    an edited, diverged or off-main checkout is left alone."""
-    behind, state = main_checkout_lag(root, fetch=fetch, branch=branch)
-    moved = bool(behind) and state == "clean" and gitfiles.run(root, "merge", "-q", "--ff-only", f"origin/{branch}", timeout=60).returncode == 0
-    return behind, state, moved
 
 
 def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:

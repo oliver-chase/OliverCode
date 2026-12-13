@@ -60,7 +60,6 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 | 1 Safety parts: guards that import the builder | run_scope → agent_loop | remove | Move `append_run_log` to failure_log.py, then move run_scope to the basics layer |
 | 1 Safety parts: guards that import the builder | health_checks → agent_loop | _advise_validation_turns | Move `LIMITS`, `pin_of`, `is_fixed`, `ceiling` and `limit_note` to limits.py and `run_log_rows` to failure_log.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | placement → maintain | clean | Move `swept_repos` to repo_state.py |
-| 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → maintain | stale_refusal | Move `main_checkout_lag` to repo_state.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | repo_repair → maintain | adopted, _fast_forward, _problem | Move `_repos`, `main_checkout_lag` and `Problem` to repo_state.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → update_state | top of file | Move `ahead_commits`, `upstream` and `ahead_fix` to gitfiles.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | validated → cmd_dispatch | only_drain_landings | Move `own_comments` to a new claims.py in the work layer |
