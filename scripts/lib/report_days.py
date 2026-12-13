@@ -202,8 +202,8 @@ def _chat_lines(rows: list[dict], start: float, now: float) -> list[str]:
     drained = {r["session"] for r in rows if r.get("session") and intake.runner(r) == "drain"}
     spent: dict = {}
     seen: set = set()
-    for path in usage_sessions._recent(local_config.claude_dir() / "projects", start, [now], []):
-        session = usage_sessions._session(path)
+    for path in usage_sessions.recent(local_config.claude_dir() / "projects", start, [now], []):
+        session = usage_sessions.session_of(path)
         if session in drained:
             continue
         try:

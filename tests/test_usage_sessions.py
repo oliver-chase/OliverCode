@@ -16,6 +16,15 @@ class TestTranscript(unittest.TestCase):
         self.assertEqual(projects / "p" / "abc.jsonl", usage_sessions.transcript("abc", projects))
         self.assertIsNone(usage_sessions.transcript("zzz", projects))
 
+    def test_a_subagent_is_under_its_chats_folder_and_belongs_to_the_chat(self):
+        projects = temp_dir(self)
+        (projects / "p" / "abc" / "subagents").mkdir(parents=True)
+        agent = projects / "p" / "abc" / "subagents" / "agent-1.jsonl"
+        agent.write_text("{}\n", encoding="utf-8")
+        self.assertEqual([agent], usage_sessions.subagents(projects / "p" / "abc.jsonl"))
+        self.assertEqual("abc", usage_sessions.session_of(agent))
+        self.assertEqual([], usage_sessions.subagents(projects / "p" / "none.jsonl"))
+
 
 def _msg(at, mid, tokens, model="m", kind="assistant"):
     usage = {"input_tokens": tokens, "output_tokens": 1, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 3}
@@ -86,6 +95,59 @@ class TestUsageBetween(unittest.TestCase):
         self.assertEqual("", usage_sessions.usage_between(path, start + 60, start + 70)["model"])
         self.assertEqual(0, usage_sessions.usage_between(path / "none", 0, 1e12)["input"])
         self.assertEqual(1100, usage_sessions.usage_between(path, start, start + 60, counted=(start + 20, start + 30))["input"])
+
+
+REPLY = {"type": "assistant", "timestamp": "2026-01-01T00:00:05Z", "cwd": "/x/r", "message": {"id": "a", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 3}}}
+# One real-shaped row of each kind a reader meets. Each reader gives its answer for these in TestRowShape (#3074).
+ROWS = {
+    "reply": REPLY,
+    "reply with no usage": {**REPLY, "message": {"id": "b", "usage": None}},
+    "sidechain reply": {**REPLY, "isSidechain": True},
+    "headless reply": {**REPLY, "entrypoint": "sdk-cli"},
+    "typed message": {"type": "user", "timestamp": "2026-01-01T00:00:06Z", "message": {"role": "user", "content": "please build it"}},
+    "message of text blocks": {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "a"}, {"type": "image"}, {"type": "text", "text": "b"}]}},
+    "tool result": {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+    "isMeta row": {"type": "user", "isMeta": True, "message": {"role": "user", "content": "skill text"}},
+    "auto compaction": {"type": "system", "subtype": "compact_boundary", "uuid": "u1", "compactMetadata": {"trigger": "auto", "preTokens": 900}},
+    "manual compaction": {"type": "system", "subtype": "compact_boundary", "uuid": "u2", "compactMetadata": {"trigger": "manual", "preTokens": 1200}},
+}
+
+
+class TestRowShape(unittest.TestCase):  # #3074: each kind of row is read in one place
+    def line(self, name):
+        return json.dumps(ROWS[name])
+
+    def test_reply_in_gives_a_reply_with_usage_and_nothing_for_another_row(self):
+        self.assertEqual((1767225605, REPLY["message"], "/x/r"), usage_sessions.reply_in(self.line("reply")))
+        for name in ("reply with no usage", "typed message", "auto compaction"):
+            self.assertIsNone(usage_sessions.reply_in(self.line(name)), name)
+        self.assertIsNone(usage_sessions.reply_in(self.line("reply")[:-20]))  # a line still being written
+
+    def test_chats_only_drops_a_sidechain_reply_and_a_headless_one(self):
+        for name in ("sidechain reply", "headless reply"):
+            self.assertIsNone(usage_sessions.reply_in(self.line(name), chats_only=True), name)
+            self.assertIsNotNone(usage_sessions.reply_in(self.line(name)), name)
+
+    def test_typed_gives_the_owners_text_and_nothing_from_a_tool_or_an_injected_row(self):
+        self.assertEqual(["please build it"], usage_sessions.typed(ROWS["typed message"]))
+        self.assertEqual(["a", "b"], usage_sessions.typed(ROWS["message of text blocks"]))
+        for name in ("tool result", "isMeta row", "reply"):
+            self.assertEqual([], usage_sessions.typed(ROWS[name]), name)
+
+    def test_blocks_gives_the_content_blocks_and_none_for_text(self):
+        self.assertEqual([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}], usage_sessions.blocks(ROWS["tool result"]))
+        self.assertEqual(3, len(usage_sessions.blocks(ROWS["message of text blocks"])))
+        self.assertEqual([], usage_sessions.blocks(ROWS["typed message"]))
+
+    def test_compaction_gives_trigger_size_and_uuid_of_a_boundary_only(self):
+        self.assertEqual(("auto", 900, "u1"), usage_sessions.compaction(ROWS["auto compaction"]))
+        self.assertEqual(("manual", 1200, "u2"), usage_sessions.compaction(ROWS["manual compaction"]))
+        self.assertIsNone(usage_sessions.compaction(ROWS["reply"]))
+
+    def test_epoch_is_the_rows_time_and_none_when_it_has_none_or_is_not_iso(self):
+        self.assertEqual(1767225605, usage_sessions.epoch(ROWS["reply"]))
+        self.assertIsNone(usage_sessions.epoch(ROWS["isMeta row"]))
+        self.assertIsNone(usage_sessions.epoch({"timestamp": "soon"}))
 
 
 if __name__ == "__main__":

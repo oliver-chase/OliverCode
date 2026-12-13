@@ -83,7 +83,7 @@ def messages(path: Path):
     """(time in epoch seconds, message, the folder it ran in) for each assistant line of a transcript that records usage, read a line at a time. Raises OSError."""
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            if found := _reply_in(line):
+            if found := reply_in(line):
                 yield found
 
 
@@ -92,18 +92,61 @@ def iso_epoch(text: str) -> float:
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
-def _reply_in(line: str) -> tuple | None:
-    """What `messages` gives for one transcript line, or None for any other line."""
+SHAPE_ERRORS = (ValueError, KeyError, TypeError, AttributeError)  # what a row of another shape raises when read
+
+
+def epoch(row: dict) -> float | None:
+    """The epoch seconds of a row's time, or None when the row has none or it is not an ISO time."""
+    try:
+        return iso_epoch(row["timestamp"])
+    except SHAPE_ERRORS:
+        return None
+
+
+def reply_in(line: str, chats_only: bool = False) -> tuple | None:
+    """What `messages` gives for one transcript line, or None for any other line. CHATS_ONLY also drops a subagent's reply and a headless run's."""
     if '"usage"' not in line:  # most lines hold none, and parsing them all would take most of a report's time
         return None
     try:
         row = json.loads(line)
-        at = iso_epoch(row["timestamp"])
-        message = row["message"]
-        found = row.get("type") == "assistant" and isinstance(message["usage"], dict)
-        return (at, message, str(row.get("cwd") or "")) if found else None
-    except (ValueError, KeyError, TypeError, AttributeError):
+        at, message = epoch(row), row["message"]
+        if at is None or row.get("type") != "assistant" or not isinstance(message["usage"], dict):
+            return None
+        if chats_only and (row.get("isSidechain") or row.get("entrypoint") == "sdk-cli"):
+            return None
+        return at, message, str(row.get("cwd") or "")
+    except SHAPE_ERRORS:
         return None
+
+
+def compaction(row: dict) -> tuple | None:
+    """(trigger, tokens before, uuid) of a compact_boundary row, or None for any other row."""
+    if row.get("type") != "system" or row.get("subtype") != "compact_boundary":
+        return None
+    meta = row.get("compactMetadata") or {}
+    return meta.get("trigger"), meta.get("preTokens"), row.get("uuid")
+
+
+def typed(row: dict) -> list[str]:
+    """The text of each text block of a user row that is not isMeta (a loaded skill or injected text), or [] for any other row."""
+    message = row.get("message")
+    if not isinstance(message, dict) or message.get("role") != "user" or row.get("isMeta"):
+        return []
+    if isinstance(message.get("content"), str):
+        return [message["content"]]
+    return [str(b.get("text") or "") for b in blocks(row) if b.get("type") == "text"]
+
+
+def blocks(row: dict) -> list[dict]:
+    """The content blocks of a row, dict blocks only, or [] when it has no list of them."""
+    message = row.get("message", row)
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def subagents(path: Path) -> list[Path]:
+    """The subagent transcripts of a session transcript: the files under its `subagents` folder, in order."""
+    return sorted((path.with_suffix("") / "subagents").glob("**/*.jsonl"))
 
 
 def usage_between(path: Path, start: float, end: float, counted: tuple[float, float] | None = None, seen: set | None = None) -> dict:
@@ -127,7 +170,7 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
     return {**total, "model": model}
 
 
-def _recent(projects: Path, oldest: float, earliest: list, failed: list):
+def recent(projects: Path, oldest: float, earliest: list, failed: list):
     """Each transcript under PROJECTS last written at OLDEST or later. An older one only lowers EARLIEST[0] to its write time, and a file or folder that cannot be read
     adds its error to FAILED."""
     for folder, _, names in os.walk(projects, onerror=failed.append) if projects.exists() else []:
@@ -148,7 +191,7 @@ def _window_of(windows: list[tuple[float, float]], at: float) -> int | None:
     return next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
 
 
-def _session(path: Path) -> str:
+def session_of(path: Path) -> str:
     """The session a transcript belongs to: its own name, or for a subagent the folder that holds `subagents`."""
     return path.parts[path.parts.index("subagents") - 1] if "subagents" in path.parts else path.stem
 
@@ -162,9 +205,9 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
     projects = projects or claude_dir() / "projects"
     found = [{"chats": {}, "seconds": {}} for _ in windows]
     owner, earliest, failed = {}, [float("inf")], []
-    recent = list(_recent(projects, min(start for start, _ in windows), earliest, failed))
-    for path in sorted(recent, key=lambda p: (_session(p) not in logged, str(p))):
-        session, last = _session(path), None
+    found_recent = list(recent(projects, min(start for start, _ in windows), earliest, failed))
+    for path in sorted(found_recent, key=lambda p: (session_of(p) not in logged, str(p))):
+        session, last = session_of(path), None
         try:
             for at, message, cwd in messages(path):
                 earliest[0] = min(earliest[0], at)
@@ -192,7 +235,7 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
                         part["dollars"].append(price(message))
         except OSError as err:
             failed.append(err)
-    return found, {_session(path) for path in recent}, earliest[0] if earliest[0] < float("inf") else None, len(failed)
+    return found, {session_of(path) for path in found_recent}, earliest[0] if earliest[0] < float("inf") else None, len(failed)
 
 
 def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
@@ -203,9 +246,9 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
     if state.get("since") != since:
         state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
     failed, late = [], False
-    recent = list(_recent(projects, since, [since], failed))
+    found_recent = list(recent(projects, since, [since], failed))
     deadline = time.monotonic() + seconds
-    for path in recent:
+    for path in found_recent:
         key = str(path)
         try:
             done = state["read"].get(key, 0)
@@ -218,7 +261,7 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
                     if late or not line.endswith(b"\n"):  # a line with no end is still being written
                         break
                     state["read"][key] = done = done + len(line)
-                    at, message, _ = _reply_in(line.decode("utf-8", errors="replace")) or (None, None, None)
+                    at, message, _ = reply_in(line.decode("utf-8", errors="replace")) or (None, None, None)
                     if at is None or at < since or message.get("id") in state["seen"]:
                         continue
                     if message.get("id"):
@@ -227,7 +270,7 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
                         continue
                     dollars = price(message)
                     state["unpriced"] |= dollars is None
-                    session = _session(path)
+                    session = session_of(path)
                     state["sessions"][session] = state["sessions"].get(session, 0) + (dollars or 0)
         except OSError as err:
             failed.append(err)
