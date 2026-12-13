@@ -70,10 +70,15 @@ def upstream(root: Path) -> str:
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "origin/main"
 
 
-def ahead_commits(root: Path) -> list[str]:
-    """One line per commit this checkout holds that its upstream lacks, as `SHA AUTHOR: subject`. Empty when there are none or no upstream is known (#785, #1032)."""
-    out = gitfiles.run(root, "log", "--format=%h %an: %s", f"{upstream(root)}..HEAD")
+def _commits(root: Path, *revs: str) -> list[str]:
+    """One line per commit `git log REVS` lists, as `SHA AUTHOR: subject`. Empty when git refuses."""
+    out = gitfiles.run(root, "log", "--format=%h %an: %s", *revs)
     return [line for line in out.stdout.splitlines() if line.strip()] if out.returncode == 0 else []
+
+
+def ahead_commits(root: Path) -> list[str]:
+    """The commits this checkout holds that its upstream lacks. Empty when there are none or no upstream is known (#785, #1032)."""
+    return _commits(root, f"{upstream(root)}..HEAD")
 
 
 def ahead_fix(root: Path) -> str:
@@ -127,6 +132,10 @@ def problem(root: Path) -> tuple[str, str] | None:
     if detached(root):  # a steady copy on the stable tag moves to the tag, which origin moves by hand (#1611)
         if gitfiles.run(root, "fetch", "--quiet", "--tags", "--force").returncode != 0:
             return ("could not fetch from origin", f"git -C {q} fetch --tags --force")
+        stranded = _commits(root, "HEAD", "--not", "--branches", "--remotes=origin")
+        if stranded:  # a move to the tag would leave these on no ref, so the fix names a branch that keeps them
+            return (f"this detached checkout holds {len(stranded)} commit(s) that no branch or origin ref holds: {'; '.join(stranded)}. "
+                    "The fix keeps them on a local branch", f"git -C {q} branch {_free_branch(root)}")
         if stable_commit(root) is None:
             return ("origin has no stable tag to move this checkout to", f"git -C {q} switch main")
         return _untracked_clash(root, _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "refs/tags/stable")), q)
@@ -149,7 +158,7 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
 
     The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
 
-    A dirty, mid-rebase or diverged checkout is refused before anything changes (`problem`).
+    A dirty, mid-rebase or diverged checkout, or a detached one whose commits no branch holds, is refused before anything changes (`problem`).
 
     Install runs on every update because a pull can add a skill or a Claude Code hook,
     and only install links those into ~/.claude; without it a second device kept the
@@ -157,10 +166,10 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
     processes, so they use the code the pull just brought in, never the copy this
     process loaded before it.
 
-    On a fork `origin` is the FORK, so this does not fetch upstream framework changes.
-    Pulling those is a deliberate act with real merge consequences -- a fork carries local
-    edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
-    it is documented in docs/SETUP.md ("Staying current") and not automated here.
+    On a fork `origin` is the FORK, so this does not fetch upstream framework changes: a fork
+    pulls upstream by hand. That is a deliberate act with real merge consequences -- a fork carries
+    local edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
+    update does not automate it.
 
     With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
 
