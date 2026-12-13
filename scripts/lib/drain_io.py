@@ -901,7 +901,15 @@ class Io:
             return
         told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"
         epic = backlog_config(self.repo).get("errorEpic")
-        body = told + (f"\nEpic: #{epic}" if epic else "")
+        refused = {i["number"]: i for i in issues if i.get("number") in (others[-1], n)}
+        area = list(dict.fromkeys(f for s in refused.values() for f in intake.files_area(s.get("body") or ""))) or ["scripts/lib/cmd_land.py", "tests/test_land.py"]
+        body = "\n".join([
+            told, "",
+            f"**As the owner**, I want the landing refusal RESULT {word} fixed, so that the stories it holds can land.", "",
+            "```gherkin", f"Feature: Landing without RESULT {word}", "  Scenario: A story that was refused lands",
+            f"    Given stories #{others[-1]} and #{n} were refused at landing with RESULT {word}",
+            "    When a story with the same change is landed", f"    Then the landing does not refuse it with RESULT {word}", "```", "",
+            "Priority: P0. Size: S. Work type: Story.", f"Files area: {', '.join(area)}", *([f"Epic: #{epic}"] if epic else [])])
         if number := board_api.file_story(
                 self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
                 lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):

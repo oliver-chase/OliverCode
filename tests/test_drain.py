@@ -1564,6 +1564,19 @@ class LandingDrought(DrainStubs):
                     body = file_story.call_args.args[3]
                     self.assertIn("RESULT unplanned-file refused #1 and #2", body)
                     self.assertEqual(bool(epic), "Epic:" in body)
+                    self.assertEqual(["scripts/lib/cmd_land.py", "tests/test_land.py"], drain_io.intake.files_area(body))  # neither refused story names a file
+                    self.assertIn("Scenario:", body)
+                    self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
+
+    def test_the_filed_story_names_the_files_of_both_refused_stories(self):
+        stories = [{**issue(n, f"Story {n}\n\nFiles area: a{n}.py, shared.py"), "author_association": "OWNER"} for n in (1, 2)]
+        with mock.patch.object(drain_io.board_api, "file_story", return_value=9) as file_story, mock.patch.object(drain_io, "fetch_open", return_value=stories), \
+                mock.patch.object(drain_io, "backlog_config", return_value={}):
+            io = self.io()
+            io.comment, io.send_cards = lambda n, body: None, lambda: None
+            quiet(io.stopped, 1, Stop("refused-landing", "reader", "Landing refused: rebase-conflict"))
+            quiet(io.stopped, 2, Stop("refused-landing", "reader", "Landing refused: rebase-conflict"))
+        self.assertEqual(["a1.py", "shared.py", "a2.py"], drain_io.intake.files_area(file_story.call_args.args[3]))
 
     def test_a_beat_says_once_what_held_each_story_after_30_minutes_with_no_landing(self):
         io = self.io()
