@@ -59,7 +59,7 @@ def reason(data: dict) -> str:
     if path and data.get("tool_name") in EDIT_TOOLS:
         wheres = [(Path(path).parent if Path(path).is_absolute() else cwd, path)]
     elif command:
-        wheres = [(w, "") for w, *_ in commit_guard._commits(command, cwd)] + [(t if t.is_dir() else t.parent, str(t)) for t in _shell_writes(command, cwd)]
+        wheres = [(w, "") for w, *_ in commit_guard.commits(command, cwd)] + [(t if t.is_dir() else t.parent, str(t)) for t in _shell_writes(command, cwd)]
         if not wheres:
             return ""
     else:

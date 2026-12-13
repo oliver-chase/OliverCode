@@ -36,9 +36,9 @@ def _located(where: Path, option: str, value: str) -> Path:
     return path if option == "--work-tree" else where
 
 
-def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
-             seen: frozenset = frozenset(), verbs: tuple = ("commit",)
-             ) -> list[tuple[Path, list[str], list[str], list[str] | None]]:
+def commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
+            seen: frozenset = frozenset(), verbs: tuple = ("commit",)
+            ) -> list[tuple[Path, list[str], list[str], list[str] | None]]:
     """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory it runs in, config keys it sets,
     environment assignments before it, commit args). Anything unparseable yields nothing.
     Args None means an alias chain too deep to follow, which the caller refuses."""
@@ -46,31 +46,30 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
     here = cwd
     exported: list[str] = []  # `export NAME=value` reaches every later command in the line
     hooks_path_changed = False  # an earlier `git config core.hooksPath ...` reaches every later commit
-    try:
-        segments = list(policy.segments(command))  # a heredoc body is data; keep its first line
-    except ValueError:
-        return found
     if depth > 200:
         return [(here, [], [], None)]  # far past any real alias chain; a None args entry is refused
-    if depth < 2:
-        for body in policy.shell_heredoc_bodies(command):  # `bash <<EOF` runs its body
-            found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
-    for words in segments:
+    try:
+        rows = list(policy.commands(command))  # follows `bash -c`, `eval`, shell heredocs and `xargs`
+    except ValueError:
+        return found
+    inherited: list[list] = []  # [rows left, env, folder, exports] of a `FOO=1 bash -c "..."`: its env reaches the rows it runs, its `cd` and `export` end with them
+    for words in rows:
+        while inherited and inherited[-1][0] <= 0:
+            _, _, here, exported = inherited.pop()
         env, words = policy.unwrap(words)  # past `then`, `{`, `function f`, `env`, `sudo`, `timeout 9` and the like
+        carried = [e for _, held, _, _ in inherited for e in held]
+        for entry in inherited:
+            entry[0] -= 1
+        env = carried + env
         if words and words[0] == "export":
             exported += [w for w in words[1:] if policy.ASSIGNMENT.match(w)]
             continue
         if len(words) >= 2 and words[0] == "cd":
             here = (here / Path(words[1]).expanduser()).resolve()
             continue
-        if words and Path(words[0]).name in policy.SHELLS:
-            # `bash -c "git commit ..."` hides the commit inside a string; read that string as a command line.
-            script = policy._c_script(words[1:])
-            if script is not None:
-                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(script, here, aliases_in, depth + 1, seen, verbs)]
-            continue
-        if words and Path(words[0]).name == "eval":
-            found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(" ".join(words[1:]), here, aliases_in, depth + 1, seen, verbs)]
+        script = policy._script(words) if words else None
+        if script is not None:
+            inherited.append([sum(1 for _ in policy.commands(script)), env, here, list(exported)])
             continue
         if not words or Path(words[0]).name != "git":
             continue
@@ -133,7 +132,7 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
                 head = " ".join(shlex.quote(w) for w in words[:i] + expansion)
                 line = f"{head} {rest}"
             found += [(w, k + keys, exported + env + e, a)
-                      for w, k, e, a in _commits(line, where, aliases, depth + 1, seen | {(name, tuple(expansion))}, verbs)]
+                      for w, k, e, a in commits(line, where, aliases, depth + 1, seen | {(name, tuple(expansion))}, verbs)]
             continue
         if i < len(words) and words[i] in verbs:
             if hooks_path_changed:
@@ -164,7 +163,7 @@ def _alias(setting: str, aliases: dict) -> None:
         return
     if key.lower().startswith("alias.") and value:
         try:
-            expansion = shlex.split(value)
+            expansion = [w for words in policy.lex(value) for w in words]
         except ValueError:
             return
         if expansion:
@@ -211,7 +210,7 @@ def _skips_hooks(args: list[str]) -> bool:
 
 
 def reason(command: str, cwd: Path) -> str:
-    for where, keys, env, args in _commits(command, cwd):
+    for where, keys, env, args in commits(command, cwd):
         root = repo_gates.repo_root(where)
         if not (root and repo_gates.has_gates(root)):
             continue

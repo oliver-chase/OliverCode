@@ -51,6 +51,7 @@ class TestCommitGuard(RepoCase):
         "git commit -n -F - <<EOF\nit's here\nEOF", "if true; then git commit -n; fi", "! git commit -n",
         "for f in a; do git commit -n; done", "bash <<EOF\ngit commit -n\nEOF", "function f { git commit -n; }; f",
         "if true; then bash <<EOF\ngit commit -n\nEOF\nfi", "{ git commit -n; }", "while :; do git commit -n; done",
+        "bash -c 'cd /tmp'; git commit -n -m x",  # a `cd` inside the string ends with it
     )
     OVERRIDES = (
         "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x",
@@ -61,7 +62,7 @@ class TestCommitGuard(RepoCase):
         "git config core.hooksPath /dev/null && git commit -m x", "git config --local core.hookspath /dev/null; git commit -m x",
         "git config --unset core.hooksPath && git commit -m x",
         "git -c alias.ci='-c core.hooksPath=/dev/null commit' ci -m x",
-        "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x",
+        "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x", "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg bash -c 'git commit -m x'",
     )
     ALLOWED = (
         'git add . && git commit -m "x"',
@@ -71,6 +72,7 @@ class TestCommitGuard(RepoCase):
         "git config --local core.hooksPath ./.githooks; git commit -m x", "git config core.hooksPath && git commit -m x",
         "git commit -m -n", "git commit -mnote", "git commit -F notes.txt", 'echo "git commit -n" > notes.txt',
         "cat > f <<EOF\ngit commit -n\nEOF", "git commit -uno -m x", "git commit -Snewkey -m x", "git commit -auno -m x", 'bash -c "git commit -m x"',
+        "bash -c 'export GIT_CONFIG_GLOBAL=/tmp/h.cfg'; git commit -m x",  # nor does its `export` outlive it
     )
 
     def test_every_skip_and_override_is_refused_and_ordinary_commits_pass(self):
