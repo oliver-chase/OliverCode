@@ -13,11 +13,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_status as status, failure_log, intake, local_config, usage_sessions
+from lib import agent_loop, cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, usage_sessions
 
-MIN_COMPARE = 5  # shortcut: five answered stories before a share prints, as fewer swing on one story, upgrade if the share proves noisy at this size
-
-day_of = status._day
 def path() -> Path:
     return failure_log.home() / "report-days.json"
 def _sum(values: list) -> float | None:
@@ -38,7 +35,7 @@ def rework(slug: str, stories: list[dict]) -> tuple[list[dict], list[dict]]:
     fixed, clean = [], []
     if not stories:
         return fixed, clean
-    first = min(day_of(s["at"]) for s in stories)
+    first = min(figures.day(s["at"]) for s in stories)
     got = cmd_dispatch.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .title, .body // \"\"] | @json",
                            "-f", f"q=is:issue repo:{slug} created:>={first}", "-f", "per_page=100"])
     if got.returncode != 0:  # unanswered stays in neither
@@ -47,7 +44,7 @@ def rework(slug: str, stories: list[dict]) -> tuple[list[dict], list[dict]]:
     for s in stories:
         number = int(s["story"].rsplit("-", 1)[-1])
         named = re.compile(rf"#{number}(?!\d)")
-        later = any(n != number and made >= day_of(s["at"]) and named.search(f"{title} {body}") for n, made, title, body in issues)
+        later = any(n != number and made >= figures.day(s["at"]) and named.search(f"{title} {body}") for n, made, title, body in issues)
         (fixed if later else clean).append(s)
     return fixed, clean
 def save_day(day: str, rows: list[dict] | None = None) -> dict:
@@ -61,19 +58,19 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
     rows = status.kept_rows() if rows is None else rows
     start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
     end = start + 86400
-    mine = [r for r in rows if start <= status.epoch(r.get("at")) < end]
+    mine = [r for r in rows if start <= figures.epoch(r.get("at")) < end]
     slugs = list(dict.fromkeys(r["slug"] for r in rows if r.get("slug")))
     repos = [{"slug": s, "name": s.rsplit("/", 1)[-1]} for s in slugs]
-    total = status.window_split([(start, end)], repos, rows)[0]["total"] if repos else {}
+    total = figures.window_split([(start, end)], repos, rows)[0]["total"] if repos else {}
     models: dict[str, int] = {}
     for row in mine:
-        if row.get("model") and row.get("kind") in status.KINDS:
+        if row.get("model") and row.get("kind") in figures.KINDS:
             models[row["model"]] = models.get(row["model"], 0) + int(row.get("output") or 0)
     checks = [r for r in mine if r.get("check") == "validation"]
-    stops = [status.stop_kind(str(r.get("reason") or ""))
+    stops = [figures.stop_kind(str(r.get("reason") or ""))
              for r in mine if r.get("stage") == "stopped"]
-    costed = [r for r in status.priced(mine) if "round" in r]
-    figures = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{day}"),
+    costed = [r for r in figures.priced(mine) if "round" in r]
+    values = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{day}"),
                "added": _gh_count(slugs, f"created:{day}"),
                "not_planned": _gh_count(slugs, f"is:closed reason:not_planned closed:{day}"),
                "builder_tokens": _sum((total.get("builders") or {}).get("tokens", [])),
@@ -85,9 +82,9 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
                "validation_wait_seconds":
                    _sum([r.get("waited") for r in checks]) if checks else None,
                "stops": {name: stops.count(name) for name in set(stops)} or None,
-               "cost": status._cost(mine) if costed else None}
+               "cost": figures.row_cost(mine) if costed else None}
     found = failure_log.read_json(path())
-    found[day] = {k: merged(found.get(day, {}).get(k), v) for k, v in figures.items()}
+    found[day] = {k: merged(found.get(day, {}).get(k), v) for k, v in values.items()}
     failure_log.write_private(path(), json.dumps(found, sort_keys=True))
     return found[day]
 def _or_unknown(value, words=str) -> str:
@@ -97,21 +94,21 @@ def day_lines(record: dict | None) -> list[str]:
         return ["- No record is saved for this day."]
     keys = ("completed", "added", "not_planned")
     stories = ", ".join(f"{k} {_or_unknown(record.get(k))}" for k in keys)
-    tokens = ", ".join(f"{n} {_or_unknown(record.get(k), status.token_words)}"
+    tokens = ", ".join(f"{n} {_or_unknown(record.get(k), figures.token_words)}"
                        for n, k in (("builders", "builder_tokens"), ("chats", "chat_tokens")))
     models = sorted((record.get("model_tokens") or {}).items(), key=lambda kv: -kv[1])
-    by_model = ", ".join(f"{m} {status.token_words(t)}" for m, t in models) or "unknown"
+    by_model = ", ".join(f"{m} {figures.token_words(t)}" for m, t in models) or "unknown"
     active = _or_unknown(record.get("active_hours"), lambda h: f"{h:.1f} hours")
     ran, waited = record.get("validation_seconds"), record.get("validation_wait_seconds")
     validated = "unknown" if ran is None or waited is None else \
-        f"{status.minutes(ran)} run, {status.minutes(waited)} waited"
-    cost = _or_unknown(record.get("cost"), lambda c: f"${c:.2f} ({status.PRICE_NOTE})")
+        f"{figures.minutes(ran)} run, {figures.minutes(waited)} waited"
+    cost = _or_unknown(record.get("cost"), figures.cost_words)
     stops = record.get("stops") or {}
     named = [name for name, n in stops.items() for _ in range(n)]
     return [f"- Stories: {stories}.", f"- Tokens: {tokens}.",
             f"- Tokens by model, output: {by_model}.", f"- Active builder hours: {active}.",
             f"- Validation: {validated}.",
-            f"- Stops by reason: {status._counts(named) or 'none recorded'}.",
+            f"- Stops by reason: {figures.count_words(named) or 'none recorded'}.",
             f"- Recorded cost: {cost}."]
 
 def command_report(argv: list[str]) -> int:
@@ -122,7 +119,7 @@ def command_report(argv: list[str]) -> int:
         print("Usage: olivercode report [--days N]")
         return 1
     now = time.time()
-    wanted = [day_of(now - 86400 * n) for n in range(1, days + 1)]
+    wanted = [figures.day(now - 86400 * n) for n in range(1, days + 1)]
     saved = failure_log.read_json(path())
     lines = ["# Daily report figures", ""]
     for day in wanted:
@@ -159,54 +156,41 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
 
     start = midnight(days - 1)
     kept = _summaries(names, start)
-    if not any(r.get("stage") == "landed" and status.epoch(r.get("at")) >= start for r in rows) \
+    if not any(r.get("stage") == "landed" and figures.epoch(r.get("at")) >= start for r in rows) \
             and not any(s["landed"] for _, s in kept):
         return [f"No story landed in {repo} in the last {days} day(s)."]
     # a summed window stands for its raw rows, so none is counted twice
-    first = min((status.epoch(r.get("at")) for r in rows if status.epoch(r.get("at"))), default=now)
+    first = min((figures.epoch(r.get("at")) for r in rows if figures.epoch(r.get("at"))), default=now)
     kept = [(at, s) for at, s in kept if at < first]
     cut = max((at + agent_loop.SUMMARY_SECONDS for at, _ in kept), default=0)
-    rows = [r for r in rows if status.epoch(r.get("at")) >= cut]
+    rows = [r for r in rows if figures.epoch(r.get("at")) >= cut]
     if days == 1:
         windows = [(at, min(at + 7200, now)) for at in range(start, int(now), 7200)]
     else:
         edges = [midnight(back) for back in range(days - 1, -2, -1)]
         windows = [(a, min(b, now)) for a, b in zip(edges, edges[1:]) if a < now]
-    splits = status.window_split(windows, [{"slug": slug, "name": name}], every)
+    splits = figures.window_split(windows, [{"slug": slug, "name": name}], every)
     tagged = [(slug, r) for r in rows]
-    stories, stops = status.usage_stories(tagged), status.usage_stops(tagged)
+    stories, stops = figures.usage_stories(tagged), figures.usage_stops(tagged)
     lines = [f"Speed and cost for {slug}. GitHub closes count every machine, "
              "and every other figure is this machine's."]
     for (first, last), split in zip(windows, splits):
         if days > 1 or first == int(start):
-            lines += ["", f"## {status.minute(first)[:10]}",
+            lines += ["", f"## {figures.minute(first)[:10]}",
                       f"Stories closed on GitHub, all machines: {_closed(slug, first)}."]
-        mine = [r for r in rows if first <= status.epoch(r.get("at")) < last]
+        mine = [r for r in rows if first <= figures.epoch(r.get("at")) < last]
         summed = [s for at, s in kept if first <= at < last]
         if days == 1 and (mine or summed):
-            lines += ["", f"### From {status.minute(first)}"]
+            lines += ["", f"### From {figures.minute(first)}"]
         if summed:
             lines += _summed_lines(summed)
         if mine:
-            figures = status.repo_figures(
+            shown = figures.repo_figures(
                 mine, [s for s in stories if first <= s["at"] < last],
-                [r for _, r in stops if first <= status.epoch(r.get("at")) < last])
-            parts = status.split_lines(split["repos"][slug], split["chats"])
-            lines += ["This machine:", *(f"- {line}" for line in figures), *parts]
-    return lines + ["", *_rework_lines(slug, stories), "", *_chat_lines(every, start, now)]
-
-
-def _rework_lines(slug: str, stories: list[dict]) -> list[str]:
-    """How often this window's landed stories needed a fix, and what a story that stayed fixed cost."""
-    # shortcut: stories in the 2-hour summaries carry no story number, so they are not counted, upgrade when the summaries keep one
-    fixed, clean = rework(slug, stories)
-    if len(fixed) + len(clean) < MIN_COMPARE:
-        return ["## Rework", f"Too little history to compare: fewer than {MIN_COMPARE} landed "
-                "stories have an answer."]
-    known = [s["cost"] for s in clean if s["cost"] is not None]
-    cost = f"${sum(known) / len(known):.2f} ({status.PRICE_NOTE}), over {len(known)}" if known else "unknown"
-    return ["## Rework", f"- Landed stories that needed a fix: {len(fixed)} of {len(fixed) + len(clean)}.",
-            f"- Cost per story that did not: {cost}."]
+                [r for _, r in stops if first <= figures.epoch(r.get("at")) < last])
+            parts = figures.split_lines(split["repos"][slug], split["chats"])
+            lines += ["This machine:", *(f"- {line}" for line in shown), *parts]
+    return lines + ["", *figures.rework_lines(*rework(slug, stories)), "", *_chat_lines(every, start, now)]
 
 
 def _summaries(names: set, start: float) -> list[tuple[float, dict]]:
@@ -214,7 +198,7 @@ def _summaries(names: set, start: float) -> list[tuple[float, dict]]:
         text = (failure_log.home() / "run-summary.jsonl").read_text(encoding="utf-8")
     except OSError:
         return []
-    found = [(status.epoch(s.get("window")), s)
+    found = [(figures.epoch(s.get("window")), s)
              for s in agent_loop.json_objects(text.splitlines()) if s.get("repo") in names]
     return [(at, s) for at, s in found if at >= start]
 
@@ -233,7 +217,7 @@ def _summed_lines(summed: list[dict]) -> list[str]:
             f"already met: {total['already_met']}.",
             "- Median minutes from claim to landing, over the windows: "
             f"{statistics.median(took) if took else 'unknown'}.",
-            f"- Reported cost: ${cost:.2f} ({status.PRICE_NOTE}). Lines added: "
+            f"- Reported cost: {figures.cost_words(cost)}. Lines added: "
             f"{total['test_added']} test and {total['other_added']} other.",
             "- Stops by reason: "
             f"{', '.join(f'{k} {v}' for k, v in reasons.items()) or 'none recorded'}."]
@@ -271,11 +255,11 @@ def _chat_lines(rows: list[dict], start: float, now: float) -> list[str]:
         except OSError:
             continue
     lines = ["## Chat sessions on this machine",
-             f"Dollars are {status.PRICE_NOTE}, estimated from each transcript at the rates "
+             f"Dollars are {figures.PRICE_NOTE}, estimated from each transcript at the rates "
              f"of {usage_sessions.RATES_DATE}."]
     for session, one in sorted(spent.items(), key=lambda kv: (-kv[1]["dollars"], kv[0])):
         if one["tokens"]:
             lines.append(f"- {session[:8]} in {one['folder']}: ${one['dollars']:.2f}"
                          f"{' (partial)' if one['gap'] else ''}, "
-                         f"{status.token_words(one['tokens'])}.")
+                         f"{figures.token_words(one['tokens'])}.")
     return lines if len(lines) > 2 else [*lines, "- Nothing."]

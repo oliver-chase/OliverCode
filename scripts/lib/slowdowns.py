@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, cmd_status, failure_log, gitfiles, schedules, smoke_runner, usage_sessions
+from lib import agent_loop, cmd_owner, cmd_status, failure_log, figures, gitfiles, schedules, smoke_runner, usage_sessions
 from lib.intake import landing
 from lib.local_config import OC_ROOT, claude_dir, local_time
 
@@ -74,7 +74,7 @@ def _rise(points: list, what: str, floor: float | None, words, newest: int, ran:
                 f"{sum(v > then for v in newer)} of the {newest} above the earlier median")
     if not worse or score < RISE_SCORE:
         return None
-    first, last = (cmd_status.minute(at) for at in (new[0][0], new[-1][0]))
+    first, last = (figures.minute(at) for at in (new[0][0], new[-1][0]))
     return score, f"{said}. The {newest} {ran} from {first} to {last}."
 
 
@@ -86,9 +86,9 @@ def figure_series(rows: list[dict]) -> list[dict]:
     """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
     runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
     compared with those before) and "needed" (the fewest a comparison takes)}."""
-    rows = [r for r in rows if cmd_status.epoch(r.get("at"))]
+    rows = [r for r in rows if figures.epoch(r.get("at"))]
     tagged = cmd_status.tag_repos(rows)
-    stories = [s for s in cmd_status.usage_stories(tagged) if s["whole"] and not s["chat"]]
+    stories = [s for s in figures.usage_stories(tagged) if s["whole"] and not s["chat"]]
     found = []
 
     def add(repo: str, size: str, what: str, floor: float | None, words, points: list) -> None:
@@ -96,16 +96,16 @@ def figure_series(rows: list[dict]) -> list[dict]:
 
     for repo, size in sorted({(s["repo"], s["size"]) for s in stories if s["size"]}, key=lambda k: (k[0], _size_rank(k[1]))):
         mine = [s for s in stories if s["repo"] == repo and s["size"] == size]
-        for stage in cmd_status.STAGES:
+        for stage in figures.STAGES:
             add(repo, size, f"{stage} minutes", RISE_STAGE_SECONDS, _minute_words,
                 [(s["at"], s["stages"][stage], s["story"]) for s in mine if stage in s["stages"]])
-        add(repo, size, "tokens per story", 0, cmd_status.token_words, [(s["at"], s["tokens"], s["story"]) for s in mine if s["tokens"] is not None])
+        add(repo, size, "tokens per story", 0, figures.token_words, [(s["at"], s["tokens"], s["story"]) for s in mine if s["tokens"] is not None])
         add(repo, size, "first-time passes", None, lambda v: f"{round(v)}%", [(s["at"], int(s["first"]), s["story"]) for s in mine if s["checked"]])
     slugs = {str(r["slug"]).rsplit("/", 1)[-1]: str(r["slug"]) for r in rows if r.get("slug")}
     for repo in sorted({s["repo"] for s in stories}):
         folders = sorted({str(r["repo"]) for heading, r in tagged if heading == repo and r.get("repo")})
         add(repo, "", "test run", RISE_TEST_SECONDS, lambda v: f"{v:g} seconds",
-            [(cmd_status.epoch(at), seconds, story) for folder in folders
+            [(figures.epoch(at), seconds, story) for folder in folders
              for seconds, at, story in counted_validations(rows, folder, slugs.get(repo, ""), timed=True)])
     return found
 
@@ -154,7 +154,7 @@ def task_series() -> list[dict] | None:
             if used:
                 points.append((run.at / 1000, used, run.session))  # the app records milliseconds
                 models[run.session] = names
-        found.append({"task": task, "repo": "", "size": "", "what": "tokens per run", "floor": 0, "words": cmd_status.token_words, "points": points, "models": models,
+        found.append({"task": task, "repo": "", "size": "", "what": "tokens per run", "floor": 0, "words": figures.token_words, "points": points, "models": models,
                       "newest": RUN_NEW, "needed": RUN_NEEDED})
     return found
 
@@ -283,7 +283,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
         mine.setdefault(str(row.get("story", "")).removesuffix("-review"), []).append(row)
     rows = [r for p in before + new for r in mine.get(p[2], [])]
     start = min([p[0] for p in before + new]
-                + [at for r in rows if (at := cmd_status.epoch(r.get("at")))])
+                + [at for r in rows if (at := figures.epoch(r.get("at")))])
     _, ref, note = landing(root)
     commits = landed_commits(root, ref, start - 3600) if ref else None
     if commits is None:
@@ -294,7 +294,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
         sessions = [r for r in at_rows if "round" in r and "stage" not in r]
         used = sorted({str(r["model"]) for r in sessions if r.get("model")})
         stops = [str(r["stop"]) for r in sessions if r.get("stop") and r["stop"] not in cmd_status.CLEAN_STOPS]
-        stops += [cmd_status.text(r.get("reason")) for r in at_rows if r.get("stage") == "stopped"]
+        stops += [figures.text(r.get("reason")) for r in at_rows if r.get("stage") == "stopped"]
         engine = sorted({str(r["commit"])[:12] for r in at_rows if r.get("commit")})
         figure = series["words"](point[1]) if series["floor"] is not None else "passed first time" if point[1] else "did not pass first time"
         own = [f"  landed {line}" for subject, _, line in commits if f"(#{number})" in subject]

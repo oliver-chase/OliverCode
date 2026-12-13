@@ -13,7 +13,7 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status,  # noqa: E402
-                 drain_story, failure_log, run_lock, settle_stopped)
+                 drain_story, failure_log, figures, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -651,7 +651,7 @@ class TestHeadsDownCap(HeadsDownCase):
         quiet(cmd_headsdown.run, io)
         record = cmd_headsdown.read()
         self.assertEqual((150.0, False), (record["spent"], record["cap_reached"]))
-        self.assertIn("with no cap.", cmd_status._speed_lines(record, None, {}, 0, 60)[1])
+        self.assertIn("with no cap.", figures.speed_lines(record, None, {}, 0, 60)[1])
         self.assertEqual("", drain_story.at_cap({"spend": dict(record), "counted": set()}))
 
     def test_a_cap_raised_during_a_run_lets_it_go_on_past_the_old_cap(self):

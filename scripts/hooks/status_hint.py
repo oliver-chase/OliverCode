@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
-from lib import cmd_owner, cmd_status, failure_log, gh_budget, usage_sessions  # noqa: E402
+from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
 import audit  # noqa: E402
 
@@ -94,12 +94,12 @@ def stop_note(data: dict) -> str:
             continue
         if item.get("slowdown"):
             lines.append("Tell the user the figures and the proposed fix of this confirmed "
-                         f"slowdown: {cmd_status.text(item.get('step'), 700)}")
+                         f"slowdown: {figures.text(item.get('step'), 700)}")
             continue
         reason = str(item.get("step") or "").removeprefix(f"Story #{item['story']} waits on you: ")
-        named = f'"{cmd_status.text(title)}"' if title else "(title not read)"
+        named = f'"{figures.text(title)}"' if title else "(title not read)"
         lines.append(f"Tell the owner the drain handed back story #{item['story']} {named}. "
-                     f"Stop reason: {cmd_status.text(reason, 300)}")
+                     f"Stop reason: {figures.text(reason, 300)}")
     return "\n".join(lines)
 
 
@@ -129,7 +129,7 @@ def spend_line(data: dict) -> str:
     built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
     if not first_shown(mark_path(shown)):
         return ""
-    money = cmd_status.dollar_words
+    money = figures.dollar_words
     return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
             f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
             "and nothing is stopped.")
@@ -143,7 +143,7 @@ def digest(data: dict) -> str:
     from lib import slowdowns, usage_sessions
     rows, since = cmd_status.kept_rows(), time.time() - 86400
     recent = [(repo, r) for repo, r in cmd_status.tag_repos(rows)
-              if cmd_status.epoch(r.get("at")) >= since]
+              if figures.epoch(r.get("at")) >= since]
     ended = Counter(s for *_, s in {(repo, r.get("story"), r.get("stage")) for repo, r in recent})
     yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
     state = failure_log.read_json(shown.with_name("spend-day.json"))  # read on before spend_line
@@ -155,17 +155,17 @@ def digest(data: dict) -> str:
     if waiting:
         oldest, kinds = waiting[0], Counter(map(cmd_owner.kind, waiting)).most_common(3)
         age = (datetime.now().astimezone() - datetime.fromisoformat(oldest["created"])).days
-        named = ", ".join(f"{n} {cmd_status.text(kind, 60)}" for kind, n in kinds)
+        named = ", ".join(f"{n} {figures.text(kind, 60)}" for kind, n in kinds)
         lines = [f"{len(waiting)} open decisions, the largest kinds {named}; the oldest, "
                  f"#{oldest['id']}, is {age} days old, recommendation: "
-                 f"{cmd_status.text(oldest.get('recommend') or 'none', 200)}"]
+                 f"{figures.text(oldest.get('recommend') or 'none', 200)}"]
     lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
     if waiting or slow:
-        stops = Counter(cmd_status.stop_kind(str(r.get("reason", "")))
-                        for _, r in cmd_status.usage_stops(recent))
+        stops = Counter(figures.stop_kind(str(r.get("reason", "")))
+                        for _, r in figures.usage_stops(recent))
         lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
         lines += ["Slower than usual: " + " ".join(slow)] if slow else []
-    total = cmd_status.dollar_words(sum(state["sessions"].values()))
+    total = figures.dollar_words(sum(state["sessions"].values()))
     lines.append(f"Spend since yesterday: {total}{' (partial)' if partial else ''} at API prices.")
     text = ("\n" if waiting or slow else " ").join(lines)
     return f"Tell the owner this daily digest. {text}" if first_shown(mark_path(shown.name)) else ""

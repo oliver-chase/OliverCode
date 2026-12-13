@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, failure_log, gh_budget, gitfiles, intake, repo_name_guard
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, repo_name_guard
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -109,7 +109,7 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     for row in agent_loop.run_log_rows():
         story = re.fullmatch(r"story-(\d+)", str(row.get("story")))
         if (story and row.get("stage") == "stopped" and intake.runner(row) == "drain"
-                and cmd_status.epoch(row.get("at")) >= int(since)
+                and figures.epoch(row.get("at")) >= int(since)
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):
             found.setdefault(int(story[1]), []).append(row)
     return found
@@ -121,7 +121,7 @@ def answers(repo: dict, since: float) -> dict[int, dict]:
         key = QUESTION_KEY.fullmatch(str(item.get("key")))
         if (key and key[1] == repo["slug"] and item.get("answer")
                 and item["id"] not in repo.get("answers", [])
-                and cmd_status.epoch(item.get("closed")) >= int(since)):
+                and figures.epoch(item.get("closed")) >= int(since)):
             found[int(key[2])] = item
     return found
 

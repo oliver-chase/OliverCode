@@ -45,7 +45,7 @@ from functools import partial
 from pathlib import Path
 
 from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status,
-                 failure_log, gh_budget, intake, local_config, maintain, run_lock, settle_groom,
+                 failure_log, figures, gh_budget, intake, local_config, maintain, run_lock, settle_groom,
                  settle_stopped)
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
@@ -308,7 +308,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
             cmd_owner.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
-    held = f"a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE})" if cap else "no spending cap"
+    held = f"a spending cap of {figures.cost_words(cap)}" if cap else "no spending cap"
     own = (" It answers open items with their recommendations, and holds the story"
            " of an item with none." if autonomous else "")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
@@ -357,7 +357,7 @@ def cap_change(amount: float, io=None) -> int:
         record["cap"] = amount
         record["caps"].append({"cap": amount, "at": io.now()})
         write(record)
-    print(f"The run's spending cap is now ${amount:.2f} ({cmd_status.PRICE_NOTE}).")
+    print(f"The run's spending cap is now {figures.cost_words(amount)}.")
     return 0
 
 
@@ -383,7 +383,7 @@ def read_spend(record: dict, counted: set) -> None:
     scope = {"", *(repo["slug"] for repo in record["repos"])}
     for row in _rows():
         if ("round" not in row or row.get("slug", "") not in scope
-                or cmd_status.epoch(row.get("at")) < int(record["start"])):
+                or figures.epoch(row.get("at")) < int(record["start"])):
             continue
         if (key := json.dumps(row, sort_keys=True)) in counted:
             continue
@@ -404,7 +404,7 @@ def check_end(io, record: dict, counted: set) -> None:
     if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:
         record["cap_reached"] = True
         failure_log.write_private(end_path(), _stamp(io.now()))
-        print(f"{CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({cmd_status.PRICE_NOTE}).")
+        print(f"{CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({figures.PRICE_NOTE}).")
     if not record["why"]:
         record["why"] = (CAP_REACHED if record["cap_reached"] else STOPPED if stop_path().exists()
                          else TIME_REACHED if record["until"] and io.now() >= record["until"] else "")
@@ -735,7 +735,7 @@ def follow(after: int = 0, io=None) -> int:
         record = reap(io.now(), io)
         over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
         new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after
-               and cmd_status.epoch(i["created"]) >= int(start)
+               and figures.epoch(i["created"]) >= int(start)
                and owner_verdict(record, i) != "answer"]  # the run answers these itself
         if new or over:
             break

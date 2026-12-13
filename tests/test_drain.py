@@ -18,7 +18,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, run_lock, storage  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
 from lib import failure_log  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -1204,13 +1204,13 @@ class SpendCap(DrainStubs):
         return io
 
     def test_at_the_cap_no_new_story_starts_and_the_log_the_notification_and_watch_say_so(self):
-        for argv, each, figures in (((), 60.0, "$120.00 of $100.00"), (("--cap", "20"), 12.0, "$24.00 of $20.00")):
+        for argv, each, spent in (((), 60.0, "$120.00 of $100.00"), (("--cap", "20"), 12.0, "$24.00 of $20.00")):
             with self.subTest(argv=argv):
                 (self.home / "run-log.jsonl").unlink(missing_ok=True)
                 io = self.spending(FakeIo([issue(1), issue(2), issue(3)], cap=1), each)
                 _, out, _, rows = self.command(io, *argv)
                 self.assertEqual(([1, 2], [1, 2], []), (io.started, io.closed, io.kept))  # the one in progress lands, and #3 stays Ready
-                reached = f"{cmd_headsdown.CAP_REACHED} {figures} ({cmd_status.PRICE_NOTE})."
+                reached = f"{cmd_headsdown.CAP_REACHED} {spent} ({figures.PRICE_NOTE})."
                 self.assertIn(f"No new story starts. {reached}", out)
                 self.assertEqual(reached, rows[-1]["reason"])
                 self.assertEqual(f"{reached} 2 stories landed.", self.notify.call_args.args[0])

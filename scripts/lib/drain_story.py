@@ -45,12 +45,12 @@ def at_cap(state: dict, say=print) -> str:
     it. A heads down run's drain holds no spend record, so only the run's cap applies to it."""
     if not (record := state.get("spend")):
         return ""
-    from lib import cmd_headsdown, cmd_status  # both import cmd_drain, which imports this module
+    from lib import cmd_headsdown, figures  # cmd_headsdown imports cmd_drain, which imports this module
     with SPEND_LOCK:
         cmd_headsdown.read_spend(record, state["counted"])
         if record["cap"] and record["spent"] >= record["cap"]:
             first = "capped" not in state
-            state["capped"] = f"{cmd_headsdown.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({cmd_status.PRICE_NOTE})."
+            state["capped"] = f"{cmd_headsdown.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({figures.PRICE_NOTE})."
             if first:
                 say(f"No new story starts. {state['capped']}")
     return state.get("capped", "")

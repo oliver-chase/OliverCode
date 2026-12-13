@@ -33,7 +33,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Who may write and be heard | Writes only with push access and ignores outsiders | skills/backlog/scripts/log_action.py, scripts/lib/outsiders.py, scripts/lib/maintain.py, scripts/lib/cmd_dispatch.py, scripts/lib/backlog_setup.py | tests/test_outsiders.py, skills/backlog/scripts/test_log_action.py, tests/test_dispatch.py |
 | Owner queue | Holds decisions for the owner and closes answered ones | scripts/lib/cmd_owner.py, scripts/lib/maintain.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_headsdown.py, scripts/lib/bug_intake.py | tests/test_owner_queue.py |
 | Bugs and slowdowns | Files bugs and slow runs as stories | scripts/lib/bug_intake.py, scripts/lib/slowdowns.py, scripts/lib/intake.py | tests/test_intake.py |
-| Status and reports | Shows progress, speed and token cost | scripts/lib/cmd_status.py, scripts/lib/report_days.py, scripts/lib/usage_sessions.py | tests/test_status.py |
+| Status and reports | Shows progress, speed and token cost | scripts/lib/cmd_status.py, scripts/lib/figures.py, scripts/lib/report_days.py, scripts/lib/usage_sessions.py | tests/test_status.py |
 | Health | Checks the machine, repos, chat setup, voice copies and context size | scripts/lib/cmd_health.py, scripts/lib/health_checks.py, scripts/lib/health_chat.py, scripts/lib/health_machine.py, scripts/lib/health_standards.py, scripts/lib/health_topology.py, scripts/lib/context_budget.py | tests/test_health_checks.py, tests/test_context_budget.py, tests/test_voice_copies.py |
 | Daily maintenance and upkeep | Fixes machine and repo state, syncs checkouts and trims logs | scripts/lib/maintain.py, scripts/lib/maintain_state.py, scripts/lib/repo_repair.py, scripts/lib/main_checkout.py, scripts/lib/hygiene.py, scripts/lib/storage.py, scripts/lib/failure_log.py, core/hooks/failure-log.sh, scripts/lib/schedules.py | tests/test_maintain.py, tests/test_maintain_report.py, tests/test_main_checkout.py, tests/test_hygiene.py, tests/test_storage.py, tests/test_failure_log.py, tests/test_schedules.py |
 | Install, update and settings | Installs, updates and removes the launcher, hooks, jobs and settings | scripts/olivercode, scripts/lib/cmd_install.py, scripts/lib/claude_settings.py, scripts/lib/launchd.py, scripts/lib/launcher.py, scripts/lib/update_state.py, scripts/lib/local_config.py, scripts/qa/rehearse-install.sh, scripts/qa/rehearse-upgrade.sh | tests/test_install.py, tests/test_claude_settings.py, tests/test_launchd_path.py, tests/test_update.py, tests/test_local_config.py, tests/test_clean_clone_install.py |
@@ -172,7 +172,7 @@ Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `set
 | settled | A reader judged a stopped story | `seen` and `judgements` in the run record, a `Judged` comment, the card |
 | owner-waits | Only the owner can decide | A line in `owner-queue.jsonl` under a `kind:slug#N` key |
 
-**Stopped carries two fields.** `reason` is one of: `refused-landing`, `reader-held`, `idle` (rounds changed nothing), `policy-ask`, `saved-work`, `crashed`, `usage-limit`, `end-or-cap`, `not-the-story` (a failure it did not cause), `close-refused`, `environment`, `no-validation`. `next` is who acts: `builder` (one more round in this run), `reader` (the settle pass), `owner` (a queue line is open), `limit` (a reset time) or `none`. Today the reason is free text in the comment, which `cmd_status.stop_kind` reads back by pattern, and who acts next is in no field at all: `drain_io.keep_open` chooses Backlog or Ready, and `settle_stopped` infers the rest.
+**Stopped carries two fields.** `reason` is one of: `refused-landing`, `reader-held`, `idle` (rounds changed nothing), `policy-ask`, `saved-work`, `crashed`, `usage-limit`, `end-or-cap`, `not-the-story` (a failure it did not cause), `close-refused`, `environment`, `no-validation`. `next` is who acts: `builder` (one more round in this run), `reader` (the settle pass), `owner` (a queue line is open), `limit` (a reset time) or `none`. Today the reason is free text in the comment, which `figures.stop_kind` reads back by pattern, and who acts next is in no field at all: `drain_io.keep_open` chooses Backlog or Ready, and `settle_stopped` infers the rest.
 
 **The moves.**
 
@@ -203,7 +203,7 @@ A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits
 |---|---|---|---|---|
 | 1 The module | story_state (new) | `STATES`, `MOVES`, `move`, `Stop` | The names, the move list above and the stopped fields; `move` refuses an unlisted move and writes its places in one order | tests/test_drain_story.py |
 | 1 The module | drain_io | `Io.stopped`, `Io.keep_open` | `stopped` takes a `Stop` and logs `reason` and `next`; `keep_open` picks Backlog or Ready from `next` | tests/test_drain_io.py |
-| 1 The module | cmd_status | `stop_kind`, `STOP_KINDS` | Read the logged `reason` first; the pattern stays for old rows | tests/test_status.py |
+| 1 The module | figures | `stop_kind`, `STOP_KINDS` | Read the logged `reason` first; the pattern stays for old rows | tests/test_status.py |
 | 2 Claims | cmd_dispatch | `read_claim`, `write_claim`, `clear_claim`, `live_claim` | Become the `claimed` reads and writes of `move`; they move to claims.py with the upward stage 2 | tests/test_claims.py |
 | 2 Claims | drain_io | `Io.claim`, `Io.release`, `Io.refresh_claims`, `Io.claimed` | `open → claimed` and the exits to `open` go through `move`; a release that cannot post keeps `owed` | tests/test_drain_io.py |
 | 2 Claims | cmd_drain | `take_run`, `local_claims`, `releasing`, `stop_builders` | Release through `move`; a halt moves each building story to `open` or `stopped` | tests/test_drain.py |
@@ -520,7 +520,7 @@ Each stage that moves a hook's reading repeats the same command on the same inpu
 | `slowdowns._run_usage` | tokens of a scheduled task's run | its own `glob("subagents/**/*.jsonl")` | 10 | none |
 | `agent_loop.timed_out` | tokens of a run that timed out | none: calls `usage_between` | 6 | `test_agent_loop.py` (7) |
 | `report_days._chat_lines` | each chat's tokens and dollars | `_recent`, `_session`, `messages` by private name, its own sum and `seen` set | 33 | none |
-| `cmd_status.window_split` | each window's chat usage | none: calls `split_in` | 0 | `test_status.py` (11) |
+| `figures.window_split` | each window's chat usage | none: calls `split_in` | 0 | `test_status.py` (11) |
 
 Not readers: `storage` names `~/.claude/projects` to size and list it, and `cmd_install`, `memory_guard` and `first_run_check.sh` name the folder as a path or in a pattern. None opens a transcript. `scripts/lib/health_chat.py` imports `TOKENS`, which is a constant and stays.
 
@@ -539,7 +539,7 @@ Not readers: `storage` names `~/.claude/projects` to size and list it, and `cmd_
 | 4 Spend | report_days | `_chat_lines` | Call `recent`, `session_of` and `reply_in` by public name | tests/test_status.py |
 | 4 Spend | usage_sessions | `messages`, `usage_between`, `split_in`, `day_spend` | `day_spend` and `messages` share `reply_in`; no second `json.loads` of a line | tests/test_usage_sessions.py |
 
-Stage 1 comes first and adds code. Stages 2, 3 and 4 each remove a place's own parse, and each states the three hook seconds in its commit message. `agent_loop.timed_out` and `cmd_status.window_split` call the module already and have no row.
+Stage 1 comes first and adds code. Stages 2, 3 and 4 each remove a place's own parse, and each states the three hook seconds in its commit message. `agent_loop.timed_out` and `figures.window_split` call the module already and have no row.
 
 **One set of tests.** `tests/test_usage_sessions.py` stays, and gains one table, `LINES`: a real-shaped transcript line and what each of `reply_in`, `compaction`, `typed`, `blocks`, `agent_events` and `epoch` gives for it. Rows: an assistant reply with usage, one with no usage, one still being written, a sidechain reply, an `sdk-cli` reply, a typed user message, a user message of text blocks, a `tool_result`, an `isMeta` row, an auto and a manual `compact_boundary`, `async_launched`, a resumed agent, `TaskStop`, a `<task-notification>`, and a time with `Z` and one with none. The hook tests keep what the hook does with the words.
 

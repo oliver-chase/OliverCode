@@ -876,7 +876,7 @@ def _windows(path: Path) -> set:
 
 def _window_row(key: tuple, rows: list, claimed: dict) -> dict:
     """The summary row of one repo's 2-hour window, from its (time, run-log row) pairs."""
-    from lib.cmd_status import stop_kind  # lazy: cmd_status imports this module
+    from lib.figures import stop_kind  # lazy: figures imports intake, which imports this module
 
     def stage(name):
         return [(at, r) for at, r in rows if r.get("stage") == name]
@@ -1208,8 +1208,8 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     while True:  # a failure that changed earns another fix session on the same worktree
         spent = SPEND.get(session, 0.0)
         if spent >= BACKSTOP:  # a story whose failures keep changing still ends
-            from lib import cmd_status  # local import: cmd_status reads this module
-            return {"done": False, "capped": True, "reason": f"Spend ${spent:.2f} ({cmd_status.PRICE_NOTE}) reached the backstop of ${BACKSTOP:.2f}, so no further round starts.",
+            from lib import figures  # lazy: figures imports intake, which imports this module
+            return {"done": False, "capped": True, "reason": f"Spend {figures.cost_words(spent)} reached the backstop of ${BACKSTOP:.2f}, so no further round starts.",
                     "rounds": n, "tokens": tokens, "summary": summary}
         if unplanned:
             planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post)

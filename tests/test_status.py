@@ -14,7 +14,7 @@ from unittest import mock
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, report_days  # noqa: E402
+from lib import cmd_drain, cmd_status, figures, report_days  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -66,8 +66,8 @@ class TestWindowSplit(unittest.TestCase):
         def split_in(windows, logged, repo_of):
             caught["repo_of"] = repo_of
             return [], set(), None, 0
-        with mock.patch.object(cmd_status.usage_sessions, "split_in", side_effect=split_in):
-            cmd_status.window_split([], [{"slug": "o/app", "name": "app"}], [])
+        with mock.patch.object(figures.usage_sessions, "split_in", side_effect=split_in):
+            figures.window_split([], [{"slug": "o/app", "name": "app"}], [])
         for cwd, slug in (("/r/_worktrees/app-7/src", "o/app"), ("/r/_worktrees.noindex/app-7", "o/app"),
                           ("/r/_worktrees.noindex/app-base-ab12cd34", "o/app"), ("/r/elsewhere/app-7", None)):
             with self.subTest(cwd=cwd):
@@ -236,7 +236,7 @@ class TestRunReport(unittest.TestCase):  # #1662
         sessions = {"time": [60.0], "tokens": [100], "dollars": [0.5]}
         parts = {key: dict(sessions) for key in ("chats", "builders", "readers", "overhead")}
         parts["keep-awake"] = {"time": [3600.0], "tokens": [], "dollars": []}
-        lines = cmd_status.split_lines(parts, "")
+        lines = figures.split_lines(parts, "")
         self.assertIn("- All parts: time 4 minutes, tokens 400 tokens, dollars $2.00.", lines)
         self.assertEqual(["- Keep-awake: time 60 minutes."], [l for l in lines if l.startswith("- Keep-awake")])
         self.assertNotIn("partial", "\n".join(lines))
@@ -274,7 +274,7 @@ class TestReportDays(HomeCase):
     def test_a_missing_source_is_unknown_and_a_known_figure_outlives_a_later_blank_read(self):
         self.enterContext(mock.patch.object(report_days.local_config, "zone",
                                             return_value=timezone.utc))
-        self.enterContext(mock.patch.object(cmd_status, "window_split",
+        self.enterContext(mock.patch.object(figures, "window_split",
                                             return_value=self.total()))
         self.enterContext(mock.patch.object(report_days, "_gh_count", return_value=None))
         saved = report_days.save_day(self.DAY, rows=self.rows())  # gh cannot answer yet
@@ -300,8 +300,8 @@ class TestReportDays(HomeCase):
                   "validation_seconds": 300, "validation_wait_seconds": 20,
                   "stops": {"usage limit": 1}, "cost": 1.5}
         text = "\n".join(report_days.day_lines(record))
-        self.assertIn(cmd_status.token_words(500_000), text)
-        self.assertIn(cmd_status.PRICE_NOTE, text)
+        self.assertIn(figures.token_words(500_000), text)
+        self.assertIn(figures.PRICE_NOTE, text)
         self.assertIn("usage limit 1", text)
         self.assertIn("not_planned unknown", text)
         self.assertEqual(["- No record is saved for this day."], report_days.day_lines(None))
@@ -310,7 +310,7 @@ class TestReportDays(HomeCase):
         self.assertEqual(1, report_days.command_report(["--days", "0"]))
         self.assertEqual(1, report_days.command_report(["bad"]))
         now = 1_765_000_000.0
-        days = [report_days.day_of(now - 86400 * n) for n in (1, 2, 3)]
+        days = [figures.day(now - 86400 * n) for n in (1, 2, 3)]
         known = {"completed": 9, "added": 1, "not_planned": 0}
         report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: known, days[2]: {**known, "added": None}}))
         with mock.patch.object(report_days, "time", mock.Mock(time=lambda: now)), \

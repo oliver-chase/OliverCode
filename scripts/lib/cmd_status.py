@@ -2,7 +2,7 @@
 
 When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
 it once. It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
-log, with no model call. `window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake.
+log, with no model call. `figures.window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake.
 """
 
 from __future__ import annotations
@@ -11,14 +11,13 @@ import contextlib
 import functools
 import os
 import re
-import statistics
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, intake, open_issues, run_lock, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, local_config, intake, open_issues, run_lock
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -26,23 +25,6 @@ import log_action  # noqa: E402
 
 STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled
 CLEAN_STOPS = ("", "end_turn", "completed")  # the stop reasons that end a round without trouble
-PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed
-STAGES = ("building", "validating", "landing")  # the stages whose time a landed story reports
-LINE_KEYS = ("test_added", "test_removed", "other_added", "other_removed")  # the changed lines a drain's landed row holds
-STOP_KINDS = (  # (pattern in a stopped row's reason, the reason the heads down report counts it under); the first match wins
-    (r"(?:Landing refused|waits in Backlog): ([a-z][a-z-]+)", r"landing refused: \1"),
-    (r"^Close refused", "close refused"),
-    (r"changed nothing in the worktree", "stuck, rounds changed nothing"),
-    (r"failed validation the same way", "stuck, validation failed the same way"),
-    (r"findings a second time|Held by the fresh reader", "held by the reader"),
-    (r"reader failed", "reader failed"),
-    (r"backstop", "spend backstop"),
-    (r"usage limit", "usage limit"),
-    (r"GitHub.*(?:hold|limit|points)", "GitHub limit"),
-    (r"crashed or timed out", "builder crashed or timed out"),
-    (r"no commit on the branch", "no commit"),
-    (r"drain was stopped", "drain stopped by hand"),
-)
 
 
 def claims(now: float, slug: str = "") -> dict:
@@ -62,14 +44,6 @@ def runner_alive() -> bool:
         return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain)( |$)"], capture_output=True).returncode == 0
     except OSError:
         return False
-
-
-def epoch(value) -> float:
-    """A run-log row's time in epoch seconds, or 0 for a row that has none (older rows carry no time)."""
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return 0.0
 
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
@@ -109,12 +83,6 @@ def stall_line(n: str, mine: dict, minutes: int, holder: dict | None) -> str:
             f"Stop that run with `kill {pid}`: its SIGTERM releases the claim and the run lock, and the story goes back to Ready. Then `olivercode drain REPO` builds it again.")
 
 
-def minutes(seconds: float) -> str:
-    """SECONDS as whole minutes in words, never negative."""
-    count = int(max(0, seconds) // 60)
-    return "under a minute" if count == 0 else f"{count} minute{'' if count == 1 else 's'}"
-
-
 def _story_rows(log: list[dict], story: str, upto: str = "") -> list[dict]:
     """The log rows of one story (its builder and reader rounds and its stage rows) from its latest claimed row, so an earlier attempt is not counted. `upto`
     ends them at the story's latest row of that stage."""
@@ -124,42 +92,14 @@ def _story_rows(log: list[dict], story: str, upto: str = "") -> list[dict]:
     return rows[max((i for i, r in enumerate(rows) if r.get("stage") == "claimed"), default=0):]
 
 
-def priced(rows: list[dict]) -> list[dict]:
-    """The rows in ROWS that record a cost. A chat build's token rows hold none, so no cost figure counts them as free."""
-    return [r for r in rows if r.get("cost_usd") is not None]
-
-
-def _cost(rows: list[dict]) -> float:
-    return sum(float(r["cost_usd"]) for r in priced(rows) if "round" in r)
-
-
-def _tokens(rows: list[dict]) -> int:
-    """The input, output, cache_read and cache_write tokens of the round rows in ROWS. A chat row that names no session is left out, since the stories one session
-    built side by side each summed the same messages into such rows."""
-    return sum(int(r.get(k) or 0) for r in rows if "round" in r and (intake.runner(r) == "drain" or r.get("session"))
-               for k in usage_sessions.TOKENS)
-
-
-def token_words(count: float) -> str:
-    """COUNT as '1.2 million tokens' from a million up, else '310,000 tokens'."""
-    count = round(count)
-    return f"{count / 1_000_000:.1f} million tokens" if count >= 1_000_000 else f"{count:,} token{'' if count == 1 else 's'}"
-
-
-def spend_words(tokens: float, cost: float) -> str:
-    """'310,000 tokens and $0.77 (API-price equivalent, not billed)', with only the part that was recorded, or '' when neither was."""
-    dollars = f"${cost:.2f} ({PRICE_NOTE})" if cost else ""
-    return " and ".join(part for part in (token_words(tokens) if tokens else "", dollars) if part)
-
-
 def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | None, float, float]:
     """(stage, repo, since, began) for story N from its stage rows: `since` is when its latest stage began and `began` when it was claimed. A claim with no
     stage rows yet counts as claimed at the claim's own time."""
     stages = [r for r in _story_rows(log, f"story-{n}") if r.get("stage")]
     if not stages:
         return "claimed", None, claim_at, claim_at
-    began = epoch(stages[0]["at"]) if stages[0]["stage"] == "claimed" else claim_at
-    return stages[-1]["stage"], stages[-1].get("repo"), epoch(stages[-1]["at"]), began
+    began = figures.epoch(stages[0]["at"]) if stages[0]["stage"] == "claimed" else claim_at
+    return stages[-1]["stage"], stages[-1].get("repo"), figures.epoch(stages[-1]["at"]), began
 
 
 def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: float) -> str:
@@ -167,19 +107,8 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     claimed row."""
     stage, repo, since, began = story_stage(n, claim_at, log)
     rows = _story_rows(log, f"story-{n}")
-    spent = spend_words(_tokens(rows), _cost(rows))
-    return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {minutes(now - since)}, {minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
-
-
-def _stage_seconds(rows: list[dict]) -> dict:
-    """The seconds each of STAGES took in one story's ROWS, summed when it ran more than once: a stage's time is the `seconds` of the stage row after it. A stage
-    the rows never finished is left out."""
-    stages = [r for r in rows if r.get("stage")]
-    took = {}
-    for before, row in zip(stages, stages[1:]):
-        if before["stage"] in STAGES:
-            took[before["stage"]] = took.get(before["stage"], 0) + int(row.get("seconds") or 0)
-    return took
+    spent = figures.spend_words(figures.row_tokens(rows), figures.row_cost(rows))
+    return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {figures.minutes(now - since)}, {figures.minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
 def landings(log: list[dict]) -> list[dict]:
@@ -190,26 +119,23 @@ def landings(log: list[dict]) -> list[dict]:
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
         rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
         done = rows[-1]
-        took = {**dict.fromkeys(STAGES, 0), **_stage_seconds(rows)}
-        first = next(r for r in rows if r.get("stage"))
-        found.append({"story": story, "repo": done.get("repo", ""), "at": epoch(done.get("at")),
-            "build": took["building"], "check": took["validating"], "land": took["landing"],
-            "total": epoch(done.get("at")) - epoch(first.get("at")), "cost": _cost(rows),
-            "tokens": _tokens(rows)})
+        took = {**dict.fromkeys(figures.STAGES, 0), **figures.stage_seconds(rows)}
+        at = figures.epoch(done.get("at"))
+        found.append({"story": story, "repo": done.get("repo", ""), "at": at, "build": took["building"], "check": took["validating"], "land": took["landing"],
+                      "total": at - figures.epoch(next(r for r in rows if r.get("stage")).get("at")), "cost": figures.row_cost(rows), "tokens": figures.row_tokens(rows)})
     return sorted(found, key=lambda f: f["at"], reverse=True)
 
 
 def landing_detail(row: dict) -> str:
     """'Building took 3 minutes and $0.77, validation 1 minute, landing 2 minutes, 7 minutes in all.' for a landed row from landings."""
-    spent = spend_words(row.get("tokens", 0), row["cost"])
+    spent = figures.spend_words(row.get("tokens", 0), row["cost"])
     cost = f" and {spent}" if spent else ""
-    return f"Building took {minutes(row['build'])}{cost}, validation {minutes(row['check'])}, landing {minutes(row['land'])}, {minutes(row['total'])} in all."
+    return f"Building took {figures.minutes(row['build'])}{cost}, validation {figures.minutes(row['check'])}, landing {figures.minutes(row['land'])}, {figures.minutes(row['total'])} in all."
 
 
 def landing_line(row: dict, label: str) -> str:
     """'Last landed: #5 in r at 2026-11-22 04:17 EST. Building took ...', the landing's time in the owner's zone."""
-    return (f"{label}: #{_number(row)} in {row['repo']} at {minute(row['at'])}. "
-            + landing_detail(row))
+    return f"{label}: #{_number(row)} in {row['repo']} at {figures.minute(row['at'])}. {landing_detail(row)}"
 
 
 CAP_NEXT = "Next: ask the owner before another drain starts."
@@ -226,7 +152,7 @@ def run_end_line(row: dict) -> str:
     """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row. It names the row's slug, or its repo
     for a row written before run-end rows carried a slug."""
     name = row.get("slug") or row.get("repo")
-    return (f"Last run of {name} ended {minute(epoch(row.get('at')))}: "
+    return (f"Last run of {name} ended {figures.minute(figures.epoch(row.get('at')))}: "
             f"{row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} "
             f"landed, {row.get('stopped', 0)} stopped.")
 
@@ -259,7 +185,7 @@ def watch_line(row: dict, log: list[dict]) -> str:
     counts the runs in LOG that restarted into it and is followed by the stories its run skipped. LOG ends at a run-end ROW."""
     if row["stage"] == "run-end":
         return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
-    stamp = local_config.local_time(epoch(row.get("at")) or time.time(), "%H:%M %Z")
+    stamp = local_config.local_time(figures.epoch(row.get("at")) or time.time(), "%H:%M %Z")
     n = _number(row)
     if row["stage"] == "landed":
         done = next((f for f in landings(log) if f["story"] == row["story"] and f["repo"] == row.get("repo")), None)
@@ -425,7 +351,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
         repo, _, n = key.rpartition("#")
         rows = own_rows(log, repo, n)
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
-                       + [epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
+                       + [figures.epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
             clears = datetime.fromtimestamp(float(mine.get("at", 0)) + log_action.CLAIM_HOURS * 3600, timezone.utc)
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
@@ -453,7 +379,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     lines += last_run(mine, slug)
     held: dict[str, int] = {}
     hour = [row for row in log if row.get("check") == "validation" and "holder" in row
-            and epoch(row.get("at")) > now - 3600]
+            and figures.epoch(row.get("at")) > now - 3600]
     for row in hour:
         held[row["holder"]] = held.get(row["holder"], 0) + row.get("seconds", 0)
     if total := sum(held.values()):
@@ -497,12 +423,6 @@ def _number(row: dict) -> str:
 def _rows(lines: list[str]) -> list[dict]:
     """The story and run rows among the run-log LINES."""
     return [row for row in agent_loop.json_objects(lines) if "check" not in row]
-
-
-def text(value, limit: int | None = 160) -> str:
-    """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut."""
-    flat = " ".join(str(value or "").split())
-    return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
 
 
 def kept_file_lines(path: Path) -> list[str]:
@@ -561,282 +481,6 @@ def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
     return found
 
 
-def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
-    """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
-    the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's.
-    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost. `costs` holds each session's cost,
-    None where unknown, and `lines` the landed row's LINE_KEYS, or None when it holds none."""
-    waiting, found = {}, []
-    for repo, row in tagged:
-        key = (repo, str(row.get("story", "")).removesuffix("-review"))
-        waiting.setdefault(key, []).append(row)
-        if row.get("stage") != "landed":
-            continue
-        mine = waiting.pop(key)
-        stages = [r.get("stage") for r in mine]
-        # a resumed row continues a session its earlier row already counts
-        sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
-        calls, used, gaps = _session_totals(mine)
-        found.append({"repo": repo, "story": key[1], "at": epoch(row.get("at")),
-                      "commit": row.get("commit"), "whole": "claimed" in stages,
-                      "chat": any(intake.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
-                      "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
-                      "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
-                      "tokens": sum(used.values()) if used and not gaps else None,
-                      "cost": sum(float(r["cost_usd"]) for r in calls) if calls and len(priced(calls)) == len(calls) else None,
-                      "costs": [r.get("cost_usd") for r in calls] or [None],
-                      "lines": {key: int(row[key]) for key in LINE_KEYS} if all(key in row for key in LINE_KEYS) else None})
-    return found
-
-
-def stop_kind(reason: str) -> str:
-    """The short reason a stopped row is counted under: its STOP_KINDS match, else the first clause of its first line."""
-    for pattern, kind in STOP_KINDS:
-        if found := re.search(pattern, reason):
-            return found.expand(kind)
-    first = re.sub(r"^Drain (?:blocked|stopped for the owner): ", "", (reason.strip().splitlines() or [""])[0])
-    return text(re.split(r"[.:,] ", first)[0], 80) or "no reason recorded"
-
-
-def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
-    """The first stopped row of each attempt, since one stop can log a second row that repeats it. A claim, a landing or the run's end starts a new attempt."""
-    stopped, found = set(), []
-    for repo, row in tagged:
-        key = (repo, str(row.get("story")))
-        if row.get("stage") in ("claimed", "landed"):
-            stopped.discard(key)
-        elif row.get("stage") == "run-end":
-            stopped = {k for k in stopped if k[0] != repo}
-        elif row.get("stage") == "stopped" and key not in stopped:
-            stopped.add(key)
-            found.append((repo, row))
-    return found
-
-
-def _counts(names: list[str]) -> str:
-    return ", ".join(f"{name} {names.count(name)}" for name in sorted(set(names), key=lambda n: (-names.count(n), n)))
-
-
-def token_kinds(total: dict) -> str:
-    """The four token counts of TOTAL and the share of the input side that was read from the cache."""
-    side = total["input"] + total["cache_read"] + total["cache_write"]
-    share = f"{round(100 * total['cache_read'] / side)}%" if side else "unknown"
-    return ", ".join(f"{key.replace('_', ' ')} {total[key]:,}" for key in usage_sessions.TOKENS) + f". Cache read share of input: {share}"
-
-
-def _session_totals(rows: list[dict]) -> tuple[list[dict], dict | None, int]:
-    """The session rows among ROWS, the sum of each token kind over those that recorded usage (None when none did) and how many did not. A row marked
-    usage_unknown, or with no token that _tokens counts, records none: its zeros are a gap."""
-    sessions = [r for r in rows if "round" in r and "stage" not in r]
-    counted = [r for r in sessions if not r.get("usage_unknown") and _tokens([r])]
-    total = {key: sum(int(r.get(key) or 0) for r in counted) for key in usage_sessions.TOKENS} if counted else None
-    return sessions, total, len(sessions) - len(counted)
-
-
-def _stage_medians(stories: list[dict]) -> str:
-    """'building 4.0, validating 2.0, landing unknown': each stage's median minutes over the STORIES that record it."""
-    medians = []
-    for stage in STAGES:
-        took = [s["stages"][stage] for s in stories if stage in s["stages"]]
-        medians.append(f"{stage} {statistics.median(took) / 60:.1f}" if took else f"{stage} unknown")
-    return ", ".join(medians)
-
-
-def line_figures(stories: list[dict]) -> list[str]:
-    """Work minutes (the stage minutes) and reported cost per 100 changed lines, then the lines added and removed per story, over the STORIES whose landed row
-    holds changed lines. A story claimed before the kept rows is left out too, since its minutes and cost are not whole."""
-    sized = [s for s in stories if s["whole"] and s["lines"]]
-    left = len(stories) - len(sized)
-    out = f" Left out, with no changed lines recorded or claimed before the kept rows: {left}." if left else ""  # a count of none is not printed as 0
-    total = {key: sum(s["lines"][key] for s in sized) for key in LINE_KEYS}
-    changed = sum(total.values())
-    if not changed:
-        return [f"Per 100 changed lines: unknown, no changed line is counted.{out}", "Changed lines per story: unknown, no changed line is counted."]
-    seconds = sum(sum(s["stages"].values()) for s in sized)
-    cost = _figure([c for s in sized for c in s["costs"]], lambda dollars: dollar_words(100 * dollars / changed))
-    mean = {key: f"{value / len(sized):.1f}" for key, value in total.items()}
-    return [f"Per 100 changed lines: {100 * seconds / 60 / changed:.1f} work minutes. Reported cost ({PRICE_NOTE}): {cost}. Stories counted: {len(sized)}.{out}",
-            f"Changed lines per story, the average: test files {mean['test_added']} added and {mean['test_removed']} removed, "
-            f"other files {mean['other_added']} added and {mean['other_removed']} removed."]
-
-
-def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since: str = "") -> list[str]:
-    """The run-log figures of one repo from its ROWS, the STORIES it landed and its STOPS inside a period or a commit. `since` is the first date covered when
-    the rows start part way through, so a count of none is not read as zero for the whole period. A figure with nothing to count is unknown."""
-    after = f" since {since}" if since else ""
-    if not stories:
-        lines = [f"Stories landed: none recorded{after}. Sessions per story, first-time passes and stage minutes: unknown."]
-    else:
-        run = [s for s in stories if s["whole"] and not s["chat"]]
-        built, checked = [s for s in run if s["build"]], [s for s in run if s["checked"]]
-        per = (f"{sum(s['build'] for s in built) / len(built):.1f} build and {sum(s['review'] for s in built) / len(built):.1f} review, over {len(built)}"
-               if built else "unknown")
-        first = f"{round(100 * sum(s['first'] for s in checked) / len(checked))}% of {len(checked)}" if checked else "unknown"
-        left = len(stories) - len(run)
-        lines = [f"Stories landed: {len(stories)}{after}." + (f" {left} built in a chat or claimed before the kept rows, left out of the next two lines." if left else ""),
-                 f"Sessions per story: {per}. Passed first time: {first}.", f"Median minutes: {_stage_medians(run)}."]
-    sessions, total, gaps = _session_totals(rows)
-    lines.append((f"Tokens: {token_kinds(total)}." if total else "Tokens: unknown, no session usage is recorded.")
-                 + (f" Unknown for {gaps} of {len(sessions)} sessions." if gaps else ""))
-    costs = priced(sessions)
-    lines.append(f"Reported cost: ${sum(float(r['cost_usd']) for r in costs):.2f} ({PRICE_NOTE}), from {len(costs)} of {len(sessions)} sessions."
-                 if costs else "Reported cost: unknown, no session reports one.")
-    named = [r for r in rows if r.get("model") and r.get("kind") in KINDS]  # one line per model
-    models = {m: [r for r in named if r["model"] == m] for m in {r["model"] for r in named}}
-    spent = {m: sum(float(r["cost_usd"]) for r in priced(calls)) for m, calls in models.items()}
-    for model in sorted(models, key=lambda name: (-spent[name], name)):
-        calls, known = models[model], len(priced(models[model]))
-        counts = ", ".join(f"{kind} {sum(r['kind'] == kind for r in calls)}" for kind in KINDS)
-        dollars = f"cost {dollar_words(spent[model])} ({PRICE_NOTE})" if known else "cost unknown"
-        gap = len(calls) - known
-        unknown = f", unknown for {gap} of {len(calls)} calls" if 0 < known < len(calls) else ""
-        output = token_words(sum(int(r.get("output") or 0) for r in calls))
-        lines.append(f"Model {model}: {counts} calls, output {output}, {dollars}{unknown}.")
-    lines += line_figures(stories)
-    lines.append(f"Stops by reason: {_counts([stop_kind(str(r.get('reason') or '')) for r in stops]) or 'none recorded' + after}.")
-    return lines
-
-
-def _day(at: float) -> str:
-    return local_config.local_time(at, "%Y-%m-%d")
-
-
-def minute(at: float) -> str:
-    return local_config.local_time(at, "%Y-%m-%d %H:%M %Z")
-
-
-PARTS = {"chats": "Chats with subagents", "builders": "Builders", "readers": "Readers", "overhead": "Drain overhead", "keep-awake": "Keep-awake"}
-KINDS = {"build": "builders", "read": "readers", "overhead": "overhead"}  # a run-log row's `kind` -> its part
-MEASURES = ("time", "tokens", "dollars")
-
-
-def _blank(parts=tuple(PARTS)) -> dict:
-    """PARTS with no record yet. A measure lists its recorded values, with None for each record that is missing."""
-    return {part: {measure: [] for measure in MEASURES} for part in parts}
-
-
-def together(parts: list[dict]) -> dict:
-    """The sum of PARTS as one part: a part with no record makes the sum partial."""
-    return {measure: [value for part in parts for value in (part[measure] or [None])] for measure in MEASURES}
-
-
-def _folders(repos: list[dict], rows: list[dict]) -> dict[str, str]:
-    """folder name -> slug, for each of REPOS' own folder, its origin's repo name and every folder a run-log row gives its slug."""
-    found = {}
-    for repo in repos:
-        found.update(dict.fromkeys((repo["name"], repo["slug"].rsplit("/", 1)[-1]), repo["slug"]))
-    slugs = {repo["slug"] for repo in repos}
-    return {**found, **{str(r["repo"]): r["slug"] for r in rows if r.get("repo") and r.get("slug") in slugs}}
-
-
-def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: list[dict], record: dict | None = None) -> list[dict]:
-    """The usage of each (start, end) window split by who spent it, for REPOS, each {slug, name}, from the kept run-log ROWS, the transcripts on this
-    computer and a heads down run RECORD, with no model or network call. Each window gives {"repos": {slug: parts}, "total": parts, "chats": why chats are
-    unknown, or ''}, with parts as _blank makes them. Chats are every session the run log does not name as a drain's. A drain row that names no repo, and
-    keep-awake, count in the total only. The record states keep-awake's held seconds, and its `held_tokens` and `held_cost_usd` when it has them."""
-    folders = _folders(repos, rows)
-
-    def repo_of(cwd: str) -> str | None:
-        for path in (Path(cwd), *Path(cwd).parents):
-            name = path.name
-            if path.parent.name in ("_worktrees", "_worktrees.noindex"):  # a story's worktree is its repo's folder name and the story number, a base worktree `-base-` and 8 characters
-                name = re.sub(r"-(\d+|base-[a-z0-9_]{8})$", "", name)
-            if name in folders:
-                return folders[name]
-        return None
-
-    # shortcut: a call is logged when it ends, so one still running counts as a chat; note each session at its start when a window is read during a run.
-    calls = [r for r in rows if "round" in r and "stage" not in r and intake.runner(r) == "drain"]
-    logged = {r["session"] for r in calls if r.get("session")}
-    since = min((epoch(r.get("at")) for r in calls if r.get("session") and epoch(r.get("at"))),
-                default=None)
-    first = min((epoch(r.get("at")) for r in rows if epoch(r.get("at"))), default=None)
-    seen, transcripts, chat_first, failed = usage_sessions.split_in(windows, logged, repo_of)
-    found = []
-    for (start, end), read in zip(windows, seen):
-        split = {repo["slug"]: _blank() for repo in repos}
-        unnamed = _blank(tuple(KINDS.values()))
-        mine = [r for r in calls if start <= epoch(r.get("at")) < end]
-        timed = set()
-        for row in mine if first is not None and end > first else []:
-            slug = row.get("slug")
-            if slug and slug not in split:
-                continue
-            parts, session = split[slug] if slug else unnamed, row.get("session")
-            if row.get("kind") not in KINDS:  # a row from before kinds were logged could be any of the three
-                for part in KINDS.values():
-                    for measure in MEASURES:
-                        parts[part][measure].append(None)
-                continue
-            part = parts[KINDS[row["kind"]]]
-            if session not in timed:  # a resumed call shares its session's transcript, which is timed once
-                part["time"].append(read["seconds"].get(session))
-            timed |= {session} - {None}
-            part["tokens"].append(None if row.get("usage_unknown") else _tokens([row]) or None)
-            part["dollars"].append(row.get("cost_usd"))
-        if since is None or start < since:
-            why = (f"the run log records session ids only from {minute(since)}" if since
-                   else "the run log records no session id")
-        elif any(not r.get("session") and _tokens([r]) for r in mine):
-            why = "a call in this window recorded tokens with no session id, so it cannot be told from a chat"
-        else:
-            why = ""
-        if not why:
-            for slug, chats in read["chats"].items():
-                split[slug]["chats"] = chats
-            for row in rows:  # a chat landing names its session, so a transcript that is gone is known to be missing
-                slug = row.get("slug") or folders.get(str(row.get("repo")))
-                if (intake.runner(row) != "drain" and row.get("session") and slug in split
-                        and start <= epoch(row.get("at")) < end
-                        and row["session"] not in transcripts):
-                    for measure in MEASURES:
-                        split[slug]["chats"][measure].append(None)
-        gaps = [(parts, tuple(KINDS.values())) for parts in split.values()] if first is not None and start < first < end else []
-        if not why and (failed or chat_first is None or start < chat_first):
-            gaps += [(parts, ("chats",)) for parts in split.values()]
-        for parts, names in gaps:  # the logs reach only part of this window, so what they hold is partial
-            for part in names:
-                for measure in MEASURES:
-                    if parts[part][measure]:
-                        parts[part][measure].append(None)
-        total = {part: together([parts[part] for parts in split.values()] + ([unnamed[part]] if part in unnamed and unnamed[part]["tokens"] else []))
-                 for part in PARTS}
-        record_in = record if record and record.get("ended") and start <= record["start"] and record["ended"] <= end else None
-        total["keep-awake"] = _blank()["keep-awake"]
-        if record_in:
-            wider = record_in["start"] - start > 60 or end - record_in["ended"] > 60  # another run's record could have been in the rest of the window
-            for measure, key in zip(MEASURES, ("held_seconds", "held_tokens", "held_cost_usd")):
-                total["keep-awake"][measure] = [record_in.get(key)] + ([None] if wider else [])
-        found.append({"repos": split, "total": total, "chats": why})
-    return found
-
-
-def _figure(values: list, words) -> str:
-    """The sum of the recorded VALUES in WORDS, marked partial when a record is missing, or 'unknown' when none is recorded."""
-    known = [value for value in values if value is not None]
-    return "unknown" if not known else words(sum(known)) + (" (partial)" if len(known) < len(values) else "")
-
-
-def dollar_words(dollars: float) -> str:
-    return "under $0.01" if 0 < dollars < 0.005 else f"${dollars:.2f}"
-
-
-def split_lines(parts: dict, why: str) -> list[str]:
-    """One line for each of PARTS, then their sum, whose time leaves out keep-awake's. WHY says why chats are unknown, or is ''."""
-    # held time is the run's own clock, which overlaps the sessions' working time, and it records no tokens or dollars, so the sum leaves it out
-    lines, whole = [], together([part for key, part in parts.items() if key != "keep-awake"])
-    for name, part in [*((PARTS[key], parts[key]) for key in PARTS), ("All parts", whole)]:
-        if name == PARTS["keep-awake"]:
-            lines.append(f"- {name}: time {_figure(part['time'], lambda seconds: minutes(seconds) if seconds else 'none held')}.")
-            continue
-        dollars = _figure(part["dollars"], dollar_words)
-        if name == PARTS["chats"] and dollars != "unknown":
-            dollars += f" estimated at the rates of {usage_sessions.RATES_DATE}"
-        because = f" Chats are unknown because {why}." if why and name == PARTS["chats"] else ""
-        lines.append(f"- {name}: time {_figure(part['time'], minutes)}, tokens {_figure(part['tokens'], token_words)}, dollars {dollars}.{because}")
-    return lines
-
-
 REPORT_NOTHING = "- Nothing."
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
@@ -864,7 +508,7 @@ def safe(value, limit: int | None = 160) -> str:
         return "(left out, since the secret patterns could not be read)"
     if held:
         return "(left out, since it looks like it holds a secret)"
-    return text(EMAIL.sub("(email left out)", flat), limit)
+    return figures.text(EMAIL.sub("(email left out)", flat), limit)
 
 
 def _sentence(text: str) -> str:
@@ -901,7 +545,7 @@ def maintenance_changes(start: float, end: float) -> list[str]:
     inside, found = False, []
     for line in lines:
         if head := re.match(r"OliverCode maintain (\S+) \(", line):
-            inside = int(start) <= epoch(head[1]) <= end
+            inside = int(start) <= figures.epoch(head[1]) <= end
         elif inside and (fixed := re.match(r"  \[FIXED\] (.+)", line)):
             found.append(fixed[1])
     return list(dict.fromkeys(found))
@@ -1071,53 +715,6 @@ def _open_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
     return lines + ["", f"In all: {total} open" + (" in the repos that were read, so the total is unknown." if unread else ".")]
 
 
-def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, end: float) -> list[str]:
-    partial = ", partial since a cost is unknown" if record.get("partial") else ""
-    spent = "unknown" if record.get("partial") and not record.get("spent") else f"${record.get('spent', 0):.2f}{partial} ({PRICE_NOTE})"
-    lines = [f"The run took {minutes(end - start)}."]
-    if record.get("cap_reached"):
-        lines.append(f"The run reached its spending cap of ${record['cap']:.2f}. Recorded spend: {spent}.")
-    else:
-        cap = f"a cap of ${record['cap']:.2f}" if record["cap"] else "no cap"
-        lines.append(f"Recorded spend: {spent}, with {cap}.")
-    if len(caps := record.get("caps", [])) > 1:  # each cap the owner set, and when
-        history = ", then ".join(f"${c['cap']:.2f} from {minute(c['at'])}" for c in caps)
-        lines.append(f"The spending cap was {history}.")
-    if log is None:
-        return lines + ["The split and the earlier period: unknown, because the run log could not be read."]
-    before = start - (end - start)
-    earliest = min((epoch(r.get("at")) for r in log if epoch(r.get("at"))), default=None)
-    if earliest is None:
-        unknown, since = "unknown, because no run log is kept.", ""
-    elif start <= earliest:
-        unknown, since = f"unknown. The run log starts on {_day(earliest)}.", ""
-    else:
-        unknown, since = "", _day(earliest) if earliest > before else ""
-    periods = [("This run", int(start), end + 1, ""),
-        (f"The same length of time before it, from {minute(before)}", before, int(start), unknown)]
-
-    def figures(slugs: list[str], first: float, last: float, why: str) -> list[str]:
-        if why:
-            return [f"- Figures: {why}"]
-        rows = [r for slug in slugs for r in mine[slug] if first <= epoch(r.get("at")) < last]
-        if not rows:
-            return ["- Figures: unknown, no row is recorded in this period."]
-        tagged = [(slug, r) for slug in slugs for r in mine[slug]]
-        stories = [s for s in usage_stories(tagged) if first <= s["at"] < last]
-        stops = [r for _, r in usage_stops(tagged) if first <= epoch(r.get("at")) < last]
-        return [f"- {line}" for line in repo_figures(rows, stories, stops, since if first == before else "")]
-
-    splits = window_split([(first, last) for _, first, last, _ in periods], record["repos"], log, record)
-    lines += [f"Each split's dollars are {PRICE_NOTE}: chats are estimated from their transcripts, and the other parts are the costs the CLI reported. "
-              "Time adds up each session's own working time, so sessions side by side each count."]
-    for heading, slugs in [*((r["slug"], [r["slug"]]) for r in record["repos"]), ("Total", list(mine))]:
-        lines += ["", f"### {heading}"]
-        for (name, first, last, why), split in zip(periods, splits):
-            parts = split["total"] if heading == "Total" else split["repos"][heading]
-            lines += [f"{name}:", *figures(slugs, first, last, why), *split_lines(parts, split["chats"])]
-    return lines
-
-
 def _goal_line(record: dict) -> str:
     """The run's stated goal with the verdict its reviewer gave when the run ended, or that no goal was stated. A run whose check is missing says unknown."""
     if not record.get("goal"):
@@ -1136,19 +733,19 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     mine = {repo["slug"]: [r for r in log or [] if intake.runner(r) == "drain"
                            and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
     facts = {slug: None if log is None else _run_facts(
-    [r for r in rows if int(start) <= epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
+    [r for r in rows if int(start) <= figures.epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
     lines = ["# Heads down run report", ""]
     if live := cmd_headsdown.active(time.time()):
         if live.get("start") > start:
-            lines.append(f"A heads down run is in progress, started {minute(live['start'])}.")
+            lines.append(f"A heads down run is in progress, started {figures.minute(live['start'])}.")
             lines.append("")
     why = record.get("why", "")
-    lines.append(f"The run started {minute(start)} and ended {minute(end)}. {why}".rstrip())
+    lines.append(f"The run started {figures.minute(start)} and ended {figures.minute(end)}. {why}".rstrip())
     lines.append(_goal_line(record))
     lines += ["", "## What we did", *_did_lines(record, facts)]
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
-    lines += ["", "## Speed and cost", "", *_speed_lines(record, log, mine, start, end)]
+    lines += ["", "## Speed and cost", "", *figures.speed_lines(record, log, mine, start, end)]
     if notes := [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]:
         lines += ["", "## Limits", "", *(f"- {n}" for n in notes)]
     lines += ["", "## What changed on the computer", ""]
@@ -1182,7 +779,7 @@ def write_report(record: dict, opened=board_open) -> Path:
     failure_log.write_private(path.with_suffix(".unshown"), "")
     from lib import report_days  # it imports this module
     with contextlib.suppress(Exception):  # the report is written; a figure fault never loses it
-        report_days.save_day(report_days.day_of(record["ended"]))
+        report_days.save_day(figures.day(record["ended"]))
     return path
 
 
