@@ -169,6 +169,22 @@ class TestStoppedRun(Base):
                 self.assertIn("ran past 4 seconds and was stopped", text)
                 self.stopped()
 
+    def test_a_process_left_with_no_parent_ends_while_the_run_and_its_live_commands_keep_going(self):
+        nap = f'"{sys.executable}" -c "import time; time.sleep(60)"'
+        self.script(f'{nap} &\necho $! > "$SEEN.live"\n( {nap} & echo $! > "$SEEN.orphan" )\nwait\n')
+        with mock.patch.object(run_scope, "LOOK", 0.2), run_scope.popen(["bash", "scripts/validate.sh"], cwd=self.repo) as proc:
+            orphan, live = (self.home / f"seen.{name}" for name in ("orphan", "live"))
+            deadline = time.monotonic() + 30
+            while not (orphan.exists() and live.exists() and orphan.read_text() and live.read_text()):
+                self.assertLess(time.monotonic(), deadline, "the run never started")
+                time.sleep(0.05)
+            pids = int(orphan.read_text()), int(live.read_text())
+            self.addCleanup(lambda: [os.kill(p, signal.SIGKILL) for p in pids if alive(p)])
+            while alive(pids[0]):
+                self.assertLess(time.monotonic(), deadline, "the orphan was never ended")
+                time.sleep(0.05)
+            self.assertEqual((None, True), (proc.poll(), alive(pids[1])))
+
     def wait_for_start(self):
         deadline = time.monotonic() + 30
         while not (self.seen.exists() and len(self.seen.read_text().split("\n")) == 6):

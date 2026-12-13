@@ -338,6 +338,32 @@ class TestTurnGrowth(unittest.TestCase):
         self.assertEqual(3, agent_loop.builders())
 
 
+class TestEasedLoad(unittest.TestCase):
+    def test_the_builds_own_overload_lowers_its_processes_holds_starts_and_puts_them_back_within_the_cores(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        load = mock.Mock(return_value=(13.0, 0, 0))
+        for target, name, value in ((agent_loop.os, "getloadavg", load), (agent_loop.os, "cpu_count", mock.Mock(return_value=8)),
+                                    (health_machine, "memory_pressure", mock.Mock(return_value=(1, "", 0)))):
+            self.enterContext(mock.patch.object(target, name, value))
+        rows = [(41, "python3", 800.0, "3011", True), (42, "python3", 300.0, "3011", True), (7, "Chrome", 50.0, "", False)]
+        self.enterContext(mock.patch.object(agent_loop, "_listed", return_value=rows))
+        lower = self.enterContext(mock.patch.object(agent_loop, "_priority"))
+        self.addCleanup(agent_loop.EASED.clear)
+        agent_loop._tune(None)
+        self.assertEqual([mock.call(41, True), mock.call(42, True)], lower.call_args_list)
+        self.assertEqual(13.0, agent_loop.outside_load(agent_loop.processes()))  # no builder starts while they are lowered
+        row = agent_loop.run_log_rows()[-1]
+        self.assertEqual(("load", ["3011"], 2), (row["check"], row["stories"], row["eased"]))
+        self.assertIn("python3 800%", row["busiest"])
+        load.return_value = (10.0, 0, 0)  # above the cores but not well over: still lowered, logged once
+        agent_loop._tune(None)
+        self.assertEqual((2, 1), (lower.call_count, len([r for r in agent_loop.run_log_rows() if r.get("check") == "load"])))
+        load.return_value = (7.0, 0, 0)
+        agent_loop._tune(None)
+        self.assertEqual([mock.call(41, False), mock.call(42, False)], lower.call_args_list[2:])
+        self.assertEqual(({}, 2), (agent_loop.EASED, agent_loop.run_log_rows()[-1]["restored"]))
+
+
 class TestRunLogRounds(unittest.TestCase):
     """What a headless run costs (docs/REFERENCE.md), #878: one JSON line per round under the OliverCode home folder."""
 

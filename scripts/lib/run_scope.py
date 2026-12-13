@@ -33,6 +33,7 @@ GRACE = 3.0  # seconds a process gets to end after each signal
 DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
 TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
 TEMP_BYTES = 5 * 1024 ** 3
+LOOK = 15  # seconds between looks at a running command for processes it left with no parent
 HOLDER_SECONDS = 60  # the limit on listing what processes hold
 
 _active: set[_Run] = set()
@@ -94,6 +95,12 @@ def _end(proc: subprocess.Popen, folder: str) -> None:
                     os.kill(pid, sig)
             told |= live
             sleep(0.05)
+
+
+def _orphans(proc: subprocess.Popen, folder: str) -> set[int]:
+    """The run's live processes whose parent ended, which init or the system's reaper now holds. The command itself and anything with a parent stay."""
+    live = _found(proc, folder, set()) - {proc.pid}
+    return {pid for pid, parent in (map(int, f) for f in map(str.split, _table("-o", "pid=,ppid=")) if len(f) == 2) if pid in live and parent == 1}
 
 
 def leftovers(base: str | None = None) -> list[Path]:
@@ -206,11 +213,23 @@ class _Run:
         _active.discard(self)
 
     def watch(self, proc: subprocess.Popen, timeout: float | None) -> None:
-        """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit."""
-        try:
-            proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            proc.timed_out = True
+        """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit. While it runs, end each process
+        whose parent ended, such as a test loop a finished command left behind, and leave the command and everything with a live parent."""
+        deadline = None if timeout is None else monotonic() + timeout
+        while True:
+            left = None if deadline is None else deadline - monotonic()
+            if left is not None and left <= 0:
+                proc.timed_out = True
+                break
+            try:
+                proc.wait(LOOK if left is None else min(LOOK, left))
+                break
+            except subprocess.TimeoutExpired:
+                with self.lock:
+                    if self.proc:
+                        for pid in _orphans(proc, self.folder):
+                            with contextlib.suppress(ProcessLookupError, PermissionError):
+                                os.kill(pid, signal.SIGKILL)
         self.stop()
 
 

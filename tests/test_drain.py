@@ -501,6 +501,7 @@ class DrainCase(Patched):
         for own, allowed in ((True, 2), (False, 1)):  # #2422: OliverCode's own validations leave the load, outside load still holds
             with self.subTest(own=own), mock.patch.object(cmd_drain.os, "getloadavg", return_value=((os.cpu_count() or 1) + 5.0, 0, 0)), \
                     mock.patch.object(cmd_drain.agent_loop, "processes", return_value=[("python3", 900.0, own)]), \
+                    mock.patch.object(cmd_drain.agent_loop, "_listed", return_value=[]), \
                     mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=0), \
                     mock.patch.object(cmd_drain.agent_loop, "busiest", return_value=""), contextlib.redirect_stdout(__import__("io").StringIO()):
                 self.assertEqual(allowed, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))

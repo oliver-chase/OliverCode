@@ -266,6 +266,7 @@ def _tune(calm, say=print):
     cores = os.cpu_count() or 1
     over = os.getloadavg()[0] > cores
     rows = processes() if over else []
+    ease(rows, cores)
     hard = ("memory pressure was high" if (memory_pressure()[0] or 0) >= LOW
             else "the GitHub budget was under half" if spent else "")
     why = hard or (loaded if over and not any(own for *_, own in rows[:3]) else "")
@@ -298,37 +299,87 @@ def _tune(calm, say=print):
     return calm
 
 
-def processes() -> list[tuple[str, float, bool]]:
-    """(name, CPU percent, whether it is OliverCode's own) for each process, busiest first, or []
-    when ps fails. Its own descend from this run or name a story worktree (main checkout name and
-    story number) in their command or environment, as a landing's validation does through PWD."""
+def _listed() -> list[tuple[int, str, float, str, bool]]:
+    """(pid, name, CPU percent, story number or "", whether it is OliverCode's own) for each process, busiest first, or [] when ps fails. Its own
+    descend from this run or name a story worktree (main checkout name and story number) in their command or environment, as a landing's validation
+    does through PWD. The story is the nearest one that its parents name."""
     from lib import placement
-    worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
+    worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-(\d+)(?![^/\s])")
     listed = process_table.listing("-Ao", "pid=,ppid=,pcpu=,comm=").splitlines()
     shown = process_table.listing("-E", "-ww", "-Ao", "pid=,command=").splitlines()
     rows = [r for r in (line.split(None, 3) for line in listed) if len(r) == 4]
-    marked = {line.split(None, 1)[0] for line in shown if worktree.search(line)}
+    marked = {int(line.split(None, 1)[0]): m.group(1) for line in shown if (m := worktree.search(line))}
     parent = {int(r[0]): int(r[1]) for r in rows}
     def ours(pid):
         while pid > 1 and pid != os.getpid():
             pid = parent.get(pid, 0)
         return pid == os.getpid()
-    found = [(Path(r[3]).name, float(r[2]), r[0] in marked or ours(int(r[0]))) for r in rows]
-    return sorted(found, key=lambda p: -p[1])
+    def story(pid):
+        while pid > 1 and pid not in marked:
+            pid = parent.get(pid, 0)
+        return marked.get(pid, "")
+    found = [(int(r[0]), Path(r[3]).name, float(r[2]), story(int(r[0])), int(r[0]) in marked or ours(int(r[0]))) for r in rows]
+    return sorted(found, key=lambda p: -p[2])
+
+
+def processes() -> list[tuple[str, float, bool]]:
+    """(name, CPU percent, whether it is OliverCode's own) for each process, busiest first, or [] when ps fails."""
+    return [(name, cpu, own) for _, name, cpu, _, own in _listed()]
+
+
+def _own_load(rows: list[tuple[str, float, bool]]) -> float:
+    return sum(cpu for _, cpu, own in rows if own) / 100
 
 
 def outside_load(rows: list[tuple[str, float, bool]]) -> float:
-    """The 1-minute load less the CPU of OliverCode's own processes among rows."""
-    return os.getloadavg()[0] - sum(cpu for _, cpu, own in rows if own) / 100
+    """The 1-minute load less the CPU of OliverCode's own processes among rows, or all of it while those processes are lowered, so no builder starts."""
+    return os.getloadavg()[0] - (0 if EASED else _own_load(rows))
+
+
+def _describe(top: list[tuple[str, float, bool]]) -> str:
+    names = ", ".join(f"{name} {cpu:.0f}%" for name, cpu, _ in top)
+    return f"{names}; " + ("OliverCode's own processes are among them" if any(own for *_, own in top) else "OliverCode's own processes are not among them")
 
 
 def busiest() -> str:
     """The three processes using the most CPU with their percentages, and whether OliverCode's own processes are among them, or "" when ps cannot be read."""
     top = processes()[:3]
-    if not top:
-        return ""
-    names = ", ".join(f"{name} {cpu:.0f}%" for name, cpu, _ in top)
-    return f"{names}; " + ("OliverCode's own processes are among them" if any(own for *_, own in top) else "OliverCode's own processes are not among them")
+    return _describe(top) if top else ""
+
+
+EASE_LOAD = 1.5  # times the cores that the load must pass before the build's own processes are lowered
+EASED: dict[int, str] = {}  # each process lowered, with its story, until the load is back within the cores
+
+
+def _priority(pid: int, low: bool) -> None:
+    """Move a process to the lowest priority, or back. Unlike a nice value, either way is open to the user who owns the process."""
+    if sys.platform == "darwin":
+        os.setpriority(os.PRIO_DARWIN_PROCESS, pid, os.PRIO_DARWIN_BG if low else 0)
+    else:
+        os.sched_setscheduler(pid, os.SCHED_IDLE if low else os.SCHED_OTHER, os.sched_param(0))
+
+
+def ease(rows: list[tuple[str, float, bool]], cores: int) -> None:
+    """While the load is above EASE_LOAD times the cores and OliverCode's own processes are the cause, lower the priority of each of them and log the
+    stories and the busiest processes once. Once the load is within the cores, put every one back. `capacity` starts no builder while any is lowered."""
+    load = os.getloadavg()[0]
+    stories = lambda: sorted({story for story in EASED.values() if story}, key=int)
+    if load <= cores and EASED:
+        for pid in EASED:
+            with contextlib.suppress(OSError):
+                _priority(pid, False)
+        append_run_log({"check": "load", "restored": len(EASED), "stories": stories(), "load": round(load, 2), "cores": cores, "at": failure_log.stamp()})
+        EASED.clear()
+    elif load > EASE_LOAD * cores and load - _own_load(rows) <= cores and any(own for *_, own in rows[:3]):
+        first = not EASED
+        for pid, _, _, story, own in _listed():
+            if own and pid not in EASED and pid != os.getpid():
+                with contextlib.suppress(OSError):
+                    _priority(pid, True)
+                    EASED[pid] = story
+        if first and EASED:
+            append_run_log({"check": "load", "eased": len(EASED), "stories": stories(), "busiest": _describe(rows[:3]), "load": round(load, 2), "cores": cores,
+                            "at": failure_log.stamp()})
 
 
 @contextlib.contextmanager
