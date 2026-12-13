@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from lib import agent_loop, claims, gh_budget
+from lib import agent_loop, claims, gh_budget, owner_queue
 
 import log_action  # noqa: E402  claims puts the backlog skill's scripts on the path
 
@@ -21,6 +21,7 @@ MOVES = frozenset({
     ("landing", "close-waits"), ("close-waits", "closed"),
     ("building", "stopped"), ("checking", "stopped"), ("landing", "stopped"), ("close-waits", "stopped"), ("open", "stopped"),
     ("stopped", "building"), ("stopped", "settled"), ("stopped", "open"), ("stopped", "owner-waits"),
+    ("open", "owner-waits"),  # the groom's question about a story no one holds
     ("settled", "owner-waits"), ("owner-waits", "settled"), ("owner-waits", "open"),
     ("open", "open"),  # the groom's card and Blocked by edit on a story no one holds
     ("owner-waits", "owner-waits"),  # a judged answer that asks the owner again
@@ -86,6 +87,17 @@ def close(io, n: int, held: tuple) -> tuple[bool, str]:
     return closed, reason
 
 
+def close_lines(slug: str, n: int, kinds: tuple, reason: str, answer: str) -> int:
+    """The write of a move out of owner-waits: close the open owner lines keyed `kind:slug#N` for a kind in KINDS with REASON and ANSWER. Returns how many closed."""
+    keys = {f"{kind}:{slug}#{n}" for kind in kinds}
+    done = 0
+    for item in owner_queue.open_items():
+        if item.get("key") in keys:
+            owner_queue.close(item["id"], reason, answer)
+            done += 1
+    return done
+
+
 def write_body(io, n: int, body: str) -> bool:
     return not io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode
 
@@ -113,11 +125,16 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
     the gate's refusal, or "" once it closed. A move from a held state to open or closed ends the claim and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
     stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
     (always to Backlog, since only a reader, the owner or the run puts a story back on Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value.
+    A move out of owner-waits with a REASON or a TEXT closes the story's open owner lines with them, and a move to closed there returns how many closed.
     A move to open, settled or owner-waits from a stopped, settled, owner-waits or open story is the settle pass's, written by `settle_write`: it comments NOTE, queues LINE, writes BODY and sets CARD, and returns the refusal or ''."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")
         raise ValueError(f"story #{n} cannot move from {was} to {to}")
+    if was == "owner-waits" and to != "owner-waits" and (reason or text):  # the owner answered, or the cause cleared
+        closed = close_lines(io.slug, n, ("settle", "settle-again", "groom") if to == "closed" else ("policy-stop",), reason, text)
+        if to == "closed":
+            return closed
     if to in ("open", "settled", "owner-waits") and was in ("open", "stopped", "settled", "owner-waits"):
         return settle_write(story, note, line, body, card)
     if to == "claimed":

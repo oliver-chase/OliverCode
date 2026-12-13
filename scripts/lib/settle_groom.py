@@ -33,7 +33,8 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
     """Queue the owner's question about story n with the groom's recommendation, and change nothing else (#1667)."""
     if why := unsafe(f"{question} {recommend}", repo):
         return f"Not asked about #{n}, since {why}."
-    drain_io.queue(io, "groom", n, f"Story #{n} needs your decision: {question}", recommend=recommend, waits=f"#{n}")
+    move(Story(io, n, "open"), "owner-waits", "the backlog groom",
+         line={"kind": "groom", "n": n, "step": f"Story #{n} needs your decision: {question}", "recommend": recommend, "waits": f"#{n}"})
     return f"Asked the owner about #{n}: {question}"
 
 

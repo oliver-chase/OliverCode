@@ -7,13 +7,14 @@ import io
 import json
 import os
 import time
+import types
 import unittest
 from unittest import mock
 
 from _support import HomeCase, quiet, scratch_repo, started, temp_dir
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake heads down run and the questions it queues
 from lib import board_api, cmd_headsdown, cmd_owner, local_config, maintain, owner_queue, policy, settle_stopped
-from lib import health_standards
+from lib import health_standards, story_state
 from lib.health_standards import stale_hook_text
 
 
@@ -293,6 +294,11 @@ class TestClosedStoryLines(HomeCase):
         answers = [i["answer"] for i in owner_queue.items() if i["status"] == "done"]
         self.assertEqual(2, sum("Closed: the story it waits on is closed" in a for a in answers))
         self.assertEqual([], owner_queue.open_items())
+
+    def test_an_answer_closes_only_the_policy_stop_line_of_its_story(self):
+        for key in ("policy-stop:o/r#2", "groom:o/r#2"): owner_queue.add("s1", "Story #2 waits", key=key)
+        story_state.move(story_state.Story(types.SimpleNamespace(slug="o/r"), 2, "owner-waits"), "settled", "test", reason="Answered.")
+        self.assertEqual(["groom:o/r#2"], [i["key"] for i in owner_queue.open_items()])
 
     def test_an_after_landing_step_stays_open_when_its_story_closes(self):
         owner_queue.add("s1", "After-landing step pending for story #3: run check",

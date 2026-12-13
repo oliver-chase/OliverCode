@@ -413,9 +413,7 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
     reply = review_with(JUDGE_BRIEF, tail)
     if question and reply["verdict"] != "none" and parse(reply["text"]):
         repo.setdefault("answers", []).append(question["id"])  # no verdict keeps it for later
-        for item in owner_queue.open_items():
-            if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the ask the owner has answered
-                owner_queue.close(item["id"], f"Answered with owner step #{question['id']}.")
+        move(Story(io, n, "owner-waits"), "settled", "the settle pass", reason=f"Answered with owner step #{question['id']}.")  # closes the ask the owner has answered
     outcome, posted = act(repo, io, issue, rows, comments, reply, second,
                           question["answer"] if question else "")
     return outcome, posted, limited

@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -532,13 +533,13 @@ def check_job_python(agents: Path | None = None) -> list[Problem]:
 def close_resolved() -> int:
     """Close each open owner question whose story closed on GitHub, except after-landing steps, which the owner runs after the story closes. Returns how many closed."""
     from lib import owner_queue, settle_stopped
+    from lib.story_state import Story, move
     done = 0
     for item in owner_queue.items():
         key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
         if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
                 and key and board_api.epic_state(key[1], int(key[2])) == "closed"):
-            owner_queue.close(item["id"], answer="Closed: the story it waits on is closed")
-            done += 1
+            done += move(Story(types.SimpleNamespace(slug=key[1]), int(key[2]), "owner-waits"), "closed", "maintenance", text="Closed: the story it waits on is closed")  # shortcut: the move reads only the slug, so no Io is built, upgrade when a move out of owner-waits writes a card
     return done
 
 
