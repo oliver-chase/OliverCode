@@ -539,14 +539,24 @@ class TestBugIntake(unittest.TestCase):
 
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
         for reply in (BODY, BODY.replace("Fit: reuses scripts/lib/a.py.\n\n", "")):
-            body = bug_intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
+            body = bug_intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1]
             self.assertEqual([], check_body(body, files=True, fit=True))
             self.assertEqual(1, body.count("Fit:"))
         for form in ("**Blocked by:** #12", "- Blocked by: #12", "Blocked by: none."):  # #2148: the drain's pattern reads the same lines
             with self.subTest(form=form):
                 self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, fit=True))
-        self.assertIn("Priority: P1.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])  # a staging CI story is P1
-        self.assertIn("Priority: P2.", bug_intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
+        self.assertIn("Priority: P1.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1])  # a staging CI story is P1
+        self.assertIn("Priority: P2.", bug_intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1])
+
+    def test_the_repairs_line_names_the_story_of_the_newest_commit_that_changed_the_root_cause(self):  # #3028
+        rest = "Root cause: scripts/lib/bug_intake.py::bugs\nFit: none."
+        with mock.patch.object(bug_intake.gitfiles, "out", return_value="Fix the reader (#3001)\n"):
+            self.assertEqual("Repairs: #3001", bug_intake.repaired_by(Path("/r"), rest))
+            self.assertIn("Repairs: #3001", bug_intake.story_text(rest, {"branch": "", "sig": "s", "text": "t"}, 5,
+                                                                  bug_intake.repaired_by(Path("/r"), rest))[1])
+        with mock.patch.object(bug_intake.gitfiles, "out", return_value="Add the reader\n"):
+            self.assertTrue(bug_intake.repaired_by(Path("/r"), rest).startswith("Repairs: none found, because"))
+        self.assertTrue(bug_intake.repaired_by(Path("/r"), "Fit: none.").startswith("Repairs: none found, because"))
 
 
 class TestIntakeWritesAreCounted(unittest.TestCase):

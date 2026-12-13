@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
@@ -28,22 +27,25 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     ok = out and out.returncode == 0 and out.stdout.strip().isdigit()
     return int(out.stdout.strip()) if ok else None
-def rework(slug: str, stories: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Split landed STORIES ({story, at, cost}) into those a later story of SLUG names, and those none does. gh's unanswered ones are in neither."""
-    # shortcut: any later story whose text has the number counts, Blocked by lines included, upgrade to a fix-line match when a groom needs it
+def repair_issues(slug: str, since: str) -> list[dict] | None:
+    """SLUG's issues made on or after the day SINCE, as {number, made, repairs}: repairs are the stories their Repairs line names. None when gh cannot answer."""
+    got = cmd_dispatch.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .body // \"\"] | @json",
+                           "-f", f"q=is:issue repo:{slug} created:>={since}", "-f", "per_page=100"])
+    if got.returncode != 0:
+        return None
+    return [{"number": n, "made": made, "repairs": intake.repairs(body)}
+            for n, made, body in (json.loads(line) for line in got.stdout.splitlines() if line.startswith("["))]
+
+
+def rework(issues: list[dict] | None, stories: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split landed STORIES ({story, at, cost}) into those a later issue of ISSUES names in its Repairs line, and those none does.
+    None for ISSUES, when gh could not answer, leaves every story in neither."""
     fixed, clean = [], []
-    if not stories:
+    if issues is None:
         return fixed, clean
-    first = min(figures.day(s["at"]) for s in stories)
-    got = cmd_dispatch.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .title, .body // \"\"] | @json",
-                           "-f", f"q=is:issue repo:{slug} created:>={first}", "-f", "per_page=100"])
-    if got.returncode != 0:  # unanswered stays in neither
-        return fixed, clean
-    issues = [json.loads(line) for line in got.stdout.splitlines() if line.startswith("[")]
     for s in stories:
         number = int(s["story"].rsplit("-", 1)[-1])
-        named = re.compile(rf"#{number}(?!\d)")
-        later = any(n != number and made >= figures.day(s["at"]) and named.search(f"{title} {body}") for n, made, title, body in issues)
+        later = any(i["number"] != number and i["made"] >= figures.day(s["at"]) and number in i["repairs"] for i in issues)
         (fixed if later else clean).append(s)
     return fixed, clean
 def save_day(day: str, rows: list[dict] | None = None) -> dict:
@@ -179,7 +181,13 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
                 [r for _, r in stops if first <= figures.epoch(r.get("at")) < last])
             parts = figures.split_lines(split["repos"][slug], split["chats"])
             lines += ["This machine:", *(f"- {line}" for line in shown), *parts]
-    return lines + ["", *figures.rework_lines(*rework(slug, stories)), "", *_chat_lines(every, start, now)]
+    prior_start = midnight(2 * days - 1)  # the week before the window, read from the same issues
+    issues = repair_issues(slug, figures.day(prior_start))
+    fixed, clean = rework(issues, [s for s in stories if start <= s["at"] < now])
+    before = rework(issues, [s for s in stories if prior_start <= s["at"] < start])
+    made = [i["made"] for i in issues or [] if i["repairs"]]
+    measurable = bool(made) and min(made) <= figures.day(now - 86400 * figures.TREND_DAYS)
+    return lines + ["", *figures.rework_lines(fixed, clean, before, measurable), "", *_chat_lines(every, start, now)]
 
 
 def _closed(slug: str, first: float) -> str:

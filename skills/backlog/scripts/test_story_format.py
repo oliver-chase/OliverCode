@@ -229,14 +229,18 @@ class ChangePlan(unittest.TestCase):
 
     def test_each_plan_problem_is_named(self):
         tests = "Tests: add test_story_format.py, one case"
+        repair, repro = f"Change: repair {self.FILE}::main, one check", "Reproduced: `python3 check_story_format.py` printed only coverage complaints"
         rows = {
             "no plan at all": (("Look into the checker.",), ["Change line", "Tests line"]),
             "a change that exists passes": ((f"Change: edit {self.FILE}::main, one check", tests), []),
             "a change naming code that is not there": ((f"Change: edit {self.FILE}::no_such_name, one check", tests), [f"Change: edit {self.FILE}"]),
             "new on a file that already exists": ((f"Change: new {self.FILE}::main, one check", tests), [f"Change: new {self.FILE}"]),
-            "a repair with no reproduced line": ((f"Change: repair {self.FILE}::main, one check", tests), ["Reproduced line"]),
-            "a repair with its reproduced line": ((f"Change: repair {self.FILE}::main, one check", tests,
-                                                   "Reproduced: `python3 check_story_format.py` printed only coverage complaints"), []),
+            "a repair with no reproduced line": ((repair, tests), ["Reproduced line", "Repairs line"]),
+            "a repair with its reproduced line and no repairs line": ((repair, tests, repro), ["Repairs line"]),
+            "a repair with its reproduced and repairs lines": ((repair, tests, repro, "Repairs: #3001"), []),
+            "a repair that names no story it found the fault in": ((repair, tests, repro,
+                                                                    "Repairs: none found, because no commit changed the line"), []),
+            "a mention of a story in Blocked by is no repairs line": ((repair, tests, repro, "Blocked by: #3001"), ["Repairs line"]),
         }
         for name, (lines, expect) in rows.items():
             with self.subTest(name), mock.patch.object(sf, "recent_repairs", return_value=[]):
@@ -244,7 +248,7 @@ class ChangePlan(unittest.TestCase):
 
     def test_a_third_repair_of_one_function_is_a_rewrite(self):
         """A function repaired twice in 30 days is refused a repair, unless the story rewrites the job or is an urgent P0 naming the rewrite."""
-        change = (f"Change: repair {self.FILE}::main, one check", self.TESTS_LINE, "Reproduced: `python3 x.py` printed a wrong line")
+        change = (f"Change: repair {self.FILE}::main, one check", self.TESTS_LINE, "Reproduced: `python3 x.py` printed a wrong line", "Repairs: #3001")
         rows = {
             "a third repair": ((), ["Change: repair " + self.FILE + "::main"], ["Fix a", "Fix b"]),
             "a first repair": ((), [], []),

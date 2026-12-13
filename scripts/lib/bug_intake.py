@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, open_issues
+from lib import agent_loop, cmd_owner, failure_log, gitfiles, open_issues
 from lib.slowdowns import (
     close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
@@ -122,16 +122,28 @@ def format_failure(problems: list) -> str:
     return f"the story fails the format check ({', '.join(part for part, _ in problems)})"
 
 
-def story_text(rest: str, candidate: dict, epic: int) -> tuple[str, str]:
+def story_text(rest: str, candidate: dict, epic: int, repairs: str) -> tuple[str, str]:
     """(title, body): the reader's story with the lines the runner owns: the second-opinion result, a Fit line when the reader wrote none,
-    Epic, Blocked by and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
+    Epic, Blocked by, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
     title = re.search(r"^Title:\s*(.+)$", rest, re.M)
-    body = re.sub(r"^Title:.*\n?", "", rest, flags=re.M).strip()
+    body = re.sub(r"^(?:Title:|[ \t*-]*Repairs:).*\n?", "", rest, flags=re.M).strip()
     body = re.sub(r"^(\W*Existing coverage checked:.*)$", r"\1 Second opinion skipped: bug intake's one fresh reader wrote this story.", body, count=1, flags=re.M)
     if not re.search(r"^\W*Fit:", body, re.M):
         body += "\n\nFit: the smallest change at the root cause, in the code that exists."
-    tail = f"\n\nEpic: #{epic}\nBlocked by: none.\nPriority: {'P1' if candidate['branch'] or 'series' in candidate else 'P2'}.\n\nFound by bug intake ({candidate['sig']}):\n{candidate['text']}\n"
+    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{repairs}\nPriority: {'P1' if candidate['branch'] or 'series' in candidate else 'P2'}."
+            f"\n\nFound by bug intake ({candidate['sig']}):\n{candidate['text']}\n")
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
+
+
+def repaired_by(repo: Path, rest: str) -> str:
+    """The Repairs line for a story whose Root cause function is in REPO: the story named in the subject of the newest commit that changed that function.
+    shortcut: the newest commit that changed the function stands for the one that introduced the fault, upgrade to blame on the faulty line when a reader gives one."""
+    named = root_cause(rest)
+    if not named:
+        return "Repairs: none found, because the story names no Root cause function."
+    subject = gitfiles.out(repo, "log", "-n", "1", "-s", "--format=%s", f"-L:{named[1].split('.')[-1]}:{named[0]}")
+    number = re.search(r"\(#(\d+)\)\s*$", subject)
+    return f"Repairs: #{number.group(1)}" if number else "Repairs: none found, because the newest commit that changed the function names no story."
 
 
 def own_code(root: Path, rest: str) -> bool:
@@ -145,14 +157,24 @@ def own_code(root: Path, rest: str) -> bool:
     return (OC_ROOT / path).exists() and not (root / path).exists()
 
 
+ROOT_CAUSE = re.compile(r"^\W*Root cause:\s*`?([^\s`:]+)::([\w.]+)", re.M)
+
+
+def root_cause(rest: str) -> tuple[str, str] | None:
+    """(file, function) the story's Root cause line names, or None when it names none."""
+    m = ROOT_CAUSE.search(rest)
+    return m.groups() if m else None
+
+
 def rewrite_ask(root: Path, rest: str) -> str:
     """What to tell the reader when its story's Root cause function was repaired twice in the last 30 days and the story is no rewrite, else ''."""
-    m = re.search(r"^\W*Root cause:\s*`?([^\s`:]+)::([\w.]+)", rest, re.M)
-    if not m:
+    cause = root_cause(rest)
+    if not cause:
         return ""
+    path, function = cause
     from check_story_format import needs_rewrite  # noqa: PLC0415
-    count = needs_rewrite(OC_ROOT if own_code(root, rest) else root, m.group(1), m.group(2).split(".")[-1], rest)
-    return (f"\n\nYour story's root cause, {m.group(2)} in {m.group(1)}, was repaired {count} times in the last 30 days. Write the story again as a rewrite "
+    count = needs_rewrite(OC_ROOT if own_code(root, rest) else root, path, function.split(".")[-1], rest)
+    return (f"\n\nYour story's root cause, {function} in {path}, was repaired {count} times in the last 30 days. Write the story again as a rewrite "
             "of the whole job it does, with a line `Rewrite: <the job, whole>`, and not as a smaller patch.") if count else ""
 
 
@@ -230,7 +252,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     def draft(c: dict, rest: str, where: Path) -> dict:
         """The entry fields of the reader's story for repo WHERE, whose epic is #0 until that repo names an errorEpic."""
         found = epic_of(where, root, gh, asked=asked)
-        title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0)
+        title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0, repaired_by(where, rest))
         return {"repo": str(where), "title": title, "body": body}
 
     def format_problems(entry: dict) -> list:

@@ -321,8 +321,12 @@ def plan_problems(body, root):
             problems.append((f"Change: repair {path}::{last}",
                              f"it was repaired {count} times in {REPAIR_DAYS} days: ask for a rewrite of the whole job with a `Rewrite:` line, "
                              "or for a P0 add `Temporary: <the patch>, until #<the rewrite story>`"))
-    if any(verb.lower() == "repair" for verb, _, _, _ in changes) and not REPRODUCED_LINE.search(body):
-        problems.append(("Reproduced line", "a `repair` change needs `Reproduced: `COMMAND` and what it printed`"))
+    if any(verb.lower() == "repair" for verb, _, _, _ in changes):
+        if not REPRODUCED_LINE.search(body):
+            problems.append(("Reproduced line", "a `repair` change needs `Reproduced: `COMMAND` and what it printed`"))
+        if not intake.REPAIRS_LINE.search(body):
+            problems.append(("Repairs line", "a `repair` change needs `Repairs: #<number>` naming the story that introduced the fault, "
+                                             "or `Repairs: none found, because ...`, as in " + TEMPLATE))
     if not TESTS_LINE.search(body):
         problems.append(("Tests line", "add `Tests: none, because ...`, `Tests: add FILE, the "
                          "case` or `Tests: new FILE, because ...`"))

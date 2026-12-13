@@ -269,6 +269,44 @@ class TestRunReport(unittest.TestCase):  # #1662
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
 
 
+class TestRework(unittest.TestCase):  # #3028
+    AT = 1_800_000_000.0  # 2027-01-15
+    LATER = "2027-02-01"
+
+    def stories(self, *numbers):
+        return [{"story": f"story-{n}", "at": self.AT, "cost": 1.0} for n in numbers]
+
+    def answered(self, *bodies):
+        """What repair_issues reads from GitHub for issues made after the story, one per BODIES."""
+        lines = [json.dumps([100 + n, self.LATER, body]) for n, body in enumerate(bodies)]
+        with mock.patch.object(report_days.cmd_dispatch, "gh", return_value=mock.Mock(returncode=0, stdout="\n".join(lines))):
+            return report_days.repair_issues("o/r", "2027-01-01")
+
+    def test_a_later_story_whose_repairs_line_names_a_story_counts_it_as_repaired(self):
+        fixed, clean = report_days.rework(self.answered("Repairs: #5\n\nDo a thing."), self.stories(5))
+        self.assertEqual(["story-5"], [s["story"] for s in fixed])
+        self.assertEqual([], clean)
+
+    def test_a_later_story_that_only_mentions_a_story_is_no_repair(self):
+        fixed, clean = report_days.rework(self.answered("Blocked by: #5\n\nSee #5 and Repairs of an older story."), self.stories(5))
+        self.assertEqual([], fixed)
+        self.assertEqual(["story-5"], [s["story"] for s in clean])
+
+    def test_a_story_that_names_none_found_and_an_unanswered_read_are_not_repairs(self):
+        fixed, clean = report_days.rework(self.answered("Repairs: none found, because no commit changed the line"), self.stories(5))
+        self.assertEqual(([], ["story-5"]), ([s["story"] for s in fixed], [s["story"] for s in clean]))
+        self.assertEqual(([], []), report_days.rework(None, self.stories(5)))  # gh could not answer
+
+    def test_the_figure_sets_this_week_against_the_week_before_and_waits_a_week_for_a_trend(self):
+        fixed, clean = self.stories(1), self.stories(2, 3, 4, 7)
+        before = (self.stories(5), self.stories(6, 8))
+        lines = figures.rework_lines(fixed, clean, before, True)
+        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%), the week before: 1 of 3 (33%).", lines)
+        lines = figures.rework_lines(fixed, clean, before, False)
+        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%).", lines)
+        self.assertIn("- The trend is not measurable yet: fewer than 7 days of Repairs lines.", lines)
+
+
 class TestReportDays(HomeCase):
     DAY = "2026-12-07"
 

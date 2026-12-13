@@ -59,6 +59,9 @@ AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator 
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
+# the one reader of the Repairs line: the story that introduced the fault a repair fixes, or none found, with why
+REPAIRS_LINE = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:(?:[\w.-]+/[\w.-]+)?#\d+\b|none found,?\s+because\s+\w)", re.I | re.M)
+REPAIRS_NUMBER = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:[\w.-]+/[\w.-]+)?#(\d+)\b", re.I | re.M)
 
 
 def named_blockers(body: str, slug: str) -> set[int]:
@@ -85,6 +88,11 @@ def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str
         kept.append(f"#{add}")
     new = ", ".join(kept) + "." if kept else "none."
     return body[:line.start(1)] + new + body[line.end(1):], old, new
+
+
+def repairs(body: str) -> list[int]:
+    """The story numbers the body's Repairs line names: [] for `Repairs: none found, because ...` and for a body with no such line."""
+    return [int(n) for n in REPAIRS_NUMBER.findall(body or "")]
 
 
 def is_rewrite(body: str) -> bool:
