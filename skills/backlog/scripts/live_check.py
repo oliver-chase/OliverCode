@@ -46,8 +46,14 @@ def installed_root():
         return None
 
 
+def patch_landed(root, branch, commit):
+    """True when `branch` holds a commit with `commit`'s patch ID: a rewritten commit has a new ID but the same patch, which `git cherry` marks "-"."""
+    return gitfiles.run(root or ".", "cherry", branch, commit, f"{commit}^").stdout.startswith("-")
+
+
 def _missing(oc, commits):
-    return [c for c in commits if gitfiles.run(oc, "merge-base", "--is-ancestor", c, "HEAD").returncode != 0]
+    return [c for c in commits if gitfiles.run(oc, "merge-base", "--is-ancestor", c, "HEAD").returncode != 0
+            and not patch_landed(oc, "HEAD", c)]
 
 
 def run_update(oc):

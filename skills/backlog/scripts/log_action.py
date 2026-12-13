@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 from lib import agent_loop, backlog_setup, gh_budget, repo_name_guard  # noqa: E402
+from live_check import patch_landed  # noqa: E402
 
 ROLES = ("builder", "claim")
 CLAIM_HOURS = 2
@@ -99,9 +100,7 @@ def commit_pushed(commit, root=None):
     accepted = {base} if head else {"origin/main", "origin/master", "origin/develop"}
     if (engine := agent_loop.setting("engineBranch")) and agent_loop.is_engine_repo(root or "."):
         accepted.add(f"origin/{engine}")
-    # a rewritten commit has a new ID but the same patch ID: `git cherry` marks it "-" when an accepted branch holds that patch
-    landed = lambda branch: subprocess.run(git + ["cherry", branch, commit, f"{commit}^"], capture_output=True, text=True).stdout.startswith("-")
-    if not (holds & accepted) and not any(landed(branch) for branch in sorted(accepted)):
+    if not (holds & accepted) and not any(patch_landed(root, branch, commit) for branch in sorted(accepted)):
         return f"commit {commit} is not on {base}; push it first: git push origin HEAD:{base.removeprefix('origin/')}"
     return None
 

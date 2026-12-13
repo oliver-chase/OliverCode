@@ -116,3 +116,20 @@ class LiveCheck(unittest.TestCase):
         reason, proof = lc.live_check([c], oc, update=lambda o: None)
         self.assertIn("even after `olivercode update`", reason)
         self.assertIsNone(proof)
+
+    def test_a_rewritten_commit_passes_only_when_the_checkout_holds_its_patch(self):
+        for holds_patch in (True, False):
+            with self.subTest(holds_patch=holds_patch):
+                oc = self.fresh_oc()
+                c = self.commit(oc, "docs/a.md", "x")
+                self.git(oc, "reset", "-q", "--hard", "HEAD~1")
+                if holds_patch:
+                    (oc / "docs" / "a.md").write_text("x")
+                else:
+                    (oc / "docs" / "a.md").write_text("y")
+                self.git(oc, "add", "."); self.git(oc, "commit", "-q", "-m", "rewritten")  # a new message gives a new commit ID
+                self.assertNotEqual(self.git(oc, "rev-parse", "HEAD"), c)
+                reason, _ = lc.live_check([c], oc, update=lambda o: None)
+                self.assertEqual(reason is None, holds_patch)
+                if not holds_patch:
+                    self.assertIn("olivercode update", reason)
