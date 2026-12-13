@@ -34,8 +34,9 @@ prints once; it refuses nothing
 - For a rewrite story, first read the area's history (`git log --stat -- FILES`), list what each \
 commit added in code and tests, then write each behavior once as one design
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
-{check}- Report the branch, the commits, and anything you skipped or did not check, with its risk
+{check}{layers}- Report the branch, the commits, and anything you skipped or did not check, with its risk
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
+LAYER_RULE = "- This repo has docs/LAYERS.json: a new module goes in a layer there, and before you commit run `python3 scripts/lib/layer_check.py .` and fix what it prints\n"
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
 WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
@@ -69,9 +70,10 @@ def check_rule(body: str) -> str:
     return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
 
 
-def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str:
+def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None) -> str:
     """The one brief a headless builder gets, for the drain (#877): the story, what it names, and rules that end at the commit.
-    `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped."""
+    `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped.
+    `repo` is the worktree the builder works in; a repo with docs/LAYERS.json gets the layer rule (#3078)."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story),
                                     intake.is_rewrite(story.get("body")))
@@ -80,7 +82,8 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    rules = HEADLESS_RULES.format(measure=MEASURE, n=n, model=model, check=check_rule(body))
+    layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
+    rules = HEADLESS_RULES.format(measure=MEASURE, n=n, model=model, check=check_rule(body), layers=layers)
     added = extras + chr(10) if extras else ""
     text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:

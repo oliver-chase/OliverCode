@@ -639,7 +639,7 @@ class Io:
             print(f"#{n}: {reason}", flush=True)
             return {"done": False, "fatal": True, "reason": reason}
         extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree), cmd_dispatch.comment_section(comments)) if part)
-        brief = cmd_dispatch.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding
+        brief = cmd_dispatch.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))), repo=worktree)  # a restart keeps the resume note and its finding
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
         rewrite = intake.is_rewrite(issue.get("body"))  # the body only, so a comment in the brief starts no rewrite

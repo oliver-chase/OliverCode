@@ -165,6 +165,14 @@ class TestBriefRules(unittest.TestCase):
                 self.assertIn(line, brief)
                 self.assertNotIn(absent, brief)
 
+    def test_a_repo_with_a_layer_list_gets_the_layer_check_rule_and_one_without_gets_none(self):
+        layer_line = "run `python3 scripts/lib/layer_check.py .` and fix what it prints"
+        repo = temp_dir(self)
+        self.assertNotIn(layer_line, cmd_dispatch.headless_brief(77, STORY, repo=repo))
+        (repo / "docs").mkdir()
+        (repo / "docs" / "LAYERS.json").write_text("{}", encoding="utf-8")
+        self.assertIn(layer_line, cmd_dispatch.headless_brief(77, STORY, repo=repo))
+
 
 if __name__ == "__main__":
     unittest.main()
