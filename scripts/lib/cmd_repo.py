@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import sys
 from pathlib import Path
 
 from lib.cli import require_dir
@@ -380,7 +381,7 @@ def command_policy(argv: list[str]) -> int:
 
 
 def command_gh_limit(argv: list[str]) -> int:
-    """`olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]`: the shared GitHub rate-limit hold and what each session spent."""
+    """`olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue|run -- gh ...]`: the shared GitHub rate-limit hold and what each session spent."""
     from lib import cmd_ghreplay, gh_budget, gh_cost
     if argv == ["clear"]:
         gh_budget.clear()
@@ -392,6 +393,11 @@ def command_gh_limit(argv: list[str]) -> int:
     if argv[:3] == ["queue", "--", "gh"]:
         print(f"Queued. {gh_budget.enqueue(argv[2:])} gh command(s) wait for the GraphQL reset.")
         return 0
+    if argv[:3] == ["run", "--", "gh"]:  # for shell files: the same door every Python caller uses
+        done = gh_budget.run(argv[3:], refuse=True)
+        sys.stdout.write(done.stdout or "")
+        sys.stderr.write(done.stderr or "")
+        return done.returncode
     if argv == ["replay"]:
         report = cmd_ghreplay.run()
         if report:  # an idle run prints nothing, so the launchd log holds only the runs that did work
@@ -400,7 +406,7 @@ def command_gh_limit(argv: list[str]) -> int:
     if argv in (["--schedule"], ["--unschedule"]):
         return cmd_ghreplay.schedule(argv == ["--schedule"])
     if argv:
-        print("Usage: olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]")
+        print("Usage: olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue|run -- gh ...]")
         return 1
     why = gh_budget.refusal()
     print(why or "No GitHub rate-limit hold is on.")

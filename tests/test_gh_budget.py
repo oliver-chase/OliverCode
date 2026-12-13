@@ -1,6 +1,7 @@
 """Tests for the shared GitHub rate-limit budget: scripts/lib/gh_budget.py, its cost ledger gh_cost.py and the gh_guard and gh_watch hooks."""
 
 import fcntl
+import io
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from unittest import mock
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_ghreplay, failure_log, gh_budget, gh_cost  # noqa: E402
+from lib import cmd_ghreplay, cmd_repo, failure_log, gh_budget, gh_cost  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -768,6 +769,35 @@ class TestReplay(Isolated):
             gh_budget.replay(run=lambda a, c: calls.append(a[-1]) or limited)
         self.assertEqual(["1"], calls)
         self.assertEqual([("1", None), ("2", None)], [(row["argv"][-1], row.get("attempts")) for row in self.rows()])
+
+
+class TestRun(Isolated):
+    """gh_budget.run is the one door: it refuses while a hold is on, records a write, and turns a hang or a missing gh into a failed result."""
+
+    def test_a_hold_refuses_a_call_before_it_is_sent_and_a_failure_to_run_is_a_failed_result(self):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as sent:
+            gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
+            self.assertIn("GraphQL rate limit", gh_budget.run(["issue", "close", "1"], refuse=True).stderr)
+            self.assertEqual("ok", gh_budget.run(["api", "repos/o/r"], refuse=True).stdout)  # REST is not held
+            self.assertEqual(1, sent.call_count)
+        for failure, text in ((subprocess.TimeoutExpired("gh", 5), "timed out after 5s"), (FileNotFoundError("gh"), "could not run")):
+            with self.subTest(text=text), mock.patch.object(subprocess, "run", side_effect=failure):
+                done = gh_budget.run(["api", "user"], timeout=5)
+                self.assertEqual(1, done.returncode)
+                self.assertIn(text, done.stderr)
+
+    def test_a_write_is_recorded_in_its_lane_and_a_lane_of_none_records_nothing(self):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            gh_budget.run(["issue", "close", "1"], lane=None)
+            self.assertFalse((self.home / "gh-writes.json").exists())
+            gh_budget.run(["issue", "close", "1"], lane="drain")
+        self.assertTrue((self.home / "gh-writes.json").exists())
+
+    def test_the_gh_limit_run_command_prints_the_result_and_returns_its_code(self):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3, "out\n", "err\n")) as sent, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(3, cmd_repo.command_gh_limit(["run", "--", "gh", "api", "user"]))
+        self.assertEqual((["gh", "api", "user"], "out\n", "err\n"), (sent.call_args.args[0], out.getvalue(), err.getvalue()))
 
 
 class TestResourceHold(Isolated):

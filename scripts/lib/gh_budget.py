@@ -36,6 +36,7 @@ except ImportError:  # loaded bare, with scripts/lib on the path
     from failure_log import home
 
 HOLD_SECONDS = 1200
+GH_TIMEOUT = 120  # seconds before a gh call fails, so a hung call cannot stall an unattended run (#2435)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -117,7 +118,10 @@ def _guard():
 
 def _rate_limit(jq: str) -> list[str]:
     """The fields JQ picks from `gh api rate_limit`, which costs nothing."""
-    return subprocess.run(["gh", "api", "rate_limit", "--jq", jq], capture_output=True, text=True, timeout=5, check=True).stdout.split()
+    done = run(["api", "rate_limit", "--jq", jq], lane=None, timeout=5)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or "gh api rate_limit failed")
+    return done.stdout.split()
 
 
 def _fetch_rates() -> dict:
@@ -257,7 +261,24 @@ def _to_owner(argv: list[str], err: str) -> bool:
 
 
 def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, cwd=cwd if os.path.isdir(cwd) else None, capture_output=True, text=True, timeout=120)
+    return run(argv[1:], lane=None, cwd=cwd if os.path.isdir(cwd) else None)  # the replay counted the write before it sent
+
+
+def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None) -> subprocess.CompletedProcess:
+    """The one runner of `gh ARGS`. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
+    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), and nothing is recorded.
+    Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
+    if refuse:
+        if why := refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql"):
+            return subprocess.CompletedProcess(args, 1, "", why)
+    elif lane is not None:
+        record_if_write(["gh", *args], lane)
+    try:
+        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", f"gh timed out after {timeout}s")
+    except OSError as exc:
+        return subprocess.CompletedProcess(args, 1, "", f"gh could not run: {exc}")
 
 
 def sends_a_write(argv: list[str]) -> bool:
