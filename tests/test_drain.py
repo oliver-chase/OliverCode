@@ -187,6 +187,18 @@ class DrainCase(Patched):
         self.assertFalse(reread[0])  # the pick at the start keeps the shared board copy
         self.assertEqual(1, out.count("Skipped #2"))
 
+    def test_a_story_closed_during_its_build_stops_its_builder_and_saves_its_work(self):  # #3113
+        io = FakeIo([issue(1)], cap=1)
+        io.save_work = lambda wt, n: io.kept.append(("saved", n)) or ["f.py"]
+        def build(i, wt, note):
+            io.issues.clear()  # the next live read finds the story gone from the open stories
+            return {"done": False, "stopped": io.halts[1].wait(5), "reason": "stopped", "tokens": 0, "summary": ""}
+        io.build = build
+        with mock.patch.object(cmd_drain, "RECHECK", 0.02):
+            _, _, st = self.run_drain(io)
+        self.assertIn(("saved", 1), io.kept)
+        self.assertEqual([], st["closed"])
+
     def test_committed_stories_stack_validate_once_and_land_together(self):  # #1317
         io = FakeIo([issue(1), issue(2), issue(3)], cap=3)
         _, _, st = self.run_drain(io)

@@ -211,8 +211,8 @@ class _Run:
                 self.closed = True
         _active.discard(self)
 
-    def watch(self, proc: subprocess.Popen, timeout: float | None) -> None:
-        """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit. While it runs, end each process
+    def watch(self, proc: subprocess.Popen, timeout: float | None, stop: threading.Event | None = None) -> None:
+        """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit or `stop` is set. While it runs, end each process
         whose parent ended, such as a test loop a finished command left behind, and leave the command and everything with a live parent."""
         deadline = None if timeout is None else monotonic() + timeout
         while True:
@@ -220,8 +220,10 @@ class _Run:
             if left is not None and left <= 0:
                 proc.timed_out = True
                 break
+            if stop and stop.is_set():
+                break
             try:
-                proc.wait(LOOK if left is None else min(LOOK, left))
+                proc.wait(min(LOOK, 1.0 if stop else LOOK, *([] if left is None else [left])))
                 break
             except subprocess.TimeoutExpired:
                 with self.lock:
@@ -279,10 +281,10 @@ def _current_python(env: dict, folder: str) -> dict:
 
 
 @contextlib.contextmanager
-def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, **kw):
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, **kw):
     """subprocess.Popen inside a run folder of its own. `timed_out` on the process is True once the run passed `timeout` seconds and was stopped.
     After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run.
-    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711). `folder` is one `make_folder` made, which the run uses and removes."""
+    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711). `folder` is one `make_folder` made, which the run uses and removes. Setting `stop` ends the run as the limit does."""
     with _signals_unwind():
         run_ = None
         try:
@@ -295,7 +297,7 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
                 proc.timed_out = False
                 run_.proc = proc
-            threading.Thread(target=run_.watch, args=(proc, timeout), daemon=True).start()
+            threading.Thread(target=run_.watch, args=(proc, timeout, stop), daemon=True).start()
             with proc:
                 try:
                     yield proc
@@ -308,9 +310,9 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 raise SystemExit("The runner is stopping, so the run has no result.")
 
 
-def run(argv: list[str], timeout: float | None = None, folder: str | None = None, **kw) -> subprocess.CompletedProcess:
+def run(argv: list[str], timeout: float | None = None, folder: str | None = None, stop: threading.Event | None = None, **kw) -> subprocess.CompletedProcess:
     """subprocess.run inside a run folder of its own. Raises subprocess.TimeoutExpired once the run passed `timeout` seconds and was stopped."""
-    with popen(argv, timeout=timeout, folder=folder, **kw) as proc:
+    with popen(argv, timeout=timeout, folder=folder, stop=stop, **kw) as proc:
         out, err = proc.communicate(timeout=None if timeout is None else timeout + DRAIN)
     if proc.timed_out:
         raise subprocess.TimeoutExpired(argv, timeout, out, err)

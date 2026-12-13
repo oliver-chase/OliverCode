@@ -681,6 +681,8 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         began = time.time()
         try:
             reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name, schema=schema)
+        except model.ModelStopped:  # no verdict and no failure: the caller ends the loop as stopped
+            raise
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             failure = str(exc)
             reply = timed_out(exc, began) if isinstance(exc, model.ModelTimeout) else {"stderr": failure}
@@ -839,6 +841,8 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             claude_session, resumes = exc.session_id, resumes + 1
             prompt = CONTINUE.format(why="it ran past the time limit")
             continue
+        except model.ModelStopped as exc:
+            return failed(str(exc), stopped=True)
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             return failed(str(exc), rounds=max(n - 1, 0))
         reply = {**reply, "resumed": resumes > 0}
@@ -935,8 +939,12 @@ def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: st
     return {"prompt": prompt, "tokens": planned["tokens"], "commits": max(map(int, re.findall(r"(?m)^\W*Commit (\d+)\b", plan)), default=0)}
 
 
+def halted(n: int, tokens: int, summary: str) -> dict:
+    return {"done": False, "stopped": True, "reason": "The story was closed or moved, so no further round starts.", "rounds": n, "tokens": tokens, "summary": summary}
+
+
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
-             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None, warn=None) -> dict:
+             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None, warn=None, stop=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. 'split' marks a struggling story that stops before the hard backstop: a reader
     returned findings a second time, in any wording, which also adds 'held' with the latest finding and 'earlier' with the first. A reader that gave
@@ -949,8 +957,11 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff.
     An L or XL story is planned and the plan read before its first code, once: a branch that holds a commit or a changed file, and a story whose plan
     was already read, start with the build. `post(text)` publishes the plan. `warn()` is called at a builder call's second timeout of the story, and a third
-    ends the loop with 'stuck' and 'timed_out'."""
+    ends the loop with 'stuck' and 'timed_out'.
+    `stop` is an event the drain sets when the story is closed or moved: the call in flight ends and no further round starts, and the result has 'stopped'."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
+    if stop:
+        run = functools.partial(run, stop=stop)
     size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
     if rewrite:
@@ -966,13 +977,18 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
     while True:  # a failure that changed earns another fix session on the same worktree
+        if stop and stop.is_set():
+            return halted(n, tokens, summary)
         spent = SPEND.get(session, 0.0)
         if spent >= BACKSTOP:  # a story whose failures keep changing still ends
             from lib import figures  # lazy: figures imports intake, which imports this module
             return {"done": False, "capped": True, "reason": f"Spend {figures.cost_words(spent)} reached the backstop of ${BACKSTOP:.2f}, so no further round starts.",
                     "rounds": n, "tokens": tokens, "summary": summary}
         if unplanned:
-            planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post, warn)
+            try:
+                planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post, warn)
+            except model.ModelStopped:
+                return halted(n, tokens, summary)
             if "done" in planned:
                 return planned
             prompt, tokens, unplanned, commits = planned["prompt"], planned["tokens"], False, planned["commits"]
@@ -1015,8 +1031,13 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             continue
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
-            outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
-                                 gate, first_finding, so_far, rewrite, held_at, finding_returns)
+            try:
+                outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
+                                     gate, first_finding, so_far, rewrite, held_at, finding_returns)
+            except model.ModelStopped:
+                return halted(n, tokens, summary)
+            if stop and stop.is_set():  # set during validation or the reader: the board no longer wants this story landed
+                return halted(n, tokens, summary)
             if "done" in outcome:
                 return outcome
             tell(f"Round {n}: the reader found a problem. "

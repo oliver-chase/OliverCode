@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 
@@ -65,6 +66,10 @@ class ModelTimeout(ModelError):
         self.session_id = session_id
 
 
+class ModelStopped(ModelError):
+    """The caller set the call's stop signal, so the session was ended before it finished."""
+
+
 def project_settings() -> str:
     """The `--settings` JSON a project-only run takes: only OliverCode's hook entries from the owner's settings file, so the gates and guards still run (#911).
     Where this checkout keeps the memory, it also turns auto memory off unless the owner set it on (#1686).
@@ -99,7 +104,7 @@ def builder_env() -> dict:
 
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
-            system: str = "", model: str = "", resume: str = "", schema: dict | None = None) -> dict:
+            system: str = "", model: str = "", resume: str = "", schema: dict | None = None, stop: threading.Event | None = None) -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings', 'structured'}. `resume` continues an earlier Claude Code session.
     `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
@@ -107,6 +112,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     The call runs inside FENCE with the environment builder_env gives it.
     `schema` is a JSON Schema the reply must fit, and `structured` is the object the CLI returns for it, None when it returns none.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
+    `stop` is an event: once set, the session ends as at the timeout and ModelStopped is raised.
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
     if not shutil.which("claude"):
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
@@ -134,9 +140,11 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         known = str(uuid.uuid4())  # a session id we chose, so a run that times out can still be resumed
         argv += ["--session-id", known]
     try:
-        ran = run_scope.run(argv, folder=folder, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env())
+        ran = run_scope.run(argv, folder=folder, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env(), **({"stop": stop} if stop else {}))
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
+    if stop and stop.is_set():
+        raise ModelStopped("The story was closed or moved, so its session was stopped.")
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],
            "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": None,
            "settings": "project" if project else "current", "structured": None}

@@ -211,6 +211,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     skipped = state["skipped"]  # story number -> the kind of reason the run did not start it
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
+    io.halts = {}
     io.stop_rows = state["stops"]  # a stop through move records its story in the run's state
     io.waiting = state.setdefault("waiting", {})  # a move to close-waits files the landed story here
     hold_waited = False
@@ -268,6 +269,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         state.setdefault("fix", {})[n] = brief
         io.saved.discard(n)
         io.set_card(n, {"status": "In Progress"})  # its stop moved the card to Backlog, and the retry claims again
+        io.halts[n] = threading.Event()
         running[pool.submit(work_story, io, issue, state, enqueue)] = issue
         return True
 
@@ -354,6 +356,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     def reap(finished) -> None:
         for fut in finished:
             issue = running.pop(fut)
+            io.halts.pop(issue["number"], None)
             try:
                 closed, used = fut.result()
             except Exception as exc:  # one crashed worker blocks its own story and the run goes on
@@ -408,7 +411,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 continue
             hold_waited = False
             close_held(io, state, say)
+            fresh = getattr(io, "reread", False)
             issues = io.list_open()
+            if fresh and issues is not None:  # a live read only: the shared copy can be ten minutes old and still show a card this run just moved
+                on_board = {i["number"]: i.get("status") for i in issues}
+                for n in [i["number"] for i in running.values() if on_board.get(i["number"], "closed") != "In Progress"]:
+                    io.halts[n].set()  # its builder's call ends and no round follows, and work_story saves the work
             if issues is None:
                 if running or landing:  # builders and the batch in flight settle first, so no committed story is left claimed
                     step()
@@ -507,6 +515,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
                 state.setdefault("texts", {})[issue["number"]] = text_mark(issue)  # the text its builder was given
+                io.halts[issue["number"]] = threading.Event()
                 running[pool.submit(work_story, io, issue, state, enqueue)] = issue
                 io.last_start = time.monotonic()
                 busy.append(areas)

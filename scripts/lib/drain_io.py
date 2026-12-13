@@ -189,6 +189,7 @@ class Io:
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
+        self.halts: dict[int, threading.Event] = {}  # story number -> the event that ends its builder, set when the board shows the story closed or moved
         self.stop_rows: dict[int, Stop] = {}  # the stories this run stopped, each with its Stop, which the drain's state shares
         self.waiting: dict[int, tuple] = {}  # story number -> (worktree, why, stage) of each landed story the write limit holds, which the drain's state shares
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
@@ -724,7 +725,7 @@ class Io:
             return ""
 
         out = agent_loop.run_loop(task, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
-                                  post=lambda text: self.comment(n, text),
+                                  post=lambda text: self.comment(n, text), stop=self.halts.get(n),
                                   warn=lambda: announce(f"Running long: {story_words(n)} has timed out twice. It stops at the next timeout."))
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)

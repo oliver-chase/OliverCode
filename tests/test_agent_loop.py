@@ -523,6 +523,12 @@ class TestUsageLimit(unittest.TestCase):
         run = Scripted(reply("built"), {**reply("", code=1), "stderr": LIMITS[0]})
         self.assertEqual(4000000000, self.loop(run)["reset"])
 
+    def test_a_reader_stopped_by_a_closed_story_ends_the_loop_as_stopped_not_as_a_failed_reader(self):  # #3113
+        run = Scripted(reply("built"), model.ModelStopped("closed"))
+        out = self.loop(run)
+        self.assertEqual((False, True, 2), (out["done"], out.get("stopped"), len(run.prompts)))
+        self.assertNotIn("reader_failed", out)
+
     def test_another_failure_is_handled_as_any_failed_call(self):
         for message in NOT_LIMITS:
             with self.subTest(message=message):

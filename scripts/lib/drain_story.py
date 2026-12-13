@@ -281,6 +281,9 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         state["sessions"] += 1
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
+        if out.get("stopped"):  # the board closed or moved the story, so its card stays as it is and its work is kept on its branch
+            io.save_work(worktree, n)
+            return False, tokens
         if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report
             report = out.get("summary", "").strip()
             verdict = io.read_report(issue, worktree, report)
