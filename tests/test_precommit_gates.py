@@ -79,7 +79,7 @@ class GateHarness(unittest.TestCase):
     def write(self, relpath, content):
         path = self.tmp / relpath
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_bytes(content) if isinstance(content, bytes) else path.write_text(content, encoding="utf-8")
         return path
 
     def path_without(self, *names):
@@ -173,6 +173,9 @@ PUBLIC = [
     ({}, PII_EXEMPT, {"other.py": HOME_PATH}, 1, []),
     ({}, {}, {**PII_EXEMPT, "fixtures/home.py": HOME_PATH}, 1, []),
     ({}, {}, {".githooks/pre-commit": "# an address such as git@github.com is explained here\n"}, 0, []),
+    # A tracked attribute that marks a text file binary or not diffable hides nothing: the gates read its staged bytes.
+    *[({}, {".gitattributes": attr}, {name: body}, 1, [f"{name}"])
+      for attr in ("*.txt -diff\n", "*.txt binary\n") for name, body in (("leak.txt", "tok=ghp_" + "a" * 36 + "\n"), ("home.txt", HOME_PATH))],
     # Removing a fixture home folder joins its neighbours into an address, which the shared search has to find too.
     ({}, {}, {"a.py": 'P = "/Users/' + 'jane.doe2/work"\n',
               "b.py": 'HOME_DIR = "/Users/' + 'jane"\n',

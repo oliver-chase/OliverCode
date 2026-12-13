@@ -54,6 +54,8 @@ TABLE = [
     row({"docs/who.md": "written by José García Vantrel\n"}, ["docs/who.md:1"],
         user=["José García-Vantrel <anon@example.invalid>"]),
     row({"b.txt": "quillomarr\n"}, ["b.txt:1"], author="Ola Pen <quillomarr@example.invalid>"),
+    # A byte that is not UTF-8 beside the name does not hide it, and the file is named.
+    row({"latin.txt": b"caf\xe9 " + f"{NAME} wrote this\n".encode()}, ["latin.txt:1"]),
     # The remote owner counts, and the project may name its own remote path, package and spaced repo name.
     row({"a.txt": "see acme-widgets here\n"}, ["a.txt:1"], remote="git@github.com:acme-widgets/repo.git"),
     row({"package.json": '{"name": "@acme-widgets/widget-core"}\n',

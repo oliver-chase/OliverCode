@@ -24,8 +24,11 @@ HOOK_ROWS = [
     ([("m.txt", "m\n")], MAIN + ONES, {"ALLOW_BRANCH_PUSH": None}, None, ["!not the default branch"]),
     ([("m.txt", "m\n")], f"(delete) {Z} refs/heads/wip-x {{sha}}", {"ALLOW_BRANCH_PUSH": None}, 0, []),
     # A remote commit this clone lacks is still scanned, and is not called a force push.
-    ([("s.txt", f"tok={TOKEN}\n")], MAIN + ONES, {"ALLOW_FORCE_PUSH": "1"}, 1, []),
-    ([("ok.txt", "fine\n")], MAIN + ONES, {}, None, ["!force-pushed", "!ALLOW_FORCE_PUSH"]),
+    ([("s.txt", f"tok={TOKEN}\n")], MAIN + ONES, {"ALLOW_FORCE_PUSH": "1"}, 1, ["potential secret leak", "s.txt:1"]),
+    ([("ok.txt", "fine\n")], MAIN + ONES, {}, 0, ["Gate 2 passed", "!force-pushed", "!ALLOW_FORCE_PUSH"]),
+    # A secret in a commit message blocks and names the pattern, and a byte that is not UTF-8 ahead of a secret in a patch does not hide it.
+    ([(f"tok {TOKEN} (#1)", None)], MAIN + "{base}", {}, 1, ["commit message that matches secret pattern", "gh[pousr]_", "!" + TOKEN]),
+    ([("latin.bin", b"caf\xe9 tok=" + TOKEN.encode() + b"\n")], MAIN + "{base}", {}, 1, ["latin.bin:1"]),
 ]
 
 
@@ -68,7 +71,7 @@ class PrePush(unittest.TestCase):
                               capture_output=True, text=True)
 
     def commit(self, name, content):
-        (self.work / name).write_text(content)
+        (self.work / name).write_bytes(content) if isinstance(content, bytes) else (self.work / name).write_text(content)
         self.git("add", name)
         self.git("commit", "-q", "-m", name)
 

@@ -1,4 +1,6 @@
 # STORY-REF-1. Every commit names the story it serves, so the history shows who did what and why.
+# In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8, and a co-author line behind one would pass.
+export LC_ALL=C
 # Git passes the message file as $1. Reading it can fail, and a hook that cannot read the
 # message must block the commit and never let it through unchecked.
 MSG_FILE="${1:-}"
@@ -56,10 +58,11 @@ SUBJECT="$(printf '%s\n' "$MESSAGE" | sed -n '/[^[:space:]]/{p;q;}' || true)"
 # COAUTHOR-1. Every co-author line has one form, "Co-Authored-By: Name <email>", and a Claude
 # co-author uses Anthropic's noreply address, so the attribution reads the same on every commit,
 # merges and cherry-picks included. A commit with no co-author line passes.
-BAD_COAUTHOR="$(printf '%s\n' "$MESSAGE" | grep -Ei '^[[:space:]]*co-authored-by:' \
-  | grep -Ev '^Co-Authored-By: [^<>]+ <[^<>@ ]+@[^<> ]+>$' || true)"
 CLAUDE_MAIL="noreply@""anthropic.com"
-BAD_COAUTHOR="$BAD_COAUTHOR$(printf '%s\n' "$MESSAGE" | grep -Ei '^Co-Authored-By: Claude' | grep -vF "<$CLAUDE_MAIL>" || true)"
+BAD_COAUTHOR="$({
+  printf '%s\n' "$MESSAGE" | grep -Ei '^[[:space:]]*co-authored-by:' | grep -Ev '^Co-Authored-By: [^<>]+ <[^<>@ ]+@[^<> ]+>$' || true
+  printf '%s\n' "$MESSAGE" | grep -Ei '^Co-Authored-By: Claude' | grep -vF "<$CLAUDE_MAIL>" || true
+} | awk '!seen[$0]++')"
 if [ -n "$BAD_COAUTHOR" ]; then
   echo "[commit-msg] BLOCKED: a co-author line is not in the standard form:"
   printf '%s\n' "$BAD_COAUTHOR" | sed 's/^/    /'
@@ -145,7 +148,7 @@ fi
 
 # STORY-EXISTS-1. A number must name a story that exists, so the hook asks GitHub about each reference: a plain #N is looked up in the repo
 # named by docs/backlog-config.json (repoOwner, repoName), and owner/repo#N in the repo it spells out.
-# A yes is cached in .git/story-exists-cache so later commits skip the call. A repo without the config is
+# A yes is cached in story-exists-cache under the git common dir so later commits skip the call. A repo without the config is
 # not checked, and one that still holds the shipped placeholders says how to fill it. When gh is missing or the call fails for any reason but a 404 (offline, rate limit, no
 # login) the hook prints a warning and lets the commit through, so an offline commit is never blocked.
 # A config whose repo is not this checkout's origin came with a fork or clone, so its numbers are not this repo's and are not checked.
@@ -167,7 +170,7 @@ elif [ -r "$CONFIG_FILE" ] && ! grep -Eq '"repoOwner"[[:space:]]*:[[:space:]]*"[
   echo "[commit-msg] Note: docs/backlog-config.json names no repoOwner, so story numbers were not checked against GitHub."
 elif [ -r "$CONFIG_FILE" ]; then
   HOME_REPO="$(config_value repoOwner)/$(config_value repoName)"
-  CACHE_FILE="$(git rev-parse --git-dir)/story-exists-cache"
+  CACHE_FILE="$(git rev-parse --git-common-dir)/story-exists-cache"   # one cache for every worktree of the repo
   REFS="$(printf '%s\n' "$MESSAGE" | { grep -Eo "$STORY_REF" || true; } \
     | sed -E 's/^[^[:alnum:]#]+//; s/[^0-9]+$//' | sort -u)"
   MISSING=""

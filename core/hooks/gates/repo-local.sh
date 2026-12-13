@@ -2,6 +2,7 @@
 # docs/SUITE-CHECKS.json lists each check as {"name", "files": [globs], "command"}; a check runs on the
 # staged files that match its globs, with those files as its arguments, and a non-zero exit blocks the commit
 # (SUITE-CHECKS-1). The unit tests read the same file, so the commit gate and the tests run one list.
+# Unlike the content gates, which read the staged bytes, a repo-local check sees the working copy.
 if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ] && ! command -v python3 >/dev/null 2>&1; then
   echo "  BLOCKED: python3 is needed to run docs/SUITE-CHECKS.json and was not found."
   exit 1
@@ -37,7 +38,7 @@ sys.exit(1 if failed else 0)
 fi
 # PORTABILITY-1. Each skill that holds a staged file is scanned as the index holds it.
 # The framework's own checkout runs its own scan, and any other repo the installed audit skill's.
-case $'\n'"$INDEX_TEXT_FILES"$'\n'"$STAGED_FILES"$'\n' in
+case $'\n'"$INDEX_FILES"$'\n'"$STAGED_FILES"$'\n' in
   *$'\n'SKILL.md$'\n'* | */SKILL.md$'\n'*)
     PORTABILITY="$HOME/.claude/skills/audit/scripts/portability.py"
     [ ! -f "$REPO_ROOT/scripts/olivercode" ] || PORTABILITY="$REPO_ROOT/skills/audit/scripts/portability.py"

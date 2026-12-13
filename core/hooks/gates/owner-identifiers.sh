@@ -88,6 +88,7 @@ try: print(json.load(sys.stdin).get("name",""))
 except Exception: pass' || true
   } | awk 'length($0) >= 5' | sort -u > "$ID_SELF"
   ID_MATCHER='import re, sys
+sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 words = [w.strip() for w in open(sys.argv[1]) if w.strip()]
 never = [w.strip() for w in open(sys.argv[3]) if w.strip()]
 selfs = sorted((w.strip() for w in open(sys.argv[2]) if w.strip()), key=len, reverse=True)
@@ -109,9 +110,13 @@ for number, line in enumerate(sys.stdin, 1):
       .secrets/*|scratch/*|.githooks/*|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
     esac
     matches_glob "$id_file" "$ID_LOCAL" && continue
-    # grep finds the candidates fast and reads the whole file, so the reader never gets SIGPIPE; python re-reads only a file
-    # that has a candidate, with the project's own names removed.
-    id_found="$(staged_content "$id_file" 2>/dev/null | grep -iwEf "$ID_RE" >/dev/null && staged_content "$id_file" 2>/dev/null | python3 -c "$ID_MATCHER" "$ID_LIST" "$ID_SELF" "$ID_NEVER" || true)"
+    # The search above found the candidates fast; python re-reads each one, with the project's own names removed. A matcher
+    # that exits with an error blocks, because a file it never judged must not pass.
+    if ! id_found="$(staged_content "$id_file" 2>/dev/null | python3 -c "$ID_MATCHER" "$ID_LIST" "$ID_SELF" "$ID_NEVER")"; then
+      echo "  $id_file could not be checked for owner identifiers"
+      ID_HITS=$((ID_HITS + 1))
+      continue
+    fi
     if [ -n "$id_found" ]; then
       while IFS= read -r id_line; do
         echo "  $id_file:${id_line%%:*} names the owner"

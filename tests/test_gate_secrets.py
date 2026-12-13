@@ -1,4 +1,4 @@
-"""The secret gate (Gate 1) of the pre-commit hook in every variant.
+"""The secret gate (Gate 1) of the public pre-commit hook.
 
 One table of file and content against the verdict. The gate prints one `BLOCKED: <file>` line per offending
 file, so the clean files run once on their own to prove the exit code, and then beside every secret in one run
@@ -23,10 +23,16 @@ CREDENTIALS = {
     "webhook-secret": "wh" + "sec_" + "m" * 32,
     "google-oauth": "ya" + "29." + "n" * 40,
     "openai-project": "sk-" + "proj-" + "Ab1_" * 12,
+    "stripe-live": "sk_" + "live_" + "o" * 24,
+    "npm": "npm" + "_" + "p" * 36,
+    "jwt": "ey" + "J" + "q" * 10 + "." + "r" * 10 + "." + "s" * 10,
+    "bot-token": "1" * 10 + "t" * 20 + ":" + "u" * 35,
     "password-in-url": "postgres://app:" + "hunter2hunter2" + "@db.internal:5432/app",
 }
 SECRETS = {
     **{f"cred-{name}.txt": value + "\n" for name, value in CREDENTIALS.items()},
+    # A byte that is not UTF-8 ahead of a key on its line hides nothing in any locale.
+    "latin1.txt": b"caf\xe9 " + ("sk-" + "e" * 32).encode() + b"\n",
     "deploy.sh": "TOKEN=ghp_" + "b" * 36 + "\n",
     "db.env": 'DB_PASSWORD="Abc!' + "defghijk" * 3 + '"\n',  # a symbol early in the value
     "id.txt": "-----BEGIN RSA " + "PRIVATE KEY-----\n",

@@ -3,10 +3,12 @@
 # Generated from a shared hook source, and `olivercode sync-hooks` replaces a hand edit made here.
 # The secret patterns below are the same list the pre-commit secrets gate uses.
 # Gate 0 refuses a push to any branch but the default. Gate 1 refuses a history rewrite of an existing remote ref. Gate 2 scans every commit
-# the push sends for secrets, including a secret added and removed inside the range. Gate 3 refuses a commit whose subject starts with WIP. Gate 4, beside the
+# the push sends for secrets, in its patch and in its message, including a secret added and removed inside the range. Gate 3 refuses a commit whose subject starts with WIP. Gate 4, beside the
 # public pre-commit hook only, refuses an unpublished commit that carries your personal address. Gate 5 refuses a
 # push to the default branch (or main or master) whose tree has no passing full validation on record (olivercode validated).
 set -euo pipefail
+# In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8, so a secret behind one would pass.
+export LC_ALL=C
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -90,12 +92,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # a color.ui, diff driver or -diff setting from changing the text the patterns read.
   LOG=(git log -p --cc --no-color --no-ext-diff --text --format=)
   push_range "$local_sha" "$remote_sha"
-  if ! PATCHES="$("${LOG[@]}" "${RANGE[@]}" -- 2>/dev/null)"; then
+  if ! PATCHES="$("${LOG[@]}" "${RANGE[@]}" -- 2>/dev/null)" || ! MESSAGES="$(git log --no-color --format='commit %h%n%B' "${RANGE[@]}" -- 2>/dev/null)"; then
     echo "  BLOCKED: git log could not read the commits of $remote_ref (${RANGE[*]})."
     VIOLATIONS=$((VIOLATIONS + 1))
     continue
   fi
-  [ -z "$PATCHES" ] && continue
+  [ -z "$PATCHES$MESSAGES" ] && continue
   for pattern in "${SECRET_PATTERNS[@]}"; do
     HIT="$(printf '%s\n' "$PATCHES" | grep -nE -e "$pattern" | grep -E '^[0-9]+:\+' | secret_filter "$pattern" || true)"
     if [ -n "$HIT" ]; then
@@ -107,6 +109,16 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         /^@@/ { head = 0; match($0, / \+[0-9]+/); line = substr($0, RSTART + 2, RLENGTH - 2) + 0; width = substr($0, 1, 3) == "@@@" ? 2 : 1; next }
         !head && !/^\\/ && substr($0, 1, width) !~ /-/ { if (NR in hit) print "  " file ":" line; line++ }'
       echo "  BLOCKED: $remote_ref push range matches secret pattern: $pattern"
+      VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+    HIT="$(printf '%s\n' "$MESSAGES" | grep -nE -e "$pattern" | secret_filter "$pattern" || true)"
+    if [ -n "$HIT" ]; then
+      # Print the commit, never the line: it holds the secret.
+      printf '%s\n' "$MESSAGES" | awk -v want="$(printf '%s\n' "$HIT" | cut -d: -f1 | sed -n '1,3p' | tr '\n' ' ')" '
+        BEGIN { n = split(want, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
+        /^commit [0-9a-f]+$/ { commit = $2; next }
+        NR in hit { print "  commit " commit " message" }'
+      echo "  BLOCKED: $remote_ref push range holds a commit message that matches secret pattern: $pattern"
       VIOLATIONS=$((VIOLATIONS + 1))
     fi
   done

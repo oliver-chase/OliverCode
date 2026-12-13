@@ -3,6 +3,9 @@
 # Generated from a shared hook source, and `olivercode sync-hooks` replaces a hand edit made here.
 # Change a gate at that source.
 set -euo pipefail
+# Every content gate reads bytes. In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8,
+# so a secret behind one would pass, and the C locale reads every byte.
+export LC_ALL=C
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Git sets GIT_DIR when it runs a hook in a linked worktree, and `git -C <dir>` then takes
@@ -42,19 +45,22 @@ staged_content() {
   fi
 }
 # TEXT_FILES is STAGED_FILES minus every binary file, so a gate that reads content never runs sed or grep
-# over a PNG, a font or a PDF. One `git grep -I` over the index lists the text files with git's own test
-# (a NUL in the first 8000 bytes, or a binary attribute), and the staged list is cut to those. A gate that
-# reads only names or sizes keeps using STAGED_FILES, so a staged binary still counts there. `git grep` lists no
-# link, and the commit records a link's target as its content, so each staged link is added.
-TEXT_FILES=""
-INDEX_TEXT_FILES=""   # every text file the index holds, which the repo-local gate reads too
-if [ -n "$STAGED_FILES" ]; then
-  INDEX_TEXT_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null || true)
-  TEXT_FILES=$({
-    [ -z "$INDEX_TEXT_FILES" ] || printf '%s\n' "$INDEX_TEXT_FILES"
-    while IFS= read -r file; do [ ! -L "$OC_SNAPSHOT/$file" ] || printf '%s\n' "$file"; done <<< "$STAGED_FILES"
-  } | grep -Fxf - <(printf '%s\n' "$STAGED_FILES") || true)
-fi
+# over a PNG, a font or a PDF. A file is binary when its first 8000 staged bytes hold a NUL, git's own test, and no
+# .gitattributes entry changes that: a text file marked -diff or binary is still read. A gate that reads only names
+# or sizes keeps using STAGED_FILES, so a staged binary still counts there. A link and a file with no plain copy
+# in the snapshot count as text, because the commit records a link's target as its content. Without python3 every file counts as text.
+TEXT_FILES=$(printf '%s\n' "$STAGED_FILES" | python3 -c 'import os, sys
+root = os.fsencode(sys.argv[1])
+for name in sys.stdin.buffer.read().split(b"\n"):
+    path = os.path.join(root, name)
+    try:
+        binary = not os.path.islink(path) and b"\0" in open(path, "rb").read(8000)
+    except OSError:
+        binary = False
+    if name and not binary:
+        sys.stdout.buffer.write(name + b"\n")' "$OC_SNAPSHOT" 2>/dev/null) || TEXT_FILES="$STAGED_FILES"
+# Every file the index holds, which the repo-local gate reads too.
+INDEX_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off ls-files)
 # search_snapshot GREP_ARGS... prints the text files a gate has to read one by one: each one where one search
 # over the snapshot matches GREP_ARGS, and each one with no plain copy there. A failed search prints them all.
 search_snapshot() {
