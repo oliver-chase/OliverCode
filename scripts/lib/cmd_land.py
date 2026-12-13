@@ -4,8 +4,7 @@ It squashes a branch of several commits into one whose message is the first comm
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
 squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
-`RESULT no-validate` (no validation command),
-`RESULT unplanned-file` (an added file no
+`RESULT no-validate` (no validation command), `RESULT grew` (a shrink story whose commits left the code and test lines the same or higher), `RESULT unplanned-file` (an added file no
 Creates line names, other than
 the test file of a created module; a renamed file is not added), `RESULT push-failed` (the push failed while
 main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
@@ -637,9 +636,6 @@ def _claim(lock: Path):
         yield ""
 
 
-_stamp = failure_log.stamp  # kept under its old name so its callers below need no change
-
-
 def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:
     """Write a chat build's run-log rows: claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
     reflog entry) to now, less what the session's earlier landings counted, so each message is in one story.
@@ -648,7 +644,7 @@ def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) 
     agent_loop.STORY_SIZE[key] = size
     slug = repo_state.origin(wt)
     named = {"slug": slug} if slug else {}
-    agent_loop.log_stage(key, repo, "claimed", runner="thread", at=_stamp(began), **named)  # the claim is when the window began, so time to land is not zero
+    agent_loop.log_stage(key, repo, "claimed", runner="thread", at=failure_log.stamp(began), **named)  # the claim is when the window began, so time to land is not zero
     lead = usage_sessions.transcript(session)
     if lead:
         from lib import cmd_status  # local import: only a chat landing reads the whole history
@@ -664,7 +660,7 @@ def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) 
                     tokens = usage_sessions.usage_between(path, start, end, counted, seen)
                     if tokens["model"]:
                         agent_loop.append_run_log({"story": key, "repo": repo, "size": size, **named, "runner": runner, "session": session, "round": 1,
-                                                   "at": _stamp(end), "from": start, "until": end, **tokens})
+                                                   "at": failure_log.stamp(end), "from": start, "until": end, **tokens})
         except (OSError, ValueError) as err:
             print(f"No token row was written for story #{story}, because the run log could not be read or locked ({err}).")
     agent_loop.log_stage(key, repo, "landed", started_at=began, runner="thread", **named)

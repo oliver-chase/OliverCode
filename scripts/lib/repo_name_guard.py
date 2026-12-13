@@ -1,4 +1,4 @@
-"""OliverCode's issues, comments and commit messages never name the owner's other repos.
+"""A repo's issues, comments and commit messages never name the owner's other repos.
 
 The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, which reads the main checkout's
 config file when this is a linked worktree, so no repo name is ever written
@@ -24,11 +24,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from lib import outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
-
-
-def is_olivercode(repo: str) -> bool:
-    """True for OWNER/OliverCode, the only repo whose text this guard protects."""
-    return repo.rsplit("/", 1)[-1].lower() == "olivercode"
 
 
 def own_repo(config: dict) -> str:

@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from lib import policy, repo_state
+from lib import repo_state
 from lib.placement import Config, _p, belongs_to_other_device, config, inside, work_dir
 
 # A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.

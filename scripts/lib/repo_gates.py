@@ -11,7 +11,6 @@ Standard library only: these checks run inside a hook on every Bash call, but sh
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess

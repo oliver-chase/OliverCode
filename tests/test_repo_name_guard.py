@@ -38,10 +38,6 @@ class GuardTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}):
             self.assertEqual(guard.hits("a widget-app b\nnotes-vault\nOliverCode", root=root), [(1, "widget-app"), (2, "notes-vault")])
 
-    def test_only_olivercode_is_protected(self):
-        self.assertTrue(guard.is_olivercode("o/OliverCode"))
-        self.assertFalse(guard.is_olivercode("o/zz-example-repo"))
-
     def test_scan_lists_issues_and_comments_that_name_a_repo_and_skips_pull_requests(self):
         def fetch(path, params):
             if path.endswith("/comments"):

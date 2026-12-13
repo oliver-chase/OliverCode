@@ -99,5 +99,5 @@ def commit_after(repo: Path, change, subject: str, body: str) -> str:
     if clash := (sorted(changed_paths(repo)) if has_head else []):
         return f"not committed, {', '.join(clash[:3])}{' and more' if len(clash) > 3 else ''} already had uncommitted changes"
     change()
-    message = f"{subject}\n\n{body}\n\nNo test: files written by an OliverCode adoption command\nSize: XS\n"
+    message = f"{subject}\n\n{body}\n\nSize: XS\n"
     return commit_changes(repo, changed_paths(repo), message)

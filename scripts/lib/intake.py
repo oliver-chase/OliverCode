@@ -372,7 +372,7 @@ def story_card(cfg: dict) -> dict:
 
 
 def public_text(text: str, limit: int) -> str:
-    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and cmd_status._safe leaves out email addresses and secrets."""
+    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and cmd_status.safe leaves out email addresses and secrets."""
     from lib import cmd_status
     return cmd_status.safe(HOME_FOLDER.sub("~", text.replace(str(Path.home()), "~")), limit)
 

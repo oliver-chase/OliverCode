@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, bug_speed, cmd_owner, failure_log, gh_budget, local_config, intake, open_issues, run_lock, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, intake, open_issues, run_lock, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -653,7 +653,7 @@ def line_figures(stories: list[dict]) -> list[str]:
     if not changed:
         return [f"Per 100 changed lines: unknown, no changed line is counted.{out}", "Changed lines per story: unknown, no changed line is counted."]
     seconds = sum(sum(s["stages"].values()) for s in sized)
-    cost = _figure([c for s in sized for c in s["costs"]], lambda dollars: _dollar_words(100 * dollars / changed))
+    cost = _figure([c for s in sized for c in s["costs"]], lambda dollars: dollar_words(100 * dollars / changed))
     mean = {key: f"{value / len(sized):.1f}" for key, value in total.items()}
     return [f"Per 100 changed lines: {100 * seconds / 60 / changed:.1f} work minutes. Reported cost ({PRICE_NOTE}): {cost}. Stories counted: {len(sized)}.{out}",
             f"Changed lines per story, the average: test files {mean['test_added']} added and {mean['test_removed']} removed, "
@@ -687,7 +687,7 @@ def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since
     for model in sorted(models, key=lambda name: (-spent[name], name)):
         calls, known = models[model], len(priced(models[model]))
         counts = ", ".join(f"{kind} {sum(r['kind'] == kind for r in calls)}" for kind in KINDS)
-        dollars = f"cost {_dollar_words(spent[model])} ({PRICE_NOTE})" if known else "cost unknown"
+        dollars = f"cost {dollar_words(spent[model])} ({PRICE_NOTE})" if known else "cost unknown"
         gap = len(calls) - known
         unknown = f", unknown for {gap} of {len(calls)} calls" if 0 < known < len(calls) else ""
         output = token_words(sum(int(r.get("output") or 0) for r in calls))
@@ -817,10 +817,9 @@ def _figure(values: list, words) -> str:
     return "unknown" if not known else words(sum(known)) + (" (partial)" if len(known) < len(values) else "")
 
 
-def _dollar_words(dollars: float) -> str:
+def dollar_words(dollars: float) -> str:
     return "under $0.01" if 0 < dollars < 0.005 else f"${dollars:.2f}"
 
-dollar_words = _dollar_words  # the public name for status_hint.py, which is outside this module
 
 def split_lines(parts: dict, why: str) -> list[str]:
     """One line for each of PARTS, then their sum, whose time leaves out keep-awake's. WHY says why chats are unknown, or is ''."""
@@ -830,7 +829,7 @@ def split_lines(parts: dict, why: str) -> list[str]:
         if name == PARTS["keep-awake"]:
             lines.append(f"- {name}: time {_figure(part['time'], lambda seconds: minutes(seconds) if seconds else 'none held')}.")
             continue
-        dollars = _figure(part["dollars"], _dollar_words)
+        dollars = _figure(part["dollars"], dollar_words)
         if name == PARTS["chats"] and dollars != "unknown":
             dollars += f" estimated at the rates of {usage_sessions.RATES_DATE}"
         because = f" Chats are unknown because {why}." if why and name == PARTS["chats"] else ""
@@ -854,7 +853,7 @@ def secret_shapes() -> list[re.Pattern]:
     return [re.compile(found[1].replace("'\\''", "'").replace("[:space:]", r"\s")) for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
 
 
-def _safe(value, limit: int | None = 160) -> str:
+def safe(value, limit: int | None = 160) -> str:
     """VALUE as text gives it, for text a person or a tool wrote: an email address is left
     out, and so is the whole of a value that looks like it holds a secret. Both are checked
     before the cut, so no part of one slips through."""
@@ -867,7 +866,6 @@ def _safe(value, limit: int | None = 160) -> str:
         return "(left out, since it looks like it holds a secret)"
     return text(EMAIL.sub("(email left out)", flat), limit)
 
-safe = _safe  # the public name for the other modules that redact through this one
 
 def _sentence(text: str) -> str:
     return text if text.endswith((".", "?", "!")) else text + "."
@@ -934,16 +932,16 @@ def _record_lines(repo: dict) -> list[str]:
         return "" if item.get("checked") is True else " (unverified)"
 
     def value(item: dict, key: str) -> str:
-        return "unknown" if item.get(key) is None else _safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end
+        return "unknown" if item.get(key) is None else safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end
 
-    lines = [f"- Rewrote #{value(i, 'story')}: {_safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
+    lines = [f"- Rewrote #{value(i, 'story')}: {safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
     return lines + [f"- Changed {value(i, 'field')} on #{value(i, 'story')} from {value(i, 'old')} to {value(i, 'new')}{mark(i)}." for i in repo.get("changes") or []]
 
 
 def _did_lines(record: dict, facts: dict) -> list[str]:
     # the questions the run answered with their recommendations
-    lines = [f"- Answered itself: {_sentence(_safe(a['step']))} Recommendation given: "
-             f"{_sentence(_safe(a['answer']))}" for a in record.get("answered", [])]
+    lines = [f"- Answered itself: {_sentence(safe(a['step']))} Recommendation given: "
+             f"{_sentence(safe(a['answer']))}" for a in record.get("answered", [])]
     for repo in record["repos"]:
         found = facts.get(repo["slug"])
         lines += ["", f"### {repo['slug']}"]
@@ -963,13 +961,13 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
                 lines.append(f"- {', '.join(counts) or 'The run log names no landed story'}.")
             if repo.get("landed", 0) > len(found["done"]):
                 lines.append(f"- The run record counts {repo['landed']} landed and the run log names {len(found['done'])}, so the count is unverified.")
-            lines += [f"- Stopped #{n}: {_sentence(_safe(why, 300))}"  # all a stopped row keeps
+            lines += [f"- Stopped #{n}: {_sentence(safe(why, 300))}"  # all a stopped row keeps
                       for n, why in found["stopped"].items()]
             if found["ended"]:
-                lines.append(f"- Its last drain said: {_sentence(_safe(found['ended']))}")
+                lines.append(f"- Its last drain said: {_sentence(safe(found['ended']))}")
         lines += _record_lines(repo)
         if repo.get("why"):
-            lines.append(f"- The run left this repo because {_sentence(_safe(repo['why']))}")
+            lines.append(f"- The run left this repo because {_sentence(safe(repo['why']))}")
     if all(found is not None for found in facts.values()):
         lines += ["", f"In all: {sum(len(f['done']) for f in facts.values())} landed or closed and {sum(len(f['stopped']) for f in facts.values())} stopped."]
     return lines
@@ -996,7 +994,7 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
             date_text = f" from {created}" if created else ""
             q_count = len(group)
             oldest_id = oldest['id']
-            step_text = _sentence(_safe(oldest.get('step'), 120))
+            step_text = _sentence(safe(oldest.get('step'), 120))
             group_line = (f"- {q_count} open questions of kind {kind}, the oldest #{oldest_id}"
                           f"{date_text}: {step_text} "
                           f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
@@ -1006,11 +1004,11 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
         named = settle_stopped.key_slug(item)
         place = f" in {named}" if named else ""
         story = f"story #{item['story']}{place}" if item.get("story") else ""
-        waits = story or _safe(item.get("after"))
-        advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
-        tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
+        waits = story or safe(item.get("after"))
+        advice = f"{safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
+        tab = f" It is prepared at {safe(item['tab'])}." if item.get("tab") else ""
         waited = f" Waits on it: {_sentence(waits or 'unknown')}" if waits or item.get("recommend") else ""
-        q_line = (f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} "
+        q_line = (f"- Question {item['id']}: {_sentence(safe(item.get('step'), None))} "
                   f"Recommendation: {_sentence(advice)}{waited}{tab}")
         individual_questions.append((q_line, item.get("created") or ""))
     questions += [q for q, _ in sorted(individual_questions, key=lambda x: x[1], reverse=True)]
@@ -1025,7 +1023,7 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
             if by_number is None:
                 title, waits = "", "unknown"
             else:
-                title = f" {_safe(by_number[n].get('title'), 60)}"
+                title = f" {safe(by_number[n].get('title'), 60)}"
                 waits = ", ".join(f"#{i['number']}" for i in issues if int(n) in i["blocked_by"]) or "no open story names it as a blocker"
             lines.append(f"- {slug}#{n}{title}: the run skipped it as owner-gated. Waits on it: {waits}. Recommendation: unknown.")
     if any(facts.get(r["slug"]) is None for r in record["repos"]):
@@ -1050,7 +1048,7 @@ def _open_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
         lines += ["", f"### {slug}"]
         if issues is None:
             unread = True
-            lines.append(f"- Open stories: unknown, because they were not read from the board: {_sentence(_safe(why_unread))}")
+            lines.append(f"- Open stories: unknown, because they were not read from the board: {_sentence(safe(why_unread))}")
             continue
         total += len(issues)
         found = facts.get(slug) or {"stopped": {}, "skipped": {}}
@@ -1060,14 +1058,14 @@ def _open_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
             if f"{slug}#{n}" in waiting:
                 why = "it waits on your answer"
             elif n in found["stopped"]:
-                why = f"the run stopped it: {_safe(found['stopped'][n])}"
+                why = f"the run stopped it: {safe(found['stopped'][n])}"
             elif issue["held"]:
-                why = _safe(issue["held"])
+                why = safe(issue["held"])
             elif n in found["skipped"]:
-                why = f"the run skipped it: {_safe(found['skipped'][n])}"
+                why = f"the run skipped it: {safe(found['skipped'][n])}"
             else:
                 why = "unknown, no record says why"
-            lines.append(f"- #{n} {_safe(issue.get('title'), 60)}: {_sentence(why)}")
+            lines.append(f"- #{n} {safe(issue.get('title'), 60)}: {_sentence(why)}")
         if not issues:
             lines.append(REPORT_NOTHING)
     return lines + ["", f"In all: {total} open" + (" in the repos that were read, so the total is unknown." if unread else ".")]
@@ -1126,7 +1124,7 @@ def _goal_line(record: dict) -> str:
         return "No goal was stated."
     check = record.get("goal_check") or {}
     verdict = check.get("verdict") or "unknown"
-    return f"Goal: {_sentence(_safe(record['goal']))} Verdict: {verdict}. {_sentence(_safe(check.get('evidence') or 'The goal was not checked.', None))}"
+    return f"Goal: {_sentence(safe(record['goal']))} Verdict: {verdict}. {_sentence(safe(check.get('evidence') or 'The goal was not checked.', None))}"
 
 
 def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:
@@ -1158,7 +1156,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     if changes is None:
         stated.append("- Maintenance changes: unknown, because the maintenance log could not be read.")
     elif changes:
-        stated += ["The maintenance log states these, and the run did not check them, so they are unverified:", *(f"- {_sentence(_safe(c))}" for c in changes)]
+        stated += ["The maintenance log states these, and the run did not check them, so they are unverified:", *(f"- {_sentence(safe(c))}" for c in changes)]
     lines += stated or ["- No record states a change."]
     lines.append("Only a change that a record states is listed. A change no record states is not here.")
     return "\n".join(lines) + "\n"

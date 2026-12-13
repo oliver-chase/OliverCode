@@ -64,7 +64,6 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
         return None
     now = clock()
     hit = _cache().get(slug)
-    # A "deleted" entry from an older version is ignored: it may have been a wrong account or no access (#691).
     if isinstance(hit, dict) and hit.get("state") in ("active", "archived") and now - float(hit.get("at", 0)) < TTL_SECONDS:
         return None if hit.get("state") == "active" else hit.get("state")
     try:

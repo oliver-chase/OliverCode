@@ -96,7 +96,10 @@ def _runner_state(oc_root: Path, repo_path: Path) -> str:
         return ""
     return "older" if gitfiles.shipped(oc_root, RUNNER_SOURCE, copy) else "edited"
 
-runner_state = _runner_state  # the public name for bug_speed.py, which is outside this module
+def _hooks_differ(root: Path, templates: Path, private: bool) -> bool:
+    """Whether the repo's hooks are not the current set for its visibility: a problem found, or a leftover pre-commit-private."""
+    return bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
+
 
 def _update_runner(oc_root: Path, repo_path: Path) -> None:
     if _runner_state(oc_root, repo_path) == "older":
@@ -304,8 +307,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             continue
         visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
         is_private = visibility != "public"
-        hooks_match = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
-                       and not (root / ".githooks" / "pre-commit-private").exists())
+        hooks_match = not _hooks_differ(root, templates_dir, is_private)
         runner = _runner_state(oc_root, root)
         if runner == "edited":
             print(f"  [NOT SYNCED] {name}: {RUNNER} in {root} matches no shipped copy, so it is left unchanged")
@@ -376,7 +378,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookP
     if unread:
         return HookPlan(False, False, False, [f"{root.name}: its visibility cannot be read ({unread}), so its hooks and test runner are not updated"])
     private = visibility != "public"
-    hooks =(bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists())
+    hooks = _hooks_differ(root, templates, private)
     runner = _runner_state(oc_root, root)
     notes = [f"{root.name}: {RUNNER} matches no shipped copy, so it is left unchanged"] if runner == "edited" else []
     if not hooks and runner != "older":
@@ -397,8 +399,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookP
 
 def _message(kind: str, ref: str, body: str) -> str:
     """The one commit message a sync or a repair writes for a managed copy: its subject cites REF, and BODY says why (#1897)."""
-    return (f"Sync the managed {kind} from OliverCode ({ref})\n\n{body}\n\n"
-            f"No test: managed {kind} copied from OliverCode\nSize: XS\n")
+    return f"Sync the managed {kind} from OliverCode ({ref})\n\n{body}\n\nSize: XS\n"
 
 
 def _daily(kind: str, root: Path) -> str:

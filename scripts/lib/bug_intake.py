@@ -187,8 +187,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     filed = sum(1 for e in seen.values() if e.get("filed_on") == today)
     told: set[Path] = set()  # repos this run already asked for an errorEpic
 
-    def file_entry(entry: dict, quiet: bool = False) -> str | None:
-        """None once the entry's story is filed, else why it is not: '' while its epic cannot be read. QUIET leaves the errorEpic line to the caller."""
+    def file_entry(entry: dict) -> str | None:
+        """None once the entry's story is filed, else why it is not: '' while its epic cannot be read."""
         nonlocal filed
         where = Path(entry.get("repo") or root)
         if not has_backlog_config(where):
@@ -203,7 +203,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             config = where / (BACKLOG_CONFIG if (where / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
             why = (f"its errorEpic #{found[1]} is deleted: set the errorEpic key, to an open epic's issue number, in {config}" if deleted else
                    f"no epic to file it under: add the errorEpic key, set to an epic's issue number, to {config}")
-            if not quiet and where not in told:
+            if where not in told:
                 told.add(where)
                 say(f"Bug intake has a bug to file and {why}.")
             return why

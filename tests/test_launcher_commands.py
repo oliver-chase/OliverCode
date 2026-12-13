@@ -61,7 +61,6 @@ class TestBootstrap(unittest.TestCase):
     def test_stamps_the_manifest(self):
         rc, out = self._run()
         self.assertEqual(rc, 0)
-        self.assertIn('-m "No test: files copied by olivercode bootstrap"', out)  # the printed commit passes the test gate (#1820)
         self.assertTrue((self.tmp / "QUALITY_BASELINE.md").is_file())
         self.assertTrue((self.tmp / "docs" / "repo-structure-contract.md").is_file())
         for hook in ("pre-commit", "commit-msg"):

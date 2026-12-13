@@ -191,7 +191,7 @@ class TestCommitMsg(CommitMsgCase):
         self.assertEqual(FIRST, git(self.repo, "log", "-1", "--format=%s").stdout.strip(), "a check commits nothing")
         self.assertFalse(log.exists() and log.read_text().strip(), "a draft check is not a refusal")
         draft = self.repo / "draft.txt"
-        draft.write_text("Add a thing (#5)\n\nNo test: a draft\n")
+        draft.write_text("Add a thing (#5)\n")
         clean = check(str(draft))
         self.assertEqual(0, clean.returncode, clean.stdout + clean.stderr)
         self.assertIn("no blocking findings", clean.stdout)

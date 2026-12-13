@@ -7,8 +7,6 @@ git reads no machine config (tests/_support.py).
 import json
 import os
 import shutil
-import subprocess
-import sys
 import unittest
 from unittest import mock
 
@@ -113,7 +111,6 @@ class TestSyncHooksCommit(CommitCase):
                          set(git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split()))
         message = git(repo, "log", "-1", "--format=%B").stdout
         self.assertTrue(message.startswith("Sync the managed hook files from OliverCode (acme/widgets#7)\n"))
-        self.assertIn("\nNo test: managed hook files copied from OliverCode\n", message)
         self.assertEqual("Size: XS", message.strip().splitlines()[-1])
 
     def test_a_commit_without_a_story_asks_for_one(self):

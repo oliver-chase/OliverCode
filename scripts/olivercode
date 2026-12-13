@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OliverCode terminal launcher.
 
-The Python CLI behind `olivercode <command>` (see docs/SETUP.md, "Launcher commands").
+The Python CLI behind `olivercode <command>` (`olivercode help` lists them).
 Self-locating from __file__: every path derives from this file's location, so there
 are no hardcoded vault/home/container paths and it runs identically from cron, a
 container, or any working directory.

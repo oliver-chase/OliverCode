@@ -206,8 +206,7 @@ def _commit(repo: Path, writes: dict[str, Callable], story: int) -> str:
     targets = [repo / rel for rel in writes]
     before = {target: target.read_bytes() if target.is_file() else None for target in targets}
     new_folders = {folder for target in targets for folder in target.parents if folder.is_relative_to(repo) and not folder.exists()}
-    message = (f"{SUBJECT} (#{story})\n\nDaily maintenance repairs {', '.join(writes)}.\n\n"
-               "No test: setup files written by OliverCode's daily maintenance\nSize: XS\n")
+    message = f"{SUBJECT} (#{story})\n\nDaily maintenance repairs {', '.join(writes)}.\n\nSize: XS\n"
     said = "not committed"
     try:
         for target, write in zip(targets, writes.values()):
