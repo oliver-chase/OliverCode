@@ -215,6 +215,13 @@ class TestCallCap(Isolated):
             self.assertEqual(["", ""], [gh_budget.reserve_call(now=now) for _ in range(2)])
             self.assertIn("Try again in 60 seconds", gh_budget.reserve_call(now=now))
 
+    def test_the_guard_refuses_a_gh_call_past_the_cap(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_CALLS_PER_MINUTE": "1"}):
+            first = self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
+            second = self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})
+        self.assertIsNone(first)
+        self.assertIn("gh calls in the last minute", second["permissionDecisionReason"])
+
     def test_a_call_older_than_a_minute_no_longer_counts(self):
         with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 1):
             gh_budget.reserve_call(now=time.time() - 61)
@@ -281,12 +288,13 @@ class TestHooks(Isolated):
 
     def test_a_mixed_git_and_gh_command_refuses_only_the_gh_step_while_held(self):
         gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "git add a.txt && gh issue close 5 && git status\ncd x; gh pr list"}})
+        out = self.hook(GUARD, {"tool_input": {"command": "git add a.txt && gh issue close 5 && git status; git log\ncd x; gh pr list"}})
         self.assertEqual("ask", out["permissionDecision"])
         run = subprocess.run(["bash", "-c", out["updatedInput"]["command"].replace("git add a.txt", "echo ADD").replace("git status", "echo STATUS")
-                              .replace("cd x", "true")], capture_output=True, text=True)
+                              .replace("git log", "echo LOG").replace("cd x", "true")], capture_output=True, text=True)
         self.assertIn("ADD", run.stdout)
-        self.assertIn("STATUS", run.stdout)  # a git step after the refused gh step still runs
+        self.assertNotIn("STATUS", run.stdout)  # a step joined to the refused gh step by && is skipped
+        self.assertIn("LOG", run.stdout)  # a step after a semicolon still runs
         self.assertEqual(2, run.stderr.count("until about"))
 
     def test_the_batching_script_passes_a_hold_so_it_can_queue_without_a_gh_call(self):

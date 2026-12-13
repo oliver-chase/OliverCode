@@ -93,10 +93,11 @@ class EarlyStopGuard(unittest.TestCase):
                                      text(REAL_CLOSING)))
 
     def test_a_turn_that_asked_with_the_question_tool_is_not_blocked(self):
-        self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which token store should hold the key?", "options": []}]}), result(),
-                                     text("I'll start once you pick an option.")))
+        promise = text("I'll implement the fix now.")
+        self.assertTrue(self.blocks(user("go"), promise))
+        self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which token store should hold the key?", "options": []}]}), result(), promise))
         self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which layout?", "options": [{"label": "A"}]}]}),
-                                     result(), text("I'll start once you pick an option.")))
+                                     result(), promise))
 
     def test_a_step_that_waits_on_the_owners_answer_is_not_blocked(self):
         for closing in ("I'll start once you approve.", "I'll run it when you say go.", "I'll proceed after you confirm."):
@@ -165,7 +166,7 @@ class EarlyStopGuard(unittest.TestCase):
         self.assertFalse(self.blocks(user("x"), text("You can run the migration if you want. Shall I wait?")))
 
     def test_a_question_mark_in_quoted_text_or_an_earlier_sentence_does_not_turn_the_check_off(self):
-        """A `?` in code or a quote, or before the closing sentence, is not a question to the owner (#899)."""
+        """A `?` in code or a quote, or before the closing sentence, is not a question to the owner."""
         for closing in ('The test asserts `re.search("a?b", x)` and then I\'ll run the suite now.',
                         'The log said "why does it fail?" so I\'ll fix the cause now.',
                         'Is the cache stale? I checked it. I\'ll rebuild it now.'):

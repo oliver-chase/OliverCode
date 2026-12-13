@@ -40,6 +40,8 @@ class TestMemoryGuard(unittest.TestCase):
     def test_a_memory_index_pointer_line_passes(self):
         pointer = write("/repo/.claude-optimization/memory/MEMORY.md", "- [User](USER.md) - owner preferences")
         self.assertEqual("", guard.reason(pointer))
+        auto_pointer = write("/Users/x/.claude/projects/-Users-x-repo/memory/MEMORY.md","- [User](USER.md) - owner preferences")
+        self.assertIn("never written", guard.reason(auto_pointer))
         prose = write("/repo/.claude-optimization/memory/MEMORY.md", "Always do X.")
         self.assertNotEqual("", guard.reason(prose))
 

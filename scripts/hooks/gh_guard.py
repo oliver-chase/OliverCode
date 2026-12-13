@@ -315,5 +315,5 @@ def hold_only_gh(command: str, why: str) -> str | None:
     if not any(os.path.basename(w[0]) == "git" for s, _ in steps for w in segments(s)):
         return None
     stub = f"{{ echo {shlex.quote(why)} >&2; false; }}"
-    # A refused step must not stop the git steps after it, so `&&` after a stub becomes `;`.
-    return "".join(f"{stub}{';' if sep == '&&' else sep}" if uses_gh(s) else f"{s}{sep}" for s, sep in steps)
+    # The stub fails, so a step joined to it by `&&` is skipped and steps after `;` or a newline still run.
+    return "".join(f"{stub}{sep}" if uses_gh(s) else f"{s}{sep}" for s, sep in steps)

@@ -39,5 +39,5 @@ def reason(command: str, cwd: Path) -> str:
             return f"Refused: `git reset --hard` in {root.name}'s main checkout, shared by every session. Use `git merge --ff-only origin/main`. {RULES_DOC}"
         dirty = gitfiles.run(where, "status", "--porcelain", "--untracked-files=no", timeout=10)
         if dirty.returncode == 0 and dirty.stdout.strip():
-            return f"Refused: `git reset --hard` in {root.name} would erase uncommitted changes. Commit them or run `git checkout -- FILE`. {RULES_DOC}"
+            return f"Refused: `git reset --hard` in {root.name} would erase uncommitted changes. Commit them or save them with `olivercode wip`. {RULES_DOC}"
     return ""

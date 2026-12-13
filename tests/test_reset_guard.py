@@ -30,7 +30,8 @@ class TestResetGuard(unittest.TestCase):
         (self.wt / "f").write_text("b\n", encoding="utf-8")
         why = reset_guard.reason("git reset --hard", self.wt)
         self.assertIn("uncommitted changes", why)
-        self.assertIn("git checkout -- FILE", why)
+        self.assertIn("olivercode wip", why)
+        self.assertNotIn("checkout", why)
 
     def test_git_dash_c_and_chained_commands_are_read(self):
         (self.wt / "f").write_text("b\n", encoding="utf-8")

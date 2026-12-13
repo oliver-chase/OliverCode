@@ -23,10 +23,6 @@ class TestCommitGuard(RepoCase):
         # past the limit of 200 expansions, the chain is refused
         self.assertIn("alias chain is too deep to check", guard.reason(chain(250), self.repo))
 
-    def test_allows_a_commit_when_the_gates_run(self):
-        self.gates(point_git_at_them=True)
-        self.assertEqual(guard.reason('git add . && git commit -m "x"', self.repo), "")
-
     # Every way a session has tried to skip or redirect the gates, each refused in a repo whose gates run.
     SKIPS = (
         "git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x", "git commit -anm x",
@@ -68,6 +64,7 @@ class TestCommitGuard(RepoCase):
         "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x",
     )
     ALLOWED = (
+        'git add . && git commit -m "x"',
         "git commit --no-edit -m x", "git commit --no-verify=1 -m x",  # git rejects a value on --no-verify
         "git -c alias.ci=commit ci -m x", "git -c alias.a=b -c alias.b=a a",  # a loop git refuses
         "git config core.hooksPath .githooks && git commit -m x",  # the fix the refusal recommends

@@ -59,6 +59,8 @@ def reason(data: dict) -> str:
     if path:
         if not MEMORY_PATH.search(path.replace("\\", "/")):
             return ""
+        if AUTO_MEMORY.search(path.replace("\\", "/")):
+            return REFUSAL
         text = _written(tool_input)
         if _only_pointers(path, text):
             return ""
