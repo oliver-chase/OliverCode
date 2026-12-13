@@ -53,7 +53,7 @@ COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy · never-ship"),
     ("Build and deliver work",
-     "drain · where · watch · land · promote · wip · validated · worktree"),
+     "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner · report"),
     ("Releases and documentation", "commit-check · guide"),

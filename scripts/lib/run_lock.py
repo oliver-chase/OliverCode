@@ -41,6 +41,28 @@ def _write(target: Path, rec: dict) -> None:
         target.unlink(missing_ok=True)
 
 
+def stopped_path() -> Path:
+    """The marker `olivercode stop` leaves in the OliverCode home; `olivercode resume` removes it."""
+    return gh_budget.home() / "stopped"
+
+
+def stop_refusal() -> str:
+    """Why no run may start now, or '' when none is stopped."""
+    return "Refused: this computer is stopped, so no run starts. `olivercode resume` lets runs start again." if stopped_path().exists() else ""
+
+
+def live_pids(now: float, alive=None) -> list[int]:
+    """The process of every live run lock, and of each run still finishing after a hand over."""
+    pids = []
+    for record in sorted((gh_budget.home() / "runs").glob("*.json")):
+        rec = failure_log.read_json(record)
+        if not dead_reason(rec, now, alive):
+            pids.append(int(rec["pid"]))
+        if kept := _finishing(rec, alive):
+            pids.append(int(kept["pid"]))
+    return pids
+
+
 def pid_alive(pid: int) -> bool:
     try:
         if int(pid or 0) <= 0:  # no pid, or 0/negative: os.kill would signal a process group, not a run (#2053)

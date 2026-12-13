@@ -611,6 +611,9 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
     """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, the holder is
     named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
     None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
+    if why := run_lock.stop_refusal():
+        say(why)
+        return None
     if why := io.write_refusal():
         say(f"Refused: no run starts for {slug}: {why}.")
         return None
@@ -690,6 +693,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         print(f"Usage: {cli.usage_line('drain')}")
         return 2
     from lib import cmd_headsdown  # it imports this module, so the import waits until a drain command runs
+    if "stop" not in options and (why := run_lock.stop_refusal()):
+        print(why)
+        return 1
     if "stop" in options or "hours" in options:
         run = cmd_headsdown.Io()
         run.spawn = spawn

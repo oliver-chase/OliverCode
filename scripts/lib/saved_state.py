@@ -62,6 +62,7 @@ FILES: dict[str, Row] = {
     **_rows("object", "cmd_headsdown", "none", "headsdown/run.json"),
     **_rows("text", "cmd_headsdown, cmd_status", "none", "headsdown/end", "headsdown/stop", "headsdown/report.md"),
     **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
+    **_rows("object", "cmd_stop, run_lock", "removed by resume", "stopped"),
     **_rows("text", "cmd_land", "14 days, by storage.prune", "land/*"),
     **_rows("folder", "wip", "STATE_SECONDS", "wip-restore/*"),
     **_rows("folder", "placement", "rescuedDays", "rescued/*"),

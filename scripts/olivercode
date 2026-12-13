@@ -47,6 +47,7 @@ from lib.cmd_owner import command_owner  # noqa: E402
 from lib.maintain import command_maintain  # noqa: E402
 from lib.validated import command as command_validated  # noqa: E402
 from lib.cmd_health import command_health  # noqa: E402
+from lib.cmd_stop import command_resume, command_stop  # noqa: E402
 from lib.cmd_status import command_watch, command_where  # noqa: E402
 from lib.report_days import command_report  # noqa: E402
 from lib.cmd_commit_check import command_commit_check  # noqa: E402
@@ -114,6 +115,12 @@ def main() -> int:
         return command_where(argv)
     if cmd == "watch":
         return command_watch(argv)
+    if cmd == "stop":
+        _reject_extra(cmd, argv)
+        return command_stop()
+    if cmd == "resume":
+        _reject_extra(cmd, argv)
+        return command_resume()
     if cmd == "report":
         return command_report(argv)
     if cmd == "validated":

@@ -265,6 +265,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     """Write the run record and start the run in its own session. A start while a run is in
     progress adds its repos to that run if new. An accepted start closes unmet-goal lines."""
     io = io or Io()
+    if why := run_lock.stop_refusal():
+        print(why)
+        return 1
     if not repos or (hours is not None and not hours > 0) or (cap is not None and not cap > 0):
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
         return 1

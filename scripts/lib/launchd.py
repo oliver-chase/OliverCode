@@ -30,6 +30,17 @@ def loaded(label: str) -> bool:
     return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
 
 
+def unload(label: str) -> None:
+    """Take the job LABEL out of launchd and leave its plist, so `load` can bring it back."""
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+
+
+def load(label: str) -> bool:
+    """Load the job LABEL from its plist again. False when launchd refuses it or the plist is gone."""
+    path = agents_dir() / f"{label}.plist"
+    return path.is_file() and subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True).returncode == 0
+
+
 def removed_path(label: str) -> Path:
     """The marker the unschedule command leaves for LABEL, in the OliverCode home (OLIVERCODE_HOME overrides it)."""
     return failure_log.home_path() / "unscheduled" / label
@@ -97,7 +108,7 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     marker = removed_path(label)
     if on:
         marker.unlink(missing_ok=True)
-    subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
+    unload(label)
     if not on:
         path.unlink(missing_ok=True)
         failure_log.home()  # creates the home folder private, before the marker goes in
