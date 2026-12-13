@@ -18,7 +18,7 @@ from _support import REPO_ROOT, access, git, git_env, load_script, quiet, record
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake  # noqa: E402
-from lib import land_gate, limits, run_scope  # noqa: E402
+from lib import land_gate, run_scope  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
@@ -367,13 +367,13 @@ class TestLand(Base):
         self.assertIn("gate 'smoke' started", log)
 
     def test_a_validation_that_litters_an_untracked_folder_never_dirties_the_worktree_for_a_later_land(self):  # #2931
-        (self.wt / "scripts" / "validate.sh").write_text("mkdir -p debris-leftover && touch debris-leftover/f\nexit 1\n")
+        (self.wt / "scripts" / "validate.sh").write_text("mkdir -p debris-leftover && touch debris-leftover/f 'stray file.txt'\nexit 1\n")
         git(self.wt, "commit", "-qam", "a validation that litters and fails")
         for _ in range(2):  # a stale dirty-worktree refusal would replace validate-failed on the second land
             out = self.blocked()
             self.assertIn("RESULT validate-failed", out)
             self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
-            self.assertFalse((self.wt / "debris-leftover").exists())
+            self.assertFalse((self.wt / "debris-leftover").exists() or (self.wt / "stray file.txt").exists())
 
 
 class TestLandChatTelemetry(Base):
@@ -923,6 +923,15 @@ class TestLandStaysInStory(Base):
         self.assertIn("RESULT weakened-test", out)
         self.assertIn("tests/test_b.py:2 adds a skip", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
+    def test_each_way_of_silencing_a_test_is_refused_and_names_the_line(self):
+        forms = {"a unittest skip": "@unittest.s~kip('later')", "a raised skip": "raise unittest.Skip~Test('later')", "an expected failure": "@unittest.expected~Failure",
+                 "a pytest xfail mark": "@pytest.mark.x~fail", "a pytest xfail call": "pytest.x~fail('later')", "a pytest skip mark": "pytestmark = pytest.mark.s~kip",
+                 "a Go skip": 't.S~kip("later")', "a Go skipf": 't.Sk~ipf("later")'}  # the ~ splits each word so this file's own lines do not match
+        for name, line in forms.items():
+            with self.subTest(name):
+                diff = f"diff --git a/tests/test_b.py b/tests/test_b.py\n--- a/tests/test_b.py\n+++ b/tests/test_b.py\n@@ -1,0 +2,1 @@\n+{line.replace('~', '')}\n"
+                self.assertEqual(["tests/test_b.py:2 adds a skip"], [r[:29] for r in land_gate.weakened(land_gate._changed_lines(diff))])
+
     def test_a_story_that_cannot_be_read_is_refused_rather_than_checked_against_nothing(self):
         self.body = None
         out = self.blocked()
@@ -1073,10 +1082,12 @@ class TestLane(unittest.TestCase):
 """
 
 
-class MoveBase(Base):
-    """A lane whose code and test file move in one commit; MODULE is where the lane's module moves to."""
+class TestMovedTests(Base):
+    """A test file that moves with its code, or is deleted outright with no Removes line, lands; only an added skip or a trailing true guard refuses (#1577, #2929)."""
 
-    MODULE = "extra/lane.py"
+    def setUp(self):
+        super().setUp()
+        self.lane(MOVE_TESTS)
 
     def lane(self, tests):
         """The lane's test file and module on main, where each move starts."""
@@ -1085,26 +1096,15 @@ class MoveBase(Base):
         self.put("lane/lane.py", "def lane():\n    return 1\n")
         self.push()
 
-    def move(self, files, body=None, keep=None):
-        """The refusal of a commit that moves the lane's module to MODULE, writes `files` and deletes the old test file, or leaves `keep` in it."""
+    def move(self, files):
+        """The refusal of a commit that moves the lane's module to extra/, writes `files` and deletes the old test file."""
         (self.wt / "extra").mkdir(exist_ok=True)
-        git(self.wt, "mv", "lane/lane.py", self.MODULE)
-        if keep is None:
-            git(self.wt, "rm", "-q", MOVE_FROM)
-        else:
-            self.put(MOVE_FROM, keep)
+        git(self.wt, "mv", "lane/lane.py", "extra/lane.py")
+        git(self.wt, "rm", "-q", MOVE_FROM)
         for path, text in files.items():
             self.put(path, text)
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
         return land_gate.weakening(self.wt, "origin/main")
-
-
-class TestMovedTests(MoveBase):
-    """A test file that moves with its code, or is deleted outright with no Removes line, lands; only an added skip or a trailing true guard refuses (#1577, #2929)."""
-
-    def setUp(self):
-        super().setUp()
-        self.lane(MOVE_TESTS)
 
     def test_a_test_file_moved_with_its_code_lands(self):
         self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
@@ -1701,13 +1701,30 @@ class TestPromote(PromoteBase):
         git(self.main, "fetch", "-q", "origin")
         self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
-    def test_pending_ci_names_the_check_and_pushes_nothing(self):
-        self.ci = [{"name": "unit", "status": "in_progress", "conclusion": None}]
+    def assert_refused(self, said, validations=0):
+        """Promote refuses with `said` in its output, has validated `validations` times, and leaves main and the labels as they were."""
         main = self.sha("origin/main")
+        self.runs.clear()
         code, out = self.promote()
+        git(self.main, "fetch", "-q", "origin")
         self.assertEqual(1, code)
-        self.assertIn("unit is in_progress", out)
-        self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
+        self.assertIn(said, out)
+        self.assertEqual((main, validations, []), (self.sha("origin/main"), len(self.runs), self.labels))
+
+    def test_ci_that_is_running_failed_or_absent_pushes_nothing_and_names_why(self):
+        for name, ci, said in (("running", [{"name": "unit", "status": "in_progress", "conclusion": None}], "unit is in_progress"),
+                               ("failed", [{"name": "unit", "status": "completed", "conclusion": "failure"}], "unit is failure"),
+                               ("none", [], "CI has no check")):
+            with self.subTest(name):
+                self.ci = ci
+                self.assert_refused(said)
+
+    def test_both_archive_tags_failing_or_a_repo_that_is_not_the_engine_moves_nothing(self):
+        tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1))
+        engine = mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=False)
+        for name, patch, said in (("tags", tags, "could not be pushed at main's old head"), ("engine", engine, "settings name none for this repo")):
+            with self.subTest(name), patch:
+                self.assert_refused(said, validations=int(name == "tags"))  # the tag push comes after the validation
 
     def test_an_open_p0_refuses_and_names_it(self):  # #2184; a failed read refuses too (#2472)
         main = self.sha("origin/main")

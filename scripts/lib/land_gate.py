@@ -16,7 +16,8 @@ from lib.limits import TEST_FILE
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
 COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
-SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|mark\.xfail")
+SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|\bmark\.(?:skip|xfail)"
+                  r"|\bSkipTest\b|\bexpectedFailure\b|\.xfail\(|\.Skip(?:f|Now)?\(")
 OR_TRUE = re.compile(r"\|\|\s*true\b")
 NOT_ALLOWED = "adds a test file not on the repo's tests.allow list"
 # A stop function of a shell script holds only these statements, and only its guards may swallow a result (#1665)
@@ -53,23 +54,6 @@ def _changed_lines(diff: str) -> list[tuple[str, int, str, str, int]]:
             rows.append((path, new, "-", raw[1:], was))
             was += 1
     return rows
-
-
-def test_functions(source: str) -> dict[str, tuple[int, int]] | None:
-    """{`name` or `Class::name`: (first line, last line)} of each function in a Python file, decorators included. None when it does not parse."""
-    try:
-        todo = [("", ast.parse(source))]
-    except (SyntaxError, ValueError):
-        return None
-    found = {}
-    while todo:
-        prefix, node = todo.pop()
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                found[prefix + child.name] = (min(n.lineno for n in [child, *child.decorator_list]), child.end_lineno)
-            else:
-                todo.append((f"{prefix}{child.name}::" if isinstance(child, ast.ClassDef) else prefix, child))
-    return found
 
 
 def _parsed(source: str) -> ast.Module | None:

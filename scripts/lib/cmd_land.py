@@ -75,8 +75,14 @@ class _Stop(Exception):
 
 
 def _untracked(wt: Path) -> set[str]:
-    """The `?? path` entries of `git status --porcelain` in wt, a directory's kept whole."""
-    return {line[3:] for line in gitfiles.run(wt, "status", "--porcelain").stdout.splitlines() if line.startswith("??")}
+    """The `?? path` entries of `git status --porcelain -z` in wt, a directory's kept whole, and a name with a space or a quote as it is."""
+    found, fields = set(), iter(gitfiles.run(wt, "status", "--porcelain", "-z").stdout.split("\0"))
+    for field in fields:
+        if field.startswith("??"):
+            found.add(field[3:])
+        elif set(field[:2]) & {"R", "C"}:
+            next(fields, None)  # a rename's old path is a field of its own
+    return found
 
 
 def _clean_debris(wt: Path, before: set[str]) -> list[str]:

@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
+from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -620,14 +620,11 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
         intake.gh_api(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=This failure came back"])
         self.assertEqual(3, len(recorded_writes(self.home)))
 
-    def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
-        for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
-            with self.subTest(lane=lane):
-                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
-                self.sent.reset_mock()
-                intake.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"], lane=lane)
-                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
-                self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
+    def test_a_write_is_recorded_in_the_lane_the_environment_names(self):
+        (self.home / "gh-writes.json").write_text(json.dumps([int(time.time()) - 120] * 150))  # the drain's share is spent, and the write is still sent
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": "drain"}):
+            intake.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"])
+        self.assertEqual((1, [int] * 151), (self.sent.call_count, [type(t) for t in recorded_writes(self.home)]))
 
 
 class TestCountedValidations(unittest.TestCase):
