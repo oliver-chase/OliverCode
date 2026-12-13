@@ -39,9 +39,14 @@ class FakeDrains(cmd_headsdown.Io):
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
         self.promoted = []  # (repo name, drains started so far) for each promote
         self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
+        self.restarted = []  # the record on disk at each restart of the run's process, which a fake does not replace (#3110)
 
     def now(self):
         return self.clock
+
+    def restart(self):
+        self.restarted.append(cmd_headsdown.read())
+        return ""
 
     def groom(self, repo):
         self.grooms.append((repo["name"], len(self.drains)))

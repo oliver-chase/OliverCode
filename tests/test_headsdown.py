@@ -111,6 +111,36 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(["a", "a", "a"], io.started())  # once more after the chain, since it landed, and once more when that drain lands nothing
         self.assertEqual(3, record["repos"][0]["landed"])
 
+    def test_a_landed_engine_change_restarts_the_run_once_on_its_record_and_no_change_does_not(self):  # #3110
+        revision = {"engine.py": 1}  # what loaded_code reads: the run loaded engine.py at revision 1
+        with mock.patch.object(cmd_headsdown, "loaded_code", lambda: dict(revision)):
+            io = FakeDrains(ticks=[engine_lands(revision)])
+            record = self.run_it(io, repos=self.repos[:1])
+            self.assertEqual(["a", "a", "a"], io.started())  # the landing drain is followed by one more start, then one that lands nothing
+            self.assertEqual(1, len(io.restarted))
+            restarted = io.restarted[0]
+            self.assertEqual((1, record["start"], record["until"], record["goal"], record["cap"], record["spent"]),
+                             (restarted["restarts"], restarted["start"], restarted["until"], restarted["goal"], restarted["cap"], restarted["spent"]))
+            self.assertEqual(1, record["repos"][0]["landed"])
+            self.assertIsNotNone(record["ended"])
+            def imports_later(io):  # a module the run first loads now is no change to what it loaded
+                revision["later.py"] = 1
+                return False
+
+            unchanged = FakeDrains({"a": [(0, 1)]}, ticks=[imports_later])
+            self.run_it(unchanged, repos=self.repos[:1])
+            self.assertEqual([], unchanged.restarted)
+
+    def test_a_restart_that_cannot_exec_ends_the_run_with_its_reason(self):  # #3110
+        revision = {"engine.py": 1}
+        cannot = FakeDrains(ticks=[engine_lands(revision)])
+        with mock.patch.object(cmd_headsdown, "loaded_code", lambda: dict(revision)), \
+                mock.patch.object(cannot, "restart", return_value="OSError: no exec"):
+            self.start(cannot, repos=self.repos[:1])
+            quiet(cmd_headsdown.run, cannot)
+        self.assertEqual(["a"], cannot.started())  # no drain starts once the run ends with its reason
+        self.assertIn(f"{cmd_headsdown.RESTART_FAILED}: OSError: no exec.", cmd_headsdown.read()["why"])
+
     def test_a_run_with_a_refused_story_waiting_ends_stopped_and_names_it(self):  # #2095
         io = FakeDrains()
         io.open_stories = lambda repo: ([{"number": 7}, {"number": 8}], "")  # story 9 closed
@@ -381,6 +411,15 @@ def both(*ticks):
 
 def recovered(io):
     io.reading = {"remaining": 5000, "reset": int(io.clock + 3600)}
+
+
+def engine_lands(revision):
+    """A tick: the drain it ends lands a change to engine.py, the file the run loaded at its revision (#3110)."""
+    def tick(io):
+        revision["engine.py"] = 2
+        return ending(a={"landed": 1})(io)
+
+    return tick
 
 
 def told(io):

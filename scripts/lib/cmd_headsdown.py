@@ -16,6 +16,8 @@ releases nothing. The record sits in `headsdown/run.json` in the OliverCode home
 reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of
 every repo to `headsdown/report.md` and prints its path, with that verdict.
 After that, `main` clears what closed stories left (`command_clean`).
+Between drains, once no drain of the run is live, a change on disk to an engine file this process loaded (a drain's landing) replaces the process
+with a fresh one on the new code, with the same pid, which resumes the record (`Io.restart`, `loaded_code`). An exec that fails ends the run with its reason.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
 (`held_seconds` is None).
@@ -71,6 +73,32 @@ NO_TIME = "The usage limit named no usable reset, and the next try would not sta
 RELEASE_TRIES = 4  # a claim release: the first try and three retries when GitHub refuses it (#2158)
 DIED = "The run ended: its process died."
 STILL_HELD = "the drain started after a GitHub reset landed nothing, and GitHub was held or under its reserve again"
+RESTART_FAILED = "The run could not restart on the code on disk"
+LIB_DIR = os.path.dirname(os.path.abspath(__file__))  # the engine's modules, which a drain's landing may change (#3110)
+
+
+def loaded_code() -> dict:
+    """Each engine module this process has loaded, with its file's modification time and size now (None when the file is gone), so a change on disk
+    shows as a difference."""
+    files = {}
+    for module in list(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if path and os.path.abspath(path).startswith(LIB_DIR + os.sep):
+            try:
+                st = os.stat(path)
+                files[path] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                files[path] = None
+    return files
+
+
+def code_changed(seen: dict) -> bool:
+    """True when an engine file the run loaded changed on disk since the last look. `seen` holds each file's stat at that look and takes the stat now,
+    so a module the run imports later is first seen as it is then, and no restart is owed for its loading."""
+    now = loaded_code()
+    changed = any(seen.get(path, value) != value for path, value in now.items())
+    seen.update(now)
+    return changed
 
 
 def record_path() -> Path:
@@ -242,6 +270,16 @@ class Io:
             print(f"The goal was not checked: {type(exc).__name__}: {exc}", file=sys.stderr)
             return {"verdict": "unknown", "evidence": f"The check failed: {type(exc).__name__}."}
 
+    def restart(self) -> str:
+        """Replace this process with a fresh run process, which runs the code on disk and resumes the record. The pid stays, so the hold and the run
+        lock still name the run. Returns the fault when the exec fails; it returns nothing else."""
+        sys.stdout.flush()
+        try:
+            os.execv(sys.executable, [sys.executable, "-u", "-m", "lib.cmd_headsdown"])
+        except OSError as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return ""
+
     def release_claim(self, repo: dict, n: int) -> bool:
         """Release a claim a dead drain left on the repo, through the drain's own release: the comment is posted and the local claim dropped."""
         return cmd_drain.Io(Path(repo["path"]), repo["slug"]).release(n)
@@ -377,15 +415,21 @@ def _rows() -> list[dict]:
     return _rows_cache["rows"]
 
 
-def read_spend(record: dict, counted: set) -> None:
-    """Add to the record's total each builder and reader row written since the start, for a repo in scope or naming none, that `counted` does not hold yet.
-    The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
+def _run_rows(record: dict):
+    """(key, row) for each builder and reader row written since the start, for a repo in scope or naming none."""
     scope = {"", *(repo["slug"] for repo in record["repos"])}
     for row in _rows():
         if ("round" not in row or row.get("slug", "") not in scope
                 or figures.epoch(row.get("at")) < int(record["start"])):
             continue
-        if (key := json.dumps(row, sort_keys=True)) in counted:
+        yield json.dumps(row, sort_keys=True), row
+
+
+def read_spend(record: dict, counted: set) -> None:
+    """Add to the record's total each builder and reader row written since the start, for a repo in scope or naming none, that `counted` does not hold yet.
+    The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
+    for key, row in _run_rows(record):
+        if key in counted:
             continue
         counted.add(key)
         if row.get("cost_usd") is None:
@@ -646,11 +690,13 @@ def run(io=None) -> int:
     with failure_log.locked(record_path()):  # `start` holds this lock until the record names this process
         record = read()
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
-    counted: set[str] = set()
-    offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
-    for repo in record["repos"]:  # each repo's stages are filed before the first drain starts (#1667), and its Backlog stories a drain can build go to Ready (#2040)
-        io.groom(repo)
-        io.promote(repo)
+    counted = {key for key, _ in _run_rows(record)}  # the spend of the rows since the start is in the record already, so a restarted run counts nothing twice
+    offered: set[int] = set(record.pop("offered", []))  # the answered questions a look between drains has passed to `settle`, kept over a restart
+    seen = loaded_code()  # the engine's code this process runs on, to see a change on disk (#3110)
+    if not record.get("restarts"):  # a restarted run was groomed and promoted before its restart
+        for repo in record["repos"]:  # each repo's stages are filed before the first drain starts (#1667), and its Backlog stories a drain can build go to Ready (#2040)
+            io.groom(repo)
+            io.promote(repo)
     while True:
         record["beat"] = io.now()
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
@@ -663,6 +709,16 @@ def run(io=None) -> int:
             elif (record["limit"] or {}).get("try") == repo["slug"] and any(row not in drain["landings"] for row in landed_rows(repo)):
                 record["limit"] = None
                 print(f"{repo['slug']} landed a story, so the usage limit no longer holds the other repos.")
+        if not drains and code_changed(seen):  # a drain's landing changed the engine's code: a fresh process on it resumes this record (#3110)
+            check_end(io, record, counted)
+            record.update(restarts=record.get("restarts", 0) + 1, offered=sorted(offered))
+            write(record)
+            if fault := io.restart():  # returns only when the exec failed, and the run then ends with that reason
+                why = f"{RESTART_FAILED}: {fault}."
+                record["why"] = record["why"] or why
+                agent_loop.log_stage("run-heads-down", "heads-down", "restart-failed", reason=why)
+                print(why)
+                write(record)
         # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
         for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
             if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
