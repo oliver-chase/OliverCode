@@ -34,6 +34,11 @@ OPERANDS = {"timeout": 1, "gtimeout": 1}
 WRAPPERS = set(VALUE_OPTIONS)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 OPERATOR_CHARS = ";&|()`\n"
+# A substitution inside double quotes, which the lexer keeps within its word although the shell runs it.
+SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
+NESTING = 8  # how many strings run by `eval`, `bash -c` or a shell heredoc `commands` follows, one inside the next
+CLOSERS = ("fi", "done", "esac")
+MARK = re.compile("\x01(\\d+)\x01")  # follows a double-quoted text holding substitutions
 REDIRECT_CHARS = "();<>|&\n"  # for a write guard: `<` and `>` also stand as their own words
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # A redirect such as 2>&1, >&2 or &>file holds `&`, which the lexer would read as an operator. A descriptor
@@ -227,10 +232,19 @@ def segments(command: str):
     return lex(read_line(command))
 
 
+def shell_options(args: list[str]) -> tuple[list[str], list[str]]:
+    """(a shell's own options, the words from the first one that is none), so a script's arguments are never read as options."""
+    options = []
+    while args and (args[0].startswith(("-", "+")) or args[0] == "<"):
+        options.append(args[0])
+        args = args[2 if re.fullmatch(r"[-+][A-Za-z]*[oO]|--rcfile|--init-file", args[0]) else 1:]
+    return options, args
+
+
 def _c_script(rest: list[str]) -> str | None:
     """The command string after -c, alone or in a flag cluster such as -lc or -ic, in a shell's words."""
-    idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
-    return rest[idx + 1] if idx is not None and idx + 1 < len(rest) else None
+    options, args = shell_options(rest)
+    return args[0] if args and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", o) for o in options) else None
 
 
 def _tokens(command: str, punctuation: str):
@@ -290,35 +304,67 @@ def _past_xargs(args: list[str]) -> list[str]:
     return args
 
 
-def _follow(words: list[str], depth: int, spell: bool, redirects: bool):
-    yield words
+def _follow(words: list[str], repeated: bool, depth: int, spell: bool, redirects: bool):
+    yield words, repeated
     name, args = _head(words)
     if name == "xargs" and _past_xargs(args):
-        yield from _follow(_past_xargs(args), depth, spell, redirects)
+        yield from _follow(_past_xargs(args), True, depth, spell, redirects)
     script = _script(words)
-    if script is not None and depth < 2:  # `eval` and `bash -c` run their string as a command line
-        yield from commands(script, depth + 1, spell, redirects)
+    if script is not None and depth < NESTING:  # `eval` and `bash -c` run their string as a command line
+        yield from command_rows(script, depth + 1, spell, redirects, repeated)
 
 
-def commands(command: str, depth: int = 0, spell: bool = False, redirects: bool = False):
-    """The words of each simple command in `command`, a command inside `eval`, `bash -c` or `xargs` right after the one
-    that runs it, then each heredoc body a shell reads. A part an odd quote breaks is read apart from the rest. `spell`
-    reads backticks as spell_backticks does, at every depth. With `redirects`, `<` and `>` stand as their own words, a
-    line that starts with its redirect gets `:` as its command so the target is not read as the command's name, and a
-    heredoc body no shell runs is read too, as data after `:`, with its newlines inside the words, since a `>` there
-    may write through a pipe or a substitution."""
+def _mark_quoted(line: str) -> tuple[str, list[list[str]]]:
+    """The line with a marker after each double-quoted text that holds substitutions, and the bodies by marker, so a
+    body stays with the word it came from."""
+    quoted: list[list[str]] = []
+
+    def mark(m: re.Match) -> str:
+        text = m.group(1) or ""
+        bodies = [b for pair in SUBSTITUTION.findall(text) for b in pair if b.strip()] if text.startswith('"') else []
+        if not bodies:
+            return m.group(0)
+        quoted.append(bodies)
+        return f"{text}\x01{len(quoted) - 1}\x01"
+
+    return COMMENT.sub(mark, line), quoted
+
+
+def command_rows(command: str, depth: int = 0, spell: bool = False, redirects: bool = False, repeated: bool = False):
+    """(words, repeated) of each simple command in `command`: a command inside `eval`, `bash -c` or `xargs` right after
+    the one that runs it, a body of `$(...)` or backticks inside double quotes after its command, then each heredoc body a
+    shell reads. `repeated` marks a command in a loop, run by `xargs`, or inside one. A part an odd quote breaks is read
+    apart from the rest. `spell` reads backticks as spell_backticks does, at every depth. With `redirects`, `<` and `>` stand
+    as their own words, a line that starts with its redirect gets `:` as its command so the target is not read as the
+    command's name, and a heredoc body no shell runs is read too, as data after `:`, with its newlines inside the words,
+    since a `>` there may write through a pipe or a substitution."""
     punctuation = REDIRECT_CHARS if redirects else OPERATOR_CHARS
-    for words in _read(read_line(spell_backticks(_cut_heredocs(command)) if spell else command), punctuation):
-        rest = unwrap(words)[1]
-        yield from _follow([":", *rest] if redirects and rest and REDIRECT.match(rest[0]) else words, depth, spell, redirects)
+    line, quoted = _mark_quoted(read_line(spell_backticks(_cut_heredocs(command)) if spell else command))
+    loops = 0
+    for words in _read(line, punctuation):
+        inside = [body for w in words for i in MARK.findall(w) for body in quoted[int(i)]]
+        words = [MARK.sub("", w) for w in words]
+        rest = words if words[0] in CLOSERS else unwrap(words)[1]  # a closer keeps its redirects
+        loops += bool({"while", "until"} & set(words[:len(words) - len(rest)])) or rest[:1] in (["for"], ["select"])
+        again = repeated or loops > 0 or _head(words)[0] == "xargs"
+        if rest and re.match(r"done(?![\w.-])", rest[0]):  # also `done<list`, which the lexer keeps as one word
+            loops = max(0, loops - 1)
+        yield from _follow([":", *rest] if redirects and rest and REDIRECT.match(rest[0]) else words, again, depth, spell, redirects)
+        for body in inside:
+            yield from command_rows(body, depth, spell, redirects, again)
     run = list(shell_heredoc_bodies(command))
     for match in HEREDOC.finditer(_drop_heredoc_comments(command)):
         body = _body(match)
-        if body in run and depth < 2:
-            yield from commands(body, depth + 1, spell, redirects)
+        if body in run and depth < NESTING:
+            yield from command_rows(body, depth + 1, spell, redirects, repeated)
         elif redirects:
             data = _read(_uncomment(body), punctuation.rstrip("\n"))
-            yield from ([":", *words] if i == 0 else words for i, words in enumerate(data))
+            yield from (([":", *words] if i == 0 else words, repeated) for i, words in enumerate(data))
+
+
+def commands(command: str, depth: int = 0, spell: bool = False, redirects: bool = False):
+    """The words of each simple command in `command`, as `command_rows` reads them."""
+    return (words for words, _ in command_rows(command, depth, spell, redirects))
 
 
 def write_segments(command: str):
@@ -379,7 +425,7 @@ def _pattern_views(command: str, depth: int = 0) -> list[str]:
     except ValueError:
         views = [command]
     if depth < 2:
-        scripts = [_script(words) for words in commands(command, 2)] + list(shell_heredoc_bodies(command))
+        scripts = [_script(words) for words in commands(command, NESTING)] + list(shell_heredoc_bodies(command))
         for script in scripts:
             if script is not None:
                 views += _pattern_views(script, depth + 1)

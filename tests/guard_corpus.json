@@ -245,7 +245,9 @@
 "deny"
 ],
 "echo $(date)": [],
-"echo \"`touch b.txt`\"": [],
+"echo \"`touch b.txt`\"": [
+"deny"
+],
 "echo '`touch b.txt`'": [],
 "x=`git commit -m x`": [
 "deny"

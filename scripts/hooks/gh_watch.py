@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import gh_budget, gh_cost  # noqa: E402
-from gh_guard import count_writes, segments, uses_gh  # noqa: E402
+from gh_guard import count_writes, gh_steps, uses_gh  # noqa: E402
 from session_check import failed_open  # noqa: E402
 
 
@@ -74,7 +74,7 @@ def _printed(command: str, cwd: str) -> Counter:
     start = here = Path(cwd or ".")
     lines: Counter = Counter()
     loops: dict[str, list[str]] = {}
-    for words in segments(command):
+    for _, words, _ in gh_steps(command):
         words = [os.path.expanduser(os.path.expandvars(w)) for w in words]
         if words[0] == "cd" and words[1:]:
             here = here / words[-1]
@@ -97,7 +97,7 @@ def saw_limit(command: str, output: str, cwd: str = "") -> str:
     prints reports none, whatever it prints. A script, or a command that writes, may put words before gh's line, while
     a gh read may not, since its titles and comments can quote one. A line a printed file holds is dropped once for
     each time the file holds it, so gh's own line still counts when it repeats one."""
-    steps = segments(command)
+    steps = [words for _, words, _ in gh_steps(command)]
     if all(_reads(w) for w in steps):
         return ""
     read_only_gh = all(_reads(w) or os.path.basename(w[0]) == "gh" for w in steps) and count_writes(command) == 0

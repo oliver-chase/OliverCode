@@ -256,7 +256,7 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
 
 def sends_a_write(argv: list[str]) -> bool:
     """True when a gh command changes GitHub, by the rule the guard counts a session's writes with."""
-    return _guard()._step_writes(argv, " ".join(argv))
+    return _guard()._step_writes(argv, argv)
 
 
 def replay(run=None) -> str:

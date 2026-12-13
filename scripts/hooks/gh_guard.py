@@ -20,93 +20,28 @@ from lib import failure_log, gh_budget, gh_cost, gitfiles, policy
 GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
 
 
-# The xargs options whose value is the next word, which would otherwise read as the command it runs.
-XARGS_VALUE_FLAGS = {"-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-s"}
-# A substitution inside double quotes, which the lexer keeps within its word although the shell runs it.
-SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
-CLOSERS = ("fi", "done", "esac")
-# Follows a double-quoted text holding substitutions, so each stays with the word it came from.
-MARK = re.compile("\x01(\\d+)\x01")
-
-
-def _shell_options(args: list[str]) -> tuple[list[str], list[str]]:
-    """(a shell's own options, the words from the first one that is none), so a script's arguments are never read as options."""
-    options = []
-    while args and (args[0].startswith(("-", "+")) or args[0] == "<"):
-        options.append(args[0])
-        args = args[2 if re.fullmatch(r"[-+][A-Za-z]*[oO]|--rcfile|--init-file", args[0]) else 1:]
-    return options, args
-
-
-def _steps(command: str, repeated: bool = False):
+def gh_steps(command: str, repeated: bool = False):
     """(words, words past an interpreter, repeated) for each command the shell would run, with leading shell words,
     wrappers and variable assignments removed. `repeated` marks a command in a loop or run by xargs."""
-    bodies = list(policy.shell_heredoc_bodies(command))  # a heredoc a shell reads is a script of commands
-    command = policy.spell_backticks(policy.read_line(command))
-    quoted: list[list[str]] = []
-
-    def mark(m: re.Match) -> str:
-        text = m.group(1) or ""
-        bodies = [b for pair in SUBSTITUTION.findall(text) for b in pair if b.strip()] if text.startswith('"') else []
-        if not bodies:
-            return m.group(0)
-        quoted.append(bodies)
-        return f"{text}\x01{len(quoted) - 1}\x01"
-
-    try:
-        parts = list(policy.lex(policy.COMMENT.sub(mark, command)))
-    except ValueError:  # one unreadable line must not hide the others
-        parts = []
-        for part in re.split(r"&&|\|\||[;|\n`()]", command):
-            try:
-                parts.append(shlex.split(part))
-            except ValueError:
-                continue
-    loops = 0
-    for words in parts:
-        inside = [body for w in words for i in MARK.findall(w) for body in quoted[int(i)]]
-        words = [MARK.sub("", w) for w in words]
-        opens = piped = False
-        while words and words[0] not in CLOSERS:  # a closer keeps its redirects, so `done < list` is no step of its own
+    for words, again in policy.command_rows(command, spell=True, repeated=repeated):
+        while words and words[0] not in policy.CLOSERS:
             rest = policy.unwrap(words)[1]  # past shell keywords, wrappers and assignments
-            if rest != words:
-                stepped = words[:len(words) - len(rest)]
-                opens, words = opens or bool({"while", "until"} & set(stepped)), rest
-            elif os.path.basename(words[0]) == "xargs":
-                piped, words = True, words[1:]
-                while words and words[0].startswith("-"):
-                    words = words[2 if words[0] in XARGS_VALUE_FLAGS else 1:]
-            elif re.fullmatch(r"-\S+|\d+[smh]?", words[0]):  # a wrapper option or duration unwrap left
-                words = words[1:]
-            else:
+            if rest == words and re.fullmatch(r"-\S+|\d+[smh]?", words[0]):  # a wrapper option or duration unwrap left
+                rest = words[1:]
+            if rest == words:
                 break
-        loops += opens or words[:1] in (["for"], ["select"])
-        again = repeated or piped or loops > 0
-        if words and re.match(r"done(?![\w.-])", words[0]):  # also `done<list`, which the lexer keeps as one word
-            loops = max(0, loops - 1)
+            words = rest
+        if not words or os.path.basename(words[0]) == "xargs":  # the command it runs is a row of its own
+            continue
         raw = words
-        if words and (os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in policy.SHELLS):
-            # `bash -c "gh pr merge 1"`: the command string is a command line of its own.
-            options, args = _shell_options(words[1:])
-            if os.path.basename(words[0]) in policy.SHELLS and args and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", o) for o in options):
-                yield from _steps(args[0], again)
-                continue
+        if os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in policy.SHELLS:
+            if policy._script(words) is not None:
+                continue  # `bash -c "gh pr merge 1"`: its string is a row of its own
             words = [w for w in words[1:] if not w.startswith("-")] or words
-            if len(words) == 1 and " " in words[0]:
-                yield from _steps(words[0], again)
+            if len(words) == 1 and " " in words[0]:  # `python -c "gh pr merge 1"`
+                yield from gh_steps(words[0], again)
                 continue
-        if words:
-            yield raw, words, again
-        for body in inside:
-            yield from _steps(body, again)
-    for body in bodies:
-        yield from _steps(body, repeated)
-
-
-def segments(command: str) -> list[list[str]]:
-    """The words of each command the shell would run, with leading shell words, wrappers, variable assignments and an
-    interpreter removed, so the first word is the program or script that runs."""
-    return [words for _, words, _ in _steps(command)]
+        yield raw, words, again
 
 
 def _launcher_backlog_setup(words: list[str]) -> bool:
@@ -129,12 +64,12 @@ def _uses(steps) -> set[str]:
 
 def uses_gh(command: str) -> bool:
     """A command that runs gh or a script that calls gh. Naming one, as `sed` or `grep` on its file does, is not running it."""
-    return bool(_uses(_steps(command)))
+    return bool(_uses(gh_steps(command)))
 
 
 def spends_points(command: str) -> bool:
     """A command that spends GraphQL points: a gh call that is not a REST `gh api`, or a script that calls gh."""
-    return "points" in _uses(_steps(command))
+    return "points" in _uses(gh_steps(command))
 
 
 WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("issue", "comment"), ("issue", "reopen"),
@@ -157,13 +92,8 @@ WRITE_SCRIPTS = ("complete_story", "log_action", "backlog-setup")
 GH_VALUE_FLAGS = {"-R", "--repo", "--hostname"}
 
 
-def _step_writes(words: list[str], command: str) -> bool:
-    """One command that changes GitHub: a gh write subcommand, a gh api call that is not a GET, or a script that writes."""
-    if _launcher_backlog_setup(words):
-        return "--apply" in words
-    head = os.path.basename(words[0])
-    if head != "gh":
-        return head.startswith(WRITE_SCRIPTS)
+def _gh_words(words: list[str]) -> list[str]:
+    """The subcommand words of a gh call, past its global flags."""
     rest, skip = [], False
     for x in words[1:8]:
         if skip:
@@ -172,12 +102,24 @@ def _step_writes(words: list[str], command: str) -> bool:
             skip = True
         elif not x.startswith("-"):
             rest.append(x)
+    return rest
+
+
+def _step_writes(words: list[str], every: list[str]) -> bool:
+    """One command that changes GitHub: a gh write subcommand, a gh api call that is not a GET, or a script that writes.
+    `every` is the words of every command in the line."""
+    if _launcher_backlog_setup(words):
+        return "--apply" in words
+    head = os.path.basename(words[0])
+    if head != "gh":
+        return head.startswith(WRITE_SCRIPTS)
+    rest = _gh_words(words)
     if tuple(rest[:2]) in WRITE_WORDS:
         return True
-    graphql_read = rest[1:2] == ["graphql"] and "mutation" not in command  # a query sends its text with -f too
+    graphql_read = rest[1:2] == ["graphql"] and not any("mutation" in w for w in every)  # a query sends its text with -f too
     api_write_flags = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # a prefix, so -XPOST, -fk=v and --field=k=v count
     if words[-1].endswith("$"):  # an unquoted $(...) cut the step, so its later flags are looked for in the whole command
-        words = command.split()
+        words = every
     explicit = any(x.startswith(api_write_flags) for x in words)
     return rest[:1] == ["api"] and explicit and not any(m in words for m in ("GET", "--method=GET")) and not graphql_read
 
@@ -186,7 +128,7 @@ def _script_word(words: list[str]) -> tuple[str, bool] | None:
     """(the file a command runs, whether a shell was named to read it), or None when it runs no file."""
     if os.path.basename(words[0]) not in policy.SHELLS and words[0] not in ("source", "."):
         return (words[0], False) if "/" in words[0] else None
-    options, args = _shell_options(words[1:])
+    options, args = policy.shell_options(words[1:])
     if any(re.fullmatch(r"-[a-z]*n[a-z]*", o) for o in options):  # `bash -n` checks the syntax and runs nothing
         return None
     return (args[0], True) if args else None
@@ -205,7 +147,7 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
     for m in policy.HEREDOC.finditer(command):
         opening, _, rest = m.group(0).partition("\n")
         line = command[command.rfind("\n", 0, m.start()) + 1:m.start()] + opening
-        if re.search(rf"(>|\btee\s+(-a\s+)?)\s*[\"']?{re.escape(word)}(?![\w./-])", line):
+        if any(word in policy._write_targets(*policy.head(words)) for words in policy.write_segments(line)):
             text = rest.rsplit("\n", 1)[0]
     try:
         exists = path.is_file()
@@ -231,14 +173,16 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
 
 def count_writes(command: str, cwd: str = "", depth: int = 0, steps: list | None = None) -> int | None:
     """How many writes to GitHub a command sends, or None when the number cannot be read: a write in a loop, run by
-    xargs, or in a shell script that git does not track. `steps` is the command's _steps when the caller built them."""
-    here, total, plain = Path(cwd or "."), 0, policy.read_line(command)
-    for raw, words, repeated in _steps(command) if steps is None else steps:
+    xargs, or in a shell script that git does not track. `steps` is the command's gh_steps when the caller built them."""
+    here, total = Path(cwd or "."), 0
+    steps = list(gh_steps(command)) if steps is None else steps
+    every = [w for words in policy.commands(command, spell=True) for w in words]
+    for raw, words, repeated in steps:
         if raw[0] == "cd" and raw[1:]:
             here = here / os.path.expanduser(os.path.expandvars(raw[-1]))
         if depth < 2 and _writes_by_untracked_script(raw, command, here, depth):
             return None
-        if _step_writes(words, plain):
+        if _step_writes(words, every):
             if repeated:
                 return None
             total += 1
@@ -253,8 +197,8 @@ COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "function"}
 
 def refusal(command: str, session: str = "", cwd: str = "", steps: list | None = None) -> str:
     """Why a `gh` command is refused, or '' when it may run. Each write of a command that passes the other checks is counted.
-    `steps` is the command's _steps when the caller built them."""
-    steps = list(_steps(command)) if steps is None else steps
+    `steps` is the command's gh_steps when the caller built them."""
+    steps = list(gh_steps(command)) if steps is None else steps
     # Counted before the gh test: `bash w.sh` shows no gh until its script is read.
     writes = count_writes(command, cwd, steps=steps)
     if writes is None:
@@ -264,7 +208,7 @@ def refusal(command: str, session: str = "", cwd: str = "", steps: list | None =
         return ""
     points = "points" in uses
     why = gh_budget.refusal("graphql" if points else "rest") or (points and (gh_budget.points_refusal() or gh_cost.share_refusal(session))) or ""
-    if not why and re.search(r"\bgh\s+project\s+item-edit\b", command):  # one field of one card, about five points each
+    if not why and any(os.path.basename(w[0]) == "gh" and _gh_words(w)[:2] == ["project", "item-edit"] for _, w, _ in steps):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
     lane = "drain" if failure_log.headless() else ""  # a runner's session spends the drain's share
@@ -275,7 +219,7 @@ def check(data: dict) -> str:
     """The refusal for one hook payload, or '' when the call may run. A gh call that may run is costed: the GraphQL points
     and REST requests left before it are noted, and gh_watch.py logs the drop afterwards."""
     command = (data.get("tool_input") or {}).get("command") or ""
-    steps = list(_steps(command))
+    steps = list(gh_steps(command))
     why = refusal(command, data.get("session_id") or "", data.get("cwd") or "", steps)
     if not why and data.get("tool_use_id") and _uses(steps):
         gh_cost.note_before(data["tool_use_id"])
@@ -312,7 +256,7 @@ def hold_only_gh(command: str, why: str) -> str | None:
     steps = top_level_steps(command)
     if why == ONE_PER_COMMAND or not steps or any(COMPOUND_WORDS.intersection(s.split()[:1]) for s, _ in steps):
         return None
-    if not any(os.path.basename(w[0]) == "git" for s, _ in steps for w in segments(s)):
+    if not any(name == "git" for s, _ in steps for _, _, name, _ in policy.commands_with_env(s)):
         return None
     stub = f"{{ echo {shlex.quote(why)} >&2; false; }}"
     # The stub fails, so a step joined to it by `&&` is skipped and steps after `;` or a newline still run.
