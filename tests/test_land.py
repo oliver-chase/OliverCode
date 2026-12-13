@@ -18,7 +18,7 @@ from _support import REPO_ROOT, access, git, git_env, load_script, quiet, record
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake  # noqa: E402
-from lib import land_gate, run_scope  # noqa: E402
+from lib import land_gate, placement, run_scope  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
@@ -628,6 +628,7 @@ class TestCleanup(Base):
     def setUp(self):
         super().setUp()
         git(self.wt, "push", "-q", "origin", "HEAD:refs/heads/story/9")  # a branch left on origin by an earlier push
+        self.enterContext(mock.patch.object(placement, "_open_pr", return_value=False))
 
     def branches(self, repo, *args):
         return git(repo, "branch", *args, "--list", "story/9").stdout.strip()
@@ -638,8 +639,7 @@ class TestCleanup(Base):
         self.assertEqual("", self.branches(self.main))
         git(self.main, "fetch", "-q", "--prune", "origin")
         self.assertEqual("", self.branches(self.main, "-r"))
-        self.assertIn("Removed worktree", out)
-        self.assertIn("Deleted remote branch story/9", out)
+        self.assertIn("REMOVE origin branch story/9", out)
 
     def test_an_origin_branch_with_a_commit_the_land_did_not_start_from_is_kept(self):
         other = self.root / "other"
@@ -650,7 +650,7 @@ class TestCleanup(Base):
         git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "Work from elsewhere")
         git(other, "push", "-q", "origin", "story/9")
         out = self.landed()
-        self.assertIn("Remote branch story/9 kept", out)
+        self.assertIn("KEEP   origin branch story/9", out)
         self.assertIn("story/9", git(self.main, "ls-remote", "--heads", "origin").stdout)
 
     def test_a_worktree_with_uncommitted_files_is_refused_before_anything_lands_and_names_them(self):

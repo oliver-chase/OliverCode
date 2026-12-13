@@ -592,24 +592,13 @@ def cleanup(wt: Path) -> list[str]:
         return [f"Kept {wt}: it has commits that are not on origin/{agent_loop.default_branch(wt)}."]
     if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
-    lines = []
-    landed = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
-    gone = gitfiles.run(main, "worktree", "remove", str(wt))
-    lines.append(f"Removed worktree {wt}." if gone.returncode == 0 else f"Kept {wt}: {gone.stderr.strip()[:100]}")
-    if gone.returncode != 0 or not branch or branch in {"main", "master", "develop"}:
+    lines = [placement.remove_checkout(wt)]
+    if not lines[0].startswith("REMOVE") or not branch:
         return lines
-    if gitfiles.run(main, "branch", "-D", branch).returncode == 0:
-        lines.append(f"Deleted local branch {branch}.")
-    listed = gitfiles.run(main, "ls-remote", "--heads", "origin", branch).stdout.split()
-    if listed:
-        sha = listed[0]
-        default = f"origin/{agent_loop.default_branch(main)}"
-        if sha != landed and (gitfiles.run(main, "cat-file", "-e", f"{sha}^{{commit}}").returncode
-                              or not placement.held_by_default(main, sha, default)):
-            lines.append(f"Remote branch {branch} kept: it holds commits that are not on {default}.")
-            return lines
-        done = gitfiles.run(main, "push", f"--force-with-lease=refs/heads/{branch}:{sha}", "origin", "--delete", branch)
-        lines.append(f"Deleted remote branch {branch}." if done.returncode == 0 else f"Remote branch {branch} stays: {done.stderr.strip()[:100]}")
+    lines.append(placement.remove_branch(main, branch, "local"))
+    if gitfiles.run(main, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
+        gitfiles.run(main, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")  # the lease and the held check read the sha origin has now
+        lines.append(placement.remove_branch(main, branch, "origin"))
     return lines
 
 

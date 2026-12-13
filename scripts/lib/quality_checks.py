@@ -32,7 +32,7 @@ def hardcoded_main(dir_: str, files: list[str]) -> list[str]:
 # A call that deletes a worktree, a local branch or an origin branch. placement.py holds the rule they all go through.
 REMOVAL_CALL = re.compile(r'"worktree",\s*"remove"|"branch",\s*"-[dD]"|"push".*"--delete"')
 # The calls each file still makes outside placement.py; each stage that moves a caller lowers its row, and temp_worktree stays.
-REMOVAL_BASELINE = {"scripts/lib/cmd_land.py": 3, "scripts/lib/gitfiles.py": 1, "scripts/lib/maintain.py": 1, "scripts/lib/storage.py": 1}
+REMOVAL_BASELINE = {"scripts/lib/gitfiles.py": 1, "scripts/lib/maintain.py": 1, "scripts/lib/storage.py": 1}
 
 
 # shortcut: a removal call on one line and no `shutil.rmtree`, which cannot be told from a scratch folder, upgrade when a delete slips past

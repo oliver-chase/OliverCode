@@ -239,6 +239,10 @@ class TestClean(unittest.TestCase):
         self.assertIn("KEEP", placement.remove_checkout(path))
         self.assertFalse(placement.save_and_remove(path))
         self.assertEqual("TOKEN=local\n", (path / ".env").read_text())
+        landed = self.add("landed-secret", branch="story/80")  # clean and on origin/main, so only the ignored file holds it
+        (landed / ".env").write_text("TOKEN=local\n")
+        self.assertEqual([f"KEEP   {landed} (it holds an ignored env, secrets or local file, or git cannot read it)"], cmd_land.cleanup(landed))
+        self.assertEqual("TOKEN=local\n", (landed / ".env").read_text())
         self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
         with mock.patch.object(placement.gitfiles, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
             self.assertTrue(placement._holds_local_files(path))
