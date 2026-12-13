@@ -167,8 +167,7 @@ class DrainCase(Patched):
         io = FakeIo([issue(1, "Files area: scripts/x.py"), issue(2, "Files area: scripts/x.py")], cap=2)
         _, _, st = self.run_drain(io)
         self.assertEqual([1, 2], st["closed"])
-        self.assertEqual([1, 2], io.started)
-        self.assertEqual([], getattr(io, "stacked", []))
+        self.assertEqual([1, 1], [len(running) for running in io.peak_overlap])  # the second builder starts only after the first finished
 
     def test_committed_stories_stack_validate_once_and_land_together(self):  # #1317
         io = FakeIo([issue(1), issue(2), issue(3)], cap=3)
@@ -371,6 +370,7 @@ class DrainCase(Patched):
         with mock.patch.object(agent_loop, "logged_spend", return_value=agent_loop.BACKSTOP):
             out = self.run_drain(io)[1]
         self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
+        self.assertIn("1 out of spend", cmd_drain.skipped_summary({1: "capped"}, "repo"))
 
     def test_spend_cap_stops_starting_new_stories(self):  # #2907
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
@@ -636,6 +636,19 @@ class DrainCase(Patched):
         with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
             _, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
         self.assertEqual(([["a.py"]], ["b.py", "c.py"], 2), (marked, unread, len(ran)))
+        marked.clear()
+        replies = iter([{"code": 0, "text": "ok\nUnread: ./b.py"}, {"code": 0, "text": "ok\nUnread: none"}])  # a file named in another form leaves its batch unread
+        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: next(replies)):
+            _, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
+        self.assertEqual(([["c.py"]], ["a.py", "b.py"]), (marked, unread))
+        broken = mock.Mock(returncode=2, stdout="", stderr="ledger unreadable")
+        with mock.patch.object(cmd_drain.subprocess, "run", return_value=broken), self.assertRaisesRegex(RuntimeError, "ledger unreadable"):
+            drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
+        io = FakeIo([audit])
+        io.read_waves = mock.Mock(side_effect=RuntimeError("ledger unreadable"))
+        _, _, st = self.run_drain(io)
+        self.assertEqual(([], [1]), (io.started, [n for n, _ in io.comments]))
+        self.assertIn("ledger unreadable", io.comments[0][1])
 
     def test_a_failed_reader_stops_the_story_with_its_cause_and_is_never_read_back_as_a_finding(self):  # #1489
         cause = "claude exited 1 in attempt 2, stop reason max_turns."
@@ -661,8 +674,9 @@ class DrainCase(Patched):
 
     def test_a_policy_stopped_builder_is_not_restarted_and_the_owner_hears_once(self):
         stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "scripts/lib/x.py:4 owner identifier", "file": "scripts/lib/x.py"}
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "commit refused"}]}, stops={1: stop})
+        io = FakeIo([issue(1)], builds={1: [{"done": False, "no_commit": True, "reason": "commit refused"}]}, stops={1: stop})
         io.commit_count = 0  # the builder left no commit, so the ask stops it (#1473)
+        io.read_report = lambda *a: self.fail("a fresh reader judged the report of a policy-stopped builder")
         _, out, st = self.run_drain(io)
         self.assertEqual(io.started, [1])
         self.assertEqual(st["blocked"], [1])
@@ -1552,8 +1566,9 @@ class LandingDrought(DrainStubs):
         return drain_io.Io(Path("/x/r"), "o/r")
 
     def test_one_refusal_on_two_stories_files_one_p0_unless_an_open_story_names_it(self):
-        named = {**issue(7, "Fix unplanned-file."), "author_association": "OWNER"}
-        for open_stories, filed, epic in (([], 1, 5), ([], 1, None), ([named], 0, 5)):
+        named = {**issue(7, "RESULT unplanned-file refused #1 and #2 at landing."), "author_association": "OWNER"}
+        same_word = {**issue(8, "Fix unplanned-file."), "author_association": "OWNER"}  # uses the word, names no refusal result
+        for open_stories, filed, epic in (([], 1, 5), ([], 1, None), ([named], 0, 5), ([same_word], 1, 5)):
             filing = mock.patch.object(drain_io.intake, "file_story", return_value=9)
             reading = mock.patch.object(drain_io, "fetch_open", return_value=open_stories)
             config = mock.patch.object(drain_io, "backlog_config", return_value={"errorEpic": epic})
@@ -1608,6 +1623,20 @@ class LandingDrought(DrainStubs):
             quiet(io.beat, [])
         self.assertEqual([(5, "ok 5", "closed")], closed)  # the claimed story stays open
 
+    def test_the_beat_leaves_a_reopened_or_owner_gated_story_open_and_meets_a_refused_one_once(self):
+        io = self.io()
+        io.list_open = lambda: [{**issue(5), "state_reason": "reopened"}, issue(6, labels=("owner",)), issue(7)]
+        io.claimed, io.landed, io.rerun = lambda i: "", lambda n: True, lambda n: (True, "ok")
+        tried, told = [], []
+        io.close_by_script = lambda wt, n, why, stage="landed": (tried.append(n), (False, "refused"))[1]
+        io.comment = lambda n, body: told.append((n, body))
+        with mock.patch.object(drain_io.run_lock, "beat"):
+            for _ in range(2):
+                io.closed_dry = float("-inf")
+                quiet(io.beat, [])
+        self.assertEqual([7], tried)  # the second sweep meets story 7 no more
+        self.assertEqual([(7, "The sweep could not close it: refused")], told)
+
     def test_a_failing_rerun_leaves_the_story_open_and_names_the_failing_test(self):
         io = self.io()
         io.closed_dry = float("-inf")
@@ -1642,17 +1671,27 @@ class CloseByScript(Patched):
         self.assertEqual(1, len(lines))
         self.assertIn("#2", lines[0])
 
+    def test_qa_close_leaves_a_reopened_or_owner_gated_story_open(self):
+        reopened, gated = {**issue(1), "status": "QA", "state_reason": "reopened"}, issue(2, labels=("owner",), status="QA")
+        io = FakeIo([reopened, gated])
+        io.staged, io.on_main = lambda: True, {1, 2}
+        cmd_drain.close_waiting_in_qa(io, io.list_open(), lambda _: None)
+        self.assertEqual([], io.closed)
+
     def test_a_pass_reads_the_board_once_and_closes_qa_before_a_claim(self):  # #1345, #2468
         qa, new = dict(issue(1), status="QA"), issue(2)
         io = FakeIo([qa, new])
         io.staged = lambda: True
         io.on_main = {1}
-        real, reads = io.list_open, []
+        real, reads, order = io.list_open, [], []
         io.list_open = lambda: reads.append(1) or real()
+        close, build, claim = io.close_by_script, io.build, io.claim
+        io.close_by_script = lambda wt, n, *a, **k: order.append(f"close {n}") or close(wt, n, *a, **k)
+        io.claim = lambda n, size="": order.append(f"claim {n}") or claim(n, size)
+        io.build = lambda i, wt, note: order.append(f"build {i['number']}") or build(i, wt, note)
         with mock.patch.object(cmd_drain, "close_waiting_in_qa", wraps=cmd_drain.close_waiting_in_qa) as passes:
             cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
-        self.assertEqual(1, io.closed[0])  # the QA story closes before the new story is built
-        self.assertEqual([2], io.started)
+        self.assertEqual(["close 1", "claim 2", "build 2"], order[:3])  # the QA story closes before the new story is claimed
         self.assertEqual(passes.call_count, len(reads))  # one board read a pass
 
 class NotTheStorysFailure(DrainStubs):

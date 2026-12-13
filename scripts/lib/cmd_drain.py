@@ -44,6 +44,7 @@ NO_AREA = "it names no Files area"
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark
+SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
 
@@ -116,7 +117,7 @@ def waiting_line(state: dict) -> str:
 
 def skipped_summary(skipped: dict, repo: str) -> str:
     """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met. `skipped` maps a story number to its kind."""
-    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "claimed": "already claimed", "other": "not ready to build"}
+    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "claimed": "already claimed", "capped": "out of spend", "other": "not ready to build"}
     counts = [f"{n} {labels[k]}" for k in labels if (n := sum(1 for v in skipped.values() if v == k))]
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 
@@ -145,7 +146,7 @@ def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None)
         return
     for issue in issues:
         n = issue["number"]
-        if issue.get("status") not in ("QA", "Ready"):
+        if issue.get("status") not in ("QA", "Ready") or issue.get("state_reason") == "reopened" or owner_gated(issue):  # a reopen or an owner gate is the owner's hold
             continue
         if not io.landed(n):
             if issue["status"] == "QA":
@@ -498,7 +499,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 spent = agent_loop.logged_spend(f"story-{issue['number']}", io.slug)
                 if spent >= agent_loop.BACKSTOP:  # a claim would only stop again
-                    skip_once(issue["number"], (issue["number"], "capped"), "it spent its cap")
+                    skip_once(issue["number"], (issue["number"], "capped"), "it spent its cap", "capped")
                     continue
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)
@@ -667,7 +668,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         run.spawn = spawn
         if "stop" in options:
             return cmd_headsdown.stop(run, options["now"])
-        return cmd_headsdown.start(options["repos"], options["hours"], options.get("cap", cmd_headsdown.CAP), options.get("goal", ""), io=run)
+        return cmd_headsdown.start(options["repos"], options["hours"], options.get("cap", SPEND_CAP), options.get("goal", ""), io=run)
     name = options["repos"][0]
     repo = resolve_repo(name)
     if repo is None:
@@ -707,7 +708,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
     if not by_run:
         state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
-                          "cap": options.get("cap", cmd_headsdown.CAP)}
+                          "cap": options.get("cap", SPEND_CAP)}
         state["counted"] = set()
         cmd_headsdown.read_spend(state["spend"], state["counted"])
         state["spend"]["spent"] = max(state["spend"]["spent"], carried.get("spent", 0.0))  # a row the run log rolled away stays counted

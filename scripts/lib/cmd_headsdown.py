@@ -50,7 +50,6 @@ from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
-CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
 # a settle question names its owner category in brackets
 OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
     map(re.escape, re.split(r", | or ", settle_stopped.OWNER_CATEGORIES))))

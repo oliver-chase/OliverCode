@@ -605,6 +605,7 @@ class TestGroom(unittest.TestCase):
         shared = "Scenario: a thing\n  Given x\nCreates: scripts/a.py\nFiles area: scripts/a.py"
         cases = {
             "not exact": (shared + "\nScenario: other\n  Given w", shared, ()),
+            "prefix": ("Scenario: a thing\n  Then it exits 1\nPriority: P2.\nFiles area: scripts/a.py", "Scenario: a thing\n  Then it exits 10\nPriority: P2.\nFiles area: scripts/a.py", ()),
             "security": (shared + "\nPriority: P2.", shared + "\nPriority: P1.", ("security",)),
             "higher": (shared + "\nPriority: P1.", shared + "\nPriority: P2.", ()),
         }

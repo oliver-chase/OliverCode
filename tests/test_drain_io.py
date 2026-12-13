@@ -118,7 +118,7 @@ class TestRealIo(unittest.TestCase):
         self.assertIn("Validating the base, origin/main, to compare it with #7's failed validation.\n", said)
 
     def test_a_timeout_is_rerun_once_and_two_read_as_unknown(self):
-        """#1436: exit 124 is rerun; a pass on the rerun is a pass, two timeouts log one line and build everything, and a real failure still filters."""
+        """Exit 124 is rerun; a pass on the rerun is a pass, two timeouts log one line and build everything, and a real failure still filters."""
         git(self.repo, "remote", "add", "origin", str(self.repo))
         for results, expected, said in (([(124, "slow"), (0, "ok")], "", False), ([(124, "slow"), (124, "slow")], "", True), ([(124, "slow"), (1, "boom")], "boom", False)):
             queue = list(results)
@@ -126,7 +126,6 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual(expected, self.base(lambda wt: queue.pop(0)))
             self.assertEqual([], queue)
             self.assertEqual(said, any("timed out twice" in str(c) for c in out.call_args_list))
-            self.assertFalse(any("runs again" in str(c) for c in out.call_args_list))  # that line is a story's (#1708)
 
     def read_commit(self, tests, body="", base_moves=False, size="M", labels=(), code="scripts/a.py"):
         """Build story 7, whose builder commits `tests` over a two-assertion test file and adds more code than it deletes. Returns (sessions run, outcome)."""

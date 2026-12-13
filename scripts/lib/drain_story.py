@@ -244,7 +244,10 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     except RuntimeError as exc:
         return _stop(io, n, f"Drain blocked: the worktree was not created: {exc}"), 0
     if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
-        texts, unread = io.read_waves(worktree)
+        try:
+            texts, unread = io.read_waves(worktree)
+        except RuntimeError as exc:
+            return _stop(io, n, f"Drain blocked: the audit batches could not be listed: {exc}"), 0
         findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
         if any(texts) or unread or n not in findings:
             note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]

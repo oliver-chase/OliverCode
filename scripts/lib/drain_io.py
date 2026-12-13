@@ -134,6 +134,7 @@ class Io:
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
+        self.swept: set[int] = set()  # stories the idle sweep met once, so a refused close or a failing test is commented once and never retried
         self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left
         self.base_failed: dict[str, str] = {}  # origin commit -> the failing line of its base check this run, so one broken base costs one validation
         self.base_held: dict[int, str] = {}  # story number -> the base's failing line that held it, for the run report
@@ -248,7 +249,7 @@ class Io:
             began = time.monotonic()
             code, tail = validate_twice(wt, fresh=fresh)
             if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging, so build everything
-                print("Base validation timed out twice, so staging is unknown and stories of every priority build (#1436).")
+                print("Base validation timed out twice, so staging is unknown and stories of every priority build.")
                 return ""
             line, detail = "", ""
             if code:
@@ -256,7 +257,6 @@ class Io:
                 self.base_output = getattr(tail, "whole", tail)
                 failure_log.write_private(saved, self.base_output)
                 detail = f": {line} (whole output: {saved})"
-            if code:
                 self.base_failed[commit] = line
             else:
                 self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
@@ -490,12 +490,15 @@ class Io:
         if time.monotonic() - self.closed_dry >= DROUGHT:
             self.closed_dry = time.monotonic()
             for issue in self.list_open() or []:
-                if (n := issue["number"]) in building or self.claimed(issue) or not self.landed(n):
+                if ((n := issue["number"]) in building or n in self.swept or issue.get("state_reason") == "reopened" or owner_gated(issue)
+                        or self.claimed(issue) or not self.landed(n)):
                     continue
+                self.swept.add(n)
                 if not (result := self.rerun(n))[0]:
                     self.comment(n, f"The commit's tests still fail: {failing_line(result[1])}")
                     continue
-                self.close_by_script(self.repo, n, result[1] or "no test changed", stage="closed")
+                if not (closed := self.close_by_script(self.repo, n, result[1] or "no test changed", stage="closed"))[0]:
+                    self.comment(n, f"The sweep could not close it: {closed[1]}")
         if (not self.ready or time.monotonic() - self.dry < DROUGHT
                 or "landed" in set().union(*(held := self.holds(DROUGHT)).values())):
             return
@@ -577,7 +580,10 @@ class Io:
         def tool(script: str, *args: str) -> subprocess.CompletedProcess:
             return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True)
         batches, cur = [], []
-        for line in tool("audit_ledger.py", str(worktree), "--batches", "3000").stdout.splitlines():
+        listed = tool("audit_ledger.py", str(worktree), "--batches", "3000")
+        if listed.returncode:
+            raise RuntimeError(f"audit_ledger.py --batches failed: {(listed.stdout + listed.stderr).strip()[-500:]}")
+        for line in listed.stdout.splitlines():
             if line.startswith("# batch"):
                 cur = []
                 batches.append(cur)
@@ -598,6 +604,8 @@ class Io:
             if reply.get("code", 0) or not text or not found:
                 return text, files
             named = [f.strip() for f in found[-1].split(",") if f.strip() and f.strip().lower() != "none"]
+            if any(f not in files for f in named):  # a file named in another form cannot be matched, so the whole batch stays unread
+                return text, files
             return text, [f for f in files if f in named]
 
         texts, unread = [], []
@@ -888,8 +896,9 @@ class Io:
         agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason)
         word = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
         others = [s for s, k in self.holds(REPEAT).items() if s != n and f"refused for {word}" in k]
-        if not others or (issues := fetch_open(self.slug)) is None or any(
-                word in f"{i.get('title')} {i.get('body')}"
+        named = re.compile(rf"RESULT {re.escape(word)}\b")  # the form this story's body and title carry, so an open story that only uses the word does not count
+        if not word or not others or (issues := fetch_open(self.slug)) is None or any(
+                named.search(f"{i.get('title')} {i.get('body')}")
                 for i in issues if cmd_dispatch.own_people(i)):
             return
         told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"

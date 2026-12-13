@@ -185,6 +185,20 @@ def groom_unblock(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, r
     return f"#{n} no longer waits on #{m}, which is closed as completed."
 
 
+def scenario_blocks(body: str) -> set[str]:
+    """Each scenario of `body` as one text, its title line and the Given, When, Then and And lines under it, so two stories compare whole blocks and never a prefix."""
+    lines, blocks = body.replace("\r\n", "\n").splitlines(), set()
+    for i, line in enumerate(lines):
+        if re.match(r"\s*Scenario(?: Outline)?:", line):
+            block = [line]
+            for step in lines[i + 1:]:
+                if not STEP.match(step):  # shortcut: an Examples table is compared as its rows, and a scenario's steps end at the first other line
+                    break
+                block.append(step)
+            blocks.add(" ".join(" ".join(block).split()))
+    return blocks
+
+
 def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, reason: str) -> str:
     """Close #n as a duplicate of #m when every part of it already stands in #m, no label or higher priority bars it and every story that waits on #n can
     be repointed to #m first (#1667). Anything else is the owner's question."""
@@ -198,19 +212,10 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     if has_security_label(issue) or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
         return ask(io, repo, n, question, reason)
     dup, kept_body = issue.get("body") or "", kept.get("body") or ""
-    lines = dup.replace("\r\n", "\n").splitlines()  # each scenario as one text: its title line and the Given, When, Then and And lines under it
-    steps = []
-    for i, line in enumerate(lines):
-        if re.match(r"\s*Scenario(?: Outline)?:", line):
-            block = [line]
-            for step in lines[i + 1:]:
-                if not STEP.match(step):  # shortcut: an Examples table is compared as its rows, and a scenario's steps end at the first other line
-                    break
-                block.append(step)
-            steps.append(" ".join(" ".join(block).split()))
+    steps, kept_steps = scenario_blocks(dup), scenario_blocks(kept_body)
     dup_parts, kept_parts = frozen(dup), frozen(kept_body)
     # whether every scenario, Files area path and Creates and Renames line of #n already stands word for word in #m (#1667)
-    same = (steps and all(step in " ".join(kept_body.split()) for step in steps)
+    same = (steps and steps <= kept_steps
             and not set(intake.files_area(dup)) - set(intake.files_area(kept_body))
             and all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Renames", "Creates")))
     if n in intake.named_blockers(kept_body, io.slug) or not same:
