@@ -21,27 +21,17 @@ from pathlib import Path
 from urllib.parse import quote
 
 from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
-from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir, load_local
+from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir
 from lib import gitfiles, repo_state, saved_state
 from lib.gitfiles import is_worktree
-from lib.repo_state import MAX_DEPTH, SKIP_DIRS, checkouts  # noqa: F401
+from lib.repo_state import MAX_DEPTH, SKIP_DIRS, WORKTREES, Config, _p, checkouts, config, main_checkout  # noqa: F401
 
 FRESH_HOURS = 2
 
 STORY_BRANCH = re.compile(r"story/(\d+)")
 CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?)(\d+)")  # a story's, never a date's
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
-WORKTREES = "_worktrees.noindex"
 LEGACY_WORKTREES = "_worktrees"
-
-
-@dataclass
-class Config:
-    root: Path
-    worktrees: Path
-    archive: Path
-    watch: list
-    allow: list
 
 
 @dataclass
@@ -49,19 +39,6 @@ class Finding:
     kind: str  # repo, worktree, backup, broken-link, other-device, worktree-hooks
     path: Path
     fix: str
-
-
-def _p(value: str) -> Path:
-    return Path(value).expanduser()
-
-
-def config() -> Config:
-    local = load_local()
-    root = _p(local["repoRoot"]) if local.get("repoRoot") else OC_ROOT.parent
-    home = Path.home()
-    watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
-    return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
-                  watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
 
 
 def worktree_folders(cfg: Config) -> list[Path]:
@@ -108,15 +85,6 @@ def synced_place(path: Path, home: Path | None = None) -> str:
         if has_file_provider_xattr(folder):
             return str(folder)
     return ""
-
-
-def main_checkout(path: Path) -> Path | None:
-    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout or is not in a git repo (#1575)."""
-    common = gitfiles.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=30)
-    if common.returncode or not common.stdout.strip():
-        return None
-    main = Path(common.stdout.strip()).resolve().parent
-    return None if main == path.resolve() or not main.is_dir() else main
 
 
 def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:

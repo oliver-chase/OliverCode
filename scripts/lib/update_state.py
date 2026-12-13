@@ -14,8 +14,7 @@ import sys
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gitfiles
-from lib.cmd_fleet import FROM_UPDATE_ENV
-from lib.local_config import OC_ROOT
+from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
 
 def _git_path(root: Path, name: str) -> Path:
     out = Path(gitfiles.run(root, "rev-parse", "--git-path", name).stdout.strip())

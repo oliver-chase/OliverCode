@@ -19,9 +19,11 @@ from pathlib import Path
 
 try:
     from lib import gitfiles, saved_state
+    from lib.local_config import OC_ROOT, load_local
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
     import gitfiles  # type: ignore[no-redef]
     import saved_state  # type: ignore[no-redef]
+    from local_config import OC_ROOT, load_local  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
@@ -31,6 +33,7 @@ ANY_ORIGIN = re.compile(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")  # a host ali
 _said: set[str] = set()
 SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
 MAX_DEPTH = 3
+WORKTREES = "_worktrees.noindex"
 
 
 def _gh(args: list[str]) -> tuple[int, str]:
@@ -193,3 +196,34 @@ def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
 if __name__ == "__main__":
     # `repo_state.py [DIR]` prints the state of one checkout, for a quick look.
     print(archived(sys.argv[1] if len(sys.argv) > 1 else ".") or "active")
+
+
+@dataclass
+class Config:
+    root: Path
+    worktrees: Path
+    archive: Path
+    watch: list
+    allow: list
+
+
+def _p(value: str) -> Path:
+    return Path(value).expanduser()
+
+
+def config() -> Config:
+    local = load_local()
+    root = _p(local["repoRoot"]) if local.get("repoRoot") else OC_ROOT.parent
+    home = Path.home()
+    watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
+    return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
+                  watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
+
+
+def main_checkout(path: Path) -> Path | None:
+    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout or is not in a git repo (#1575)."""
+    common = gitfiles.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=30)
+    if common.returncode or not common.stdout.strip():
+        return None
+    main = Path(common.stdout.strip()).resolve().parent
+    return None if main == path.resolve() or not main.is_dir() else main

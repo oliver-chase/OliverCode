@@ -248,7 +248,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
         path = self.hook(repo, extra='GATE_NAME="Local lint"\nGATE_NAME="Local tests"\n')
         self.hook(repo, "pre-push", extra="# older\n")
         for from_update in ("", "1"):
-            with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: from_update}):
+            with mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: from_update}):
                 out = self.assert_kept(repo, commit=False)
             for check in ("Local lint", "Local tests"):
                 self.assertIn(f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
@@ -570,7 +570,7 @@ class TestSyncHooksAdopted(FleetCase):
         level = self.repo("level")
         cmd_fleet.repo_gates.install_hook_pair(level, TEMPLATES, private_only=False)
         before = {repo: self.files(repo) for repo in (differs, level)}
-        with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
+        with mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: "1"}):
             code, out = self.sync({"listed": listed}, commit=True, story="acme/widgets#7")
         self.assertEqual(0, code, out)
         self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
@@ -662,7 +662,7 @@ class TestSyncHooksAdopted(FleetCase):
         self.with_runner(level)
         self.with_runner(both)
         before = {repo: self.files(repo) for repo in (level, both)}
-        with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
+        with mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: "1"}):
             code, out = self.sync()
         self.assertEqual(0, code, out)
         self.assertEqual(before, {repo: self.files(repo) for repo in (level, both)})
@@ -676,14 +676,14 @@ class TestSyncHooksAdopted(FleetCase):
                 mock.patch.object(update_state.subprocess, "run",
                                   side_effect=lambda argv, **kw: seen.append((argv[-1], kw.get("env") or {})) or mock.Mock(returncode=0)):
             quiet(update_state.command_update, self.oc)
-        self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(cmd_fleet.FROM_UPDATE_ENV)])
+        self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(local_config.FROM_UPDATE_ENV)])
 
     def test_an_update_from_an_older_release_is_known_by_its_command_line(self):
         for command, expected in (("python3 /x/olivercode update", True), ("python3 /x/olivercode update --story acme/widgets#7", True),
                                   ("python3 /x/olivercode sync-hooks", False)):
             with self.subTest(command=command), mock.patch.dict(os.environ, {}, clear=False), \
                     mock.patch.object(cmd_fleet.process_table, "_ps", return_value=command + "\n"):
-                os.environ.pop(cmd_fleet.FROM_UPDATE_ENV, None)
+                os.environ.pop(local_config.FROM_UPDATE_ENV, None)
                 self.assertEqual(expected, cmd_fleet._run_by_update())
 
     def test_a_synced_repo_refuses_a_planted_key_and_takes_an_ordinary_change(self):

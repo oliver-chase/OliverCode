@@ -13,7 +13,7 @@ from lib import gitfiles, placement, process_table, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
-from lib.local_config import OC_ROOT, load_local
+from lib.local_config import FROM_UPDATE_ENV, OC_ROOT, load_local
 from lib.local_config import private_repos as _private_repos
 
 
@@ -112,7 +112,6 @@ def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
               "that hold QUALITY_BASELINE.md. They keep the hooks they have. privateRepos names the private repos health reads.")
 
 
-FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the hook sync it starts
 UPDATE_COMMAND = re.compile(r"(?i)^\S*python.*[/ ]olivercode update( --story \S+)?$")
 
 

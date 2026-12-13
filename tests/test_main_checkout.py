@@ -12,7 +12,7 @@ from _support import REPO_ROOT, git
 
 import sys
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
-from lib import main_checkout, maintain, placement  # noqa: E402
+from lib import main_checkout, maintain, repo_state  # noqa: E402
 
 
 class TestMainCheckout(Base):
@@ -43,7 +43,7 @@ class TestMainCheckout(Base):
 
     def test_an_edit_or_commit_in_a_fleet_main_checkout_is_refused_and_names_the_fix(self):
         work = self.repo()
-        with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]), mock.patch.object(placement, "load_local", return_value={"repoRoot": str(self.root)}):
+        with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]), mock.patch.object(repo_state, "load_local", return_value={"repoRoot": str(self.root)}):
             edit = {"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}, "cwd": str(work)}
             commit = {"tool_name": "Bash", "tool_input": {"command": "git commit -am x"}, "cwd": str(work)}
             for data in (edit, commit):

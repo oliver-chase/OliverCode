@@ -192,8 +192,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
     retired = tuple(settings().get("retiredNames", ()))
     prefixes = tuple(prefixes if prefixes is not None else settings().get("labelPrefixes", ()))
     if repo_root is None:
-        from lib import placement
-        repo_root = placement.config().root
+        repo_root = repo_state.config().root
     archived = archived or repo_state.archived
     out: list[Finding] = []
     tracked: dict[Path, tuple[Path, set[str]]] = {}

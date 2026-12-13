@@ -301,6 +301,7 @@ def backlog_config(repo: Path) -> dict:
 # --- the `olivercode` command on the PATH (#777): launcher.py writes it, health reads it ---
 
 FIX = "run `olivercode install`"
+FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the hook sync it starts
 
 
 

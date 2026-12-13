@@ -14,7 +14,7 @@ import os
 import re
 from pathlib import Path
 
-from lib import placement
+from lib import repo_state
 from lib.local_config import LOCAL_FILE, OC_ROOT, private_repos
 
 # The framework's own name is in every path and every doc, so it is never a fleet name to find.
@@ -24,9 +24,9 @@ OWN_NAMES = frozenset({"olivercode"})
 def _sources(root: Path) -> tuple[Path, dict]:
     """(repoRoot, private repos) for the checkout at `root`. OLIVERCODE_LOCAL_CONFIG or the checkout's own file wins over a main checkout's."""
     own = "OLIVERCODE_LOCAL_CONFIG" in os.environ or (root / LOCAL_FILE.name).is_file()
-    main = None if own else placement.main_checkout(root)
+    main = None if own else repo_state.main_checkout(root)
     if main is None:
-        return placement.config().root, private_repos()
+        return repo_state.config().root, private_repos()
     file = main / LOCAL_FILE.name
     try:
         local = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
@@ -40,7 +40,7 @@ def _sources(root: Path) -> tuple[Path, dict]:
 def fleet_names(root: Path = OC_ROOT) -> list[str]:
     """The lowercased names of the git checkouts directly under repoRoot and of the private repos, longest first."""
     repo_root, private = _sources(root)
-    found = {d.name.lower() for d in placement.checkouts(repo_root) if d.parent == repo_root and (d / ".git").is_dir()}  # a linked worktree's .git is a file; no repoRoot folder yields none
+    found = {d.name.lower() for d in repo_state.checkouts(repo_root) if d.parent == repo_root and (d / ".git").is_dir()}  # a linked worktree's .git is a file; no repoRoot folder yields none
     names = found | {name.lower() for name in private}
     return sorted(names - OWN_NAMES, key=lambda n: (-len(n), n))
 

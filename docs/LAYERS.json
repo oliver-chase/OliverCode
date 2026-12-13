@@ -16,7 +16,6 @@
     "drain_io -> cmd_owner",
     "drain_story -> cmd_dispatch",
     "drain_story -> cmd_headsdown",
-    "fleet_name_check -> placement",
     "gh_budget -> cmd_owner",
     "health_topology -> backlog_setup",
     "intake -> cmd_dispatch",
@@ -28,7 +27,6 @@
     "maintain_state -> cmd_owner",
     "report_days -> cmd_dispatch",
     "report_days -> cmd_status",
-    "schedules -> placement",
     "settle_groom -> cmd_dispatch",
     "settle_groom -> cmd_drain",
     "settle_stopped -> cmd_dispatch",
@@ -36,7 +34,6 @@
     "settle_stopped -> cmd_headsdown",
     "settle_stopped -> cmd_owner",
     "slowdowns -> cmd_owner",
-    "slowdowns -> cmd_status",
-    "update_state -> cmd_fleet"
+    "slowdowns -> cmd_status"
   ]
 }
