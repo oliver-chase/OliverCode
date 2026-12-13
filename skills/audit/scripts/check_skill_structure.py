@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan for dangling skill and file references, plus the weight table.
 
-Two dangling-reference checks run by default. No commit gate calls this scan, so the audit's skills route runs it by hand:
+Two dangling-reference checks run by default. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
     skill. A removed or retitled sibling skill leaves exactly this behind.
   - dangling-file-reference (SKILL-FILE-REF-1): a backticked file name or run
@@ -102,6 +102,8 @@ def extra_skill_dirs(argv, skill_dirs):
 def skill_ref_scan(skill_dirs):
     """Return {skill: {name}} for each name a skill cites as a skill that no folder in the scanned fleet holds."""
     fleet = {d.name for d in skill_dirs}
+    if len(skill_dirs) == 1:  # a single skill root: its sibling folders are the rest of its fleet
+        fleet |= {d.name for d in _fleet.find_skills(skill_dirs[0].parent)}
     dangling = {}
     for d in skill_dirs:
         files = [d / "SKILL.md"]
@@ -267,6 +269,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     SKILLS_ROOT = _fleet.scan_root(argv, SKILLS_ROOT)
     skill_dirs = _fleet.find_skills(SKILLS_ROOT)
+    if not skill_dirs:
+        print(f"No skill found under {SKILLS_ROOT}. Fix: pass a skills folder or a skill folder holding SKILL.md")
+        sys.exit(2)
     if "--weight" in argv:
         print_weight_table(weight_table(skill_dirs))
         sys.exit(0)

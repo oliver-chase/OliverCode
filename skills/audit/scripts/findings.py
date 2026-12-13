@@ -407,8 +407,10 @@ def _clean_rows(target, chunks):
     for lens in LENSES:
         script = SCRIPT_RUNS.get(lens)
         if script and script not in counts:
-            out = run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target]).stdout
-            counts[script] = len(_flagged(script, out))
+            done = run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target])
+            if done.returncode:
+                raise Refused(f"{script} failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
+            counts[script] = len(_flagged(script, done.stdout))
         if not script or not counts[script]:
             how = f"by {script}, 0 rows" if script else f"in {batches}"
             rows[lens] = _line(lens.capitalize(), f"Checked, nothing found {how}", "", "", "", "", "", "")

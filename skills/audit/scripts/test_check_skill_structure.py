@@ -263,6 +263,18 @@ class ScanOneSkill(unittest.TestCase):
             C.main([str(skill)])
         self.assertEqual(end.exception.code, 0)
 
+    def test_a_folder_with_no_skill_exits_2_and_a_skill_may_name_a_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("one", "Use the `two` skill.\n"), ("two", "x\n")):
+                Path(tmp, name).mkdir()
+                Path(tmp, name, "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n{text}")
+            empty = Path(tmp, "empty")
+            empty.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+                C.main([str(empty)])
+            self.assertEqual(end.exception.code, 2)
+            self.assertEqual(C.skill_ref_scan([Path(tmp, "one")]), {})
+
 
 class FileRefScan(unittest.TestCase):
     """SKILL-FILE-REF-1: a file name must resolve inside the citing skill's own folder."""

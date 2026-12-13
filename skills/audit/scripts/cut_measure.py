@@ -19,7 +19,6 @@ Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 
 import ast
 import collections, difflib, itertools
-import json
 import os
 import re
 import subprocess
@@ -28,7 +27,6 @@ import tempfile
 from pathlib import Path
 
 from _fleet import git, is_test, read, tracked
-from overlap import coverage_map
 
 WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
 KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
@@ -157,9 +155,12 @@ def module_rows(repo, files):
     """(file, test lines, code lines) per module the given test files cover, test lines summed over the files."""
     total = collections.defaultdict(lambda: [0, 0])
     for rel in files:
-        for f, (test_lines, code_lines) in coverage_map(repo / rel)[1].items():
-            total[f][0] += test_lines
-            total[f][1] = code_lines
+        # one process per file, so a test file's imports and patches never reach the next
+        out = subprocess.run([sys.executable, str(Path(__file__).with_name("overlap.py")), "--map", str(repo / rel)],
+                             stdout=subprocess.PIPE, text=True, check=True).stdout
+        for row in (l.split("\t") for l in out.splitlines() if l.startswith("module\t")):
+            total[row[1]][0] += int(row[2])
+            total[row[1]][1] = int(row[3])
     return sorted(((Path(f).relative_to(repo.resolve()), *n) for f, n in total.items()), key=lambda r: -r[1] / r[2])
 
 

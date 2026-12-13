@@ -19,9 +19,10 @@ class ScreenTest(unittest.TestCase):
             (root / "helper_mod.py").write_text("def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n")
             (root / "test_pair.py").write_text(
                 "import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
+                "    v = 0\n\n    @classmethod\n    def setUpClass(cls):\n        cls.v = 1\n\n"
                 "    def test_a(self):\n        helper_mod.f(1)\n\n"
                 "    def test_b(self):\n        helper_mod.f(2)\n\n"
-                "    def test_c(self):\n        helper_mod.g()\n")
+                "    def test_c(self):\n        helper_mod.g() if self.v else self.fail()\n")
             path = str(root / "test_pair.py")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):

@@ -15,7 +15,7 @@ from _fleet import git, is_test, read, tracked
 
 MIN_LINE = 25
 CODE = (".py", ".js", ".mjs", ".ts", ".tsx", ".sh", ".swift", ".rs", ".go")
-DEF = re.compile(r"^(?:export\s+)?(?:async\s+)?(?:def|function)\s+([A-Za-z]\w+)", re.M)
+DEF = re.compile(r"^(?:export\s+)?(?:async\s+)?(?:def|function)\s+(_?[A-Za-z]\w+)", re.M)  # an underscore name counts, a dunder does not
 
 
 def change_rows(repo):

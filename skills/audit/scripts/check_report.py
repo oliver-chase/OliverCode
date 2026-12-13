@@ -21,7 +21,7 @@ HEADINGS = ["what it is", "map and history", "goal", "size today", "findings", "
             "cuts and simplifications", "outcomes", "added to the board", "read and unknown",
             "coverage", "engine parts to cut or merge"]
 # A target design module row's label: exactly one of these, "merge into" taking a name after it.
-LABEL = re.compile(r"\b(keep|delete|merge into\b)", re.I)
+LABEL = re.compile(r"\b(keep|delete|merge into)\b", re.I)
 REMOVED_OPEN = re.compile(r"^\s*(?:\*\*removed\*\*|removed:)", re.I)
 LENSES = {
     "autonomy and user flow": r"autonomy|user flow",
@@ -180,11 +180,17 @@ TRIM_SHARE = 10  # percent, the waste size of a P1 in SKILL.md: a ceiling below 
 AREA_LINES, AREA_REPEAT = 300, 5
 
 
+class MeasureFailed(Exception):
+    pass
+
+
 def oversized_tests(repo):
     """Test files the size measure flags: cut_measure.py's lines and repeated-line count."""
-    out = subprocess.run([sys.executable, str(Path(__file__).with_name("cut_measure.py")), str(repo)],
-                         capture_output=True, text=True).stdout
-    rows = (l.split("\t") for l in out.splitlines() if l.startswith("test\t"))
+    done = subprocess.run([sys.executable, str(Path(__file__).with_name("cut_measure.py")), str(repo)],
+                          capture_output=True, text=True)
+    if done.returncode:
+        raise MeasureFailed(f"cut_measure.py failed on {repo} ({done.returncode}): {done.stderr.strip()[-200:]}")
+    rows = (l.split("\t") for l in done.stdout.splitlines() if l.startswith("test\t"))
     return [r[1] for r in rows if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
 
 
@@ -199,7 +205,11 @@ def cut_problems(cuts, repo=None):
             for l in cuts.splitlines()):
         problems.append(f"cuts come to {pct[-1]}% of the repo and name no larger change. "
                         "Fix: add a line \"Larger change:\" with its #number, or \"none filed\" and why")
-    for path in oversized_tests(repo) if repo else []:
+    try:
+        areas = oversized_tests(repo) if repo else []
+    except MeasureFailed as err:
+        return problems + [f"{err}. Fix: run cut_measure.py on the repo and repair the error"]
+    for path in areas:
         if not any(named(path, l) and (ISSUE.search(l) or re.search("tests stay", l, re.I)) for l in cuts.splitlines()):
             problems.append(f"test area {path} is flagged by the size measure and no row names it. "
                             "Fix: name its rewrite story #number, or \"tests stay\" and why")

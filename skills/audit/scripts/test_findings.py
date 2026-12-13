@@ -644,6 +644,8 @@ class Pipeline(Base):
                 return 0, "orphan  a.py:1  unused\n", ""
             if "cut_measure.py" in line:
                 return 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", ""
+        crashed = lambda args, line: (1, "", "Traceback") if "sweep.py" in line else None
+        self.assertNotEqual(0, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
         code, out = self.run_cli(*full, run=fake_run([], issues, flagged))
         self.assertEqual(code, 0, out)
         self.assertIn("| Leftovers | Checked, nothing found in batch", out)

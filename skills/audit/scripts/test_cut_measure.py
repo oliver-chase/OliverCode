@@ -58,9 +58,9 @@ class CutMeasureTest(unittest.TestCase):
 
     def test_module_rows_sum_test_lines_per_module_and_sort_by_ratio(self):
         root = git_repo({"a.py": "x\n"}).resolve()
-        maps = {"t1.py": ({}, {str(root / "a.py"): [4, 10], str(root / "b.py"): [9, 3]}),
-                "t2.py": ({}, {str(root / "a.py"): [6, 10]})}
-        with mock.patch.object(cut_measure, "coverage_map", lambda path: maps[path.name]):
+        maps = {"t1.py": f"test\tx\ta\nmodule\t{root}/a.py\t4\t10\nmodule\t{root}/b.py\t9\t3\n",
+                "t2.py": f"module\t{root}/a.py\t6\t10\n"}
+        with mock.patch.object(cut_measure.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, maps[Path(cmd[-1]).name])):
             rows = cut_measure.module_rows(root, ["t1.py", "t2.py"])
         self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
 

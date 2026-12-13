@@ -11,9 +11,12 @@ A test that covers no such line is never listed. It edits nothing and exits 0 on
 
 import importlib.util
 import inspect
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from collections import Counter
 from pathlib import Path
 
@@ -32,12 +35,16 @@ def covered(test, root):
         name = frame.f_code.co_filename
         return local if name.startswith(root) and not Path(name).name.startswith("test_") else None
 
+    suite = unittest.TestSuite([test])
+    result = unittest.TestResult()
     sys.settrace(tracer)
     try:
-        test.run(unittest.TestResult())
+        suite.run(result)  # a suite runs setUpModule and setUpClass, which a bare case does not
     finally:
         sys.settrace(None)
-    return seen
+    for case, trace in result.errors:
+        print(f"error\t{case.id()}\t{trace.strip().splitlines()[-1]}", file=sys.stderr)
+    return set() if result.errors else seen  # an errored test is printed and never judged
 
 
 def cases(suite):
@@ -59,10 +66,12 @@ def load(path):
 
 def coverage_map(path):
     """({test id: files it covers}, {file: [test lines, code lines]}) for one test file. Test lines sum the covering tests' own lines."""
-    module, root, tests = load(path)
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+        module, root, tests = load(path)
+        seen = {t: covered(t, root) for t in tests}
     by_test, by_file = {}, {}
     for t in tests:
-        files = sorted({f for f, _ in covered(t, root)})
+        files = sorted({f for f, _ in seen[t]})
         if not files:
             continue
         by_test[t.id()] = files

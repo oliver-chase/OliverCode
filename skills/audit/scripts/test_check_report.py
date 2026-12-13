@@ -137,6 +137,8 @@ class ReportCheckTest(unittest.TestCase):
             self.assertTrue(check_report.cut_problems("12%", "r"))
             self.assertEqual(check_report.cut_problems("12%\ntests/test_big.py rewrite in #40", "r"), [])
             self.assertEqual(check_report.cut_problems("12%\ntests/test_big.py: tests stay, each guards a send", "r"), [])
+        with mock.patch.object(check_report, "oversized_tests", side_effect=check_report.MeasureFailed("cut_measure.py failed")):
+            self.assertTrue(any("cut_measure.py failed" in p for p in check_report.cut_problems("12%", "r")))
 
     def test_a_report_delivered_as_a_file_fails_and_stdin_passes(self):
         self.assertEqual(1, check_report.main(["check_report.py", "report.md"]))
@@ -166,6 +168,7 @@ class ReportCheckTest(unittest.TestCase):
     def test_a_target_design_with_an_unlabeled_module_or_an_unexplained_delete_fails(self):
         unlabeled = GOOD.replace("| old scanner | Delete | dead |", "| old scanner | ??? | dead |")
         self.assertTrue(any("no single label" in p for p in problems(unlabeled)))
+        self.assertFalse(any("no single label" in p for p in problems(GOOD.replace("| old scanner | Delete | dead |", "| old scanner | Delete | deleted, keeps nothing |"))))
         no_removed = GOOD.replace(
             GOOD[GOOD.index("**Removed**"):GOOD.index("| Module | Label | Notes |")], "")
         self.assertTrue(any("no Removed block" in p for p in problems(no_removed)))
