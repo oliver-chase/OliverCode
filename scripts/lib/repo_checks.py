@@ -114,7 +114,7 @@ def quality(dir_: str) -> int:
     for where in quality_checks.hardcoded_main(dir_, files):
         print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
         issues += 1
-    for problem in quality_checks.removals(dir_, files):
+    for problem in (*quality_checks.removals(dir_, files), *quality_checks.home_files(dir_, files)):
         print(f"  [FAIL] {problem}")
         issues += 1
     if issues:

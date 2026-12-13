@@ -10,7 +10,6 @@ a flock for one writer at a time, write_private() replaces a file at mode 600, a
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import tempfile
 import time
@@ -47,12 +46,12 @@ def home() -> Path:
 
 
 def read_json(path: Path) -> dict:
-    """The JSON object in `path`, or {} when it is absent, unreadable or not an object."""
+    """The JSON object in `path`, or {} when it is absent, unreadable or not an object (saved_state.read)."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        from lib import saved_state
+    except ImportError:  # loaded bare, with scripts/lib on the path
+        import saved_state  # type: ignore[no-redef]
+    return saved_state.read(path)
 
 
 def privatize(path: Path) -> None:

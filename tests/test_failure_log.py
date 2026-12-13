@@ -1,7 +1,9 @@
-"""failure_log: a log past twice its kept size keeps only its newest lines."""
+"""failure_log: a log past twice its kept size keeps only its newest lines; saved_state: the versioned read and write of the home's files."""
 
 from _maintain_case import Base
-from lib import failure_log
+import json
+
+from lib import failure_log, saved_state
 
 
 class TestFailureLog(Base):
@@ -28,3 +30,31 @@ class TestFailureLog(Base):
         (self.home / "backups").write_text("not a folder")
         failure_log.trim(log, keep=3)
         self.assertEqual("".join(lines), log.read_text())
+
+    def test_a_file_from_before_the_version_reads_and_is_written_back_with_it(self):
+        path = self.home / "bug-seen.json"
+        path.write_text('{"a": 1}')
+        self.assertEqual({"a": 1}, failure_log.read_json(path))  # read_json is saved_state.read
+        self.assertTrue(saved_state.write(path, {"a": 2}))
+        self.assertEqual({"a": 2, "v": 1}, json.loads(path.read_text()))
+
+    def test_a_file_from_a_newer_version_is_read_and_left_as_it_is(self):
+        path = self.home / "bug-seen.json"
+        path.write_text('{"a": 1, "v": 9}')
+        self.assertEqual({"a": 1, "v": 9}, saved_state.read(path))
+        self.assertFalse(saved_state.write(path, {"a": 2}))
+        self.assertEqual('{"a": 1, "v": 9}', path.read_text())
+
+    def test_a_file_that_cannot_be_parsed_is_set_aside_but_a_path_outside_the_home_is_not(self):
+        path, outside = self.home / "dispatch-claims.json", self.root / "settings.json"
+        for each in (path, outside):
+            each.write_text("{broken")
+            self.assertEqual({}, failure_log.read_json(each))
+        self.assertFalse(path.exists())
+        self.assertEqual(["{broken"], [p.read_text() for p in (self.home / "backups").glob("dispatch-claims.json.bad-*")])
+        self.assertEqual("{broken", outside.read_text())
+
+    def test_an_appended_row_carries_its_version(self):
+        path = self.home / "owner-queue.jsonl"
+        saved_state.append(path, {"k": 1})
+        self.assertEqual([{"k": 1, "v": 1}], [json.loads(line) for line in path.read_text().splitlines()])

@@ -76,6 +76,14 @@ class CheckRepo(ScratchCheck):
                           "scripts/lib/storage.py has 0 removal call(s) and its baseline lists 1; lower REMOVAL_BASELINE"],
                          quality_checks.removals(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
 
+    def test_a_home_path_with_no_saved_state_row_fails_and_a_stale_baseline_entry_fails_too(self):
+        self.add("scripts/lib/saved_state.py", "x = 1\n")
+        self.add("scripts/lib/a.py", 'ok = failure_log.home() / "marks" / "x"\nbad = failure_log.home() / "new-file.json"\nfine = Path.home() / "Documents"\n')
+        self.add("scripts/lib/b.py", 'x = home() / "chat-tokens"\n')  # in the baseline; "unscheduled" is not used, so its entry is stale
+        self.assertEqual(["scripts/lib/a.py:2 writes new-file.json under the home, which saved_state.FILES does not list",
+                          "HOME_BASELINE lists unscheduled, which is now listed or unused; remove it"],
+                         quality_checks.home_files(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
+
     def test_a_temp_worktree_whose_add_failed_removes_nothing(self):
         held = temp_dir(self, "olivercode-held-")
         (held / "keep.txt").write_text("someone else's\n")

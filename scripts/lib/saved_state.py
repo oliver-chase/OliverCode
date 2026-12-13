@@ -1,0 +1,135 @@
+"""The list of what the OliverCode home holds, and the one versioned read and write of it.
+
+FILES has one row per file or folder, keyed by its path under the home: its form, writer, version and limit. A JSON
+object carries `"v"` and a rows line carries `"v"`; a file with no `v` is version 0, read as it is and written back with
+its `v`. A `v` above the one the row knows is read and never written. A file that cannot be parsed is moved to
+`backups/NAME.bad-TIME` before the read returns empty. See docs/SYSTEM-MAP.md, "Saved state".
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from fnmatch import fnmatch
+from pathlib import Path
+from typing import NamedTuple
+
+try:
+    from lib import failure_log
+except ImportError:  # loaded bare, with scripts/lib on the path
+    import failure_log  # type: ignore[no-redef]
+
+
+class Row(NamedTuple):
+    form: str  # object, rows, text, folder or owner
+    writer: str
+    version: int  # 0 for a form that carries none
+    cap: str
+
+
+def _rows(form: str, writer: str, cap: str, *names: str) -> dict[str, Row]:
+    return {name: Row(form, writer, 1 if form in ("object", "rows") else 0, cap) for name in names}
+
+
+FILES: dict[str, Row] = {
+    **_rows("rows", "cmd_owner", "none", "owner-queue.jsonl"),
+    **_rows("rows", "gh_budget, cmd_ghreplay", "none", "gh-queue.jsonl"),
+    **_rows("object", "batch_project", "none", "gh-project-queue.json"),
+    **_rows("object", "cmd_dispatch, drain_io", "entries past CLAIM_HOURS", "dispatch-claims.json"),
+    **_rows("object", "drain_io", "none", "drain-owner-told.json"),
+    **_rows("object", "gh_budget", "a window of 60 or 3600 seconds", "gh-limit.json", "gh-calls.json", "gh-writes.json", "gh-points.json"),
+    **_rows("object", "gh_cost", "24 hours", "gh-pending.json"),
+    **_rows("rows", "gh_cost", "24 hours", "gh-cost.jsonl"),
+    **_rows("text", "gh_budget", "one report", "gh-queue-report.txt"),
+    **_rows("object", "board_mirror", "stale files removed by board_mirror", "board-*.json"),
+    **_rows("object", "repo_state", "none", "repo-state.json"),
+    **_rows("rows", "agent_loop", "RUN_LOG_CAP, then roll", "run-log.jsonl", "run-log.jsonl.1"),
+    **_rows("text", "cmd_drain, cmd_headsdown, drain_io", "LOG_CAP, then roll", "logs/*.log"),
+    **_rows("text", "failure_log.record, failure-log.sh", "KEEP_LINES, cut lines go to backups", "failures.log", "health-notes.log"),
+    **_rows("text", "maintain, launchd jobs", "stateLogBytes", "maintenance.log", "maintain.out", "gh-replay.out"),
+    **_rows("rows", "validated", "200 lines, 7 days", "validated.jsonl"),
+    **_rows("text", "validated", "none", "launcher"),
+    **_rows("folder", "smoke_runner", "one file per repo", "validate-slots/*"),
+    **_rows("object", "smoke_runner", "one file per repo", "validate-timings-*.json"),
+    **_rows("object", "agent_loop", "none", "limits.json"),
+    **_rows("folder", "agent_loop", "none", "validate-turns/*"),
+    **_rows("object", "report_days, maintain_state, context_budget, maintain", "none", "report-days.json", "context-words.json", "clean-clone-suite.json"),
+    **_rows("object", "bug_intake", "SEEN_DAYS", "bug-seen.json"),
+    **_rows("object", "pretool_guard, wip_save", "24 hours, none", "helpers.json", "wip-last.json"),
+    **_rows("text", "session_check", "none", "update-fetch-attempt"),
+    **_rows("object", "cmd_install, health_chat", "none", "auto-compact.json", "auto-memory.json"),
+    **_rows("folder", "status_hint", "MARK_DAYS, by maintain_state", "marks/*"),
+    **_rows("object", "cmd_headsdown, settle_groom", "none", "headsdown/run.json", "headsdown/groomed.json"),
+    **_rows("text", "cmd_headsdown, cmd_status", "none", "headsdown/end", "headsdown/stop", "headsdown/report.md"),
+    **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
+    **_rows("text", "cmd_land", "14 days, by storage.prune", "land/*"),
+    **_rows("folder", "wip", "STATE_SECONDS", "wip-restore/*"),
+    **_rows("folder", "placement", "rescuedDays", "rescued/*"),
+    **_rows("folder", "failure_log.cut, placement, maintain, cmd_install", "kept on purpose", "backups/*"),
+    **_rows("folder", "placement", "WORK_SECONDS", "work/*"),
+    **_rows("object", "findings.save", "none", "audits/*/AUDIT-FINDINGS.json"),
+    **_rows("folder", "findings", "30 days", "audits/*/runs/*"),
+    **_rows("folder", "audit", "STATE_SECONDS", "audits/sessions/*"),
+    **_rows("owner", "the owner", "none", "fleet/repo-profiles.json", "skills/*"),
+    **_rows("folder", "no code writes it", "none", "adopt/*"),
+    **_rows("text", "failure_log.locked", "none", "*.lock"),
+}
+
+
+def row(path: Path) -> Row | None:
+    """The FILES row of a path under the home, or None for any other path."""
+    try:
+        rel = path.relative_to(failure_log.home_path()).as_posix()
+    except ValueError:
+        return None
+    return next((r for key, r in FILES.items() if fnmatch(rel, key)), None)
+
+
+def set_aside(path: Path) -> Path:
+    """Move a file that cannot be read to backups/NAME.bad-TIME, so the next write cannot replace the only copy."""
+    folder = failure_log.home_path() / "backups"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    saved = folder / f"{path.name}.bad-{time.time_ns()}"
+    path.replace(saved)
+    return saved
+
+
+def _version(path: Path) -> int:
+    found = row(path)
+    return found.version if found else 1
+
+
+def read(path: Path) -> dict:
+    """The JSON object in `path`, or {} when it is absent, unreadable or not an object. A file of the home that
+    holds text and no object is set aside first."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data
+    if text.strip() and row(path):
+        try:
+            set_aside(path)
+        except OSError:
+            pass
+    return {}
+
+
+def write(path: Path, data: dict) -> bool:
+    """Replace the object in `path` with DATA and its version. False, with the file left as it is, when it came from a newer version."""
+    known = _version(path)
+    if isinstance(had := read(path).get("v"), int) and had > known:
+        return False
+    failure_log.write_private(path, json.dumps({**data, "v": known}) + "\n")
+    return True
+
+
+def append(path: Path, line: dict) -> None:
+    """Append one JSON line carrying its version, creating the file at mode 600."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    failure_log.append_private(path, json.dumps({**line, "v": _version(path)}) + "\n")

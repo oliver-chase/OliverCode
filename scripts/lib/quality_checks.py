@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatch
 from pathlib import Path
 
 # a git read of main; the branch comes from agent_loop.default_branch, never a literal
@@ -51,4 +52,31 @@ def removals(dir_: str, files: list[str]) -> list[str]:
             found += [f"{rel}:{n} removes without placement.remove_checkout or remove_branch" for n in hits[allowed:]]
         elif len(hits) < allowed:
             found.append(f"{rel} has {len(hits)} removal call(s) and its baseline lists {allowed}; lower REMOVAL_BASELINE")
+    return found
+
+
+# A path under the OliverCode home written in code: `home() / "NAME"`, `home_path() / "NAME"` or `".olivercode" / "NAME"`.
+HOME_PATH = re.compile(r"""(?<!Path\.)(?:\bhome\(\)|\bhome_path\(\)|"\.olivercode")\s*/\s*['"]([\w.\-]+)['"]""")
+# The first names under the home that code uses and saved_state.FILES does not list yet; a row in FILES removes the entry.
+HOME_BASELINE = {"chat-tokens", "unscheduled"}
+
+
+# shortcut: a literal name beside a `home()` call only, so a name held in a constant or a variable passes, upgrade when one slips past
+def home_files(dir_: str, files: list[str]) -> list[str]:
+    """Each home path in scripts/ code whose first name no saved_state.FILES row covers and HOME_BASELINE does not list, and each baseline name now listed or unused."""
+    if "scripts/lib/saved_state.py" not in files:
+        return []
+    from lib import saved_state
+    listed = {key.split("/")[0] for key in saved_state.FILES}
+    found, used = [], set()
+    for rel in files:
+        if not rel.startswith("scripts/") or not rel.endswith(".py") or rel == "scripts/lib/quality_checks.py":
+            continue
+        for n, line in enumerate((Path(dir_) / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for name in HOME_PATH.findall(line):
+                used.add(name)
+                if name not in HOME_BASELINE and not any(fnmatch(name, key) for key in listed):
+                    found.append(f"{rel}:{n} writes {name} under the home, which saved_state.FILES does not list")
+    found += [f"HOME_BASELINE lists {name}, which is now listed or unused; remove it" for name in sorted(HOME_BASELINE)
+              if name not in used or any(fnmatch(name, key) for key in listed)]
     return found
