@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import claude_settings  # noqa: E402
+from lib import claude_settings, gitfiles  # noqa: E402
 from lib import launchd  # noqa: E402
 from lib import main_checkout  # noqa: E402
 
@@ -46,16 +46,12 @@ def installed_root():
         return None
 
 
-def _git(oc, *args):
-    return subprocess.run(["git", "-C", str(oc), *args], capture_output=True, text=True)
-
-
 def _missing(oc, commits):
-    return [c for c in commits if _git(oc, "merge-base", "--is-ancestor", c, "HEAD").returncode != 0]
+    return [c for c in commits if gitfiles.run(oc, "merge-base", "--is-ancestor", c, "HEAD").returncode != 0]
 
 
 def run_update(oc):
-    return subprocess.run([sys.executable, str(Path(oc) / "scripts" / "olivercode"), "update"], capture_output=True, text=True).returncode == 0
+    subprocess.run([sys.executable, str(Path(oc) / "scripts" / "olivercode"), "update"], capture_output=True, text=True)
 
 
 def job_scheduled(label):
@@ -80,9 +76,9 @@ def live_check(commits, oc, update=run_update, loaded=launchd.loaded, settings=N
     if missing:
         return (f"the installed checkout at {oc} lacks {missing[0][:10]} even after `olivercode update`; "
                 "run `olivercode update` there and fix what it reports"), None
-    head = _git(oc, "rev-parse", "--short", "HEAD").stdout.strip()
+    head = gitfiles.run(oc, "rev-parse", "--short", "HEAD").stdout.strip()
     proof = [f"installed checkout {head} holds {', '.join(c[:10] for c in commits)}"]
-    files = {f for c in commits for f in _git(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split()}
+    files = {f for c in commits for f in gitfiles.run(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split()}
     settings = settings or Path.home() / ".claude" / "settings.json"
     managed = {script for _, _, script in claude_settings.MANAGED}
     changed = {Path(f).name for f in files if f.startswith("scripts/hooks/")} & managed

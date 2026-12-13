@@ -92,11 +92,28 @@ def is_rewrite(body: str) -> bool:
     return bool(re.search(r"^Rewrite:", body or "", re.M))
 
 
+ASK_TEXT = re.compile(r"\bAs (?:the|an?)\s.*?\bI want\s+(.*?)(?=,?\s*\bso that\b|\n\s*\n|\Z)", re.I | re.S)
+# shortcut: word lists, so other words ("delete", "drop") pass, and a sentence ending "tries to remove tests" or "when its
+# tests are removed" is refused; tighten them when either is filed. The code noun is the verb's object or subject, so a bug
+# where code removes something else passes.
+CODE_NOUN = r"(?:code|modules?|scripts?|functions?|helpers?|commands?|hooks?|features?|tests?|docs?|lines|duplicat\w*)\b"
+OBJECT = r"(?:\s+(?!(?:before|after|when|while|if|because|from|until|unless|that|which)\b)[\w'-]+,?){0,4}?\s+" + CODE_NOUN
+NOUN_ENDS = r"(?=\s*(?:$|[,.;:]|(?:and|down|from|in|into|to|with)\b))"  # so "test" in "test worktrees" is not the noun
+SHRINK = re.compile(
+    # leading: "Remove the dead helpers", "Removing the dead helpers", "Tests: consolidation of the test helpers"
+    r"^(?:[\w-]+:\s*)?(?:to\s+)?(?:remov(?:es?|ing|al\s+of)|cut(?:s|ting)?|shrink(?:s|ing)?|merg(?:es?|ing)|rewrit(?:es?|ing)"
+    r"|consolidat(?:es?|ing|ion\s+of))\b" + OBJECT
+    # asked of someone: "OliverCode to remove the unused commands"
+    + r"|\bto\s+(?:remove|cut|shrink|merge|consolidate|rewrite)\b" + OBJECT + NOUN_ENDS
+    # the result: "unused features are removed", "the dead code to be removed", "the drain module to shrink"
+    + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
+    r"\s+(?:removed|cut|merged|consolidated|rewritten|shrunk|shrinks?)" + NOUN_ENDS, re.I)
+
+
 def shrinks(title: str, body: str) -> bool:
     """True when the story has a `Rewrite:` line, or its title or ask says it shrinks or removes code (#2861)."""
-    import check_story_format as form  # noqa: PLC0415 -- it imports this module
-    ask = form.ASK_TEXT.search((body or "").replace("*", ""))
-    return is_rewrite(body) or any(form.SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else ""))
+    ask = ASK_TEXT.search((body or "").replace("*", ""))
+    return is_rewrite(body) or any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else ""))
 
 
 def read_entry(word: str) -> str:

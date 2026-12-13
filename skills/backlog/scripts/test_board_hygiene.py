@@ -9,11 +9,14 @@ import re
 import subprocess
 import tempfile
 import io
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import git, scratch_repo  # noqa: E402  isolates git from the machine's settings
 import check_board_hygiene as bh
 
 CONFIG = {"repoOwner": "o", "repoName": "r", "fields": {}}
@@ -155,26 +158,21 @@ class Grooming(unittest.TestCase):
 
 
 class EpicSummariesScope(unittest.TestCase):
-    def test_an_epic_of_another_repo_is_not_queried(self):
+    def test_an_epic_of_another_repo_is_not_counted(self):
         own = {"number": 1, "repository": "acme/widgets"}
         other = {"number": 2, "repository": "acme/other"}
         items = [{"content": c, "status": "Backlog", "work Type": "Epic"} for c in (own, other)]
-        asked = []
-
-        def runner(args):
-            asked.append(args[-1])
-            return '{"data": {"repository": {"e1": {"subIssuesSummary": {"total": 3, "completed": 1}}}}}'
-
-        out = bh.epic_summaries(items, {"repoOwner": "acme", "repoName": "widgets"}, "Complete", runner)
+        listed = [{"number": n, "state": "OPEN", "title": "e", "sub_issues_summary": {"total": 3, "completed": 1}} for n in (1, 2)]
+        with mock.patch.object(bh.board_rest, "repo_issues", return_value=listed) as read:
+            out = bh.epic_summaries(items, {"repoOwner": "acme", "repoName": "widgets"}, "Complete")
         self.assertEqual({1: (3, 1)}, out)
-        self.assertIn("e1:", asked[0])
-        self.assertNotIn("e2:", asked[0])
+        read.assert_called_once_with("acme/widgets", bh.run_gh)
 
 
 class GroomingReads(unittest.TestCase):
-    """The grooming sweep batches its epic reads and reads comments only for waiting items."""
+    """The grooming sweep reads its epic counts from one issue list and comments only for waiting items."""
 
-    def test_epics_share_aliased_queries_and_only_waiting_items_have_comments_read(self):
+    def test_epics_share_one_issue_list_and_only_waiting_items_have_comments_read(self):
         items = [Grooming.titled(n, "In Progress", "e", "Epic") for n in range(100, 130)]
         items += [Grooming.titled(1, "Ready", "story one"), Grooming.titled(2, "QA", "story two"),
                   Grooming.titled(3, "Backlog", "story three"), Grooming.titled(4, "Complete", "story four")]
@@ -185,21 +183,18 @@ class GroomingReads(unittest.TestCase):
 
         def runner(args):
             calls.append(args)
-            if args[:2] == ["api", "graphql"]:
-                query = args[3]
-                numbers = [int(n) for n in re.findall(r"\be(\d+):", query)]
-                repo = {f"e{n}": {"subIssuesSummary": {"total": 2, "completed": 2}} for n in numbers}
-                return json.dumps({"data": {"repository": repo}})
+            if any("issues?state=all" in a for a in args):
+                return "\n".join(json.dumps({"number": n, "state": "OPEN", "title": "e", "sub_issues_summary": {"total": 2, "completed": 2}})
+                                 for n in range(100, 130))
             if args[1:2] == ["repos/o/r/issues/1/comments"]:
                 return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": "OWNER"}]])
             return "[]"
 
         found = bh.check_grooming(items, CONFIG, "Complete", {"Ready", "Backlog"}, runner)
-        graphql = [c for c in calls if c[:2] == ["api", "graphql"]]
-        rest = [c[1] for c in calls if c[:2] != ["api", "graphql"]]
-        self.assertEqual(2, len(graphql), "30 epics fit in two chunks, not 30 calls")
-        self.assertEqual(["repos/o/r/issues/1/comments", "repos/o/r/issues/3/comments"], rest)
-        self.assertEqual(len(calls), 4, "the card of another repo is never looked up")
+        self.assertFalse([c for c in calls if "graphql" in c], "the epic counts spend no GraphQL points")
+        self.assertEqual(1, sum(any("issues?state=all" in a for a in c) for c in calls), "one issue list holds all 30 epics' counts")
+        self.assertEqual(["repos/o/r/issues/1/comments", "repos/o/r/issues/3/comments"], [c[1] for c in calls if "comments" in c[1]])
+        self.assertEqual(len(calls), 3, "the card of another repo is never looked up")
         self.assertTrue(any(f.startswith("o/other#9") and "another repo" in f for f in found))
         self.assertEqual(30, sum(1 for f in found if "sub-issues closed" in f))
         self.assertTrue(any(f.startswith("#1 ") and "builder entry" in f for f in found))
@@ -294,6 +289,7 @@ class CloseGateDimension(unittest.TestCase):
         def boom(args):
             raise AssertionError("read")
         self.assertEqual([], bh.check_close_gate([item(60, "Complete")], dict(self.CFG, closeGateFromIssue=None), runner=boom))
+        self.assertEqual([], bh.check_close_gate([item(40, "Complete"), item(60, "Ready")], self.CFG, runner=boom))
 
     def test_a_failed_read_stops_the_check_and_a_bad_key_is_refused(self):
         bad = lambda args: subprocess.CompletedProcess([], 1, "", "boom")
@@ -304,8 +300,8 @@ class CloseGateDimension(unittest.TestCase):
 
 
 def repo(tmp, origin):
-    subprocess.run(["git", "init", "-q", tmp], check=True)
-    subprocess.run(["git", "-C", tmp, "remote", "add", "origin", origin], check=True)
+    scratch_repo(tmp)
+    git(tmp, "remote", "add", "origin", origin)
 
 
 def write(tmp, config):

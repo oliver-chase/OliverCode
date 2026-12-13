@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 # the origin slug and the open-stories read
-from lib import backlog_setup, intake, limits, policy  # noqa: E402
+from lib import backlog_setup, intake, policy  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
@@ -48,27 +48,10 @@ LEFT_OUT_LINE = re.compile(r"^[ \t*-]*Left out:[ \t*]*(?!(?:none|nothing|n/a|tbd
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
 UNSPLITTABLE_LINE = re.compile(r"^[ \t*-]*Unsplittable:[ \t*]*\S[^\n]*\w", re.I | re.M)  # why one builder must hold it whole
 STAGE_SIZES = ("L", "XL")
-ASK_TEXT = re.compile(r"\bAs (?:the|an?)\s.*?\bI want\s+(.*?)(?=,?\s*\bso that\b|\n\s*\n|\Z)", re.I | re.S)
 SCENARIO_LINE = re.compile(r"^\s*(?:Scenario(?: Outline)?:|Given\b|When\b|Then\b|And\b|But\b).*$", re.M)
 QUOTED = re.compile(r'"[^"\n]*"|`[^`\n]*`')
 LINE_TARGET = re.compile(r"\b(?:under|below|within|(?:fewer|less|no more) than|at most|(?:in|to) (?:about|around|roughly))\s+"
                          r"(?:(?:about|around|roughly)\s+)?~?\d[\d,]*\s+lines?\b|\b\d[\d,]*\s+lines?\s+or\s+(?:fewer|less)\b", re.I)
-# shortcut: word lists, so other words ("delete", "drop") pass, and a sentence ending "tries to remove tests" or "when its
-# tests are removed" is refused; tighten them when either is filed. The code noun is the verb's object or subject, so a bug
-# where code removes something else passes.
-CODE_NOUN = r"(?:code|modules?|scripts?|functions?|helpers?|commands?|hooks?|features?|tests?|docs?|lines|duplicat\w*)\b"
-OBJECT = r"(?:\s+(?!(?:before|after|when|while|if|because|from|until|unless|that|which)\b)[\w'-]+,?){0,4}?\s+" + CODE_NOUN
-NOUN_ENDS = r"(?=\s*(?:$|[,.;:]|(?:and|down|from|in|into|to|with)\b))"  # so "test" in "test worktrees" is not the noun
-SHRINK = re.compile(
-    # leading: "Remove the dead helpers", "Removing the dead helpers", "Tests: consolidation of the test helpers"
-    r"^(?:[\w-]+:\s*)?(?:to\s+)?(?:remov(?:es?|ing|al\s+of)|cut(?:s|ting)?|shrink(?:s|ing)?|merg(?:es?|ing)|rewrit(?:es?|ing)"
-    r"|consolidat(?:es?|ing|ion\s+of))\b" + OBJECT
-    # asked of someone: "OliverCode to remove the unused commands"
-    + r"|\bto\s+(?:remove|cut|shrink|merge|consolidate|rewrite)\b" + OBJECT + NOUN_ENDS
-    # the result: "unused features are removed", "the dead code to be removed", "the drain module to shrink"
-    + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
-    r"\s+(?:removed|cut|merged|consolidated|rewritten|shrunk|shrinks?)" + NOUN_ENDS, re.I)
-GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")

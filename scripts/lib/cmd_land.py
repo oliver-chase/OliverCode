@@ -403,12 +403,14 @@ def unplanned(wt: Path, since: str, body: str) -> str:
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 
 
+GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else
+
+
 def grew(wt: Path, base: str, title: str, body: str) -> str:
     """The refusal of a shrink story whose commits leave code and test lines the same or higher, or "" (#2861). A change to guides
     alone is measured on the guides."""
     if not intake.shrinks(title, body):
         return ""
-    from check_story_format import GUIDE_PATH  # noqa: PLC0415 -- intake puts it on the path
     rows = [r.split("\t") for r in gitfiles.run(wt, "diff", "--numstat", "--no-renames", f"origin/{base}...HEAD").stdout.splitlines()]
     rows = [r for r in rows if r[0] != "-"]
     counted = [r for r in rows if not GUIDE_PATH.search(r[2])] or rows

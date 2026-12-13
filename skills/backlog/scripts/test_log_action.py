@@ -4,19 +4,17 @@ Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 import io
 import json
 import os
-import re
 import subprocess
 import tempfile
 import threading
 import time
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-# A machine's global git settings, such as a global core.hooksPath, must not reach the temp repos these tests commit in.
-# OLIVERCODE_LOCAL_CONFIG keeps a test from reading the machine's real olivercode.local.json (agent_loop reads engineBranch from it).
-os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import access, git, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
 import log_action as la  # noqa: E402
 
 
@@ -32,13 +30,6 @@ def setUpModule():
 ARGS = ["--repo", "o/r", "--story", "53", "--agent", "builder-1", "--role", "builder",
         "--commit", "abc1234", "--files", "4", "--result", "tests pass"]
 BUILDER_ARGS = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
-
-
-def access(args, push=True):
-    """The reply to the read of the account's push access (#1744), or None for any other call."""
-    if len(args) == 1 and re.fullmatch(r"repos/[^/]+/[^/]+", args[0]):
-        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
-    return None
 
 
 class Recorder:
@@ -61,32 +52,21 @@ def run(argv, runner, names=None, pushed=lambda commit, root: None):
 
 def checkout(folder, owner, name, origin=""):
     """The backlog config naming OWNER/NAME in a fresh git repo at FOLDER, whose origin is ORIGIN when one is given."""
-    subprocess.run(["git", "init", "-q", folder], check=True)
+    scratch_repo(folder)
     if origin:
-        subprocess.run(["git", "-C", folder, "remote", "add", "origin", origin], check=True)
+        git(folder, "remote", "add", "origin", origin)
     cfg = Path(folder) / "docs" / "backlog-config.json"
     cfg.parent.mkdir()
     cfg.write_text(json.dumps({"repoOwner": owner, "repoName": name}))
     return cfg
 
 
-GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-
-
-def repo(path, bare=False, branch="main"):
-    """A git repo at PATH on BRANCH, bare when BARE, with the test identity."""
-    subprocess.run(["git", "init", "-q", *(["--bare"] if bare else []), "-b", branch, str(path)], check=True, env=GIT_ENV)
-    return path
-
-
 def remote_and_work(tmp, branch):
     """A bare remote whose default branch is BRANCH and a clone of it; returns the clone's path and a git runner."""
-    def git(*a, cwd=tmp):
-        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=GIT_ENV, check=True).stdout.strip()
-    remote, work = repo(os.path.join(tmp, "remote"), bare=True, branch=branch), os.path.join(tmp, "work")
-    subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=GIT_ENV)
-    return work, git
+    remote = scratch_repo(os.path.join(tmp, "remote"), bare=True, branch=branch)
+    work = os.path.join(tmp, "work")
+    git(tmp, "clone", "-q", str(remote), work)
+    return work, lambda *a, cwd=work: git(cwd, *a).stdout.strip()
 
 
 class OwnRepoOnly(unittest.TestCase):
@@ -148,13 +128,11 @@ class LogAction(unittest.TestCase):
     def test_a_close_names_its_own_commit(self):
         """#1011: a commit whose message lacks #N for the story is refused, and one that names it posts."""
         with tempfile.TemporaryDirectory() as tmp:
-            who = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_COMMITTER_NAME": "t", "GIT_AUTHOR_EMAIL": "t-at-test", "GIT_COMMITTER_EMAIL": "t-at-test"}
-            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], capture_output=True, text=True, check=True, env=who)
-            git("init", "-q")
-            git("commit", "--allow-empty", "-qm", "Fix the other thing (#6)")
-            other = git("rev-parse", "HEAD").stdout.strip()
-            git("commit", "--allow-empty", "-qm", "Fix this thing (#5)")
-            mine = git("rev-parse", "HEAD").stdout.strip()
+            scratch_repo(tmp)
+            git(tmp, "commit", "--allow-empty", "-qm", "Fix the other thing (#6)")
+            other = git(tmp, "rev-parse", "HEAD").stdout.strip()
+            git(tmp, "commit", "--allow-empty", "-qm", "Fix this thing (#5)")
+            mine = git(tmp, "rev-parse", "HEAD").stdout.strip()
             self.assertIn("does not name #5", la.commit_names_story(other, 5, tmp))
             self.assertIsNone(la.commit_names_story(mine, 5, tmp))
         out, err = io.StringIO(), io.StringIO()

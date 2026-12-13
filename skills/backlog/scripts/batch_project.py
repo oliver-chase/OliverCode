@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import board_mirror  # noqa: E402
+from check_story_format import PRIORITY, SIZE, WORK_TYPE, field  # noqa: E402  the format check's reader of a story's own fields line
 from lib import gh_budget  # noqa: E402
 
 CHUNK = 15
@@ -124,9 +125,8 @@ def discovery(cfg, issues, runner):
     return found, archived, ids, bodies
 
 
-# A story's fields line ("Priority: P1. Size: S. Work type: Story."), keyed by config field.
-FIELD_LINE = re.compile(r"\b(Priority|Size|Work type):\s*(\w+)", re.I)
-LABELS = {"priority": "Priority", "size": "Size", "workType": "Work type"}
+# The config field, the label on a story's fields line ("Priority: P1. Size: S. Work type: Story.") and the pattern that reads its value.
+LABELS = {"priority": ("Priority", PRIORITY), "size": ("Size", SIZE), "workType": ("Work type", WORK_TYPE)}
 
 
 def mutation_add(project, numbers):
@@ -179,19 +179,18 @@ def drain(cfg, issues, runner, sent, dropped, err):
     pending = []
     for issue in issues:
         number, given = issue["number"], issue["fields"]
-        named = {label.lower(): value for label, value in FIELD_LINE.findall(bodies[number])}
-        said = {field: named[label.lower()] for field, label in LABELS.items()
-                if label.lower() in named}
-        for field, value in said.items():
-            if field in given and given[field] != value:
-                print(f"batch_project: #{number}: {LABELS[field]} is set to {given[field]}, "
+        read = {name: field(pattern, bodies[number] + " ") for name, (_, pattern) in LABELS.items()}
+        said = {name: found.group(1) for name, found in read.items() if found}
+        for name, value in said.items():
+            if name in given and given[name] != value:
+                print(f"batch_project: #{number}: {LABELS[name][0]} is set to {given[name]}, "
                       f"but the body still says {value}", file=err)
-        options = {field: cfg["fields"].get(field, {}).get("options", {}) for field in said}
+        options = {name: cfg["fields"].get(name, {}).get("options", {}) for name in said}
         # the blank fields the body's line names, then the input, which wins
-        filled = {field: value for field, value in said.items() if value in options[field]}
+        filled = {name: value for name, value in said.items() if value in options[name]}
         wanted = {**filled, **given}
-        pending += [(number, item_ids[number], field, value) for field, value in wanted.items()
-                    if (number, field) not in sent]
+        pending += [(number, item_ids[number], name, value) for name, value in wanted.items()
+                    if (number, name) not in sent]
     for start in range(0, len(pending), CHUNK):
         chunk = pending[start:start + CHUNK]
         # shortcut: a refused update may apply some of its fields, which the fallback then resends; upgrade once GitHub reports per-field results

@@ -9,18 +9,16 @@ import re
 import shutil
 import tempfile
 import subprocess
+import sys
 import unittest
 import unittest.mock
 from pathlib import Path
 
-# A machine's global git settings, such as a global core.hooksPath, must not reach the temp repos these tests commit in.
-# OLIVERCODE_LOCAL_CONFIG keeps a test from reading the machine's real olivercode.local.json (log_action reads engineBranch from it).
-os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import access, git, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
 import complete_story as cs  # noqa: E402
 from lib import gh_budget  # noqa: E402
 import log_action  # noqa: E402
-from test_log_action import GIT_ENV, access, repo  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 BODY = str(FIX / "story-scenarios.body")
@@ -81,21 +79,19 @@ class CompleteStory(unittest.TestCase):
 
     def test_a_story_branch_with_a_commit_the_default_branch_lacks_is_unlanded(self):  # #1793
         with tempfile.TemporaryDirectory() as tmp:
-            def git(*a):
-                subprocess.run(["git", "-C", tmp, *a], capture_output=True, check=True, env=GIT_ENV)
             self.assertIn("not shown to be free", cs.unlanded(7, tmp))  # no repository, so nothing is shown
-            repo(tmp)
-            git("commit", "-q", "--allow-empty", "-m", "one")
-            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            scratch_repo(tmp, branch="main")
+            git(tmp, "commit", "-q", "--allow-empty", "-m", "one")
+            git(tmp, "update-ref", "refs/remotes/origin/main", "HEAD")
             self.assertIsNone(cs.unlanded(7, tmp))
-            git("branch", "story/7")
+            git(tmp, "branch", "story/7")
             for ref in ("refs/heads/story/7", "refs/remotes/origin/story/7"):
                 with self.subTest(ref=ref):
-                    git("checkout", "-q", "--detach", "origin/main")
-                    git("commit", "-q", "--allow-empty", "-m", "two")
-                    git("update-ref", ref, "HEAD")
+                    git(tmp, "checkout", "-q", "--detach", "origin/main")
+                    git(tmp, "commit", "-q", "--allow-empty", "-m", "two")
+                    git(tmp, "update-ref", ref, "HEAD")
                     self.assertIn("not on origin/main", cs.unlanded(7, tmp))
-                    git("update-ref", "-d", ref)
+                    git(tmp, "update-ref", "-d", ref)
 
     def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=(), issue_state="open "):
         calls = []
@@ -554,17 +550,15 @@ class LogLandedBuilder(unittest.TestCase):
         self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name}))
 
     def make_repo(self, subject, files=()):
-        root = repo(Path(tempfile.mkdtemp()))
+        root = scratch_repo(Path(tempfile.mkdtemp()), branch="main")
         self.addCleanup(shutil.rmtree, root, True)
-        def git(*a):
-            subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=GIT_ENV)
         for name in files:
             (root / name).write_text("x", encoding="utf-8")
         if files:
-            git("add", *files)
-        git("commit", "--allow-empty", "-qm", subject)
-        git("update-ref", "refs/remotes/origin/main", "HEAD")
-        git("remote", "add", "origin", "https://github.com/o/r.git")
+            git(root, "add", *files)
+        git(root, "commit", "--allow-empty", "-qm", subject)
+        git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(root, "remote", "add", "origin", "https://github.com/o/r.git")
         (root / "docs").mkdir()
         (root / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}', encoding="utf-8")
         return root

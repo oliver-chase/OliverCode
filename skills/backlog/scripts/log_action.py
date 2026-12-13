@@ -9,7 +9,7 @@ Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim
 --check-claim prints "claimed by NAME at TIME" or "free". --repo OWNER/NAME replaces --config.
 A builder entry is refused unless its commit is pushed and its message names #STORY.
 A comment that names another repo from the local registry is refused.
-A comment is refused unless this checkout's origin is that repo and the account can push to it.
+Just before it posts, the account must be able to push to the repo and, with --config, the config's checkout must have it as origin; --dry-run checks neither.
 Exits 2 on a bad argument or commit, 1 on a refusal or a failed post.
 """
 import argparse

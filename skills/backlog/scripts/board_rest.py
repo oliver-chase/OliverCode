@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 VERSION = ["-H", "X-GitHub-Api-Version: 2022-11-28"]
 WANT = ("Status", "Priority", "Size", "Work Type")
-ISSUE_FILTER = '.[] | select(has("pull_request") | not) | {number, state, title}'
+ISSUE_FILTER = '.[] | select(has("pull_request") | not) | {number, state, title, sub_issues_summary}'
 
 
 def _objects(text: str) -> list:
@@ -90,7 +90,7 @@ def _all_items(run, url: str, ids: str) -> list | None:
 
 
 def repo_issues(repo: str, run) -> list | None:
-    """Every issue of a repo as {number, state, title}, with state spelled OPEN or CLOSED as `gh issue list` does."""
+    """Every issue of a repo as {number, state, title, sub_issues_summary}, with state spelled OPEN or CLOSED as `gh issue list` does."""
     raw = run(["api", *VERSION, f"repos/{repo}/issues?state=all&per_page=100", "--paginate", "--jq", ISSUE_FILTER])
     if raw is None:
         return None

@@ -211,9 +211,6 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
     return problems
 
 
-EPIC_CHUNK = 25
-
-
 def is_foreign(item, config):
     """A card whose issue lives in a repo other than the config's own."""
     repo = item.get("content", {}).get("repository")
@@ -237,22 +234,18 @@ def open_issue_comments(items, config, runner=run_gh):
 
 
 def epic_summaries(items, config, finished, runner=run_gh):
-    """Sub-issue totals for the open epics, read in aliased GraphQL queries of EPIC_CHUNK epics each."""
-    own = own_repo(config).lower()
+    """Sub-issue totals for the open epics, from the sub-issue counts in the repo's REST issue list, which is read only when an epic is open."""
+    own = own_repo(config)
     numbers = [i["content"]["number"] for i in items
                if i.get("content", {}).get("number") and field(i, "work type") == "Epic" and i.get("status") != finished
-               and (i["content"].get("repository") or own).lower() == own]
-    out = {}
-    for start in range(0, len(numbers), EPIC_CHUNK):
-        chunk = numbers[start:start + EPIC_CHUNK]
-        aliases = " ".join(f"e{n}: issue(number: {n}) {{ subIssuesSummary {{ total completed }} }}" for n in chunk)
-        data = json.loads(runner(["api", "graphql", "-f",
-            f'query={{ repository(owner: "{config["repoOwner"]}", name: "{config["repoName"]}") {{ {aliases} }} }}']))
-        repo_data = data["data"]["repository"]
-        for n in chunk:
-            summary = repo_data[f"e{n}"]["subIssuesSummary"]
-            out[n] = (summary["total"], summary["completed"])
-    return out
+               and (i["content"].get("repository") or own).lower() == own.lower()]
+    if not numbers:
+        return {}
+    issues = board_rest.repo_issues(own, runner)
+    if issues is None:
+        sys.exit(f"the issues of {own} could not be read over REST")
+    counts = {x["number"]: x["sub_issues_summary"] or {} for x in issues}
+    return {n: (counts[n].get("total", 0), counts[n].get("completed", 0)) for n in numbers if n in counts}
 
 
 def check_grooming(items, config, finished, open_statuses, runner=run_gh):

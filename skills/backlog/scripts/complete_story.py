@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from lib import board_mirror  # noqa: E402  one name per module, so state is not split
-from lib import gh_budget  # noqa: E402
+from lib import gh_budget, gitfiles  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
@@ -24,7 +24,7 @@ from lib import cmd_dispatch, placement  # noqa: E402
 import board_rest  # noqa: E402
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
-from live_check import _git, installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate, and its git runner the close reuses
+from live_check import installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
@@ -69,11 +69,11 @@ def sub_issues(repo, story, runner):
 def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
     base = f"origin/{agent_loop.default_branch(root)}"
-    found = _git(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
+    found = gitfiles.run(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
     found = [line.split()[0] for line in found if f"(#{story})" in line.split(maxsplit=1)[-1]]  # the subject only, never the body
     if not found:
         return False
-    files = _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()
+    files = gitfiles.run(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()
     quiet = io.StringIO()
     return log_action.main(["--config", str(config), "--story", str(story), "--agent", "claude", "--role", "builder", "--commit", found[0],
                             "--files", str(len(files)), "--result", "Landed; entry written by the close"], runner=runner, out=quiet, err=quiet) == 0
@@ -113,7 +113,7 @@ def call(runner, args):
 def unlanded(story, root):
     """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None."""
     base = f"origin/{agent_loop.default_branch(root)}"
-    done = _git(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
+    done = gitfiles.run(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
     if done.returncode == 0 and done.stdout.strip() == "0":
         return None
     return f"branch story/{story} is not shown to be free of commits that are not on {base}; land them first"

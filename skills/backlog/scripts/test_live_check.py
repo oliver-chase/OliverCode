@@ -4,10 +4,12 @@ Run: python3 -m unittest test_live_check   (from this folder)
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
-from test_log_action import GIT_ENV, repo  # keeps the machine's git config out of the scratch repos
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import git, scratch_repo  # noqa: E402  keeps the machine's git config out of the scratch repos
 import live_check as lc
 
 
@@ -22,14 +24,14 @@ class LiveCheck(unittest.TestCase):
     def fresh_oc(self):
         """A new, empty installed checkout, isolated so one row's commits and resets cannot leak into another's."""
         self.n += 1
-        oc = repo(self.tmp / f"oc{self.n}")
+        oc = scratch_repo(self.tmp / f"oc{self.n}", branch="main")
         (oc / "scripts" / "hooks").mkdir(parents=True); (oc / "docs").mkdir()
         (oc / "scripts" / "olivercode").write_text(""); (oc / "docs" / "RULES.md").write_text("")
         self.git(oc, "add", "."); self.git(oc, "commit", "-q", "-m", "base")
         return oc
 
     def git(self, oc, *a):
-        return subprocess.run(["git", "-C", str(oc), *a], capture_output=True, text=True, env=GIT_ENV, check=True).stdout.strip()
+        return git(oc, *a).stdout.strip()
 
     def commit(self, oc, rel, text):
         f = oc / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(text)
