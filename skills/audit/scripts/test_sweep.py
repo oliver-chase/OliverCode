@@ -126,6 +126,14 @@ class SweepTest(unittest.TestCase):
               "tests/test_u.py": "from h import setUpModule, tearDownModule\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
             ({"scripts/lib/m.py": "def run(a, b=1):\n    pass\n", "scripts/lib/n.py": "from m import run\nrun(1)\n",
               "scripts/olivercode": "#!/usr/bin/env python3\nfrom lib.m import run\nrun(1, b=2)\n"}, ("unpassed-param",), "", set()),
+            ({"scripts/lib/a.py": "import b\n", "scripts/lib/b.py": "import c\n", "scripts/lib/c.py": "import a\n", "scripts/lib/d.py": "import a\n",
+              "tests/test_a.py": "import a\n"}, ("import-loop",), "", {"scripts/lib/a.py"}),
+            ({"scripts/lib/a.py": "import hook\nimport b\n", "scripts/lib/b.py": "x = 1\n", "scripts/hooks/hook.py": "import a\n"},
+             ("upward-import",), "", {"scripts/lib/a.py"}),
+            ({"scripts/lib/a.py": "def long():\n" + "    x = 1\n" * 100, "scripts/lib/b.py": "def edge():\n" + "    x = 1\n" * 99},
+             ("long-function",), "", {"scripts/lib/a.py:1"}),
+            ({f"scripts/lib/{n}.py": "import subprocess\nsubprocess.run(['tool', 'x'], timeout=1)\n" for n in "abcd"} |
+             {"scripts/lib/e.py": "import subprocess\nsubprocess.run(['other'], timeout=1)\n"}, ("tool-spread",), "", {"tool"}),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):

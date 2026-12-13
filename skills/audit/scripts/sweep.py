@@ -23,6 +23,10 @@ Kinds:
     example-drift  a key of a tracked *example*.json whose value differs from a DEFAULTS dict in the code
     absent-text  an assertNotIn literal that no tracked file outside tests holds
     untested-refusal  a Refused, SystemExit or sys.exit message literal that no test contains
+    import-loop  two or more non-test .py modules that import each other, directly or through others
+    upward-import  a module in a lib, core or shared folder that imports a module outside those folders
+    tool-spread  an outside program (git, gh, any list-form subprocess call) run from MANY_FILES non-test files or more
+    long-function  a non-test function over MAX_FUNC lines
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code
 The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -47,6 +51,9 @@ DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
 READS = {"docs/repo-structure-contract.md"}
+MAX_FUNC = 100  # the longest function that raises no long-function row, in lines
+MANY_FILES = 4  # the fewest files running one outside program that raise a tool-spread row
+LOW = {"lib", "core", "shared"}  # folders that hold the layer other code builds on
 MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
@@ -427,6 +434,42 @@ def layout_rows(text, files, trees):
     return rows
 
 
+def architecture_rows(trees):
+    """import-loop, upward-import, tool-spread and long-function rows, from the non-test .py trees. A module is named by its file
+    stem, and a stem two files share is skipped, since an import of it cannot be told apart."""
+    code = {rel: t for rel, t in trees.items() if not is_test(rel)}
+    stems = collections.defaultdict(list)
+    for rel in code:
+        stems[Path(rel).stem].append(rel)
+    edges = {rel: {stems[n][0] for n in _imported(t) if len(stems.get(n, ())) == 1 and stems[n][0] != rel} for rel, t in code.items()}
+    rows = []
+    for rel, deps in edges.items():
+        rows += [("upward-import", rel, f"imports {d}") for d in sorted(deps) if LOW & set(Path(rel).parts[:-1]) and not LOW & set(Path(d).parts[:-1])]
+    reach = {}
+    for rel in edges:
+        seen, stack = set(), [rel]
+        while stack:
+            for d in edges[stack.pop()] - seen:
+                seen.add(d)
+                stack.append(d)
+        reach[rel] = seen
+    done = set()
+    for rel in sorted(edges):
+        loop = sorted({rel} | {o for o in reach[rel] if rel in reach[o]})
+        if len(loop) > 1 and not done & set(loop):
+            done |= set(loop)
+            rows.append(("import-loop", loop[0], "imports run in a loop through " + ", ".join(loop[1:])))
+    tools = collections.defaultdict(set)
+    for rel, tree in code.items():
+        for c in _calls(tree):
+            if _name(c) in SPAWN and c.args and isinstance(c.args[0], ast.List) and c.args[0].elts and isinstance(c.args[0].elts[0], ast.Constant):
+                tools[str(c.args[0].elts[0].value)].add(rel)
+        rows += [("long-function", f"{rel}:{fn.lineno}", f"{fn.name} is {fn.end_lineno - fn.lineno + 1} lines")
+                 for fn in _defs(tree) if fn.end_lineno - fn.lineno + 1 > MAX_FUNC]
+    rows += [("tool-spread", tool, f"run from {len(users)} files, first {sorted(users)[0]}") for tool, users in sorted(tools.items()) if len(users) >= MANY_FILES]
+    return rows
+
+
 def sweep(repo):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
@@ -464,7 +507,8 @@ def sweep(repo):
             rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
     return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
             stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
-            call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text))
+            call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text) +
+            architecture_rows(trees))
 
 
 def show(kind, where, detail):
@@ -477,6 +521,8 @@ def main(argv):
     for row in rows:
         if row[0] not in LISTED:
             show(*row)
+    if not any(Path(f).suffix in CODE for f in tracked(repo)):
+        print("architecture: skipped, the repo holds no code")
     for listed in LISTED:
         mine = [r for r in rows if r[0] == listed]
         if mine:

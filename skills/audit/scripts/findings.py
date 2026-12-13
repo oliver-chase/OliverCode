@@ -47,7 +47,7 @@ from pathlib import Path
 
 import audit
 import audit_ledger
-from _fleet import BACKLOG_SKILL
+from _fleet import BACKLOG_SKILL, tracked
 
 ROOT = Path(__file__).resolve().parents[3]
 SCALE = ("P0", "P1", "P2")
@@ -481,6 +481,15 @@ def _large_tests(target):
             if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
 
 
+def _architecture(target):
+    """The report's architecture section: the "## Architecture" section of the target's docs/SYSTEM-MAP.md, or why there is none."""
+    root = Path(target)
+    if not any(Path(f).suffix in (".py", ".sh", ".js", ".ts") for f in tracked(root)):
+        return "Skipped: the target holds only documents, no code to measure."
+    found = re.search(r"^## Architecture\n(.*?)(?=^## |\Z)", (root / "docs/SYSTEM-MAP.md").read_text() if (root / "docs/SYSTEM-MAP.md").exists() else "", re.M | re.S)
+    return found.group(1).strip() if found and found.group(1).strip() else "Not written. Fix: add an Architecture section to docs/SYSTEM-MAP.md per \"The target design\" in references/system.md"
+
+
 def _unread_files(target):
     """The files no reader marked and their line total; none for a target that is no folder."""
     paths = audit_ledger.pending(target) if Path(target).is_dir() else []
@@ -519,6 +528,7 @@ def report_full(led, session, target):
         ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
                    if unread else "None, every file was read."),
+        ("Architecture", _architecture(target)),
         ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
     return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread
 

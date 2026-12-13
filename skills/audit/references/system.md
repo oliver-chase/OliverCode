@@ -76,6 +76,8 @@ merge row names, in plain words, what it is, the evidence that shows it unused o
 loses it, and what replaces it; `stories` refuses a row without them, and the report's "Removed and cut"
 section lists each one with its story. State the order to migrate in, so a keep never waits on a delete.
 
+Judge how the modules connect from the sweep's `import-loop`, `upward-import`, `tool-spread` and `long-function` rows. Write a verdict (sound, weak or tangled), the rows that are the evidence, and the order to untangle: break each loop first, then each upward import, then one home for a tool run from many files, then split a long function. Put it in `docs/SYSTEM-MAP.md` under `## Architecture`, in three short parts the owner reads: what is sound, what is wrong, and what it costs the owner. Each structural finding gets one story like any finding. A target with no code skips the section, and the report says so.
+
 A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
 the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
 owner moves it off Backlog. A finding on a file the design marks delete or merge is held by that rewrite
