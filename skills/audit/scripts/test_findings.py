@@ -210,7 +210,7 @@ class OneReport(Base):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         self.cross_all()
         confirm(self.led, "F1", "P2")
-        self.assertEqual([f["id"] for f in findings.group(self.led["findings"])], ["F1"])
+        self.assertEqual([[f["id"] for f in fs] for fs in findings.group(self.led["findings"])], [["F1"]])
         findings.file_issue(self.led, "lead", "F1", "", "a rewrite answers it")
         self.assertEqual(findings.group(self.led["findings"]), [])
 
@@ -358,11 +358,16 @@ class Pipeline(Base):
         self.assertEqual(len(merged), 3)
         self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
-    def test_group_files_each_confirmed_finding_alone_unless_dropped(self):
-        found = [fnd("F1", "skills/a.md:1", "P0"), fnd("F2", "skills/a.md:2", "P1"), fnd("F3", "skills/a.md:3")]
-        self.assertEqual([f["id"] for f in findings.group(found)], ["F1", "F2", "F3"])
-        self.assertEqual([f["id"] for f in findings.group([dict(f, reason="a rewrite answers it") for f in found])], [])
-        text = findings.body(1, dict(found[0], defect="see <name> at Line 17"), ["skills/a.md"])
+    def test_group_holds_one_job_in_one_story_and_a_dropped_finding_in_none(self):
+        found = [fnd("F1", "skills/a.md:1", "P0"), dict(fnd("F2", "skills/a.md:2", "P1"), job="count"),
+                 dict(fnd("F3", "skills/a.md:3"), job="count")]
+        self.assertEqual([[f["id"] for f in fs] for fs in findings.group(found)], [["F1"], ["F2", "F3"]])
+        self.assertEqual(findings.group([dict(f, reason="a rewrite answers it") for f in found]), [])
+        text = findings.body(1, found[1:], ["skills/a.md"])
+        for part in ("findings F2, F3", "Finding F2 is fixed", "Finding F3 is fixed", "ran F2", "ran F3",
+                     "Priority: P1."):
+            self.assertIn(part, text)
+        text = findings.body(1, [dict(found[0], defect="see <name> at Line 17")], ["skills/a.md"])
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
         self.assertNotIn("closed stories", text)
@@ -371,18 +376,25 @@ class Pipeline(Base):
                    fix="cut tests/test_a.py::test_dup, kept tests/test_a.py::test_keep; "
                        "cut tests/test_a.py::test_two, kept tests/test_a.py::test_other")
         removes = "Removes tests: tests/test_a.py::test_dup, tests/test_a.py::test_two\n"
-        self.assertIn(removes + "Files area: tests/test_a.py\n", findings.body(1, cut, ["tests/test_a.py"]))
+        self.assertIn(removes + "Files area: tests/test_a.py\n", findings.body(1, [cut], ["tests/test_a.py"]))
+
+    def test_a_finding_the_story_does_not_carry_is_refused_by_name(self):
+        f = fnd("F7", "skills/a.md:1")
+        with mock.patch.object(findings, "body", return_value="a story with no finding in it"):
+            with self.assertRaisesRegex(findings.Refused, "F7 is held by no story"):
+                findings._check(self.led, "cfg", "acme/widgets", Path(self.tmp.name) / "s.md", [f],
+                                ["skills/a.md"], "title", 1)
 
     def test_the_change_line_names_the_findings_function_and_the_do_list_holds_its_steps(self):
         f = dict(fnd("F9", "skills/audit/scripts/audit.py:60::due", "P1"),
                  fix="split due into two helpers; keep require unchanged")
-        text = findings.body(1, f, ["skills/audit/scripts/audit.py"])
+        text = findings.body(1, [f], ["skills/audit/scripts/audit.py"])
         self.assertIn("Change: edit skills/audit/scripts/audit.py::due, "
                       "split due into two helpers; keep require unchanged\n", text)
         self.assertIn("**Do**\n- Split due into two helpers\n- Keep require unchanged", text)
         self.assertIn("Tests: change, run `ran F9` before and after the fix", text)
         # No function named on the where line: the Change line names the file alone.
-        self.assertIn("Change: edit skills/a.md, fix F1\n", findings.body(1, fnd("F1", "skills/a.md:1"), ["skills/a.md"]))
+        self.assertIn("Change: edit skills/a.md, fix F1\n", findings.body(1, [fnd("F1", "skills/a.md:1")], ["skills/a.md"]))
 
     def test_stories_dry_run_files_nothing_and_a_real_run_files_only_what_has_no_issue(self):
         long = "the count is wrong " * 8 + "so it reads the file once"

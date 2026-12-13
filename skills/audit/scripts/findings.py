@@ -3,7 +3,7 @@
 
 Usage:
     findings.py LEDGER start --target T --coordinator S --chunks a,b,c
-    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--author S]
+    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
     findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
@@ -152,7 +152,8 @@ def add(led, chunk, item):
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
            "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
-           "claim": (item.get("claim") or "").strip(), "issue": None, "verdict": None}
+           "claim": (item.get("claim") or "").strip(), "job": (item.get("job") or "").strip(),
+           "issue": None, "verdict": None}
     led["findings"].append(row)
     led["cross"] = False  # a finding after cross is crossed with the rest on the next run
     return fid
@@ -196,6 +197,7 @@ def _absorb(keep, other, led):
     for field in ("defect", "evidence", "fix"):
         keep[field] = _join(keep[field], other[field])
     keep["rule"] = keep["rule"] or other["rule"]
+    keep["job"] = keep.get("job") or other.get("job", "")
     keep["chunks"] = sorted(set(keep["chunks"]) | set(other["chunks"]))
     keep["where"] = keep["where"] + [w for w in other["where"] if w not in keep["where"]]
     led["merged"][other["id"]] = keep["id"]
@@ -554,9 +556,13 @@ def _clean(text):
 
 
 def group(found):
-    """The findings that each become a story: confirmed, with no issue and no drop reason."""
-    return sorted((f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")),
-                  key=lambda f: (_folder(f), f["lens"], int(f["id"][1:])))
+    """The stories to file: the confirmed findings with no issue and no drop reason, one list for each job. A finding
+    that names no job is its own."""
+    jobs = {}
+    for f in sorted((f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")),
+                    key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
+        jobs.setdefault(f.get("job") or f["id"], []).append(f)
+    return list(jobs.values())
 
 
 def _folder(f):
@@ -574,11 +580,14 @@ def _function_map(where):
     return out
 
 
-def _change_lines(f, files, new):
+def _change_lines(fs, files, new):
     """One `Change:` line per file: FILE::FUNCTION naming the finding's own function when the verifier gave one,
-    else the file alone, and its fix as what changes."""
-    funcs = _function_map(f["where"])
-    fix = _clean(f["fix"]).rstrip(".")
+    else the file alone, and the fixes as what changes."""
+    funcs = {}
+    for f in fs:
+        for path, func in _function_map(f["where"]).items():
+            funcs.setdefault(path, func)
+    fix = "; ".join(_clean(f["fix"]).rstrip(".") for f in fs)
     lines = []
     for p in files:
         if p in new:
@@ -596,10 +605,9 @@ def _do_list(fix):
     return "\n".join(f"- {_clean(s).rstrip('.').capitalize()}" for s in steps) or f"- {_clean(fix)}"
 
 
-def _size(f):
-    """XS, S or M from the lines-saved figure named in the fix or evidence; XS with none named."""
-    m = LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])
-    n = int(m.group(1)) if m else 0
+def _size(fs):
+    """XS, S or M from the lines saved that the fixes or evidence name, summed; XS with none named."""
+    n = sum(int(m.group(1)) for f in fs if (m := LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])))
     return "XS" if n < 20 else "S" if n < 100 else "M"
 
 
@@ -617,12 +625,26 @@ def _design_size(target, files):
     return "XL"
 
 
-def body(epic, f, files, near=(), new=(), rewrite=None):
-    """The story body. `near` names the open stories sharing a file, as Related, not blockers. `new` names the files it
-    creates. `rewrite` is the issue number of the rewrite story that will remove this code, for a P0 patch the target
-    design otherwise holds: the story says the patch is temporary."""
-    head = _clean(f["defect"])
-    gone = dict.fromkeys(dup for dup, _ in CUT.findall(f["fix"])) if f["lens"] == "test necessity" else ()
+def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None):
+    """The one story template, for the findings `fs` of one job, each with its id, evidence and test. `near` names the open
+    stories sharing a file, as Related, not blockers. `new` names the files it creates. `rewrite` is the issue number of
+    the rewrite story that will remove this code, for a P0 patch the target design otherwise holds: the story says the
+    patch is temporary. A target design `row` makes the story its removal or merge, opening with a Removed section.
+    `stage` is "zero" for the stage 0 of a rewrite over size M, or that rewrite's size for the epic of its stages."""
+    if row:
+        what = row["what"].rstrip(".")
+        if stage == "zero":
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
+            return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
+                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n")
+        fs = [{"id": "design", "priority": "P1", "lens": "", "defect": what, "evidence": row["evidence"],
+               "fix": row["replaces"], "where": files,
+               "scenario": f"The design's {row['label']} {'lands in stages' if stage else 'lands'}"}]
+    head = _clean(fs[0]["defect"])
+    if len(fs) > 1:
+        head = f"{head.rstrip('.')}, and {len(fs) - 1} more of its job,"
+    gone = dict.fromkeys(dup for f in fs if f["lens"] == "test necessity" for dup, _ in CUT.findall(f["fix"]))
     removes = f"Removes tests: {', '.join(gone)}\n" if gone else ""
     nums = ", ".join(f"#{n}" for n in near)
     checked = (f"the open-story check at filing names {nums} on the same files, as related"
@@ -632,80 +654,38 @@ def body(epic, f, files, near=(), new=(), rewrite=None):
            f"{'that file' if len(new) == 1 else 'those files'}." if new
            else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
     creates = f"Creates: {', '.join(new)}\n" if new else ""
-    coverage = (f"the audit verified each defect by running it or reading the code (findings {f['id']}); "
-                f"{checked}. second opinion skipped: the verifier's run is the second reading")
+    coverage = DESIGN_COVERAGE if row else (
+        f"the audit verified each defect by running it or reading the code (findings {", ".join(f["id"] for f in fs)}); "
+        f"{checked}. second opinion skipped: the verifier's run is the second reading")
     temporary = (f"Temporary: #{rewrite} removes this code; this patch holds only until it lands.\n\n"
                  if rewrite else "")
-    return (f"**As the owner**, I want {head.rstrip('.')} fixed, "
+    removed = (f"**Removed**\n- {row['what']} {row['evidence']} It is {row['label']}d by this story; "
+               f"{row['loses']} Replaced by: {row['replaces']}\n\n" if row and not stage else "")
+    scenarios = "".join(
+        f"  Scenario: {f.get('scenario') or 'Finding ' + f['id'] + ' is fixed'}\n"
+        f"    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
+        f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n" for f in fs)
+    stages = ("**Stories, in order**\n1. Name the exact files, functions and tests the change touches\n\n"
+              if stage else "")
+    deletes = f"Deletes: {', '.join(files)}, because {row['evidence']}\n\n" if row and not stage else ""
+    return (f"{removed}**As the owner**, I want {head.rstrip('.')} fixed, "
             f"so that the audit's finding does not return.\n\n"
-            f"```gherkin\nFeature: {head[:70]}\n  Scenario: Finding {f['id']} is fixed\n"
-            f"    Given the audit's finding {f['id']}: {head} {_clean(f['evidence'])}\n"
-            f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n```\n\n"
-            f"Epic: #{epic}\nBlocked by: none.\n{related}"
-            f"Priority: {f['priority']}. Size: {_size(f)}. Work type: Story.\n\n"
+            f"```gherkin\nFeature: {head[:70]}\n{scenarios}```\n\n"
+            f"{stages}Epic: #{epic}\nBlocked by: none.\n{related}"
+            f"Priority: {min(f['priority'] for f in fs)}. Size: {stage or ('M' if row else _size(fs))}. "
+            f"Work type: {'Epic' if stage else 'Story'}.\n\n"
             f"{temporary}"
             f"Existing coverage checked: {coverage}.\n\n"
-            f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\n"
+            f"{fit}\n\n{deletes}Repeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
-            f"{_change_lines(f, files, new)}**Do**\n{_do_list(f['fix'])}\n\n"
-            f"Tests: change, run `{_clean(f['evidence'])}` before and after the fix, which shows behavior "
+            f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
+            f"Tests: change, run {'; '.join(f'`{_clean(f['evidence'])}`' for f in fs)} before and after the fix, which shows behavior "
             f"unchanged except where the fix moves it\n"
             f"{removes}{creates}Files area: {', '.join(files)}\n")
 
 
-def _design_head(epic):
-    """The Epic link, Blocked-by and coverage lines a design-row story and its stage 0 both carry."""
-    return (f"Epic: #{epic}\nBlocked by: none.\n", "Existing coverage checked: the target design names this "
-            "module's evidence above; second opinion skipped: the audit's own design is the second reading.\n\n")
-
-
-def _stage_epic_body(row, size):
-    """The epic for a rewrite larger than size M: stage 0 names the files below, and stages 1 and up are filed from
-    its impact table, each at most size M, once stage 0 closes."""
-    what, label = row["what"], row["label"]
-    return (f"**As the owner**, I want the target design's plan for {what.rstrip('.')} applied in stages, "
-            f"so that no stage is too large for one builder to finish.\n\n"
-            f"```gherkin\nFeature: {what[:70]}\n  Scenario: The design's {label} lands in stages\n"
-            f"    Given the target design marks {what} to {label} across {len(row['files'])} files\n"
-            f"    When stage 0 closes with its impact table\n"
-            f"    Then stage 1 and up are filed from that table, each at most size M\n```\n\n"
-            f"**Stories, in order**\n1. Name the exact files, functions and tests the {label} touches\n\n"
-            f"Priority: P1. Size: {size}. Work type: Epic.\n")
-
-
-def _stage0_body(epic, row):
-    """Stage 0 of a rewrite larger than size M, from the one builder the backlog groom also files with."""
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
-    what = row["what"].rstrip(".")
-    return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
-                       _design_head(epic)[1])
-
-
-def _removed_body(epic, row):
-    """The deletion or merge story the target design names: the Removed entry first, so a drain or an owner reads it
-    before anything else, then the usual template."""
-    files = row["files"]
-    what, label = row["what"], row["label"]
-    head, coverage = _design_head(epic)
-    removed = (f"**Removed**\n- {what} {row['evidence']} It is {label}d by this story; "
-               f"{row['loses']} Replaced by: {row['replaces']}\n\n")
-    changes = "".join(f"Change: edit {p}, {label} per the target design\n" for p in files)
-    return (f"{removed}**As the owner**, I want the target design's plan for {what.rstrip('.')} applied, "
-            f"so that nothing scattered remains.\n\n"
-            f"```gherkin\nFeature: {what[:70]}\n  Scenario: The design's {label} lands\n"
-            f"    Given the target design marks {what} to {label}\n"
-            f"    When the builder applies the rewrite\n    Then {row['replaces']}\n```\n\n"
-            f"{head}"
-            f"Priority: P1. Size: M. Work type: Story.\n\n"
-            f"{coverage}"
-            f"Fit: extends {', '.join(files)}, to {label} it; {row['replaces']} Nothing runs only for the "
-            f"maintainer.\n\n"
-            f"Deletes: {', '.join(files)}, because {row['evidence']}\n\n"
-            f"Repeatable: no: one module, one removal.\n\n"
-            f"Left out: Anything beyond the module named.\n\n"
-            f"{changes}Tests: change, delete the tests that only guarded this module\n"
-            f"Files area: {', '.join(files)}\n")
+DESIGN_COVERAGE = ("the target design names this module's evidence above; second opinion skipped: the audit's "
+                   "own design is the second reading")
 
 
 def _design_match(design, files):
@@ -736,15 +716,17 @@ def _file_design_story(text, title, body_text, target, repo, parent):
     return _file(repo, parent, title, text)
 
 
-def _check(led, config, repo, text, f, files, title, epic, rewrite=None):
+def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises. The open stories that
     share a file are read from the format check's `MISSING Open story #N` lines, so the body can name them as related. A
-    check that cannot run gives none; the gate after it says why. `rewrite` is passed to `body`: the rewrite story's
+    check that cannot run gives none; the gate after it says why. `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's
     number, for a P0 patch the target design otherwise holds."""
     target = led["target"]
-    files = list(dict.fromkeys(files + sorted(set(FILE_NAME.findall(f["fix"])))))
+    files = list(dict.fromkeys(files + sorted({n for f in fs for n in FILE_NAME.findall(f["fix"])})))
     new = [p for p in files if not (Path(target) / p).exists()]
-    text.write_text(body(epic, f, files, new=new, rewrite=rewrite), encoding="utf-8")
+    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite), encoding="utf-8")
+    if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
+        raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
     fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
     try:
         out = run(fmt, cwd=target).stdout
@@ -752,7 +734,7 @@ def _check(led, config, repo, text, f, files, title, epic, rewrite=None):
         out = ""
     near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
     if near:
-        text.write_text(body(epic, f, files, near, new, rewrite=rewrite), encoding="utf-8")
+        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite), encoding="utf-8")
     _gate(fmt, f"{title}: story format", target)
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
           f"{title}: repo name check", target)
@@ -858,12 +840,12 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                 if size in ("L", "XL"):
                     stage_title = f"Stage {title}"[:80]
                     if key not in stage_epics:  # recorded before stage 0 files, so a rerun reuses it
-                        stage_epics[key] = _file_design_story(text, stage_title, _stage_epic_body(row, size),
+                        stage_epics[key] = _file_design_story(text, stage_title, body(target, None, row["files"], row=row, stage=size),
                                                               led["target"], repo, target)
                         save(path, led)
                     stage_epic = stage_epics[key]
                     opened.append((stage_epic, "P1", size))
-                    number = _file_design_story(text, title, _stage0_body(stage_epic, row),
+                    number = _file_design_story(text, title, body(stage_epic, None, row["files"], row=row, stage="zero"),
                                                 led["target"], repo, stage_epic)
                     rewrites[key] = number
                     save(path, led)
@@ -871,39 +853,44 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     print(f"filed #{stage_epic} as a stage epic ({size}) and #{number} as its stage 0 "
                           f"(design row {i}, Ready)")
                     continue
-                number = _file_design_story(text, title, _removed_body(target, row), led["target"], repo, target)
+                number = _file_design_story(text, title, body(target, None, row["files"], row=row), led["target"], repo, target)
                 rewrites[key] = number
                 save(path, led)
                 deletions.append((number, "P1", "M"))
                 print(f"filed #{number} {title} (design row {i}, Backlog)")
-            for f in plan:
+            for fs in plan:
+                f = fs[0]
+                pri = min(x["priority"] for x in fs)
                 title = _clean(f["defect"]).rstrip(".")  # cut at a word to 80 characters
                 title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
-                files = list(dict.fromkeys(_path(w) for w in f["where"]))
+                files = list(dict.fromkeys(_path(w) for x in fs for w in x["where"]))
                 row_i = _design_match(design, files) if design and not dry_run else None
                 rewrite = rewrites.get(str(row_i)) if row_i is not None else None
-                if rewrite and f["priority"] != "P0":
-                    file_issue(led, session, f["id"], rewrite)
+                ids = ", ".join(x["id"] for x in fs)
+                if rewrite and pri != "P0":
+                    for x in fs:
+                        file_issue(led, session, x["id"], rewrite)
                     save(path, led)
-                    print(f"{f['id']} held by rewrite #{rewrite}, no patch story filed")
+                    print(f"{ids} held by rewrite #{rewrite}, no patch story filed")
                     continue
-                target = epic if dry_run else _epic_for(led, path, repo, epic, f["priority"], opened)
-                _check(led, config, repo, text, f, files, title, target, rewrite=rewrite)
+                target = epic if dry_run else _epic_for(led, path, repo, epic, pri, opened)
+                _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite)
                 if dry_run:
-                    print(f"{f['id']} | {_folder(f)} | {title} | {f['priority']} | {_size(f)} | {', '.join(files)}")
+                    print(f"{ids} | {_folder(f)} | {title} | {pri} | {_size(fs)} | {', '.join(files)}")
                     continue
                 number = _file(repo, target, title, text)
-                file_issue(led, session, f["id"], number)
+                for x in fs:
+                    file_issue(led, session, x["id"], number)
                 save(path, led)
-                filed.append((number, f["priority"], _size(f)))
-                print(f"filed #{number} {title} ({f['id']}, {f['priority']}, {_size(f)})")
+                filed.append((number, pri, _size(fs)))
+                print(f"filed #{number} {title} ({ids}, {pri}, {_size(fs)})")
         except BaseException:
             failed = True
             raise
         finally:
             _batch(config, led["target"], filed, opened, deletions, failed)
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed) + len(deletions)} issues"
-    print(f"stories: {len(plan)} {verb}, {len(plan)} findings, {time.perf_counter() - t0:.2f}s")
+    print(f"stories: {len(plan)} {verb}, {sum(map(len, plan))} findings, {time.perf_counter() - t0:.2f}s")
 
 
 def _report_cli(path, led, opts, flags):
