@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -215,13 +216,13 @@ def _stop(io, n: int, comment: str) -> bool:
     return False
 
 
-def struggling_stop(io, n: int, worktree: Path, note: str, plain: str) -> bool:
+def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, ask: bool = True) -> bool:
     """Stop a story that is struggling: spending too much, held twice by the reader, stuck or at the hard backstop. Saves what the
     builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
-    split story itself, queues one owner item naming the story, the reason and the command that resumes it."""
+    split story itself, queues one owner item naming the story, the reason and the command that resumes it, unless `ask` is False because the run's second reviewer settles the story."""
     saved = io.save_work(worktree, n)
     comment = f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}" if saved else plain
-    if io.agent != "headsdown":
+    if ask and io.agent != "headsdown":
         io.queue_owner(n, {"why": f"{note} Resume it with `olivercode drain {io.repo.name}`."})
     return _stop(io, n, comment)
 
@@ -342,8 +343,12 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             report = f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"  # only a builder that committed nothing lands here, and the drain may build it once more
             return _stop(io, n, f"Drain blocked: {note}{report}"), tokens
+        if out.get("timed_out"):  # a third timeout: the work is saved, the card waits in Backlog and the drain's end settles the story
+            state.setdefault("stuck", {})[n] = time.time()
+            io.saved.add(n)
+            drain_io.notify(f"Story #{n} timed out three times, so it stopped. Its work is saved on its branch and its card is in Backlog.")
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or the backstop decided the story stops; the stopped row takes this comment as its reason
-            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}"), tokens
+            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", ask=not out.get("timed_out")), tokens
     saved = io.save_work(worktree, n)
     if saved:  # the one comment names where the work is, so a split starts from it
         return _stop(io, n, f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens

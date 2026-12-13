@@ -678,7 +678,8 @@ class Io:
             return ""
 
         out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
-                                  post=lambda text: self.comment(n, text))
+                                  post=lambda text: self.comment(n, text),
+                                  warn=lambda: notify(f"Story #{n} has timed out twice. It stops at the next timeout."))
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"

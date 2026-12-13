@@ -546,10 +546,21 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     finally:
         pool.shutdown(wait=not stopped)
         lander.shutdown(wait=not stopped)
+    if state.get("stuck") and io.agent != "headsdown":  # a heads down run settles its own stopped stories between drains
+        attempt(lambda: settle_stuck(io, state, say))
     if state.get("limited"):
         say(f"Drain stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}, so no new builder started.")
     say(f"Drain done: {len(state['closed'])} stories closed, {len(state['blocked'])} blocked, {state['sessions']} sessions, {state['tokens']:,} tokens.")
     return 0
+
+
+def settle_stuck(io, state: dict, say) -> None:
+    """Have a second reviewer settle each story this run stopped as stuck, as a heads down run settles a stopped story. The run's other stopped stories are marked seen, so none is judged."""
+    from lib import settle_stopped  # it imports this module
+    since = min(state["stuck"].values())
+    repo = {"name": io.repo.name, "path": str(io.repo), "slug": io.slug}
+    repo["seen"] = {str(n): rows[-1].get("at") for n, rows in settle_stopped.stopped_stories(repo, since).items() if n not in state["stuck"]}
+    settle_stopped.settle({"start": since, "repos": [repo]}, repo, io, lambda *_: not (past_end(io, state) or at_cap(state)), say=say)
 
 
 def resolve_repo(name: str) -> Path | None:

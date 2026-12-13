@@ -382,6 +382,7 @@ class TestExitOne(unittest.TestCase):
         self.repo, self.home = repo_with_validation(self), temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.enterContext(mock.patch.dict(agent_loop.SPEND, clear=True))
+        self.enterContext(mock.patch.dict(agent_loop.TIMEOUTS, clear=True))
 
     def loop(self, run, **kw):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", **kw)
@@ -439,19 +440,27 @@ class TestExitOne(unittest.TestCase):
                             check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
         self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
 
-    def test_a_turn_cap_or_timeout_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
+    def test_a_turn_cap_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
         limit = agent_loop.RESUME_LIMIT
         capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
+        run = Scripted(*([capped] * (limit + 1)))  # the reader never runs
+        out = self.loop(run)
+        self.assertFalse(out["done"])
+        self.assertEqual(limit + 1, len(run.prompts))
+        for text in (f"stop reason max_turns after {limit} resumes", "boom"):
+            self.assertIn(text, out["reason"])
+
+    def test_the_second_timeout_of_a_story_warns_and_resumes_and_the_third_stops_it_in_any_round_or_restart(self):
         slow = model.ModelTimeout("slow", "sid-9")
-        for stopped, named in ((capped, (f"stop reason max_turns after {limit} resumes", "boom")),
-                               (slow, (f"resumed {limit} times",))):
-            with self.subTest(stop=named[0]):
-                run = Scripted(*([stopped] * (limit + 1)))  # the reader never runs
-                out = self.loop(run)
-                self.assertFalse(out["done"])
-                self.assertEqual(limit + 1, len(run.prompts))
-                for text in named:
-                    self.assertIn(text, out["reason"])
+        warned = []
+        run = Scripted(slow, slow, reply("committed", session_id="sid-9"))
+        self.assertTrue(self.loop(run, warn=lambda: warned.append(1), review_mode="none")["done"])  # one story, two timeouts: it resumes and lands
+        self.assertEqual((1, 3), (len(warned), len(run.prompts)))
+        run = Scripted(slow, reply("never"))  # a restart's first timeout is the story's third
+        out = self.loop(run, warn=lambda: warned.append(1))
+        self.assertEqual((False, True, True, 1, 1), (out["done"], out["stuck"], out["timed_out"], len(run.prompts), len(warned)))
+        self.assertEqual(3, agent_loop.TIMEOUTS["story-1"])
+
 
     def test_any_other_exit_is_not_resumed_and_keeps_its_stop_reason_and_stderr(self):
         run = Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"})
@@ -561,6 +570,7 @@ class TestTimedOutUsage(unittest.TestCase):
         self.path = self.user / ".claude" / "projects" / "-repo" / "sid-9.jsonl"
         self.path.parent.mkdir(parents=True)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "HOME": str(self.user)}))
+        self.enterContext(mock.patch.dict(agent_loop.TIMEOUTS, clear=True))
 
     def say_in_transcript(self, mid, tokens, at=None):
         usage = {"input_tokens": tokens, "output_tokens": tokens + 1, "cache_read_input_tokens": tokens + 2, "cache_creation_input_tokens": tokens + 3}
@@ -600,7 +610,7 @@ class TestTimedOutUsage(unittest.TestCase):
         self.assertEqual([(10, 11, 12, 13), (20, 21, 22, 23)], [self.counts(first), self.counts(second)])
 
     def test_every_resumed_timeout_counts_only_its_own_runs_messages(self):
-        sizes = [10 * n for n in range(1, agent_loop.RESUME_LIMIT + 2)]
+        sizes = [10 * n for n in range(1, agent_loop.TIMEOUT_LIMIT + 1)]
         rows = self.loop(*[self.times_out((f"m{size}", size)) for size in sizes])
         self.assertEqual([(s, s + 1, s + 2, s + 3) for s in sizes], [self.counts(r) for r in rows])
 

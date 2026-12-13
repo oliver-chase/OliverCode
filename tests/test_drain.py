@@ -372,6 +372,15 @@ class DrainCase(Patched):
         self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
         self.assertIn("1 out of spend", cmd_drain.skipped_summary({1: "capped"}, "repo"))
 
+    def test_a_third_timeout_notifies_saves_to_backlog_asks_no_owner_and_the_run_settles_it_and_goes_on(self):
+        io = FakeIo([issue(1), issue(2)], builds={1: [{"done": False, "stuck": True, "timed_out": True, "reason": "ran past the limit 3 times"}]})
+        with mock.patch("lib.settle_stopped.settle") as settle:
+            _, _, st = self.run_drain(io)
+        self.assertEqual(([1, 2], [1], {1}, []), (io.started, io.kept, io.saved, io.owner))
+        self.assertIn("#1", self.notify.call_args_list[0].args[0])
+        self.assertEqual(([1], 1), (list(st["stuck"]), settle.call_count))
+        self.assertEqual([2], io.closed)
+
     def test_spend_cap_stops_starting_new_stories(self):  # #2907
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)

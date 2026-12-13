@@ -41,6 +41,8 @@ RESET_AT = re.compile(r"\bresets(?:\s+at)?\s+(?:(?P<month>[a-z]{3})[a-z]*\.?\s+(
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 RESUMABLE = ("max_turns", "timeout")  # stops that leave a healthy session worth resuming
 RESUME_LIMIT = 3  # a RESUMABLE stop is resumed this many times before the round gives up
+TIMEOUT_LIMIT = 3  # a story's builder calls that time out in one run: the second is announced, the third ends the build as stuck
+TIMEOUTS: dict[str, int] = {}  # story -> its builder calls that have timed out in this process, across rounds and restarts
 CONTINUE = "Your session stopped before you finished ({why}). Continue from where you left off, commit by explicit path and stop."
 TAIL_LINES = 60
 TAIL_CHARS = 6000
@@ -1003,9 +1005,10 @@ def exit_reason(reply: dict, n: int, resumes: int = 0, unit: str = "round") -> s
 
 def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, claude_session: str,
                   why: str, tell, so_far: dict, turns: int = BUILD_TURNS,
-                  system: str = SYSTEM) -> dict:
+                  system: str = SYSTEM, warn=None) -> dict:
     """One round's builder call, resumed in the same session up to RESUME_LIMIT times when it stops
     on a turn cap or a timeout. SO_FAR holds the loop's 'rounds' (this one), 'tokens' and 'summary'.
+    The story's second timeout in the run calls `warn()`, and its third returns 'stuck' with 'timed_out' and no resume.
     A failed call returns the loop's result, with 'done'. A call that exited 0 returns
     'claude_session', 'tokens' and 'summary'."""
     n, tokens, summary = so_far["rounds"], so_far["tokens"], so_far["summary"]
@@ -1023,6 +1026,11 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
         except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed
             log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumes > 0},
                       why=why, kind="build")
+            TIMEOUTS[session] = timeouts = TIMEOUTS.get(session, 0) + 1
+            if timeouts >= TIMEOUT_LIMIT:
+                return failed(f"{exc} It has run past the limit {timeouts} times in this run, so the story stops.", stuck=True, timed_out=True)
+            if timeouts == TIMEOUT_LIMIT - 1 and warn:
+                warn()
             if resumes == RESUME_LIMIT or not exc.session_id:
                 again = f" It was resumed {resumes} times and ran past the limit again."
                 return failed(f"{exc}{again if resumes else ''}")
@@ -1096,13 +1104,13 @@ def planned_before(session: str) -> bool:
     return any(row.get("planned") and row.get("story") == session and (not slug or row.get("slug", slug) == slug) for row in run_log_rows())
 
 
-def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: str, why: str, turns: int, system: str, post) -> dict:
+def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: str, why: str, turns: int, system: str, post, warn=None) -> dict:
     """The plan step of an L or XL story, logged as round 0: the builder's model plans with read-only tools, `post` publishes the plan and a fresh
     reader checks it against the story. Returns the loop's result, with 'done', when either call fails, else {'prompt', 'tokens'} for the first build
     round, whose prompt holds the plan and any findings. `post` publishes the findings too, since a later build reads them there and plans nothing."""
     so_far = {"rounds": 0, "tokens": 0, "summary": ""}
     planned = build_attempt(functools.partial(run, allowed_tools=READER_TOOLS), PLAN_ASK.format(task=task), cwd, session, model_name, "", why,
-                            tell, so_far, turns, system)
+                            tell, so_far, turns, system, warn)
     if "done" in planned:
         return planned
     plan = planned["summary"]
@@ -1127,7 +1135,7 @@ def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: st
 
 
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
-             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None) -> dict:
+             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None, warn=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. 'split' marks a struggling story that stops before the hard backstop: a reader
     returned findings a second time, in any wording, which also adds 'held' with the latest finding and 'earlier' with the first. A reader that gave
@@ -1139,7 +1147,8 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
     `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff.
     An L or XL story is planned and the plan read before its first code, once: a branch that holds a commit or a changed file, and a story whose plan
-    was already read, start with the build. `post(text)` publishes the plan."""
+    was already read, start with the build. `post(text)` publishes the plan. `warn()` is called at a builder call's second timeout of the story, and a third
+    ends the loop with 'stuck' and 'timed_out'."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
     size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
@@ -1162,7 +1171,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             return {"done": False, "capped": True, "reason": f"Spend {figures.cost_words(spent)} reached the backstop of ${BACKSTOP:.2f}, so no further round starts.",
                     "rounds": n, "tokens": tokens, "summary": summary}
         if unplanned:
-            planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post)
+            planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post, warn)
             if "done" in planned:
                 return planned
             prompt, tokens, unplanned, commits = planned["prompt"], planned["tokens"], False, planned["commits"]
@@ -1174,7 +1183,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         before = tree_state(cwd)
         so_far = {"rounds": n, "tokens": tokens, "summary": summary}
         built = build_attempt(run, prompt, cwd, session, model_name, claude_session, why, tell,
-                              so_far, turns, system)
+                              so_far, turns, system, warn)
         if "done" in built:
             return built
         claude_session, tokens, summary = [built[k] for k in
