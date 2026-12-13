@@ -48,10 +48,11 @@ class TestForkOrigin(unittest.TestCase):
     def slug_for(self, url):
         repo = scratch_repo(temp_dir(self))
         git(repo, "remote", "add", "origin", url)
-        return cmd_dispatch.origin_slug(repo, "o/r")
+        return cmd_dispatch.origin_slug(repo, "none/none")
 
     def test_the_origin_slug_reads_the_origin_remotes_repo(self):
-        for url, slug in (("git@github.com:me/my-fork.git", "me/my-fork"), ("https://github.com/O/R.git", "o/r")):
+        for url, slug in (("git@github.com:me/my-fork.git", "me/my-fork"), ("https://github.com/Own/Repo.git", "Own/Repo"),
+                           ("https://github.com/Me/Widgets/", "Me/Widgets"), ("ssh://git@github.com/me/x", "me/x")):
             with self.subTest(url=url):
                 self.assertEqual(slug, self.slug_for(url))
 

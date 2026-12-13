@@ -68,7 +68,11 @@ class Api:
             if value is None:
                 continue
             args += ["-F" if isinstance(value, int) and not isinstance(value, bool) else "-f", f"{name}={value}"]
+        if held := gh_budget.refusal("graphql"):
+            raise SetupError(held)
         code, out, err = self.runner(args, None)
+        if gh_budget.is_limit(err) or gh_budget.is_limit(out):
+            gh_budget.note_limit(who="backlog-setup", resources=gh_budget.limit_resources("gh", f"{err}\n{out}"))
         try:
             data = json.loads(out) if out.strip() else {}
         except json.JSONDecodeError:

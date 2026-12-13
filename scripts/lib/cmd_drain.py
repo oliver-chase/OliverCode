@@ -682,12 +682,12 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     # shortcut: a repo with a local config is not checked, check the two merged when placeholders are seen to get past one.
     if not by_run and config.is_file() and not (repo / LOCAL_BACKLOG_CONFIG).is_file():
         try:
-            unset = backlog_setup.load_config(config) is None
+            unset = not (backlog_setup.load_config(config) or {}).get("projectId")
         except backlog_setup.SetupError as error:
             print(f"Refused: {error}")
             return 1
         if unset:
-            print(f"Refused: {name} has no board yet, because {BACKLOG_CONFIG} still holds the example's placeholders. "
+            print(f"Refused: {name} has no board yet, because {BACKLOG_CONFIG} names no Project or still holds the example's placeholders. "
                   f"Run `olivercode backlog-setup {shlex.quote(str(repo))} --apply`, then drain it again.")
             return 1
     slug = slug_of(repo)

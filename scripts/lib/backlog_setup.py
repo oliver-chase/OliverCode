@@ -22,7 +22,7 @@ from pathlib import Path
 from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, repo_gates, repo_state  # noqa: E402
+from lib import board_api, board_mirror, repo_gates, repo_state  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
@@ -96,7 +96,8 @@ def config_path(target: Path) -> Path:
 
 
 def load_config(path: Path) -> dict | None:
-    """The repo's config, or None when it is absent or still the example's placeholders."""
+    """The repo's config whole, or None when it is absent or still the example's placeholders. A config with no projectId is returned,
+    so setup keeps its other keys."""
     if not path.is_file():
         return None
     try:
@@ -106,7 +107,7 @@ def load_config(path: Path) -> dict | None:
     if not isinstance(config, dict) or not (config.get("repoOwner") and config.get("repoName")):
         raise SetupError(f"{path.name} names no repoOwner and repoName. Copy shared/backlog-config.example.json over it.")
     import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_dispatch
-    if check_board_hygiene.placeholder_values(config) or not config.get("projectId"):
+    if check_board_hygiene.placeholder_values(config):
         return None
     return config
 
@@ -263,16 +264,45 @@ def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out
         changes.append("turn on delete branch after merge")
 
 
-def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=print) -> int:
-    """Plan, and with `apply` carry out, one repo's board setup. Returns the exit status."""
+def restore_from_snapshot(api: Api, config: dict | None, snapshot_file: Path, out) -> int:
+    """Set every item value back from a snapshot file a failed repair left, then check the counts. Returns the exit status."""
     try:
-        return _run_setup(target, apply, api, oc_root, out)
+        snapshot = json.loads(Path(snapshot_file).read_text(encoding="utf-8"))
+        snapshot["items"], snapshot["counts"], snapshot["project"]["id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SetupError(f"{snapshot_file} is not a board snapshot. Name a file from .git/backlog-backups.")
+    if not config or not config.get("projectId"):
+        raise SetupError("The backlog config names no Project to restore into. Run backlog-setup --apply first.")
+    if snapshot["project"]["id"] != config["projectId"]:
+        raise SetupError(f"{snapshot_file} was taken from another Project than the config names, so nothing was restored.")
+    try:
+        board = read_board(api, config["projectId"])
+        # A repair renames the default Status options, so a snapshot's Todo or Done now sits on the option it was carried to.
+        names = {o["name"] for f in board["fields"] if field_key(f["name"]) == "status" for o in f["options"]}
+        remap = {"status": {old: new for old, new in ((o.title(), n) for o, n in board_api.DEFAULT_STATUS_MAP.items())
+                            if old not in names and new in names}}
+        restored = restore_values(api, board, snapshot, remap)
+    finally:
+        board_mirror.invalidate()
+    mismatches = count_problems(read_board(api, config["projectId"]), snapshot, remap)
+    if mismatches:
+        out("item values still differ from the snapshot after the restore: " + "; ".join(mismatches))
+        return 1
+    out(f"Restored {restored} item value(s) from {snapshot_file}; counts per option equal the snapshot.")
+    return 0
+
+
+def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=print, restore: Path | None = None) -> int:
+    """Plan, and with `apply` carry out, one repo's board setup, or with `restore` put the values in that snapshot file back.
+    Returns the exit status."""
+    try:
+        return _run_setup(target, apply, api, oc_root, out, restore)
     except SetupError as exc:
         out(f"backlog-setup stopped: {exc}")
         return 1
 
 
-def _run_setup(target, apply, api, oc_root, out) -> int:
+def _run_setup(target, apply, api, oc_root, out, restore=None) -> int:
     target = Path(target).resolve()
     if not (target / ".git").exists():
         raise SetupError(f"{target} is not a git repository. Run git init and add an origin remote first.")
@@ -292,6 +322,10 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     if config and f"{config['repoOwner']}/{config['repoName']}".lower() != f"{owner}/{repo}".lower():
         inherited = f"{config['repoOwner']}/{config['repoName']}"
         config = None
+    if restore:
+        if not apply:
+            raise SetupError("--restore changes the board, so it needs --apply.")
+        return restore_from_snapshot(api, config, restore, out)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     changes: list[str] = []
     out(f"backlog-setup {'--apply' if apply else '(dry run)'} for {owner}/{repo}")
@@ -302,7 +336,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
 
     # 1. The Project
     board = None
-    if config:
+    if config and config.get("projectId"):
         board = read_board(api, config["projectId"])
         out(f"Project: {board['title']} (number {board['number']}, {len(board['items'])} item(s))")
     else:
@@ -316,7 +350,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
             changes.append(f"create the Project '{repo}' under {owner}")
             out(f"Project: none named in {rel_cfg}")
     if apply and board is None:
-        board = _create_project(api, owner, repo, cfg_path, out)
+        board = _create_project(api, owner, repo, cfg_path, config, out)
         config = load_config(cfg_path)
 
     # 2. Fields
@@ -330,21 +364,27 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
                                   stamp)
         backup = write_snapshot(snapshot, target, stamp)
         out(f"Snapshot of {snapshot['itemCount']} item(s) saved to {backup}")
-        for p in needs_write:
-            if p["action"] == "update":
-                update_field(api, p["field"]["id"], p["plan"]["final"])
-                if p["plan"]["remap"]:
-                    remap[p["key"]] = p["plan"]["remap"]
-            else:
-                create_field(api, board["id"], p["name"], p["plan"]["final"])
+        try:
+            for p in needs_write:
+                if p["action"] == "update":
+                    update_field(api, p["field"]["id"], p["plan"]["final"])
+                    if p["plan"]["remap"]:
+                        remap[p["key"]] = p["plan"]["remap"]
+                else:
+                    create_field(api, board["id"], p["name"], p["plan"]["final"])
+        finally:
+            board_mirror.invalidate()
         after = read_board(api, board["id"])
         restored = restore_values(api, after, snapshot, remap)
-        after = read_board(api, board["id"]) if restored else after
+        if restored:
+            board_mirror.invalidate()
+            after = read_board(api, board["id"])
         mismatches = count_problems(after, snapshot, remap)
         if mismatches:
             restore_values(api, after, snapshot, remap)
+            board_mirror.invalidate()
             raise SetupError("item values do not match the snapshot after the change: " + "; ".join(mismatches)
-                             + f". A restore was attempted. The snapshot is {backup}")
+                             + f". A restore was attempted. Run backlog-setup --apply --restore {backup} to try again.")
         out(f"Item values verified against the snapshot: {restored} restored, counts per option equal.")
         board = after
 
@@ -431,7 +471,7 @@ def find_project(api: Api, owner: str, repo: str) -> dict | None:
     return same[0] if same else None
 
 
-def _create_project(api, owner, repo, cfg_path, out) -> dict:
+def _create_project(api, owner, repo, cfg_path, existing, out) -> dict:
     owner_id = (api.graphql("query($o:String!){repositoryOwner(login:$o){id}}", o=owner).get("repositoryOwner") or {}).get("id")
     if not owner_id:
         raise SetupError(f"GitHub owner {owner} was not found.")
@@ -439,7 +479,7 @@ def _create_project(api, owner, repo, cfg_path, out) -> dict:
                        o=owner_id, t=repo)["createProjectV2"]["projectV2"]
     out(f"Created Project '{made['title']}' (number {made['number']}).")
     # Write the config stub now, so a run that stops later finds this Project and creates no second one.
-    write_config(cfg_path, config_from_board({"id": made["id"], "number": made["number"], "owner": owner, "fields": []}, owner, repo, None))
+    write_config(cfg_path, config_from_board({"id": made["id"], "number": made["number"], "owner": owner, "fields": []}, owner, repo, existing))
     repo_id = api.graphql("query($o:String!,$r:String!){repository(owner:$o,name:$r){id}}", o=owner, r=repo)["repository"]["id"]
     api.graphql("mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{id}}}",
                 p=made["id"], r=repo_id)

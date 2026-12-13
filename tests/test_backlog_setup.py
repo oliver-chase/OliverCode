@@ -35,6 +35,7 @@ class FakeGitHub:
         self.refuse_sets = refuse_sets
         self.rate_limit_after = rate_limit_after
         self.log = []
+        self.sent = []  # every argument list the runner got, so a test can see what GitHub was asked about
         self.writes = []
         self.labels = {}
         self.issues = []  # the REST issue list, numbered from 100 so no test board item shares a number
@@ -95,6 +96,7 @@ class FakeGitHub:
         variables = {args[i + 1].split("=", 1)[0]: args[i + 1].split("=", 1)[1] for i in range(2, len(args) - 1, 2)}
         query = args[3].split("=", 1)[1]
         self.log.append(query)
+        self.sent.append(args)
         if self.rate_limit_after is not None and len(self.log) > self.rate_limit_after:
             return 1, json.dumps({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}), ""
         try:
@@ -329,6 +331,11 @@ class TestNewRepo(SetupCase):
         self.assertEqual(1, self.run_setup(fake=flaky))
         self.assertIn("rate limit", self.text)
         self.assertEqual(1, len(flaky.projects))
+        self.assertTrue(board_api.gh_budget.blocked_until("graphql"))  # the limit was recorded
+        calls = len(flaky.log)
+        self.assertEqual(1, self.run_setup(fake=flaky))
+        self.assertEqual(calls, len(flaky.log))  # and the hold refuses the next run before GitHub is asked
+        board_api.gh_budget.clear()
         flaky.rate_limit_after = None
         self.assertEqual(0, self.run_setup(fake=flaky))
         self.assertEqual(1, len(flaky.projects))
@@ -413,6 +420,25 @@ class TestExistingBoard(SetupCase):
         self.assertIn("do not match the snapshot", self.text)
         self.assertIn("backlog-snapshot-", self.text)
 
+    def test_a_config_with_no_project_id_keeps_its_other_keys(self):
+        project = self.seed_existing_board()
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
+            {"repoOwner": "acme", "repoName": "widgets", "errorEpic": 42, "custom": {"keep": True}}))
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual((project["id"], 42, {"keep": True}),
+                         (self.config()["projectId"], self.config()["errorEpic"], self.config()["custom"]))
+
+    def test_restore_with_the_snapshot_file_brings_back_values_a_failed_repair_lost(self):
+        self.fake.preserve_ids = False
+        self.fake.refuse_sets = True
+        project = self.seed_existing_board()
+        self.assertEqual(1, self.run_setup())
+        self.assertNotIn("Status", self.fake.value_names(project)["one"])
+        snapshot = next((self.repo / ".git" / "backlog-backups").glob("backlog-snapshot-*.json"))
+        self.fake.refuse_sets = False
+        self.assertEqual(0, self.run_setup(restore=snapshot))
+        self.assertEqual({"Status": "Backlog", "Priority": "P0", "Size": "XL", "Work Type": "Epic"}, self.fake.value_names(project)["one"])
+
     def test_an_option_outside_the_baseline_is_kept_and_reported(self):
         project = self.seed_existing_board()
         self.fake.field(project, "Status")["options"].append({"id": "optX", "name": "In Review", "color": "GRAY", "description": ""})
@@ -426,7 +452,7 @@ class TestExistingBoard(SetupCase):
         self.run_setup(apply=False)
         self.assertIn("other-owner/other-repo's config, inherited", self.text)
         self.assertIn("--apply replaces it", self.text)
-        self.assertNotIn("PVT_x", json.dumps(self.fake.log))
+        self.assertNotIn("PVT_x", json.dumps(self.fake.sent))
         self.assertIn("other-repo", (self.repo / "docs" / "backlog-config.json").read_text())
         self.run_setup(apply=True)
         self.assertNotEqual("other-owner", self.config()["repoOwner"])
@@ -567,9 +593,11 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(42, self.config()["errorEpic"])
         self.assertEqual([], self.fake.issues)
 
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({k: v for k, v in self.config().items() if k != "errorEpic"}))
         (self.repo / "docs" / "backlog-config.local.json").write_text(json.dumps({"errorEpic": 43}))
         self.assertEqual(0, self.run_setup())
         self.assertEqual([], self.fake.issues)
+        self.assertNotIn("errorEpic", self.config())
 
     def test_the_lowest_own_issue_with_the_exact_title_is_reused_open_or_closed(self):
         self.fake.add_issue(self.TITLE, state="closed")
@@ -627,7 +655,7 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(1, len(self.fake.issues))
 
     def test_a_held_card_send_stays_queued_and_setup_succeeds(self):
-        with mock.patch.object(batch_project.gh_budget, "refusal", return_value="GitHub's rate limit was hit"):
+        with mock.patch.object(batch_project.gh_budget, "refusal", side_effect=lambda resource="": "" if resource else "GitHub's rate limit was hit"):
             self.assertEqual(0, self.run_setup())
         number = self.config()["errorEpic"]
         queued = json.loads((batch_project.gh_budget.home() / "gh-project-queue.json").read_text())

@@ -26,8 +26,10 @@ def command_backlog_setup(argv: list[str]) -> int:
     commit, rest = take_flag(rest, "--commit")
     bare = "--story" in rest
     story, rest = take_value(rest, "--story")
-    if (bare and story is None) or len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
-        print("Usage: olivercode backlog-setup [DIR] [--apply [--commit --story REF]]")
+    restore = "--restore" in rest
+    snapshot, rest = take_value(rest, "--restore")
+    if (bare and story is None) or (restore and not (apply and snapshot and not commit)) or len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
+        print("Usage: olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore SNAPSHOT_FILE]]")
         return 1
     target = Path(rest[0] if rest else ".").expanduser()
     if target.is_dir() and _repo_state.skipped(target.resolve().name, target):
@@ -35,7 +37,7 @@ def command_backlog_setup(argv: list[str]) -> int:
     if not require_dir(target):
         return 1
     if not commit:
-        return _backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)
+        return _backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT, restore=Path(snapshot) if snapshot else None)
     code: list[int] = []
     result = commit_after(target.resolve(), lambda: code.append(_backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)),
                           f"Set up the board config and hooks with backlog-setup ({gitfiles.story_ref(story)})", "The repo's backlog config and commit-msg hook now match the board.")

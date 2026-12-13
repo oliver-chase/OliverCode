@@ -578,7 +578,7 @@ def board_config(path: Path) -> dict | None:
     from lib import backlog_setup
     config = backlog_setup.load_config(backlog_setup.config_path(path))
     slug = backlog_setup.origin_owner_name(path)
-    if config is None or (slug is not None and f"{config['repoOwner']}/{config['repoName']}".lower() != f"{slug[0]}/{slug[1]}".lower()):
+    if config is None or not config.get("projectId") or (slug is not None and f"{config['repoOwner']}/{config['repoName']}".lower() != f"{slug[0]}/{slug[1]}".lower()):
         return None
     return config
 
