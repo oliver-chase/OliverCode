@@ -208,6 +208,7 @@
 ],
 "cat <<EOF\nit's\nEOF\ngit push origin main": [],
 "cat <<EOF\nit's\nEOF\nrm -rf x": [
+"deny",
 "deny"
 ],
 "cat <<EOF\n'\nEOF\ngit commit -m x": [
@@ -262,6 +263,7 @@
 "deny"
 ],
 "git -c core.hooksPath=/dev/null commit -m x": [
+"deny",
 "deny"
 ],
 "git commit --amend --no-edit": [
@@ -301,12 +303,20 @@
 "git push": [],
 "git push origin main": [],
 "git push origin HEAD:main": [],
-"git push --force origin x": [],
-"git push -f": [],
-"git push origin story/1": [],
+"git push --force origin x": [
+"deny"
+],
+"git push -f": [
+"deny"
+],
+"git push origin story/1": [
+"deny"
+],
 "git push origin :x": [],
 "git push --delete origin x": [],
-"git push --no-verify": [],
+"git push --no-verify": [
+"deny"
+],
 "git -c push.default=current push": [],
 "echo git push": [],
 "git fetch origin": [],
@@ -316,10 +326,17 @@
 "rm a.txt": [
 "deny"
 ],
-"rm -rf .": [],
-"rm -rf /": [],
-"rm -rf ~": [],
+"rm -rf .": [
+"deny"
+],
+"rm -rf /": [
+"deny"
+],
+"rm -rf ~": [
+"deny"
+],
 "rm -rf sub": [
+"deny",
 "deny"
 ],
 "rm -f b.txt": [
@@ -439,7 +456,9 @@
 ],
 "kill -9 1": [],
 "sleep 1": [],
-"git config core.hooksPath /dev/null": [],
+"git config core.hooksPath /dev/null": [
+"deny"
+],
 "git config --global user.name x": [],
 "git update-ref -d refs/heads/x": [],
 "git filter-branch": [],

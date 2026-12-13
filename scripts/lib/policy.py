@@ -48,19 +48,21 @@ BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
 # A `NAME()` header declares a function and runs nothing, so only its body is read. Group 1 is quoted or escaped text.
 DEFINITION = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|(){}])(?:function[ \t]+)?[^\s;&|()<>'"\\=$]+[ \t]*\(\)(?=\s*[{(])""")
 
+# The command denials every repo gets, with or without a policy file: a downloaded script piped or substituted into a shell
+# (the shell at any path, behind sudo or env), and a command that points git's hooks anywhere but .githooks.
+SHELL_WORD = r"(?:\S*/)?(?:ba|z|da|k|c|tc|fi)?sh\b"
+WRAPPER_WORD = r"(?:\S*/)?(?:sudo|env)(?:\s+-\S+(?:\s+\S+)?)*(?:\s+\w+=\S*)*\s+"
+DENY_COMMANDS = [
+    rf"(curl|wget)\b.*\|\s*(?:{WRAPPER_WORD})*{SHELL_WORD}",
+    rf"(?<!\S)(?:{SHELL_WORD}|source|eval|\.(?=\s))(?:\s+-\S+)*\s*(?:\$[\s\x00(]*|(?:<\s*)+\(\s*|`\s*)(curl|wget)",  # the view spaces out <( and $(, and a quoted word holds \x00 for each space and parenthesis
+    r"git\s+-c\s+core\.hooksPath=(?!(\./)?\.githooks\b)",
+    r"git\s+config\s+(\S+\s+)*--unset(-all)?\s+core\.hooksPath",
+    r"git\s+config\s+(\S+\s+)*core\.hooksPath\s+(?!(\./)?\.githooks\b)[^\s;&|]",
+]
+
 DEFAULT = {
     "version": 1,
-    "commands": {
-        "allow": [],
-        # A downloaded script piped into a shell, and a command that points git's hooks anywhere but .githooks.
-        "deny": [
-            r"(curl|wget)\b.*\|\s*(\S*/)?((sudo|env)\s+)*(ba|z|da|k)?sh\b",
-            r"(ba|z)?sh\s+<\s*\(\s*(curl|wget)",  # the view spaces out <(
-            r"git\s+-c\s+core\.hooksPath=(?!(\./)?\.githooks\b)",
-            r"git\s+config\s+(\S+\s+)*--unset(-all)?\s+core\.hooksPath",
-            r"git\s+config\s+(\S+\s+)*core\.hooksPath\s+(?!(\./)?\.githooks\b)[^\s;&|]",
-        ],
-    },
+    "commands": {"allow": [], "deny": []},
     # Installs the owner has forbidden: [{"manager": "pip|brew|npm|...|*", "package": "glob", "reason": "..."}].
     "installs": {"deny": []},
     "paths": {
@@ -437,32 +439,47 @@ def _skips_hooks(rest: list[str]) -> bool:
     return any(w == "--no-verify" or w.startswith("--no-verify=") for w in rest)
 
 
-def command_dir(command: str) -> tuple[str, str]:
-    """The first folder a command line aims at as (`cd` or `-C`, folder), from `cd DIR` or `git -C DIR`; empty when it names none."""
-    for _, _, name, rest in commands_with_env(command):
-        if name == "cd" and rest and not rest[0].startswith("-"):
-            return "cd", rest[0]
-        if name == "git" and "-C" in rest[:-1]:
-            return "-C", rest[rest.index("-C") + 1]
-    return "", ""
+def _moved(here: str, target: str) -> str:
+    return os.path.normpath(os.path.join(here, os.path.expanduser(os.path.expandvars(target))))
 
 
-def _push_dir(repo: str, rest: list[str]) -> str:
-    """The folder a push runs in, honouring `git -C dir`."""
-    where = repo or "."
-    before = rest[:rest.index("push")] if "push" in rest else []
-    if "-C" in before and before.index("-C") + 1 < len(before):
-        where = os.path.join(where, before[before.index("-C") + 1])
-    return where
+def commands_by_folder(command: str, here: str = "."):
+    """(folder, environment assignments, command name, words after it) for each simple command, with the folder it runs in:
+    each `cd` and `pushd` moves the folders after it, and `git -C DIR` moves its own command.
+    shortcut: a `cd` inside a subshell or a branch stays in force for the rest of the line, which only refuses more, and a folder held in a variable is not followed; upgrade when a refusal of a legitimate line shows it."""
+    for _, env, name, rest in commands_with_env(command):
+        folder = here
+        if name in ("cd", "pushd") and rest != ["-"]:
+            here = folder = _moved(here, next((w for w in rest if not w.startswith("-")), "~"))
+        elif name == "git":
+            words = iter(rest)
+            for w in words:
+                if w == "-C":
+                    folder = _moved(folder, next(words, ""))
+                elif w == "-c":
+                    next(words, None)
+                elif not w.startswith("-"):
+                    break
+        yield folder, env, name, rest
 
 
-def _current_branch(repo: str, rest: list[str]) -> str:
-    """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
+def _current_branch(folder: str) -> str:
+    """The branch checked out in `folder`; empty on a detached head or outside a repo."""
     try:
-        done = subprocess.run(["git", "-C", _push_dir(repo, rest), "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+        done = subprocess.run(["git", "-C", folder, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip()
+
+
+def _is_tag(folder: str, name: str) -> bool:
+    """True when `name` is a tag in `folder` and no branch, which `git push REMOTE NAME` then pushes as a tag."""
+    def has(ref: str) -> bool:
+        try:
+            return subprocess.run(["git", "-C", folder, "show-ref", "--verify", "--quiet", ref], capture_output=True, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return has(f"refs/tags/{name}") and not has(f"refs/heads/{name}")
 
 
 def _pushes_every_branch(rest: list[str]) -> bool:
@@ -472,7 +489,7 @@ def _pushes_every_branch(rest: list[str]) -> bool:
 
 def _deleted_branches(rest: list[str]) -> list[str]:
     """The branch names a `git push` deletes on the remote: each name after `--delete` or `-d`, and each `:name` refspec."""
-    rest = rest[rest.index("push") + 1:] if "push" in rest else rest
+    rest = _without_push_options(rest)
     positional = [w.lstrip("+") for w in rest if not w.startswith("-")][1:]
     if any(w in ("--delete", "-d") for w in rest):
         return [w.removeprefix("refs/heads/") for w in positional]
@@ -480,30 +497,45 @@ def _deleted_branches(rest: list[str]) -> list[str]:
 
 
 def _without_push_options(rest: list[str]) -> list[str]:
-    """The push words with each `-o VALUE` and `--push-option VALUE` pair removed, so a value is never read as a remote or branch."""
-    return [w for i, w in enumerate(rest) if w not in ("-o", "--push-option") and not (i and rest[i - 1] in ("-o", "--push-option"))]
+    """The words after `push` with each `-o VALUE` and `--push-option VALUE` pair and each redirect with its target removed,
+    so a value or a file is never read as a remote or branch."""
+    words, skip = [], False
+    for w in rest[rest.index("push") + 1:] if "push" in rest else rest:
+        redirect = REDIRECTION.match(w)
+        if skip:
+            skip = False
+        elif w in ("-o", "--push-option"):
+            skip = True
+        elif redirect:
+            skip = not redirect.group(1)
+        else:
+            words.append(w)
+    return words
 
 
-def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
+def _pushed_branches(rest: list[str], folder: str = ".") -> list[str]:
     """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so
     `local:refs/heads/x` names x. A push with no refspec, such as a bare `git push`, updates the checked-out branch.
-    A delete (`--delete`, `-d` or `:x`) and a tag push with no refspec name none."""
-    whole, rest = rest, _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
+    A delete (`--delete`, `-d` or `:x`), a tag push with no refspec, `tag NAME` and a tag named in a refspec name none."""
+    rest = _without_push_options(rest)
     if any(w in ("--delete", "-d") for w in rest):
         return []
     positional = [w for w in rest if not w.startswith("-")]
     if len(positional) < 2:
         if "--tags" in rest:  # --tags adds every tag to the named refspecs, so alone it pushes no branch
             return []
-        current = _current_branch(repo, whole)
+        current = _current_branch(folder)
         return [current] if current else []
-    names = []
-    for spec in positional[1:]:
-        dest = spec.lstrip("+").rpartition(":")[2] if ":" in spec else spec.lstrip("+")
+    names, specs = [], iter(positional[1:])
+    for spec in specs:
+        if spec == "tag":  # `git push REMOTE tag NAME` pushes the tag NAME
+            next(specs, None)
+            continue
+        source, _, dest = spec.lstrip("+").partition(":")
+        dest = dest if ":" in spec else source
         if dest == "HEAD":  # HEAD pushes the checked-out branch
-            current = _current_branch(repo, whole)
-            dest = current or dest
-        if spec.lstrip("+").startswith(":") or dest.startswith("refs/tags/") or dest == "HEAD":
+            dest = _current_branch(folder) or dest
+        if source == "" or dest.startswith("refs/tags/") or dest == "HEAD" or _is_tag(folder, source):
             continue
         names.append(dest.removeprefix("refs/heads/"))
     return names
@@ -511,17 +543,17 @@ def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
 
 def _other_remote(rest: list[str]) -> bool:
     """True when a `git push` names a remote besides origin or rewrites history with a lease. A bare push and a push to origin go to the repo's own remote."""
-    rest = _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
+    rest = _without_push_options(rest)
     if any(w.startswith("--force-with-lease") for w in rest):
         return True
     words = [w for w in rest if not w.startswith("-")]
     return bool(words) and words[0] != "origin"
 
 
-def _default_branch(repo: str, rest: list[str]) -> str:
+def _default_branch(folder: str) -> str:
     """The branch a push lands on: engineBranch for an OliverCode checkout, else origin/HEAD."""
     from lib import agent_loop  # local: only a push needs it, not every tool call
-    return agent_loop.default_branch(_push_dir(repo, rest))
+    return agent_loop.default_branch(folder)
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "
@@ -698,24 +730,32 @@ def headless_download(command: str) -> Decision | None:
     return None
 
 
-def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None = None) -> Decision | None:
-    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy."""
-    commands = policy.get("commands") or {}
-    allow, deny = commands.get("allow") or [], commands.get("deny") or []
-    triggers = policy.get("triggers") or {}
+def evaluate_bash(policy: dict | None, command: str, repo: str = "", root: Path | None = None, where=None) -> Decision | None:
+    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy.
+    `repo` is the folder the line starts in. Each simple command is judged under `where(folder)`, the (policy, repo root)
+    of the folder it runs in, or under `policy` and `root` when `where` is None. DENY_COMMANDS and the headless download
+    rule apply to every line, whatever policy a folder holds."""
+    here = repo or "."
+    scope = where or (lambda _folder: (policy, root))
+    located = [(folder, *scope(folder), env, name, rest) for folder, env, name, rest in commands_by_folder(command, here)]
+    # shortcut: a pattern is matched against the whole line, so one line that runs in two repos is read under both repos' patterns
+    own = [p for p in [scope(here)[0], *(rules for _, rules, *_ in located)] if p]
     views = _pattern_views(command)
-    for pattern in deny:
+    for pattern in DENY_COMMANDS + [d for p in own for d in (p.get("commands") or {}).get("deny") or []]:
         if any(re.search(pattern, view) for view in views):
             return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/GATES.md, Permission policy.")
     download = headless_download(command)
     if download:
         return download
     ask = None
-    for _, env, name, rest in commands_with_env(command):
+    for folder, rules, here_root, env, name, rest in located:
+        if rules is None:
+            continue
+        allow, triggers = (rules.get("commands") or {}).get("allow") or [], rules.get("triggers") or {}
         if allow and name not in {*allow, "", "for", "select"}:  # a loop header runs nothing
             return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/GATES.md, Permission policy.")
         sub = _subcommand(name, rest)
-        hit = _forbidden_install(policy, name, rest)
+        hit = _forbidden_install(rules, name, rest)
         if hit:
             return hit
         if name == "rm" and _recursive_rm_of_home_or_root(rest):
@@ -726,7 +766,7 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
             return Decision("deny", "git push --no-verify", "`git push --no-verify` skips every pre-push gate, so the policy refuses it. Run the push without the flag and fix what the gates report. See docs/GATES.md, Pre-push gates.")
         if name == "git" and sub == "push" and _pushes_every_branch(rest):
             return Decision("deny", "git push --mirror", "`git push --mirror`, `--all`, `--branches` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
-        default = _default_branch(repo, rest) if name == "git" and sub == "push" else ""  # one git call per push
+        default = _default_branch(folder) if name == "git" and sub == "push" else ""  # one git call per push
         if name == "git" and sub == "push":
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:
@@ -734,12 +774,12 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
         # ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`, lifts the
         # branch gate. The text inside an echo or a commit message, and the prefix of another command, does not.
         if name == "git" and sub == "push" and "ALLOW_BRANCH_PUSH=1" not in env:
-            stray = [b for b in _pushed_branches(rest, repo) if b not in (default, "main", "master")]
+            stray = [b for b in _pushed_branches(rest, folder) if b not in (default, "main", "master")]
             if stray:
                 return Decision("deny", "git push branch", BRANCH_PUSH_MESSAGE.format(branch=stray[0], default=default))
-        if root is not None:
+        if here_root is not None:
             for target in _write_targets(name, rest):
-                hit = evaluate_path(policy, root, target)
+                hit = evaluate_path(rules, here_root, os.path.join(folder, os.path.expanduser(target)))
                 if hit and hit.kind == "deny":
                     return Decision("deny", hit.rule, hit.reason.replace("denies edits to", "denies writes from Bash to"))
         if name == "git" and sub == "push" and triggers.get("push") and not ask and _other_remote(rest):

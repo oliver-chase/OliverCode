@@ -165,14 +165,14 @@ The rule is a pattern check with these limits:
 | Key | What it does | Default |
 |-----|--------------|---------|
 | `commands.allow` | When not empty, a Bash command whose name is not listed is denied | `[]` |
-| `commands.deny` | Regexes. A command that matches one is denied | A download piped into a shell (`sh`, `bash`, `dash`, through `sudo`, `env` or a path) or run as `bash <(curl ...)`, and a command that points `core.hooksPath` anywhere but `.githooks` |
+| `commands.deny` | Regexes. A command that matches one is denied | `[]`. Every repo also gets these built-in denials, whatever its file holds: a download piped into any shell (through `sudo`, `env` or a path) or substituted into one (`bash <(curl ...)`, `sh -c "$(curl ...)"`), and a command that points `core.hooksPath` anywhere but `.githooks` |
 | `installs.deny` | Entries `{"manager", "package", "reason"}`, where manager is `pip`, `brew`, `npm` or `*` and package is a glob. A matching install is denied | `[]` |
 | `paths.allow` | Globs. An edit outside them is denied | `["**"]` |
 | `paths.deny` | Globs. An edit or a Bash write to one is denied | `.git/**`, `.env`, `.env.*`, `.secrets/**`, `.githooks/**`, `.olivercode/**` |
 | `triggers.deleteFiles` | The policy asks first before `rm` of a folder or of more files than this number. A headless session cannot answer an ask, so it is refused instead, with the fix named | `10` |
 | `triggers.push` | The policy asks first before a push to a remote besides `origin`, or any `--force-with-lease` push | `true` |
 
-The policy denies these with no key:
+The policy denies these with no key, for each command under the policy of the folder it runs in (a `cd` or `git -C` moves it):
 
 - A force push (use `--force-with-lease` and ask the owner)
 - `git push --no-verify`

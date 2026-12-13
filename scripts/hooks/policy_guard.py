@@ -10,6 +10,7 @@ a guard that blocks a legitimate action on its own bug costs more than the case 
 
 from __future__ import annotations
 
+import functools
 import sys
 from pathlib import Path
 
@@ -45,24 +46,28 @@ def contrast_comment(tool_input: dict, path: Path) -> policy.Decision | None:
     return None
 
 
+def _repo_of(folder: Path) -> Path | None:
+    """The repo that holds `folder`, or the nearest existing folder above it when a write is into a folder not made yet."""
+    while not folder.is_dir() and folder != folder.parent:
+        folder = folder.parent
+    return repo_gates.repo_root(folder)
+
+
 def decide(data: dict) -> tuple[policy.Decision | None, str]:
     cwd = Path(data.get("cwd") or ".")
     tool_input = data.get("tool_input") or {}
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     command = tool_input.get("command") or ""
-    base = Path(file_path).parent if file_path and Path(file_path).is_absolute() else cwd
-    via, aimed = policy.command_dir(command) if command and not file_path else ("", "")
-    if aimed:  # the command acts on the repo it names
-        base = cwd / Path(aimed).expanduser()
-    # A write into a folder that does not exist yet belongs to the repo of its nearest existing folder.
-    while not base.is_dir() and base != base.parent:
-        base = base.parent
-    root = repo_gates.repo_root(base) or (repo_gates.repo_root(cwd) if aimed else None)  # a folder outside any repo leaves the cwd repo's policy in force
-    repo = root.name if root else ""
-    rules = policy.load(root) if root else None
     if file_path:
+        root = _repo_of(Path(file_path).parent if Path(file_path).is_absolute() else cwd)
+        rules = policy.load(root) if root else None
         denied = None if rules is None else policy.evaluate_path(rules, root, file_path)
-        return denied or contrast_comment(tool_input, cwd / file_path), repo
-    if rules is None:  # a policy file holding {} still gets the built-in denials
-        return (policy.headless_download(command) if command else None), repo
-    return (policy.evaluate_bash(rules, command, str(cwd if via == "-C" else root), root) if command else None), repo
+        return denied or contrast_comment(tool_input, cwd / file_path), root.name if root else ""
+    own = _repo_of(cwd)
+
+    @functools.lru_cache(maxsize=None)
+    def scope(folder: str) -> tuple[dict | None, Path | None]:
+        root = _repo_of(Path(folder)) or own  # a folder outside any repo leaves the cwd repo's policy in force
+        return (policy.load(root) if root else None), root
+
+    return (policy.evaluate_bash(None, command, str(cwd), own, scope) if command else None), own.name if own else ""

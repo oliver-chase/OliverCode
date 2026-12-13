@@ -12,16 +12,17 @@ from _support import REPO_ROOT, git, scratch_repo, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import pretool_guard  # noqa: E402
-from lib import failure_log, main_checkout  # noqa: E402
+from lib import failure_log, main_checkout, policy  # noqa: E402
 
 CORPUS = Path(__file__).with_name("guard_corpus.json")
 
 
 def decisions(case, commands):
-    """The kinds each guard gave every command, run from a main checkout in a headless build, as {command: [kind, ...]} and the reasons beside them."""
+    """The kinds each guard gave every command, run from a main checkout with the default policy in a headless build, as {command: [kind, ...]} and the reasons beside them."""
     base = temp_dir(case, resolve=True)
     repo = scratch_repo(base / "repo", branch="main")
     (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    policy.write_default(repo)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "first")
     env = {"OLIVERCODE_HOME": str(base / "home"), failure_log.HEADLESS_ENV: "1"}
