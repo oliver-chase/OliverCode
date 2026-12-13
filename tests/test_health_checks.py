@@ -20,7 +20,7 @@ from _support import clean_compact_env, git, load_script, looked, scratch_repo, 
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
-from lib import cmd_health, context_budget, placement  # noqa: E402
+from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import row  # noqa: E402
 from lib.storage import Problem  # noqa: E402
@@ -204,23 +204,31 @@ class StandardsTally(HealthBase):
         (self.repo / "docs").mkdir()
         self.gap = health_standards.Gap("ignore", "git does not ignore build", "fix it", (".gitignore",))
 
-    def check(self, stopped=None, held=False):
+    def check(self, stopped=None, held=False, visibility="private"):
         """(result, printed text, the stopped_hook mock, the repo_visibility mock) of the standards check, with GitHub on hold when `held`."""
         with mock.patch.object(health_standards, "install_linked", return_value=True), \
                 mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
                 mock.patch.object(cmd_fleet, "_repos_under_root", return_value=[self.repo]), \
                 mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
                 mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
-                mock.patch.object(cmd_repo, "repo_visibility", return_value=("private", "")) as visibility:
+                mock.patch.object(cmd_repo, "repo_visibility", return_value=(visibility, "")) as seen:
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
-        return result, text, hook, visibility
+        return result, text, hook, seen
 
-    def test_a_held_run_reads_the_repo_as_public_with_no_github_call(self):
-        for held in (True, False):
-            with self.subTest(held=held):
-                _, _, hook, visibility = self.check(stopped="pre-commit differs from origin/main", held=held)
-                self.assertEqual(0 if held else 1, visibility.call_count)
-                self.assertEqual([False] if held else [False, True], [call.args[2] for call in hook.call_args_list])
+    def test_a_held_run_reads_a_tagged_repo_as_public_with_no_github_call_and_a_public_one_fails(self):
+        for held, visibility in ((True, "public"), (False, "private"), (False, "public")):
+            with self.subTest(held=held, visibility=visibility):
+                with mock.patch.object(repo_gates, "private_only_reason", return_value="notes"):
+                    self.check(stopped="pre-commit differs from origin/main", held=held)
+                    result, text, hook, seen = self.check(stopped=None, held=held, visibility=visibility)
+                self.assertEqual(0 if held else 1, seen.call_count)
+                self.assertEqual([not held and visibility == "private"], [call.args[2] for call in hook.call_args_list])
+                public = not held and visibility == "public"
+                self.assertEqual(public, "GitHub reports it public" in text and "FAIL" in text)
+
+    def test_an_untagged_repo_asks_github_nothing(self):
+        _, _, hook, seen = self.check(stopped=None)
+        self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
 
 
 class OneLinePerCause(HealthBase):

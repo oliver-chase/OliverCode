@@ -10,7 +10,7 @@ When your repos share a parent that is not OliverCode's, set `repoRoot` and name
 
 Machine paths go in `olivercode.local.json` at the OliverCode root, which is gitignored. Copy `olivercode.local.example.json` and fill in:
 
-- `privateRepos`: private repos that get the private hook variant and a hook check
+- `privateRepos`: private repos outside `repoRoot` that get a hook check and the hook sync
 - `skillsRoot`: the folder for personal skills, which the skill checks read
 - `repoRoot`: the one folder that holds every repo. The example leaves it unset (`null`), and unset it is the folder that holds OliverCode. Any folder outside the synced ones works, such as `~/Developer/Repos`. Worktrees go in `_worktrees.noindex`, which Spotlight skips, and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces

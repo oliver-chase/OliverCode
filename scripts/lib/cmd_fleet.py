@@ -14,7 +14,7 @@ from lib import backlog_setup as _backlog_setup
 from lib import gitfiles, placement, process_table, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
-from lib.cmd_repo import hand_changes, repo_visibility
+from lib.cmd_repo import hand_changes, hook_variant
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import OC_ROOT, load_local
 from lib.local_config import private_repos as _private_repos
@@ -45,11 +45,11 @@ def command_backlog_setup(argv: list[str]) -> int:
     return code[0] if code else 1
 
 
-def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool) -> None:
+def _install_hook_pair(repo_path: Path, templates_dir: Path, private_only: bool) -> None:
     """Idempotently deploy the hook template(s) and hooksPath config to one repo.
 
-    A public repo gets the public template as its live `pre-commit`. A private repo
-    (private_repo=True) gets the private template's content deployed AS `pre-commit`,
+    A PII free repo gets the public template as its live `pre-commit`. A private-only repo
+    (private_only=True) gets the private template's content deployed AS `pre-commit`,
     because git only auto-invokes that exact filename. A leftover `pre-commit-private`
     from an earlier sync is deleted.
 
@@ -62,7 +62,7 @@ def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool)
     hooks_dir = repo_path / ".githooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
-    live_source = templates_dir / repo_gates.live_hook(private_repo)
+    live_source = templates_dir / repo_gates.live_hook(private_only)
     live_target = hooks_dir / "pre-commit"
     live_target.write_bytes(live_source.read_bytes())
     live_target.chmod(0o755)
@@ -97,7 +97,7 @@ def _runner_state(oc_root: Path, repo_path: Path) -> str:
     return "older" if gitfiles.shipped(oc_root, RUNNER_SOURCE, copy) else "edited"
 
 def _hooks_differ(root: Path, templates: Path, private: bool) -> bool:
-    """Whether the repo's hooks are not the current set for its visibility: a problem found, or a leftover pre-commit-private."""
+    """Whether the repo's hooks are not the current set for its tag: a problem found, or a leftover pre-commit-private."""
     return bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
 
 
@@ -106,9 +106,9 @@ def _update_runner(oc_root: Path, repo_path: Path) -> None:
         (repo_path / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
 
 
-def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_repo: bool) -> dict[str, bytes]:
+def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_only: bool) -> dict[str, bytes]:
     """The bytes a sync leaves at each path it may write or delete, for hand_changes."""
-    live = repo_gates.live_hook(private_repo)
+    live = repo_gates.live_hook(private_only)
     new = {rel: (templates_dir / (live if name.startswith("pre-commit") else name)).read_bytes()
            for name, rel in zip(repo_gates.HOOK_FILES, MANAGED_PATHS) if name != "pre-commit-private" or os.path.lexists(repo_path / rel)}
     if os.path.lexists(repo_path / RUNNER) and _runner_state(oc_root, repo_path) != "edited":  # an edited runner is never written
@@ -217,7 +217,7 @@ def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
         return
     if found:
         print(f"  {registry} lists them, and this release syncs the privateRepos in olivercode.local.json and the repos under repoRoot "
-              "that hold QUALITY_BASELINE.md. They keep the hooks they have. List a repo in privateRepos only if it is private, since it gets the private hooks.")
+              "that hold QUALITY_BASELINE.md. They keep the hooks they have. privateRepos names the private repos health reads.")
 
 
 FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the hook sync it starts
@@ -262,8 +262,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     A repo that holds scripts/smoke_runner.py gets OliverCode's current copy when its copy is an earlier shipped version, and a copy
     that matches no shipped version is left and named (#1645). A repo without the file is given none.
 
-    An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry, and its GitHub
-    visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
+    An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry. Every repo gets the PII scan
+    unless HEAD's docs/PII-GATE.json tags it private only with a reason and GitHub does not report it public (cmd_repo.hook_variant).
     When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
 
     A repo where the sync would drop a check or a change made by hand, or write outside the repo, is kept: nothing in it is written
@@ -305,8 +305,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         if why or _repo_state.skipped(name, root):
             skipped += 1
             continue
-        visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
-        is_private = visibility != "public"
+        is_private, reason, public = hook_variant(root)
         hooks_match = not _hooks_differ(root, templates_dir, is_private)
         runner = _runner_state(oc_root, root)
         if runner == "edited":
@@ -328,17 +327,21 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
                 print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
                 kept += 1
                 continue
-            line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
+            tag = f"private only: {reason}" if is_private else "PII free"
+            line = f"  [OK] {name}: " + (f"hooks current ({tag})" if hooks_match else f"hook synced ({tag}), hooksPath set")
             if runner == "older":
                 line += f", {RUNNER} updated"
-            if unread:
-                line += f" (public because {unread})"
+            if public:
+                line += " (tagged private only, but GitHub reports it public, so the PII scan is on)"
+            scan_on = not matches and not is_private and repo_gates.lacks_pii_scan(root)
             before = _hook_snapshot(root) if commit and not read_only else {}
             retired = [] if hooks_match else repo_gates.retired_checks(root)
             if not matches:
-                _install_hook_pair(root, templates_dir, private_repo=is_private)
+                _install_hook_pair(root, templates_dir, private_only=is_private)
                 _update_runner(oc_root, root)
             print(line)
+            if scan_on:
+                print(f'  [NOTE] {name}: the PII scan is now on. To keep it off, add "privateOnly" with a reason to docs/PII-GATE.json and commit it')
             for check in retired:
                 print(f'  [OK] {name}: removed the retired check "{check}"')
             if commit and not read_only:
@@ -370,14 +373,10 @@ class HookPlan(NamedTuple):
 
 def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookPlan:
     """Read only: what the daily repair would update in one adopted repo. Nothing is updated where a check would go (docs/GATES.md,
-    "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where a path leads outside the repo, where the visibility
-    cannot be read, or where the repo runs its own hooks folder. The notes name each of those that applies."""
+    "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where a path leads outside the repo, or where the repo runs its own hooks folder. The notes name each of those that applies."""
     if _left_alone(root.name, root, listed):
         return HookPlan(False, False, False, [])
-    visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
-    if unread:
-        return HookPlan(False, False, False, [f"{root.name}: its visibility cannot be read ({unread}), so its hooks and test runner are not updated"])
-    private = visibility != "public"
+    private = hook_variant(root)[0]
     hooks = _hooks_differ(root, templates, private)
     runner = _runner_state(oc_root, root)
     notes = [f"{root.name}: {RUNNER} matches no shipped copy, so it is left unchanged"] if runner == "edited" else []
@@ -419,7 +418,7 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
         changed, said, retired = [], "nothing to commit", []
         try:
             retired = repo_gates.retired_checks(root)
-            _install_hook_pair(root, templates, private_repo=plan.private)
+            _install_hook_pair(root, templates, private_only=plan.private)
             changed = [rel for rel in rels if _differs(root, rel, before[rel])]
             if changed:
                 said = gitfiles.commit_changes(root, changed, _message("hook files", f"#{story}", _daily("hook files", root)))

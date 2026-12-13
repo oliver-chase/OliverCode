@@ -37,7 +37,7 @@ class TestHookProblems(unittest.TestCase):
         self.hooks = self.repo / ".githooks"
 
     def install(self, private=False):
-        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=private)
+        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_only=private)
 
     def problems(self, private=False):
         return repo_gates.hook_problems(self.repo, TEMPLATES, private)
@@ -104,7 +104,7 @@ class TestInstallHookPair(unittest.TestCase):
             with self.subTest(private=private):
                 (self.repo / ".githooks").mkdir(exist_ok=True)
                 (self.repo / ".githooks" / "pre-commit-private").write_text("old\n")
-                cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=private)
+                cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_only=private)
                 template = "pre-commit-private" if private else "pre-commit"
                 self.assertEqual(self.hook("pre-commit"), (TEMPLATES / template).read_bytes())
                 self.assertFalse((self.repo / ".githooks" / "pre-commit-private").exists())
@@ -122,7 +122,7 @@ class TestInstallHookPair(unittest.TestCase):
 
     def test_gate_problem_names_an_unset_hooks_path_and_clears_after_install(self):
         self.assertIn("core.hooksPath is unset", repo_gates.gate_problem(self.repo))
-        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_only=False)
         self.assertEqual("", repo_gates.gate_problem(self.repo))
 
 
@@ -134,7 +134,7 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         session_check = load_script("scripts/hooks/session_check.py", "session_check_510")
         repo = temp_dir(self, "olivercode-stopped-gates-", resolve=True)
         scratch_repo(repo)
-        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_only=False)
         claude = temp_dir(self, "olivercode-claude-")
         quiet_helpers = {name: mock.patch.object(session_check, name, return_value=[])
                          for name in ("placement_notes", "gh_notes", "checkout_notes")}  # the checkout under test is this worktree, which trails origin/main whenever main moves
@@ -174,7 +174,7 @@ class TestRepoStandards(unittest.TestCase):
         quiet(launcher.command_bootstrap, REPO_ROOT, self.repo, False)
         (self.repo / "CLAUDE.md").write_text("Run `bash scripts/validate.sh` before every commit.\n")
         quiet(launcher.command_policy, ["init", str(self.repo)])
-        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_only=False)
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qn", "-m", "widgets")
         self.branch = git(self.repo, "branch", "--show-current").stdout.strip()

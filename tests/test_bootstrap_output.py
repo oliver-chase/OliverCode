@@ -210,7 +210,7 @@ class TestBootstrapWithoutOrigin(unittest.TestCase):
 
 
 class BootstrapVariant(unittest.TestCase):
-    """The pre-commit variant follows the repo's visibility. A fake gh answers, so no network is reached."""
+    """The pre-commit variant follows the repo's tag, so visibility alone never drops the PII scan. A fake gh answers, so no network is reached."""
 
     def bootstrap(self, answer, limit="{}", *flags):
         """Run bootstrap with a gh that answers the visibility and the comment limit. An empty answer is a failed read."""
@@ -235,11 +235,11 @@ class BootstrapVariant(unittest.TestCase):
     def template(self, name):
         return (REPO_ROOT / "core" / "templates" / "project" / name).read_bytes()
 
-    def test_the_pre_commit_variant_follows_the_repos_visibility(self):
+    def test_an_untagged_repo_gets_the_pii_scan_whatever_its_visibility(self):
         self.assertNotEqual(self.template("pre-commit-private"), self.template("pre-commit"))
         rows = (
             # gh's visibility answer, the hook variant it gets, text that must appear, text that must not
-            ("private", "pre-commit-private", (), ()),
+            ("private", "pre-commit", (), ()),
             ("public", "pre-commit", (), ("private variant written",)),
             ("", "pre-commit", ("Public repo protections were not checked, because gh could not read the repo's visibility.",),
              ("Comment limit", self.ADVICE[0])),

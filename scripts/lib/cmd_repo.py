@@ -133,6 +133,18 @@ def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
     return "public", "gh could not read the repo's visibility"
 
 
+def hook_variant(root: Path, held: bool = False) -> tuple[bool, str, bool]:
+    """(private_only, reason, public) for the repo's hook. A repo is PII free unless HEAD's docs/PII-GATE.json holds "privateOnly" with a reason,
+    and GitHub is asked only then. A repo GitHub reports public, or cannot be read (or HELD off), gets the PII scan, and `public` is true only
+    when GitHub said so, which health fails."""
+    from lib.backlog_setup import origin_owner_name
+    reason = repo_gates.private_only_reason(root)
+    if not reason:
+        return False, "", False
+    visibility, unread = ("public", "GitHub is on hold") if held else repo_visibility(origin_owner_name(root))
+    return visibility != "public", reason, visibility == "public" and not unread
+
+
 def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: str) -> None:
     """A public repo's comment limit and privacy advice. It only reads: the adoption skill asks before it sets a limit."""
     if unread:
@@ -237,12 +249,13 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     from lib.backlog_setup import origin_owner_name
     target_origin = origin_owner_name(target)
     visibility, why = repo_visibility(target_origin)
-    if why: print(f"  The public pre-commit variant applies, because {why}.")
+    private_only, reason, _ = hook_variant(target)
+    if private_only: print(f"  The hook without the PII scan applies: docs/PII-GATE.json tags this repo private only ({reason}).")
 
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
-    losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
-    live = repo_gates.live_hook(visibility != "public")
+    losses = repo_gates.hook_losses(target, templates_dir, private_only, strict_hooks)
+    live = repo_gates.live_hook(private_only)
     for name in strict_hooks:
         src = templates_dir / (live if name == "pre-commit" else name)
         path = target / ".githooks" / name
@@ -260,7 +273,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     missing_src = []
     for entry in manifest.get("templatedFiles", []):
         src, dst_rel, mode = oc_root / entry["source"], entry["target"], entry.get("mode", "presence")
-        if dst_rel == ".githooks/pre-commit" and visibility != "public":
+        if dst_rel == ".githooks/pre-commit" and private_only:
             src = src.with_name("pre-commit-private")
         dst = target / dst_rel
         if not wanted(target, entry):

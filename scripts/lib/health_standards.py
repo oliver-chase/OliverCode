@@ -371,7 +371,6 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
     """
     from lib import cmd_fleet, cmd_repo, gh_budget, placement
-    from lib.backlog_setup import origin_owner_name
 
     linked = install_linked(oc_root)
     problems = [] if linked else [Problem("", "install has not linked this checkout on this machine, so commit hooks are not checked", level="WARN")]
@@ -394,15 +393,13 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
                 continue
         gaps = [] if engine else [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
-            # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one. Drift is read once
-            # and shared, and the public result is reused unless GitHub says the repo is private.
+            # The variant sync-hooks would deploy, by the repo's tag. A held run makes no GitHub call, so a tagged repo reads as public (#1834).
             drift = hook_drift(path)
-            is_private = not engine and path.resolve() in listed
-            why = None if engine or is_private else stopped_hook(path, oc_root, False, templates, drift)
-            if why and not github["why"]:  # a held run makes no GitHub call, so the repo reads as public (#1834)
-                is_private = cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"
-            if why is None or is_private:
-                why = stopped_hook(path, oc_root, is_private, templates, drift)
+            is_private, reason, public = (False, "", False) if engine else cmd_repo.hook_variant(path, held=bool(github["why"]))
+            if public:
+                gaps.append(("pii-tag", f'docs/PII-GATE.json tags it private only ({reason}) but GitHub reports it public, so its hook runs the PII scan',
+                             f'make the repo private, or remove "privateOnly" from docs/PII-GATE.json in {path} and commit it', False))
+            why = stopped_hook(path, oc_root, is_private, templates, drift)
             if why:
                 fix = repo_gates.fix_command(path) if engine else f"olivercode sync-hooks {shlex.quote(str(path))} --commit --story N"
                 # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs

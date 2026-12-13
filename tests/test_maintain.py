@@ -747,7 +747,6 @@ class RepoRepairCase(Base):
             "device": mock.patch.object(placement, "belongs_to_other_device", return_value=False),
             "backlog": mock.patch.object(local_config, "has_backlog_config", return_value=True),
             "archived": mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}),
-            "visible": mock.patch.object(cmd_fleet, "repo_visibility", return_value=("private", "")),  # no gh call from a test
         }
         for name, patch in patches.items():
             setattr(self, name, started(self, patch))
@@ -1036,8 +1035,8 @@ class TestHookRepair(RepoRepairCase):
         started(self, mock.patch.object(local_config, "OC_ROOT", self.oc))
 
     def install_current(self, repo):
-        """The hooks a sync writes for a private repo, committed."""
-        cmd_fleet._install_hook_pair(repo, self.oc / "core" / "templates" / "project", private_repo=True)
+        """The hooks a sync writes for a PII free repo, committed."""
+        cmd_fleet._install_hook_pair(repo, self.oc / "core" / "templates" / "project", private_only=False)
         git(repo, "add", ".githooks"); git(repo, "commit", "-q", "--no-verify", "-m", "Add the hooks")
 
     def commit_runner(self, text):
@@ -1066,7 +1065,7 @@ class TestHookRepair(RepoRepairCase):
         self.assertEqual("", git(self.mine, "status", "--porcelain").stdout)
         self.assertEqual(before, git(self.mine, "rev-parse", "origin/main").stdout.strip())
         self.assertEqual(".githooks", git(self.mine, "config", "--get", "core.hooksPath").stdout.strip())
-        self.assertEqual((self.oc / "core" / "templates" / "project" / "pre-commit-private").read_bytes(),
+        self.assertEqual((self.oc / "core" / "templates" / "project" / "pre-commit").read_bytes(),
                          (self.mine / ".githooks" / "pre-commit").read_bytes())
 
     def test_a_check_that_would_go_names_the_repo_and_each_check_and_changes_nothing(self):
@@ -1079,12 +1078,7 @@ class TestHookRepair(RepoRepairCase):
         self.assertIn("nothing was written", text)
         self.file.assert_not_called()
 
-    def test_unread_visibility_uncommitted_hooks_or_an_own_hooks_folder_leave_the_repo_alone(self):
-        with mock.patch.object(cmd_fleet, "repo_visibility",
-                               return_value=("public", "gh could not read the repo's visibility")):
-            problems = self.checked_unchanged()
-        self.assertIn("visibility cannot be read", self.text(problems))
-        self.assertFalse((self.mine / ".githooks").exists())
+    def test_uncommitted_hooks_or_an_own_hooks_folder_leave_the_repo_alone(self):
         (self.mine / ".githooks").mkdir()
         (self.mine / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
         self.assertIn(".githooks/pre-push holds uncommitted work",

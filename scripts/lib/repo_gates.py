@@ -11,6 +11,7 @@ Standard library only: these checks run inside a hook on every Bash call, but sh
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -26,9 +27,20 @@ except ImportError:  # loaded bare, with scripts/lib on the path
 HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # every hook file a sync can write or delete
 
 
-def live_hook(private_repo: bool) -> str:
-    """The template a repo's live pre-commit is copied from."""
-    return "pre-commit-private" if private_repo else "pre-commit"
+def live_hook(private_only: bool) -> str:
+    """The template a repo's live pre-commit is copied from: the one without the PII scan only for a repo that is private only."""
+    return "pre-commit-private" if private_only else "pre-commit"
+
+
+def private_only_reason(root: Path) -> str:
+    """The reason HEAD's docs/PII-GATE.json gives under "privateOnly", or "" when the repo is tagged PII free, as every repo is by default.
+    A tag with no reason is no tag. HEAD is read so a commit that adds the tag does not apply it to itself."""
+    shown = gitfiles.run(root, "show", "HEAD:docs/PII-GATE.json")
+    try:
+        reason = json.loads(shown.stdout).get("privateOnly") if shown.returncode == 0 else ""
+    except (ValueError, AttributeError):
+        return ""
+    return reason.strip() if isinstance(reason, str) else ""
 
 
 def hook_templates(oc_root: Path) -> Path:
@@ -128,14 +140,14 @@ def _checks(text: str) -> list[str]:
     return list(dict.fromkeys(_GATE_NAME.findall(text) + [name for marker, name in _MARKERS.items() if marker in text]))
 
 
-def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tuple[str, ...]) -> list[str]:
+def hook_losses(root: Path, templates_dir: Path, private_only: bool, names: tuple[str, ...]) -> list[str]:
     """One line for each check that replacing the repo's `.githooks` files in NAMES would drop, with the file to delete to accept it, or [].
     A check in RETIRED_CHECKS is no loss.
 
     A leftover pre-commit-private, which a sync deletes, is compared with the new pre-commit. A file the shared source did not build,
     and a pre-commit or commit-msg that names no check, cannot be listed, so it counts as a loss too.
     docs/GATES.md ("Kept hooks") holds the rule."""
-    live = live_hook(private_repo)
+    live = live_hook(private_only)
     losses = []
     for name in names:
         hook = root / ".githooks" / name
@@ -154,6 +166,12 @@ def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tupl
         losses += [f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {hook}'
                    for check in _checks(text) if check not in kept and check not in RETIRED_CHECKS]
     return losses
+
+
+def lacks_pii_scan(root: Path) -> bool:
+    """Whether a pre-commit the repo holds, or a leftover pre-commit-private, runs no PII scan, which a sync is about to add."""
+    return any(hook.is_file() and "PII" not in _checks(hook.read_text(encoding="utf-8", errors="replace"))
+               for hook in (root / ".githooks" / "pre-commit", root / ".githooks" / "pre-commit-private"))
 
 
 def retired_checks(root: Path) -> list[str]:
@@ -182,13 +200,13 @@ def _committed_bytes(repo_root: Path, installed: Path, filename: str, tracked: b
     return installed.read_bytes()
 
 
-def hook_problems(repo_root: Path, templates_dir: Path, private_repo: bool, committed: bool = True) -> list[str]:
+def hook_problems(repo_root: Path, templates_dir: Path, private_only: bool, committed: bool = True) -> list[str]:
     """Return human-readable problems with a repo's live hooks, or [] when they match.
 
     `repo_gates.gate_problem` first catches every state where git runs none of the repo's
     gates: hooksPath unset or pointed away from `.githooks`, the folder or its pre-commit
     missing, or a pre-commit that is not executable. The live pre-commit must then match
-    the one template this repo's variant names, so a public repo running the weaker private
+    the one template this repo's tag names, so a PII free repo running the private-only
     hook fails. pre-push and commit-msg must match their templates too, because sync-hooks deploys them.
     With `committed` off, only the files git runs are compared, whatever HEAD holds.
     """
@@ -197,7 +215,7 @@ def hook_problems(repo_root: Path, templates_dir: Path, private_repo: bool, comm
         return [gate]
 
     hooks_dir = repo_root / ".githooks"
-    expected = {"pre-commit": live_hook(private_repo),
+    expected = {"pre-commit": live_hook(private_only),
                 "pre-push": "pre-push", "commit-msg": "commit-msg"}
 
     problems = []

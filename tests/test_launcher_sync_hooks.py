@@ -16,7 +16,7 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, local_config, update_state  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, cmd_repo, local_config, repo_gates, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):
@@ -37,19 +37,32 @@ class FleetCase(ScratchHome):
 
 
 class TestCommandSyncHooks(FleetCase):
-    def test_a_private_repo_gets_the_private_variant_as_its_live_hook_and_a_hooks_path(self):
-        for name, path in (("vault", self.tmp / "vault"), ("notes", self.tmp / "elsewhere" / "notes")):  # notes sits outside the repo root
-            with self.subTest(name=name):
-                repo = scratch_repo(path)
-                (repo / ".githooks").mkdir()
-                shutil.copy(TEMPLATES / "pre-commit-private", repo / ".githooks" / "pre-commit-private")  # a leftover copy that holds no other check
-                code, out = self.sync({name: repo})
+    def test_a_private_repo_gets_the_hook_without_the_scan_only_when_tagged_private_only_and_not_public(self):
+        for tag, visibility, template, said in ((None, "private", "pre-commit", "PII free"),
+                                                ("a vault of notes", "private", "pre-commit-private", "private only: a vault of notes"),
+                                                ("a vault of notes", "public", "pre-commit", "GitHub reports it public")):
+            with self.subTest(tag=tag, visibility=visibility):
+                repo = scratch_repo(self.tmp / f"vault-{tag is not None}-{visibility}")
+                if tag:
+                    (repo / "docs").mkdir()
+                    (repo / "docs" / "PII-GATE.json").write_text(json.dumps({"privateOnly": tag}))
+                    commit_paths(repo, "Tag the repo", "docs/PII-GATE.json")
+                with mock.patch.object(cmd_repo, "repo_visibility", return_value=(visibility, "")):
+                    code, out = self.sync({"vault": repo})
                 self.assertEqual(code, 0)
-                self.assertIn(f"[OK] {name}: private-variant hook synced", out)
+                self.assertIn(said, out)
                 self.assertEqual(["commit-msg", "pre-commit", "pre-push"], sorted(p.name for p in (repo / ".githooks").iterdir()))
-                self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (TEMPLATES / "pre-commit-private").read_bytes())
+                self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (TEMPLATES / template).read_bytes())
                 self.assertTrue(os.access(repo / ".githooks" / "pre-commit", os.X_OK))
                 self.assertEqual(git(repo, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
+
+    def test_a_tag_with_no_reason_is_no_tag(self):
+        repo = scratch_repo(self.tmp / "vault")
+        (repo / "docs").mkdir()
+        for body in ('{"privateOnly": ""}', '{"privateOnly": true}', "not json"):
+            (repo / "docs" / "PII-GATE.json").write_text(body)
+            commit_paths(repo, "Tag", "docs/PII-GATE.json")
+            self.assertEqual("", repo_gates.private_only_reason(repo), body)
 
     def test_a_private_repo_with_no_git_folder_is_skipped(self):
         _, out = self.sync({"notes": self.tmp / "nowhere"})
@@ -241,12 +254,6 @@ class TestSyncHooksKeepsChecks(CommitCase):
                 self.assertIn(f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
         self.assertFalse((repo / ".githooks" / "commit-msg").exists())
 
-    def test_a_private_repos_personal_data_check_is_named_like_any_other(self):
-        repo = self.repo()
-        path = self.hook(repo, template="pre-commit")
-        out = self.assert_kept(repo, 'the check "PII" would go', f"delete {path}")
-        self.assertEqual(1, out.count("would go"), out)
-
     def test_a_retired_check_is_removed_and_named_unless_another_check_would_go(self):
         repo = self.repo()
         self.hook(repo, template="pre-commit-private", extra='GATE_NAME="Size ratchet"\n')
@@ -258,7 +265,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
         self.assertEqual(0, code, out)
         for check in ("Size ratchet", "Size baseline cap"):
             self.assertIn(f'[OK] alpha: removed the retired check "{check}"', out)
-        for name, template in (("pre-commit", "pre-commit-private"), ("commit-msg", "commit-msg")):
+        for name, template in (("pre-commit", "pre-commit"), ("commit-msg", "commit-msg")):
             self.assertEqual((TEMPLATES / template).read_bytes(), (repo / ".githooks" / name).read_bytes())
 
     def test_a_hook_git_runs_from_another_folder_counts_as_a_check_that_would_go(self):
@@ -337,7 +344,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
                 head = git(repo, "rev-parse", "HEAD").stdout
                 code, out = self.sync(commit=commit)
                 self.assertEqual(0, code, out)
-                self.assertEqual((TEMPLATES / "pre-commit-private").read_bytes(), paths[0].read_bytes())
+                self.assertEqual((TEMPLATES / "pre-commit").read_bytes(), paths[0].read_bytes())
                 self.assertFalse(paths[1].exists())
                 if commit:
                     self.assertRegex(out, r"alpha: committed [0-9a-f]{7,}")
@@ -430,7 +437,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
         self.assertEqual(0, code, out)
         self.assertNotIn("[KEPT]", out)
         self.assertRegex(out, r"alpha: committed [0-9a-f]{7,}")
-        self.assertEqual((TEMPLATES / "pre-commit-private").read_bytes(), path.read_bytes())
+        self.assertEqual((TEMPLATES / "pre-commit").read_bytes(), path.read_bytes())
 
 
 # Logs every call and answers only the two reads sync-hooks makes. acme/hidden cannot be read.
@@ -470,9 +477,12 @@ class TestSyncHooksAdopted(FleetCase):
         self.addCleanup(env.stop)
         cmd_fleet._repo_state._said.clear()
 
-    def repo(self, name, *, adopted=True, slug=None, path=None):
+    def repo(self, name, *, adopted=True, slug=None, path=None, tag=None):
         repo = scratch_repo(self.fleet / (path or name), branch="main")
         (repo / "README").write_text("hello\n")
+        if tag:
+            (repo / "docs").mkdir()
+            (repo / "docs" / "PII-GATE.json").write_text(json.dumps({"privateOnly": tag}))
         if adopted:
             (repo / "QUALITY_BASELINE.md").write_text("baseline\n")
         commit_paths(repo, "First commit", "-A")
@@ -487,7 +497,7 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertEqual((TEMPLATES / template).read_bytes(), (repo / ".githooks" / "pre-commit").read_bytes(), repo.name)
 
     def test_every_adopted_repo_is_synced_then_reported_current(self):
-        open_repo, secret = self.repo("open"), self.repo("secret")
+        open_repo, secret, exposed = self.repo("open"), self.repo("secret", tag="notes vault"), self.repo("exposed", tag="notes vault")
         hidden, nested = self.repo("hidden"), self.repo("nested", path="group/nested")
         local = self.repo("local")
         git(local, "remote", "remove", "origin")
@@ -495,16 +505,37 @@ class TestSyncHooksAdopted(FleetCase):
         code, out = self.sync({"listed": listed})
         self.assertEqual(0, code, out)
         for repo, template in ((open_repo, "pre-commit"), (secret, "pre-commit-private"), (hidden, "pre-commit"),
-                               (nested, "pre-commit"), (local, "pre-commit"), (listed, "pre-commit-private")):
+                               (nested, "pre-commit"), (local, "pre-commit"), (listed, "pre-commit"), (exposed, "pre-commit")):
             self.hook_is(repo, template)
             self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
             self.assertEqual(1, out.count(f"[OK] {repo.name}: "), out)
-        self.assertIn("hidden: public-variant hook synced, hooksPath set (public because gh could not read", out)
-        self.assertIn("6 target(s) synced, 0 skipped.", out)
+        self.assertIn("secret: hook synced (private only: notes vault), hooksPath set", out)
+        self.assertIn("exposed: hook synced (PII free), hooksPath set (tagged private only, but GitHub reports it public", out)
+        self.assertIn("7 target(s) synced, 0 skipped.", out)
         code, out = self.sync({"listed": listed})
-        self.assertIn("open: public-variant hooks current", out)
-        self.assertIn("secret: private-variant hooks current", out)
-        self.assertIn("0 target(s) synced, 0 skipped, 6 already current.", out)
+        self.assertIn("open: hooks current (PII free)", out)
+        self.assertIn("secret: hooks current (private only: notes vault)", out)
+        self.assertIn("0 target(s) synced, 0 skipped, 7 already current.", out)
+
+    def test_a_repo_that_held_the_private_hook_is_told_the_scan_is_on_and_one_with_its_own_scan_keeps_its_exemptions(self):
+        for name, extra in (("open", ""), ("scanned", 'GATE_NAME="PII"\n')):  # the second added a scan by hand
+            with self.subTest(name=name):
+                repo = self.repo(name)
+                exempt = json.dumps({"exempt": ["fixtures/a.txt"], "reasons": {"fixtures/a.txt": "holds a pattern on purpose"}})
+                (repo / "docs").mkdir()
+                (repo / "docs" / "PII-GATE.json").write_text(exempt)
+                hook = repo / ".githooks" / "pre-commit"
+                hook.parent.mkdir()
+                hook.write_text((TEMPLATES / "pre-commit-private").read_text() + extra)
+                hook.chmod(0o755)
+                git(repo, "config", "core.hooksPath", ".githooks")
+                commit_paths(repo, "Old hook", "docs/PII-GATE.json", ".githooks/pre-commit")
+                code, out = self.sync(repo=str(repo))
+                self.assertEqual(0, code, out)
+                self.assertEqual(not extra, f'[NOTE] {name}: the PII scan is now on. To keep it off, add "privateOnly" with a reason to docs/PII-GATE.json' in out)
+                self.hook_is(repo, "pre-commit")
+                self.assertEqual(exempt, (repo / "docs" / "PII-GATE.json").read_text())
+                self.assertEqual([], repo_gates.hook_problems(repo, TEMPLATES, False, committed=False))
 
     def test_other_repos_keep_every_file_and_are_named_as_skipped(self):
         plain = self.repo("plain", adopted=False)
@@ -537,7 +568,7 @@ class TestSyncHooksAdopted(FleetCase):
     def test_a_sync_that_update_starts_writes_into_no_adopted_repo_outside_private_repos(self):
         differs, listed = self.repo("differs"), self.repo("listed")
         level = self.repo("level")
-        cmd_fleet._install_hook_pair(level, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(level, TEMPLATES, private_only=False)
         before = {repo: self.files(repo) for repo in (differs, level)}
         with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
             code, out = self.sync({"listed": listed}, commit=True, story="acme/widgets#7")
@@ -545,10 +576,10 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
         self.assertIn(f"[NOT SYNCED] differs: the hooks in {differs} differ", out)
         self.assertIn("Sync with: olivercode sync-hooks", out)
-        self.assertIn("level: public-variant hooks current", out)
+        self.assertIn("level: hooks current (PII free)", out)
         self.assertNotIn("level: committed", out)
         self.assertIn("listed: committed", out)
-        self.hook_is(listed, "pre-commit-private")
+        self.hook_is(listed, "pre-commit")
 
     def with_runner(self, repo, text="# an older runner\n"):
         """Ship `text` as an earlier runner from the fake OliverCode, and give the repo a committed copy holding it, which is
@@ -564,12 +595,12 @@ class TestSyncHooksAdopted(FleetCase):
 
     def test_an_older_runner_is_updated_named_and_committed(self):
         repo = self.repo("open")
-        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_only=False)
         commit_paths(repo, "Add hooks", ".githooks")
         copy = self.with_runner(repo)
         code, out = self.sync(commit=True, story="acme/widgets#7")
         self.assertEqual(0, code, out)
-        self.assertIn("[OK] open: public-variant hooks current, scripts/smoke_runner.py updated", out)
+        self.assertIn("[OK] open: hooks current (PII free), scripts/smoke_runner.py updated", out)
         self.assertEqual(RUNNER.read_bytes(), copy.read_bytes())
         self.assertIn("open: committed", out)
         self.assertEqual(["scripts/smoke_runner.py"], git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
@@ -627,7 +658,7 @@ class TestSyncHooksAdopted(FleetCase):
 
     def test_update_names_an_older_runner_outside_private_repos_and_leaves_it(self):
         level, both = self.repo("level"), self.repo("both")
-        cmd_fleet._install_hook_pair(level, TEMPLATES, private_repo=False)
+        cmd_fleet._install_hook_pair(level, TEMPLATES, private_only=False)
         self.with_runner(level)
         self.with_runner(both)
         before = {repo: self.files(repo) for repo in (level, both)}
