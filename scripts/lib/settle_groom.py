@@ -244,21 +244,22 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     return f"Closed #{n} as a duplicate of #{m}."
 
 
-def stage0_body(epic: str, n: int, title: str, files: list[str], pri: str) -> str:
-    """Stage 0 of #n, the story template's "A job over size M": its only job is the impact table of each file,
-    function and test #n's job touches, which keeps its own size at most M regardless of #n's size (#2955, #2966)."""
+def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: str, given: str, coverage: str) -> str:
+    """Stage 0 of a job over size M, the story template's "A job over size M": its only job is the impact table of each
+    file, function and test the job touches, which keeps its own size at most M regardless of the job's size.
+    `subject` names the job, `given` is the scenario's Given line and `coverage` the whole coverage paragraph."""
     changes = "".join(f"Change: edit {p}, list its impact in the table below\n" for p in files)
     joined = ", ".join(files)
-    return (f"**As the owner**, I want stage 0 of #{n} to name the exact files, functions and tests it touches, "
+    return (f"**As the owner**, I want stage 0 of {subject} to name the exact files, functions and tests it touches, "
             f"so that the later stages start with no guessing.\n\n"
-            f"```gherkin\nFeature: {title[:70]}\n  Scenario: Stage 0 tables the impact\n"
-            f"    Given #{n} is sized L or XL with no Unsplittable line\n"
+            f"```gherkin\nFeature: {feature[:70]}\n  Scenario: Stage 0 tables the impact\n"
+            f"    Given {given}\n"
             f"    When the builder lists each file, function and test it touches\n"
             f"    Then the table names the change to each, and stage 1 is filed from it\n```\n\n"
             f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: S. Work type: Story.\n\n"
-            f"Existing coverage checked: #{n} already names {joined} in its own Files area; the backlog groom's own "
-            f"size and Unsplittable check is the second reading. Second opinion skipped: that check is the second reading.\n\n"
+            f"{coverage}"
             f"Fit: extends {joined}, to table its impact before any stage edits it. Nothing runs only for the maintainer.\n\n"
+            f"Deletes: nothing, because stage 0 only tables the impact; the stages filed from it remove the code.\n\n"
             f"Repeatable: no: one job, one impact table.\n\n"
             f"Left out: the job itself, because that is stage 1 and up, filed from this stage's table once it closes.\n\n"
             f"{changes}Tests: none, because this stage writes a table, not a code change\n"
@@ -294,7 +295,11 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
     if not files:
         return f"Not staged: #{n} has no Files area to table."
     title = f"Stage 0 of #{n}: {issue.get('title', '')}"[:80]
-    stage_body = stage0_body(epic.group(1), n, title, files, priority(issue) or "P2")
+    joined = ", ".join(files)
+    coverage = (f"Existing coverage checked: #{n} already names {joined} in its own Files area; the backlog groom's own "
+                f"size and Unsplittable check is the second reading. Second opinion skipped: that check is the second reading.\n\n")
+    stage_body = stage0_body(epic.group(1), f"#{n}", title, files, priority(issue) or "P2",
+                             f"#{n} is sized L or XL with no Unsplittable line", coverage)
     if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True):
         return f"Not staged: stage 0's own body fails its format check: {'; '.join(part for part, _ in problems)}."
     number = intake.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))

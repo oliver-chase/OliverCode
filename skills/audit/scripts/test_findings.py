@@ -145,8 +145,35 @@ class OneCoordinator(Base):
         findings.done(led, "scripts")
         findings.cross(led, "lead")  # later holds no finding yet, so an unread batch does not block
 
+    def test_a_chunk_still_reading_adds_after_cross_and_cross_runs_again(self):
+        findings.add(self.led, "skills", item())
+        findings.done(self.led, "skills")
+        findings.cross(self.led, "lead")
+        findings.add(self.led, "scripts", item(where="b.py:2", defect="other"))  # scripts never ran done
+        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)  # cross is open again
+        findings.done(self.led, "scripts")
+        findings.cross(self.led, "lead")
+        self.assertEqual([f["id"] for f in self.led["findings"]], ["F1", "F2"])
+
 
 class CrossPass(Base):
+    def test_a_later_finding_keeps_its_row_beside_a_filed_or_dropped_one_and_a_command_is_no_location(self):
+        findings.add(self.led, "skills", item(rule="one home", defect="first"))
+        findings.add(self.led, "skills", item(where="b.py:2", defect="second"))
+        self.cross_all()
+        confirm(self.led, "F1")
+        findings.file_issue(self.led, "lead", "F1", 900)
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "rejected")
+        self.led["chunks"]["scripts"]["done"] = False
+        findings.add(self.led, "scripts", item(rule="one home", defect="third"))
+        findings.add(self.led, "scripts", item(where="b.py:2", defect="fourth"))
+        findings.add(self.led, "scripts", item(where="`olivercode status` prints it", defect="fifth"))
+        findings.add(self.led, "scripts", item(where="`olivercode status` prints it", defect="sixth"))
+        findings.done(self.led, "scripts")
+        merges, _ = findings.cross(self.led, "lead")
+        self.assertEqual(merges, [])
+        self.assertEqual(len(self.led["findings"]), 6)
+
     def test_duplicates_across_chunks_merge_and_keep_the_higher_priority(self):
         findings.add(self.led, "skills", item(priority="P2", defect="Wrong count."))
         findings.add(self.led, "scripts", item(priority="P0", where="z.py:9", defect="wrong count"))
@@ -240,8 +267,9 @@ class Verdicts(Base):
         self.crossed()
         confirm(self.led, "F1", "P1")
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="no run")
-        self.led["cross"] = False  # a later wave's line, merged into the same finding
+        self.led["chunks"]["skills"]["done"] = False  # a later wave's line, merged into the same finding
         findings.add(self.led, "skills", item(where="a.py:0", defect="d0", priority="P0"))
+        findings.done(self.led, "skills")
         findings.cross(self.led, "lead")
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="no run")
         (row,) = self.led["findings"]
@@ -477,6 +505,36 @@ class Pipeline(Base):
         self.assertIn("Files area: skills/big.md", stage0_body)
         self.assertIn(f"as a stage epic (L) and #{stage0}", out)
 
+    def test_keep_rows_file_nothing_a_missing_key_is_named_and_a_rerun_reuses_the_stage_epic(self):
+        self.cross_all()
+        findings.save(self.path, self.led)
+        (self.target / "skills").mkdir(exist_ok=True)
+        (self.target / "skills" / "big.md").write_text("line\n" * 600)
+        big = design_row(files=["skills/big.md"], label="merge", what="the big module.")
+        args = ("stories", "--epic", "1", "--session", "lead")
+        broken = write_design(self.tmp.name, [{"label": "keep"}, design_row(evidence="")])
+        calls = []
+        code, out = self.run_cli(*args, "--design", broken, run=fake_run(calls))
+        self.assertEqual(code, 1)
+        self.assertIn("design row 1 lacks evidence", out)
+        self.assertNotIn("Traceback", out)
+        self.assertFalse(any("POST" in c for c in calls))
+        design_file = write_design(self.tmp.name, [{"label": "keep"}, big])
+        posted, failing = [], [True]
+
+        def stage0_fails_once(args, line):
+            collect_bodies(posted)(args, line)
+            if failing and any("I want stage 0 of" in b for b in bodies(args)):
+                failing.clear()
+                return 1, "", "boom"
+        code, out = self.run_cli(*args, "--design", design_file, run=fake_run([], answer=stage0_fails_once))
+        self.assertEqual(code, 1, out)
+        self.assertIn("stage_epics", json.loads(Path(self.path).read_text()))
+        code, out = self.run_cli(*args, "--design", design_file, run=fake_run([], answer=collect_bodies(posted)))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sum("Work type: Epic." in b for b in posted), 1)
+        self.assertEqual(list(findings.load(self.path)["rewrites"]), ["1"])
+
     def test_a_full_epic_continues_under_one_part_2_epic_filed_once(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         epics, comments, links, posted = [], [], [], []
@@ -524,7 +582,7 @@ class Pipeline(Base):
             code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
             self.assertEqual(code, 1)
             self.assertIn("measures", out)
-            for step in ("measures", "read", "verify", "report", "file", "map", "coverage"):
+            for step in ("measures", "read", "verify", "file", "report", "map", "coverage"):
                 audit.mark("lead", step)
             code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file),
                                      run=fake_run([], [{"number": 900, "state": "OPEN", "stateReason": None}]))
@@ -565,7 +623,10 @@ class Pipeline(Base):
         issues = [{"number": 900, "state": "OPEN", "stateReason": None},
                   {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
         calls = []
-        code, out = self.run_cli(*full, run=fake_run(calls, issues))
+        (self.target / "x.md").write_text("1\n2\n")
+        (self.target / "y.py").write_text("1\n2\n3\n")
+        code, out = self.run_cli(*full, run=fake_run(calls, issues, lambda args, line: (0, "x.md\ny.py\n", "")
+                                                      if args == ["git", "ls-files"] else None))
         self.assertEqual(code, 0, out)
         listing = next(c for c in calls if c[:2] == ["gh", "issue"])
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
@@ -575,7 +636,7 @@ class Pipeline(Base):
         self.assertEqual(check_report.check(out), [])
         [record] = (Path(self.path).parent / "runs").glob("*-record.json")
         record = json.loads(record.read_text(encoding="utf-8"))
-        self.assertEqual(record["line_count"], 2)
+        self.assertEqual(record["line_count"], 5)  # the two tracked files' lines, not the finding count
         self.assertLessEqual({"date", "commit", "counts"}, record.keys())
 
         def flagged(args, line):

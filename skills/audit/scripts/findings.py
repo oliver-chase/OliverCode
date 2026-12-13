@@ -13,7 +13,8 @@ Usage:
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
-        # file each confirmed finding as a story; --design holds the target design's rows (see `stories`)
+        # file each confirmed finding as a story; --design is a JSON list of rows with the keys
+        # label (keep|merge|delete), what, files, evidence, loses, replaces and an optional title; a keep row needs only label
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
         # the report, delete ledger if --final
 
@@ -43,6 +44,7 @@ import time
 from pathlib import Path
 
 import audit
+import audit_ledger
 from _fleet import BACKLOG_SKILL, LISTED
 from check_report import LENSES
 
@@ -134,8 +136,8 @@ def _judged(led, fix):
 def add(led, chunk, item):
     if chunk not in led["chunks"]:
         raise Refused(f"unknown chunk {chunk!r}. Fix: use one of {', '.join(led['chunks'])}")
-    if led["cross"]:
-        raise Refused("the cross-cutting pass already ran. Fix: the coordinator adds late findings to its report")
+    if led["chunks"][chunk]["done"]:
+        raise Refused(f"chunk {chunk!r} already ran done. Fix: add its late findings before done, or in a chunk still reading")
     missing = [f for f in FIELDS if not str(item.get(f) or "").strip()]
     if missing:
         raise Refused(f"finding lacks {', '.join(missing)}. Fix: give every field in the one schema")
@@ -152,6 +154,7 @@ def add(led, chunk, item):
            "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
            "claim": (item.get("claim") or "").strip(), "issue": None, "verdict": None}
     led["findings"].append(row)
+    led["cross"] = False  # a finding after cross is crossed with the rest on the next run
     return fid
 
 
@@ -173,6 +176,16 @@ def _join(keep, other):
 
 def _confirmed(row):
     return (row["verdict"] or {}).get("status") == "confirmed"
+
+
+def _sealed(row):
+    """A finding already filed or dropped: a later one never joins it, so it keeps its story or its drop."""
+    return bool(row["issue"] or row.get("reason") or (row["verdict"] or {}).get("status") == "rejected")
+
+
+def _location(where):
+    """The first token of a where entry that names a file, or None: a command or a bare phrase is no location."""
+    return next((t for t in (w.strip(",;()\"'") for w in where.split()) if FILE_NAME.match(t)), None)
 
 
 def _absorb(keep, other, led):
@@ -199,7 +212,11 @@ def cross(led, session):
     kept, merges = [], []
     by_key = {}
     for f in led["findings"]:
-        keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in f["where"]]
+        if _sealed(f):
+            kept.append(f)
+            continue
+        places = [loc for loc in map(_location, f["where"]) if loc]
+        keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in places]
         if f["rule"]:
             keys.append(("rule", _norm(f["rule"])))
         target = next((by_key[k] for k in keys if k in by_key), None)
@@ -209,7 +226,7 @@ def cross(led, session):
         else:
             _absorb(target, f, led)
             merges.append((f["id"], target["id"]))
-        for k in keys + [("where", target["lens"], w) for w in target["where"]]:
+        for k in keys + [("where", target["lens"], loc) for loc in map(_location, target["where"]) if loc]:
             by_key.setdefault(k, target)
     led["findings"] = kept
     checks = []
@@ -335,14 +352,13 @@ def verdicts(led, session, source, claims):
     rows = _parse_verdict_lines(source, claims)
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
-    if live:
-        led["cross"] = False
     for r in live:
         chunk = r["id"].split("-")[0]
-        led["chunks"].setdefault(chunk, {"done": True})["done"] = True
+        led["chunks"].setdefault(chunk, {})["done"] = False  # open for its own lines, closed again below
         item = {"lens": r["lens"], "priority": r["priority"], "where": r["where"],
                 "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]}
         r["new"] = add(led, chunk, item)
+        led["chunks"][chunk]["done"] = True
     if live:
         cross(led, session)
         for r in live:
@@ -517,8 +533,12 @@ def _save_record(path, led, target):
         commit = r.stdout.strip() if r.returncode == 0 else "unknown"
     except OSError:
         commit = "unknown"
+    try:
+        tracked = run(["git", "ls-files"], cwd=target).stdout.splitlines()
+    except OSError:
+        tracked = []
     record = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit,
-              "line_count": sum(len(f["where"]) for f in led["findings"]),
+              "line_count": sum(audit_ledger.line_count(target, p) for p in tracked),
               "counts": collections.Counter(f"{f['lens']}:{f['priority']}" for f in led["findings"])}
     save(Path(path).parent / "runs" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-record.json", record)
 
@@ -581,6 +601,7 @@ def _size(f):
     return "XS" if n < 20 else "S" if n < 100 else "M"
 
 
+DESIGN_KEYS = ("label", "what", "files", "evidence", "loses", "replaces")  # a row may add "title"
 DESIGN_CEILINGS = (20, 100, 500, 2000)  # XS, S, M, L ceilings in lines; a design row names no size of its own
 
 
@@ -651,28 +672,12 @@ def _stage_epic_body(row, size):
 
 
 def _stage0_body(epic, row):
-    """Stage 0 of a rewrite larger than size M: its job is the impact table of the exact files, functions and
-    tests the target design marks, which keeps its own size at most M regardless of the rewrite's total size."""
-    files = row["files"]
-    what, label = row["what"], row["label"]
-    head, coverage = _design_head(epic)
-    changes = "".join(f"Change: edit {p}, list its impact in the table below\n" for p in files)
-    return (f"**As the owner**, I want stage 0 of {what.rstrip('.')} to name the exact files, functions and tests "
-            f"it touches, so that the later stages start with no guessing.\n\n"
-            f"```gherkin\nFeature: {what[:70]}\n  Scenario: Stage 0 tables the impact\n"
-            f"    Given the target design marks {what} to {label}\n"
-            f"    When the builder lists each file, function and test it touches\n"
-            f"    Then the table names the change to each, and stage 1 is filed from it\n```\n\n"
-            f"{head}"
-            f"Priority: P1. Size: S. Work type: Story.\n\n"
-            f"{coverage}"
-            f"Fit: extends {', '.join(files)}, to table its impact before any stage edits it. Nothing runs only "
-            f"for the maintainer.\n\n"
-            f"Deletes: nothing, because stage 0 only tables the impact; the stages filed from it remove the code.\n\n"
-            f"Repeatable: no: one module, one impact table.\n\n"
-            f"Left out: the {label} itself, because that is stage 1 and up, filed from this stage's table.\n\n"
-            f"{changes}Tests: none, because this stage writes a table, not a code change\n"
-            f"Files area: {', '.join(files)}\n")
+    """Stage 0 of a rewrite larger than size M, from the one builder the backlog groom also files with."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
+    what = row["what"].rstrip(".")
+    return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
+                       _design_head(epic)[1])
 
 
 def _removed_body(epic, row):
@@ -703,7 +708,7 @@ def _removed_body(epic, row):
 
 def _design_match(design, files):
     """The index of the design row naming one of files, else None."""
-    return next((i for i, row in enumerate(design) if any(p in row["files"] for p in files)), None)
+    return next((i for i, row in enumerate(design) if any(p in row.get("files", ()) for p in files)), None)
 
 
 def _gate(cmd, what, cwd):
@@ -830,7 +835,12 @@ def stories(path, led, session, epic, design=None, dry_run=False):
     _crossed(led, "run verdicts first, which crosses the findings")
     _judged(led, "run verdicts for them")
     design = design or []
+    for i, row in enumerate(design):
+        need = ("label",) if row.get("label") == "keep" else DESIGN_KEYS
+        if lack := [k for k in need if not row.get(k)]:
+            raise Refused(f"design row {i} lacks {', '.join(lack)}. Fix: give each row {', '.join(DESIGN_KEYS)}")
     rewrites = led.setdefault("rewrites", {})
+    stage_epics = led.setdefault("stage_epics", {})
     plan, filed, opened, deletions, failed = group(led["findings"]), [], [], [], False
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
@@ -838,15 +848,18 @@ def stories(path, led, session, epic, design=None, dry_run=False):
         try:
             for i, row in enumerate(design):
                 key = str(i)
-                if key in rewrites or dry_run:
+                if key in rewrites or dry_run or row["label"] == "keep":
                     continue
                 title = (row.get("title") or f"{row['label'].capitalize()} {row['what']}")[:80]
                 target = _epic_for(led, path, repo, epic, "P1", opened)
                 size = _design_size(led["target"], row["files"])
                 if size in ("L", "XL"):
                     stage_title = f"Stage {title}"[:80]
-                    stage_epic = _file_design_story(text, stage_title, _stage_epic_body(row, size),
-                                                    led["target"], repo, target)
+                    if key not in stage_epics:  # recorded before stage 0 files, so a rerun reuses it
+                        stage_epics[key] = _file_design_story(text, stage_title, _stage_epic_body(row, size),
+                                                              led["target"], repo, target)
+                        save(path, led)
+                    stage_epic = stage_epics[key]
                     opened.append((stage_epic, "P1", size))
                     number = _file_design_story(text, title, _stage0_body(stage_epic, row),
                                                 led["target"], repo, stage_epic)

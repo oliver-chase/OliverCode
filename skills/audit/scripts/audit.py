@@ -7,7 +7,7 @@ status_hint.py, early-stop-guard.py and check_report.py, so they carry no CLI co
     audit.py SESSION done --step STEP      # mark STEP done; refused when STEP is out of order
 
 SESSION's state is one private file, outside every repo. STEPS is the one order every route runs
-(SKILL.md's procedure): scope, measures, read, verify, report, file, map, coverage. On the
+(SKILL.md's procedure): scope, measures, read, verify, file, report, map, coverage. On the
 whole-target route, `scope` is also the map step `references/system.md` describes: the purpose, the
 one output the target exists to produce, each journey with its feature or file, and the history
 read from the target's own git log, all recorded before any later step is offered, since `due` and
@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 import failure_log  # noqa: E402
 
-STEPS = ("scope", "measures", "read", "verify", "report", "file", "map", "coverage")
+STEPS = ("scope", "measures", "read", "verify", "file", "report", "map", "coverage")
 
 
 class Refused(Exception):

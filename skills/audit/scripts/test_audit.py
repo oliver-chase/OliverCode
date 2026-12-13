@@ -31,6 +31,7 @@ class AuditDriver(unittest.TestCase):
             audit.mark("s1", "read")
         with self.assertRaises(audit.Refused):
             audit.mark("s1", "not-a-step")
+        self.assertLess(audit.STEPS.index("file"), audit.STEPS.index("report"))
         for step in audit.STEPS:
             self.assertEqual(audit.due("s1"), step)
             audit.mark("s1", step)
@@ -45,7 +46,7 @@ class AuditDriver(unittest.TestCase):
         with self.assertRaises(audit.Refused) as ctx:
             audit.require("s1", "report")
         self.assertIn("measures", str(ctx.exception))
-        for step in ("measures", "read", "verify", "report"):
+        for step in ("measures", "read", "verify", "file", "report"):
             audit.mark("s1", step)
         audit.require("s1", "report")  # no longer refused
 
