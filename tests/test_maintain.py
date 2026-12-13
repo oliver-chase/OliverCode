@@ -476,6 +476,27 @@ class TestClosedStorySweep(Base):
         self.assertTrue(tree7.exists())
         self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
 
+    def test_a_closed_worktree_with_an_ignored_env_file_stays_with_its_file_and_is_reported_failed(self):
+        repo = self.make(branches=("story/7",))
+        tree7 = self.tree("app", "story/7")
+        (tree7 / ".env").write_text("TOKEN=local\n")
+        (repo / ".git" / "info" / "exclude").write_text(".env\n")
+        lines = placement.sweep(repo)
+        self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
+        self.assertEqual("TOKEN=local\n", (tree7 / ".env").read_text())
+        self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
+
+    def test_an_open_pull_request_holds_its_branch_and_an_origin_that_refuses_the_delete_keeps_it_with_a_bundle_saved(self):
+        repo = self.make(branches=("story/7",))
+        with mock.patch.object(placement, "_open_pr", return_value=True):
+            self.assertEqual("KEEP", placement.sweep(repo, done=7)[0][:4])
+        self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
+        git(self.trees / "app.git", "config", "receive.denyDeletes", "true")  # an account with no right to delete
+        lines = placement.sweep(repo, done=7)
+        self.assertTrue(any(line.startswith("FAILED app: origin branch story/7") for line in lines), lines)
+        self.assertEqual(["story/7"], self.left(repo)[1])
+        self.assertEqual(1, len(list((self.home / "backups").glob("app-*.bundle"))))
+
     def test_a_just_closed_story_goes_and_a_preview_or_unread_list_removes_nothing(self):
         repo = self.make()
         git(repo, "branch", "backup/2026-12-10")  # a date, not story 10

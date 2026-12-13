@@ -35,6 +35,7 @@ LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
 LAND_LEFT = re.compile(r"land(-.+-)?\d+\.lock|(handover|lead|out|rerun)[\w-]*\.(md|out|txt)")
 # `name.<stamp>` in the backups folder is one copy of the file `name`
 ROLLED = re.compile(r"(.+?\.(?:log|json|jsonl))\.\d[\d-]*\D*")
+CUT_BACKUP = re.compile(r".+\.\d{15,}")  # the lines a log cut, named by failure_log.cut with nanoseconds: each holds lines no other copy has
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name drain_io gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
@@ -293,21 +294,21 @@ def _report(text: str) -> Problem:
 
 
 def _retention(fix: bool, hub: Path) -> list[Problem]:
-    """A backup in `hub` goes once a newer copy of the same file is there, or once it is unchanged
-    for LOG_SECONDS. The rolled run logs are left: they are history that is summarized first."""
+    """A backup in `hub` goes once a newer copy of the same file is there, or once it is unchanged for LOG_SECONDS. A cut backup is never
+    replaced by a newer one, for its lines are in no other. The rolled run logs are left: they are history that is summarized first."""
     if not os.path.isdir(hub):
         return []
     try:
         entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime)
     except OSError as exc:
         return [_report(f"backups: {hub} cannot be listed: {exc}")]
-    newest = {m[1]: p.name for p in entries if (m := ROLLED.fullmatch(p.name))}
+    newest = {m[1]: p.name for p in entries if (m := ROLLED.fullmatch(p.name)) and not CUT_BACKUP.fullmatch(p.name)}
 
     def ours(p: Path) -> bool:
         if p.name.startswith("run-log.jsonl."):
             return False
         copy = ROLLED.fullmatch(p.name)
-        replaced = bool(copy) and newest.get(copy[1], p.name) != p.name
+        replaced = bool(copy) and not CUT_BACKUP.fullmatch(p.name) and newest.get(copy[1], p.name) != p.name
         return replaced or unchanged_since(p, time.time() - LOG_SECONDS)
 
     return sweep(fix, [hub], "backup(s) replaced or past 14 days", ours, remove_temp, BACKUP_STEP,

@@ -133,7 +133,7 @@ class CleanRemoteBranchesQAFixes(RemoteCase):
 
 
 class TestRemoteBranches(unittest.TestCase):
-    """#1045: only a merged story/* branch is pruned, and never one with an open pull request."""
+    """#1045: only a merged story/* or refresh-* branch is pruned, and never one with an open pull request."""
 
     def setUp(self):
         base = temp_dir(self, resolve=True)
@@ -174,3 +174,9 @@ class TestRemoteBranches(unittest.TestCase):
     def test_a_story_branch_with_an_open_pull_request_is_kept(self):
         with mock.patch.object(placement, "_open_pr", return_value=True):
             self.assertEqual([], placement.remote_branches(self.cfg))
+
+    def test_a_worktree_list_git_cannot_read_leaves_every_branch_and_says_so(self):
+        real = placement.gitfiles.run
+        broken = lambda repo, *args, **kw: subprocess.CompletedProcess([], 1, "", "") if args[:2] == ("worktree", "list") else real(repo, *args, **kw)
+        with mock.patch.object(placement, "_open_pr", return_value=False), mock.patch.object(placement.gitfiles, "run", broken):
+            self.assertEqual(["FAILED app: could not list its worktrees, so no remote branch was checked"], placement.remote_branches(self.cfg))

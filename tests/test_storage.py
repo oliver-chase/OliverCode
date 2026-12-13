@@ -255,6 +255,20 @@ class Sizes(Case):
                          f"Python cache folders: 1 under {self.repos} 2.0 KB",
                          cannot)
 
+    def test_backups_drop_only_a_replaced_copy_and_keep_every_cut_of_a_log_and_each_run_log_until_they_are_old(self):
+        backups = self.home / "backups"
+        stamps = (1700000000000000001, 1700000000000000002)
+        cuts = [self.file(backups / f"failures.log.{n}", f"cut {n}") for n in stamps]  # each holds lines no other copy has
+        run_log = self.file(backups / "run-log.jsonl.1700000000")
+        old, new = (self.file(backups / f"state.json.2026-0{n}-01") for n in (1, 2))
+        for age, path in enumerate((old, *cuts, run_log, new)):
+            os.utime(path, (time.time() - 100 - age, time.time() - 100 + age))  # strictly in this order, the replacing copy last
+        storage.sizes(self.repos, fix=True)
+        self.assertEqual([False, True, True, True, True], [p.exists() for p in (old, *cuts, run_log, new)])
+        self.later(15)
+        storage.sizes(self.repos, fix=True)
+        self.assertEqual([False, False, False, True], [p.exists() for p in (*cuts, new, run_log)])  # past 14 days a copy goes, a run log never
+
     def test_nothing_that_exists_means_no_line(self):
         self.home.rmdir()
         self.assertEqual([], storage.sizes(self.repos))
@@ -425,6 +439,12 @@ class Retention(Case):
         self.assertTrue(log.read_text().endswith("line\n"))
         self.assertLessEqual(log.stat().st_size, storage.REPO_LOG_BYTES)
         self.assertEqual([], self.retain(True))
+
+    def test_a_log_written_within_the_hour_is_not_cut(self):
+        log = self.file(self.repo / "server.log", self.LOG)
+        size = log.stat().st_size
+        self.assertEqual([], self.retain(True))
+        self.assertEqual(size, log.stat().st_size)
 
     def test_check_only_names_each_repos_reclaimable_bytes_and_changes_nothing(self):
         clip = self.file(self.work / "clip.mp4", "x" * 1000)

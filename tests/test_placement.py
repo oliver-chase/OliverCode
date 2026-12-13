@@ -209,26 +209,50 @@ class TestClean(unittest.TestCase):
         git(path, "commit", "-q", "-m", "work")
         (path / "tracked.txt").write_text("v2\n")  # an unstaged tracked change
         (path / "new.txt").write_text("fresh\n")  # an untracked file
+        odd = {"image.bin": bytes(range(256)), "crlf.txt": b"a\r\nb\r\n", "latin.txt": "caf\xe9\n".encode("latin-1")}  # binary, CRLF, non-UTF-8
+        for name, data in odd.items():
+            (path / name).write_bytes(data)
         self.assertTrue(placement.save_and_remove(path))
         self.assertFalse(path.exists())
         rescued = Path(os.environ["OLIVERCODE_HOME"]) / "rescued"
         patches = list(rescued.glob("story-77-*.patch"))
         self.assertEqual(1, len(patches))
-        saved = patches[0].read_text()
-        self.assertIn("v2", saved)
-        self.assertIn("fresh", saved)
+        saved = patches[0].read_bytes()
+        self.assertIn(b"v2", saved)
+        self.assertIn(b"fresh", saved)
+        again = self.cfg.worktrees / "again"  # the branch is still there, so the patch applies back to the same bytes
+        git(self.repo, "worktree", "add", "-q", str(again), "story/77")
+        subprocess.run(["git", "-C", str(again), "apply", str(patches[0])], check=True)
+        self.assertEqual("v2\n", (again / "tracked.txt").read_text())
+        for name, data in {**odd, "new.txt": b"fresh\n"}.items():
+            self.assertEqual(data, (again / name).read_bytes())
+
+    def test_a_worktree_with_an_ignored_env_or_secrets_file_is_kept_whole_and_one_git_cannot_read_is_too(self):
+        path = self.add("secret", branch="story/79")
+        (path / "new.txt").write_text("content\n")
+        exclude = path / git(path, "rev-parse", "--git-path", "info/exclude").stdout.strip()
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text(".env\n.secrets/\n")
+        (path / ".env").write_text("TOKEN=local\n")
+        (path / ".secrets").mkdir()
+        (path / ".secrets" / "key").write_text("k")
+        self.assertFalse(placement.save_and_remove(path))
+        self.assertEqual("TOKEN=local\n", (path / ".env").read_text())
+        self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
+        with mock.patch.object(placement.gitfiles, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
+            self.assertTrue(placement._holds_local_files(path))
 
     def test_a_patch_that_cannot_be_written_leaves_the_worktree_in_place(self):  # #2952
         path = self.add("stuck", branch="story/78")
         (path / "new.txt").write_text("content\n")
-        real_write = Path.write_text
+        real_write = Path.write_bytes
 
         def no_write(self_path, *a, **kw):
             if "rescued" in self_path.parts:
                 raise OSError("disk full")
             return real_write(self_path, *a, **kw)
 
-        with mock.patch.object(Path, "write_text", no_write):
+        with mock.patch.object(Path, "write_bytes", no_write):
             self.assertFalse(placement.save_and_remove(path))
         self.assertTrue(path.exists())
 

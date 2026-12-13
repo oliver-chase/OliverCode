@@ -230,13 +230,23 @@ class Worktree:
     common: Path
 
 
+def _status(path: Path) -> list[str] | None:
+    """The lines of `git status --short --ignored`, or None when git cannot say."""
+    status = gitfiles.run(path, "status", "--short", "--ignored", timeout=30)
+    return None if status.returncode else [line for line in status.stdout.splitlines() if line.strip()]
+
+
 def uncommitted(path: Path) -> bool | None:
     """True when the checkout holds a change, an untracked file or an ignored file with local secrets or settings, which removing a worktree would
     delete. None when git cannot say."""
-    status = gitfiles.run(path, "status", "--short", "--ignored", timeout=30)
-    if status.returncode:
-        return None
-    return any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in status.stdout.splitlines() if line.strip())
+    lines = _status(path)
+    return None if lines is None else any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in lines)
+
+
+def _holds_local_files(path: Path) -> bool:
+    """True when an ignored env, secrets or local-settings file is in `path`, or git cannot say. No patch carries those, so removing the worktree would lose them."""
+    lines = _status(path)
+    return lines is None or any(line.startswith("!!") and LOCAL_ONLY.search(line[3:]) for line in lines)
 
 
 def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
@@ -248,12 +258,13 @@ def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
 
 def save_and_remove(path: Path) -> bool:
     """Save `path`'s tracked and untracked changes as one patch under ~/.olivercode/rescued, named for its story, then remove the worktree.
-    False, leaving it in place, when the patch cannot be saved. The one save-then-remove step `sweep`, `clean` and `remove_landed` share."""
+    False, leaving it in place, when the patch cannot be saved or an ignored env, secrets or local file is there, which no patch holds. The patch is
+    git's bytes, binary files included, so `git apply` restores them exactly. The one save-then-remove step `sweep`, `clean` and `remove_landed` share."""
     common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
-    if common.returncode:
+    if common.returncode or _holds_local_files(path):
         return False
     added = gitfiles.run(path, "add", "-A", "-N", timeout=60)  # a new file's presence only, so the diff below carries its content too
-    diff = gitfiles.run(path, "diff", "HEAD", timeout=60)
+    diff = gitfiles.run(path, "diff", "HEAD", "--binary", "--no-textconv", "--no-ext-diff", timeout=60, text=False)
     if added.returncode or diff.returncode:
         return False
     if diff.stdout.strip():
@@ -263,7 +274,7 @@ def save_and_remove(path: Path) -> bool:
         rescued = failure_log.home() / "rescued"
         rescued.mkdir(parents=True, exist_ok=True)
         try:
-            (rescued / f"{name}-{time.time_ns()}.patch").write_text(diff.stdout)
+            (rescued / f"{name}-{time.time_ns()}.patch").write_bytes(diff.stdout)
         except OSError:
             return False
     owner = (path / common.stdout.strip()).resolve().parent
