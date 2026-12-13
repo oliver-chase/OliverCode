@@ -275,9 +275,11 @@ def install_jobs() -> tuple[Job, ...]:
     )
 
 
-def _schedule_jobs() -> None:
+def _schedule_jobs() -> bool:
     """Load each job of install_jobs and list it with when it runs and what it changes. Jobs load only on a Mac and only
-    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand."""
+    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand.
+    Returns False when a job did not load."""
+    ok = True
     if not launchd.supported():
         print("  [JOB] No job was scheduled, because scheduling uses launchd, which only macOS has. Run these by hand:")
         for job in install_jobs():
@@ -290,10 +292,12 @@ def _schedule_jobs() -> None:
                 continue
             # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
             own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
-            state = ("is running this install" if own else "loaded" if job.module.schedule(True) == 0
-                     else f"failed; run `olivercode {job.command} --schedule`")
+            loaded = own or job.module.schedule(True) == 0
+            ok = ok and loaded
+            state = "is running this install" if own else "loaded" if loaded else f"failed; run `olivercode {job.command} --schedule`"
             print(f"  [JOB] {job.name} {state}")
             print(f"        Runs {job.when}. {job.changes}")
+    return ok
 
 
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
@@ -308,6 +312,13 @@ def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:
         if launchers & {str(a) for a in args}:
             found.append(plist.name[:-len(".plist")])
     return found
+
+
+def _runs_other_checkout(plist: Path, oc_root: Path) -> bool:
+    """True when the job file runs the scripts/olivercode of another checkout that still exists, so removing it would break that checkout."""
+    mine = {oc_root / "scripts" / "olivercode", oc_root.resolve() / "scripts" / "olivercode"}
+    return any(Path(a).name == "olivercode" and Path(a).parent.name == "scripts" and Path(a) not in mine and Path(a).is_file()
+               for a in launchd.job_arguments(plist) if isinstance(a, str))
 
 
 def _boot_out(folder: Path, labels) -> list[str]:
@@ -333,7 +344,9 @@ def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
     folder = launchd.agents_dir()
     defined = [job.module.LABEL for job in install_jobs()]
     labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
-    return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)])
+    # a label another live checkout loaded stays, since the label is the same in every checkout
+    return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)
+                              and not _runs_other_checkout(folder / f"{label}.plist", oc_root)])
 
 
 def _retire_removed_jobs(oc_root: Path) -> None:
@@ -639,6 +652,7 @@ def command_install(oc_root: Path, maintainer: bool = False) -> int:
 
     Every exit writes one `install` row to the run log with the exit code and, on a failure, a fixed word for the step: the one
     that raised or stopped install, else the first that failed while install went on.
+    Install keeps a `~/.claude/VOICE.md` or `DESIGN.md` the owner already has, and a failed job or an unparsable local config makes it exit 1 with no up-to-date stamp.
     """
     at, failed = ["python"], []  # the step in progress, and each step that failed while install went on
     code = None  # stays None when a step raises
@@ -747,6 +761,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     # The local file holds only the keys this version reads, each repo once, and repo paths that exist (#1295).
     for line in _converge_local_config():
         print(f"  {line}")
+        if line.startswith("[FAIL]"):
+            failed.append("config")
     print(f"  [INFO] {role_line()}")
     _check_install_settings()
     expected = {k: oc_root / rel for k, rel in RULE_LINKS.items()}
@@ -807,7 +823,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             print(f"  [WARN] {problem}; to fix it run `{fix}`")
 
     at[0] = "jobs"
-    _schedule_jobs()
+    if not _schedule_jobs():
+        failed.append("jobs")
     _retire_removed_jobs(oc_root)
 
     at[0] = "skill-links"
@@ -1002,6 +1019,9 @@ def command_uninstall(oc_root: Path) -> int:
     if (home.is_symlink() or home.exists()) and sys.platform != "darwin":
         print(f"  [KEPT] OliverCode home {home} is left in place: uninstall moves it to the Trash on a Mac only")
     elif home.is_symlink() or home.exists():
+        own_skills = sorted(p.name for p in override_dir().iterdir()) if override_dir().is_dir() else []
+        if own_skills:
+            print(f"  [WARN] {override_dir()} holds your own skills ({', '.join(own_skills)}); they go to the Trash with the home folder")
         try:
             trashed = _trash(home)
             print(f"OliverCode home moved to the Trash: {trashed}. Finder hides dotfiles there, so press Cmd+Shift+. in the Trash to see it")

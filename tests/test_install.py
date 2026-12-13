@@ -684,6 +684,26 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
         self.assertEqual((False, True, True), (stale.exists(), kept.exists(), other.exists()))
         self.assertEqual(["gui/%d/com.olivercode.dropped-job" % os.getuid()], [c.args[0][2] for c in ran.call_args_list])
 
+    def test_install_leaves_a_job_of_another_live_checkout_alone(self):
+        other = self.tmp / "elsewhere"
+        (other / "scripts").mkdir(parents=True)
+        (other / "scripts" / "olivercode").write_text("")
+        theirs = self._plist(cmd_ghreplay.LABEL, other)
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.dict(os.environ, {"HOME": str(self.tmp)}), \
+                mock.patch.object(cmd_install.subprocess, "run"):
+            gone, _ = quiet(cmd_install.remove_jobs, self.root)
+        self.assertNotIn(cmd_ghreplay.LABEL, gone)
+        self.assertTrue(theirs.exists())
+
+    def test_install_exits_non_zero_and_writes_no_stamp_when_a_job_or_the_config_fails(self):
+        for patch, step in ((("_schedule_jobs", False), "jobs"), (("_converge_local_config", ["[FAIL] x is not a JSON object"]), "config")):
+            with self.subTest(step=step):
+                claude = self.tmp / f".claude-{step}"
+                claude.mkdir()
+                code, _ = run_install(claude, **{patch[0]: patch[1]})
+                self.assertEqual(1, code)
+                self.assertNotIn("stamp", json.loads((claude / cmd_install.INSTALL_RECORD).read_text()))
+
 
 if __name__ == "__main__":
     unittest.main()

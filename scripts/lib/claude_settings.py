@@ -196,7 +196,7 @@ def _write(settings_path: Path, settings: dict) -> None:
 
 def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True, auto_memory: bool = False) -> dict:
     """Return settings with OliverCode's hooks current and every other key and hook unchanged.
-    `allow_rules` False adds no ALLOW entry (the owner's no, #1704).
+    `allow_rules` False adds no ALLOW entry (the owner's no, #1704). Retired allow rules (RETIRED_ALLOW) are removed from the owner's list.
     `auto_memory` adds AUTO_MEMORY false when the checkout keeps its memory and the settings name no value for it (#1686).
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
@@ -350,14 +350,11 @@ def automode_missing(settings: dict) -> bool:
 
 
 def _backup_settings(settings_path: Path) -> Path | None:
-    """Copy the settings aside to `settings.json.pre-olivercode` (next free number) before autoMode is first written."""
+    """Copy the settings aside to `settings.json.pre-olivercode`, replacing the copy an earlier install made, so one backup is kept."""
     if not settings_path.is_file():
         return None
     backup = settings_path.with_name(settings_path.name + ".pre-olivercode")
-    n = 1
-    while backup.exists() or backup.is_symlink():
-        n += 1
-        backup = settings_path.with_name(f"{settings_path.name}.pre-olivercode.{n}")
+    backup.unlink(missing_ok=True)
     shutil.copy2(settings_path, backup)  # copies the mode too, so a private 0600 file stays private (#1859)
     return backup
 

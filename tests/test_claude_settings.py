@@ -137,6 +137,13 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(self.path.read_text()), self.OWNER)
 
+    def test_repeated_backups_keep_one_copy_of_the_latest_settings(self):
+        for model in ("a", "b", "c"):
+            self.path.write_text(json.dumps({"model": model}))
+            claude_settings._backup_settings(self.path)
+        self.assertEqual([p.name for p in self.path.parent.glob("settings.json.pre-olivercode*")], ["settings.json.pre-olivercode"])
+        self.assertEqual(json.loads((self.path.parent / "settings.json.pre-olivercode").read_text()), {"model": "c"})
+
     def test_an_owner_hook_sharing_a_group_with_oliver_codes_stays(self):
         mine = {"type": "command", "command": "~/mine.sh"}
         ours = {"type": "command", "command": 'python3 "/oc/scripts/hooks/pretool_guard.py"'}
