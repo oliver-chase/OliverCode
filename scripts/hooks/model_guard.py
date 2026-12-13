@@ -43,13 +43,7 @@ def from_owner(prompt: str) -> bool:
 
 def owner_text(entry) -> str:
     """What the owner typed in one transcript entry, or "" when a tool, a skill, the system or another session wrote it."""
-    message = entry.get("message") if isinstance(entry, dict) else None
-    if not isinstance(message, dict) or message.get("role") != "user" or entry.get("isMeta"):
-        return ""  # isMeta entries are loaded skills and injected text
-    content = message.get("content")
-    if isinstance(content, list):
-        content = [str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-    return "\n".join(t for t in ([content] if isinstance(content, str) else content or []) if from_owner(t))
+    return "\n".join(t for t in usage_sessions.typed(entry) if from_owner(t))
 
 
 def owner_messages(transcript: str) -> list[str]:

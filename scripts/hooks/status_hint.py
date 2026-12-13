@@ -199,9 +199,8 @@ def handoff_note(data: dict, now: float) -> str:
     with contextlib.suppress(OSError):
         for row in usage_sessions.rows(Path(str(data.get("transcript_path") or ""))):
             if first is None:  # a line with no readable time leaves the age unknown until one has it
-                with contextlib.suppress(KeyError, ValueError, TypeError, AttributeError):
-                    first = usage_sessions.iso_epoch(row["timestamp"])
-            count += row.get("subtype") == "compact_boundary" and (row.get("compactMetadata") or {}).get("trigger") == "auto"
+                first = usage_sessions.epoch(row)
+            count += (usage_sessions.compaction(row) or (None,))[0] == "auto"
     age = now - first if first else 0
     if count < 2 and age < THREAD_AGE:
         return ""

@@ -79,7 +79,7 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
     Drops from ALLOWED each start that has a result or has gone quiet."""
     from lib import process_table  # loaded only for a helper start, not on every tool call
 
-    own = {p: p.stat().st_mtime for p in transcript.with_suffix("").glob("subagents/agent-*.jsonl")}
+    own = {p: p.stat().st_mtime for p in usage_sessions.subagents(transcript)}
     agents: dict = {}
     launched: dict = {}
     for path in [*own, transcript]:  # a helper's own starts are in its file, and the chat's file comes last so an end it records counts
@@ -88,8 +88,8 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
         for row in usage_sessions.rows(path):
             try:
                 process_table.track_agents(row, agents, launched)
-                if row.get("type") == "user" and isinstance(row["message"]["content"], list):
-                    for block in row["message"]["content"]:
+                if row.get("type") == "user":
+                    for block in usage_sessions.blocks(row):
                         allowed.pop(block.get("tool_use_id"), None)
             except (AttributeError, KeyError, TypeError):  # a row of another shape
                 continue

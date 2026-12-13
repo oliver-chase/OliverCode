@@ -143,27 +143,20 @@ def _is_safe_path(path_str: str) -> bool:
     return any(resolved.is_relative_to(root.resolve()) for root in allowed_roots)
 
 
-def _transcript_blocks(transcript_path: Path):
-    """Every content block of the session's transcript, in order."""
-    for row in usage_sessions.rows(transcript_path):
-        blocks = row.get("message", row)
-        blocks = blocks.get("content") if isinstance(blocks, dict) else None
-        yield from (x for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
-
-
 def _refused_calls(transcript_path: Path) -> list[str] | None:
     """The command or tool name of every tool call in the session whose result was an error or refusal."""
     calls: dict[str, str] = {}
     refused: list[str] = []
     try:
-        for b in _transcript_blocks(transcript_path):
-            if b.get("type") == "tool_use":
-                calls[b.get("id", "")] = f"{b.get('name', '')} {(b.get('input') or {}).get('command', '')}"
-            elif b.get("type") == "tool_result":
-                call = calls.get(b.get("tool_use_id", ""), "")
-                # Only a Bash result's words show a refusal: text a Read returns may mention an error (#2376).
-                if b.get("is_error") or (call.startswith("Bash ") and REFUSAL_RE.search(str(b.get("content", "")))):
-                    refused.append(call)
+        for row in usage_sessions.rows(transcript_path):
+            for b in usage_sessions.blocks(row):
+                if b.get("type") == "tool_use":
+                    calls[b.get("id", "")] = f"{b.get('name', '')} {(b.get('input') or {}).get('command', '')}"
+                elif b.get("type") == "tool_result":
+                    call = calls.get(b.get("tool_use_id", ""), "")
+                    # Only a Bash result's words show a refusal: text a Read returns may mention an error (#2376).
+                    if b.get("is_error") or (call.startswith("Bash ") and REFUSAL_RE.search(str(b.get("content", "")))):
+                        refused.append(call)
     except OSError:
         return None
     return refused
