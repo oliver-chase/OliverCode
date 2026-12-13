@@ -468,7 +468,7 @@ class TestClosedStorySweep(Base):
         repo = self.make(branches=("story/7",))
         tree7 = self.tree("app", "story/7")
         (tree7 / "note.txt").write_text("work")
-        with mock.patch.object(placement, "save_and_remove", return_value=False):
+        with mock.patch.object(placement, "remove_checkout", return_value="FAILED x: nope"):
             lines = placement.sweep(repo)
         self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
         self.assertTrue(tree7.exists())

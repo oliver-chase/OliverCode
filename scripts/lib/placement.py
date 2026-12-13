@@ -286,20 +286,15 @@ def remove_checkout(path: Path) -> str:
     return f"REMOVE {path}" if gone.returncode == 0 else f"FAILED {path}: {gone.stderr.strip()[:80]}"
 
 
-def save_and_remove(path: Path) -> bool:
-    """True when `remove_checkout` removed `path`; the step `sweep`, `clean` and `remove_landed` share."""
-    return remove_checkout(path).startswith("REMOVE")
-
-
 def remove_landed(path: Path) -> bool:
     """Remove a worktree whose story just landed unless it holds a change or OliverCode runs from it. git keeps one that changed since."""
     return uncommitted(path) is False and remove_checkout(path).startswith("REMOVE")
 
 
-def remove_branch(repo: Path, name: str, where: str) -> str:
+def remove_branch(repo: Path, name: str, where: str, saved: bool = False) -> str:
     """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s. It stays when git cannot list the worktrees,
-    the name is the default, `main`, `master`, `develop` or the engineBranch, a worktree has it checked out, the default branch lacks a commit of it,
-    or, on origin, a pull request is open or GitHub cannot say. The origin delete carries a lease on the sha just read, so a branch that moved stays."""
+    the name is the default, `main`, `master`, `develop` or the engineBranch, a worktree has it checked out, the default branch lacks a commit of it
+    (unless `saved`: the caller wrote a bundle of its refs first), or, on origin, a pull request is open or GitHub cannot say. The origin delete carries a lease on the sha just read, so a branch that moved stays."""
     from lib import local_config  # local import: local_config imports modules that import this one
     default = _default_ref(repo)
     ref = f"origin/{name}" if where == "origin" else name
@@ -310,7 +305,7 @@ def remove_branch(repo: Path, name: str, where: str) -> str:
         why = "it is a protected branch"
     elif name in checked_out(listing.stdout):
         why = "a worktree has it checked out"
-    elif not held_by_default(repo, ref, default):
+    elif not saved and not held_by_default(repo, ref, default):
         why = f"it holds commits that are not on {default}"
     elif where == "origin" and _open_pr(repo, name):
         why = "an open pull request holds it, or GitHub cannot say"
@@ -438,9 +433,8 @@ def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
         elif held := held_reason(wt):
             lines.append(f"KEEP   {wt.path} ({held})")
         elif apply:
-            done = save_and_remove(wt.path)
-            lines.append(f"REMOVE {wt.path}" if done else f"FAILED {wt.path}: the patch could not be saved, so nothing was removed")
-            if done:
+            lines.append(removed := remove_checkout(wt.path))
+            if removed.startswith("REMOVE"):
                 _forget(wt.path)
         else:
             lines.append(f"REMOVE {wt.path} (merged and clean; run with --apply)")
@@ -488,7 +482,7 @@ def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
             elif dirty:
                 if not apply:
                     why = f"story #{n} is closed, with uncommitted changes"
-                elif save_and_remove(path):
+                elif remove_checkout(path).startswith("REMOVE"):
                     _forget(path)
                     path = None  # already saved as a rescued patch and removed; the branch below still goes
                 else:
@@ -519,17 +513,15 @@ def _remove_closed(main: Path, slug: str, gone: list[tuple]) -> list[str]:
         return [f"FAILED {main.name}: no bundle, nothing was removed: {saved.stderr.strip()[:80]}"]
     lines, told = [], {}
     for n, branch, refs, path in gone:
-        steps = [(f"worktree {path}", ("worktree", "remove", str(path)))] if path else []
-        if f"refs/heads/{branch}" in refs:  # -D: a squashed land never makes it an ancestor
-            steps.append((f"local branch {branch}", ("branch", "-D", branch)))
-        if (remote := f"refs/remotes/origin/{branch}") in refs:  # leased: a moved branch stays
-            sha = gitfiles.out(main, "rev-parse", remote, timeout=30).strip()
-            lease = f"--force-with-lease=refs/heads/{branch}:{sha}"
-            steps.append((f"origin branch {branch}", ("push", lease, "origin", "--delete", branch)))
-        for what, args in steps:
-            ran = gitfiles.run(main, *args, timeout=60)
-            if ran.returncode:
-                lines.append(f"FAILED {main.name}: {what}: {ran.stderr.strip()[:80]}")
+        steps = [(f"worktree {path}", lambda: remove_checkout(path))] if path else []
+        if f"refs/heads/{branch}" in refs:  # a squashed land never makes it an ancestor, so the bundle is its save
+            steps.append((f"local branch {branch}", lambda: remove_branch(main, branch, "local", saved=True)))
+        if f"refs/remotes/origin/{branch}" in refs:
+            steps.append((f"origin branch {branch}", lambda: remove_branch(main, branch, "origin", saved=True)))
+        for what, run in steps:
+            ran = run()
+            if not ran.startswith("REMOVE"):
+                lines.append(f"{ran.split()[0]:<6} {main.name}: {what}: {ran.partition(': ')[2] or ran.partition('(')[2].rstrip(')')}")
                 break
             lines.append(f"REMOVE {main.name}: {what}")
             told.setdefault(n, []).append(what)

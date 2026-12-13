@@ -134,7 +134,7 @@ class TestFindings(unittest.TestCase):
         with mock.patch.object(placement, "_read_worktrees", return_value=[gone, kept]), \
                 mock.patch.object(placement, "runs_olivercode", return_value=False), \
                 mock.patch.object(placement, "held_reason", return_value=""), \
-                mock.patch.object(placement, "save_and_remove", return_value=True), \
+                mock.patch.object(placement, "remove_checkout", return_value="REMOVE /x/gone"), \
                 placement.one_reading():
             placement.clean(self.cfg, apply=True)
             self.assertEqual([kept], placement.worktrees())
@@ -202,7 +202,7 @@ class TestClean(unittest.TestCase):
         self.assertFalse(landed.exists())
         self.assertFalse(placement.remove_landed(landed / "missing"))
 
-    def test_save_and_remove_saves_a_patch_of_the_tracked_and_untracked_changes_then_removes_the_worktree(self):  # #2952
+    def test_remove_checkout_saves_a_patch_of_the_tracked_and_untracked_changes_then_removes_the_worktree(self):  # #2952
         path = self.add("rescue", branch="story/77")
         (path / "tracked.txt").write_text("v1\n")
         git(path, "add", "tracked.txt")
@@ -237,7 +237,6 @@ class TestClean(unittest.TestCase):
         (path / ".secrets").mkdir()
         (path / ".secrets" / "key").write_text("k")
         self.assertIn("KEEP", placement.remove_checkout(path))
-        self.assertFalse(placement.save_and_remove(path))
         self.assertEqual("TOKEN=local\n", (path / ".env").read_text())
         landed = self.add("landed-secret", branch="story/80")  # clean and on origin/main, so only the ignored file holds it
         (landed / ".env").write_text("TOKEN=local\n")
