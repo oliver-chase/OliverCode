@@ -15,7 +15,7 @@ from lib.health_report import Section, print_report, row
 from lib.storage import Problem
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
-    _check_gh_auth, _check_gh_version, _check_oversized_tracked,
+    _check_branch_rules, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
     _check_path_checkout, _check_python, _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -111,6 +111,7 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("Computer memory", [] if daily_run else _check_pressure()),  # check_memory reads the same pressure in the daily run, once
         ("Tracked file sizes", _check_oversized_tracked(scanned)),
         ("Remote reachability", _check_remotes_resolve(scanned)),
+        ("Branch rules on GitHub", _check_branch_rules(scanned)),
     ]
 
 

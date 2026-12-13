@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ from pathlib import Path
 from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, board_mirror, repo_gates, repo_state  # noqa: E402
+from lib import board_api, board_mirror, gh_budget, repo_gates, repo_state  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
@@ -267,6 +268,55 @@ def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out
         changes.append("turn on delete branch after merge")
 
 
+WALL_NAME = "OliverCode: no rewrite or delete"
+WALL_TYPES = {"deletion", "non_fast_forward"}
+# No pull_request rule: OliverCode lands a story with an ordinary push, which such a rule would refuse.
+WALL_RULESET = {"name": WALL_NAME, "target": "branch", "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": [{"type": t} for t in sorted(WALL_TYPES)]}
+
+
+def wall_restore_command(target: Path | str) -> str:
+    return f"olivercode backlog-setup {shlex.quote(str(target))} --apply"
+
+
+def branch_wall(api: Api, slug: str) -> bool:
+    """Whether GitHub refuses a force push and a delete of the default branch, by any ruleset the repo holds. Raises SetupError, with
+    gh's words, when the rules cannot be read."""
+    if held := gh_budget.refusal("rest"):
+        raise SetupError(held)
+    branch = _rest(api, [f"repos/{slug}"]).get("default_branch")
+    if not branch:
+        raise SetupError("gh api gave no default branch")
+    return WALL_TYPES <= {r.get("type") for r in _rest(api, [f"repos/{slug}/rules/branches/{branch}"])}
+
+
+def _yes(question: str) -> bool:
+    """The owner's answer. With no terminal to ask on, the answer is no."""
+    if not sys.stdin.isatty():
+        return False
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def _wall_step(api: Api, target: Path, slug: str, apply: bool, changes: list[str], out) -> None:
+    """Step 6: show the branch rule and, on a yes, add it. A repo with a rule that already refuses both is left as it is. A plan or
+    account that cannot set rules is said once, and stops no setup."""
+    try:
+        if branch_wall(api, slug):
+            return
+        out(f"{slug} has no rule refusing a force push or delete of its default branch. The rule would be the ruleset '{WALL_NAME}': "
+            f"{' and '.join(sorted(WALL_TYPES))} on the default branch, with no pull request required, so landing a story still works.")
+        if not apply:
+            changes.append("ask to add the branch rule")
+        elif _yes("Add this rule on GitHub?"):
+            _rest(api, ["-X", "POST", f"repos/{slug}/rulesets", "--input", "-"], json.dumps(WALL_RULESET))
+            changes.append(f"added the branch rule '{WALL_NAME}'")
+        else:
+            out(f"The branch rule was not added. To add it later: {wall_restore_command(target)}")
+    except SetupError as exc:
+        out(f"The branch rule was not checked or added: {exc}. This plan or account may not allow rules. Nothing else is affected.")
+
+
 def restore_from_snapshot(api: Api, config: dict | None, snapshot_file: Path, out) -> int:
     """Set every item value back from a snapshot file a failed repair left, then check the counts. Returns the exit status."""
     try:
@@ -431,7 +481,8 @@ def _run_setup(target, apply, api, oc_root, out, restore=None) -> int:
             if done.returncode != 0:
                 raise SetupError(f"git could not set core.hooksPath: {done.stderr.strip()}. Run git -C {target} config core.hooksPath .githooks yourself.")
     _merge_step(api, owner, repo, apply, changes, out)
-    # 6. Report
+    _wall_step(api, target, f"{owner}/{repo}", apply, changes, out)
+    # 7. Report
     verdict = 0
     if apply and board:
         problems = kanban.check_baseline(gh_field_list(board), baseline)

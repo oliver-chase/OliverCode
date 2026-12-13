@@ -31,6 +31,7 @@
     "health_standards -> cmd_repo",
     "health_standards -> launcher",
     "health_standards -> storage",
+    "health_topology -> backlog_setup",
     "health_topology -> storage",
     "intake -> cmd_dispatch",
     "intake -> cmd_status",

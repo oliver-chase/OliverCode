@@ -105,6 +105,37 @@ class RemotesResolve(HealthBase):
         self.assertEqual((0, 0, 0, 1), self.check([("local", self.repo("local")), ("plain", plain)]))
 
 
+class BranchRules(HealthBase):
+    def repo(self, name, origin=None):
+        path = scratch_repo(self.root / name)
+        if origin:
+            git(path, "remote", "add", "origin", origin)
+        return path
+
+    def check(self, repos, rules, code=0):
+        def runner(args, stdin=None):
+            if code:
+                return code, "", "HTTP 403: Upgrade to GitHub Pro"
+            return 0, json.dumps({"default_branch": "main"} if args[-1].count("/") == 2 else [{"type": t} for t in rules]), ""
+        with mock.patch.object(backlog_setup.board_api, "default_runner", runner), mock.patch.object(gh_budget, "refusal", return_value=""):
+            return looked(health_topology._check_branch_rules, repos)
+
+    def test_a_gone_rule_names_the_repo_and_the_command_that_restores_it(self):
+        work = self.repo("work", origin="https://github.com/acme/work.git")
+        self.assertEqual((1, 0, 0, 0), self.check([("work", work)], ["deletion", "non_fast_forward", "pull_request"])[0])
+        result, out = self.check([("work", work)], [])
+        self.assertEqual((0, 0, 0, 1), result)
+        self.assertIn("work:", out)
+        self.assertIn("olivercode backlog-setup", out)
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], ["deletion"])[0])
+
+    def test_a_refusal_warns_once_and_a_repo_with_no_github_origin_is_passed_over(self):
+        one, two = (self.repo(n, origin=f"https://github.com/acme/{n}.git") for n in ("one", "two"))
+        result, out = self.check([("local", self.repo("local")), ("one", one), ("two", two)], [], code=1)
+        self.assertEqual((0, 0, 0, 1), result)
+        self.assertEqual(1, out.count("not checked"))
+
+
 class OversizedTracked(HealthBase):
     def repo(self, name, files):
         path = self.root / name
@@ -745,7 +776,7 @@ class UndeclaredKind(HealthBase):
 
 class BudgetLine(ScratchHome):
     def health(self, within, text):
-        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
+        still = ("_check_remotes_resolve", "_check_branch_rules","_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
         with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
                 mock.patch.object(context_budget, "report", return_value=(within, text)), \
                 mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=[]) for name in still}):

@@ -72,7 +72,7 @@ The rewrite:
 6. Push each rewritten ref with a lease on its old head, one ref at a time: `ALLOW_FORCE_PUSH=1 git push --force-with-lease=main:OLD_SHA origin main`. The pre-push Gate 1 refuses the push without `ALLOW_FORCE_PUSH=1`, and the permission policy asks the owner before any lease push.
 7. Check the remote: `git ls-remote origin main` must print NEW_SHA, and its tree must equal step 3's tree.
 
-A GitHub ruleset on the default branch can refuse step 6. Rulesets are a GitHub setting that no OliverCode code creates or reads. Only the owner's account can change one, so the owner switches the rule off for the push and back on after it, and the rewrite's story records both times. A builder never changes a ruleset.
+A GitHub ruleset on the default branch can refuse step 6. Board setup offers one ruleset that refuses a force push or delete of the default branch and asks for no pull request, and health warns when it is gone. Only the owner's account can change one, so the owner switches the rule off for the push and back on after it, and the rewrite's story records both times. A builder never changes a ruleset.
 
 After the rewrite:
 

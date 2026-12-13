@@ -44,6 +44,8 @@ class FakeGitHub:
         self.rest_fails = False
         self.create_fails = False
         self.deletes_merged = False
+        self.rulesets = [{"rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "pull_request"}]}]  # the repo's own stricter rule
+        self.rules_refused = False
 
     def uid(self, prefix):
         return f"{prefix}{next(self.counter):04d}"
@@ -110,6 +112,15 @@ class FakeGitHub:
         return self.issues[-1]["number"]
 
     def rest(self, args, stdin):
+        if any(a.endswith("/rulesets") for a in args):  # the branch rule's create, which a plan without rules refuses
+            if self.rules_refused:
+                return 1, "", "HTTP 403: Upgrade to GitHub Pro to enable this feature"
+            self.rulesets.append(json.loads(stdin))
+            return 0, "{}", ""
+        if "/rules/branches/" in args[-1]:
+            if self.rules_refused:
+                return 1, "", "HTTP 403: Upgrade to GitHub Pro to enable this feature"
+            return 0, json.dumps([r for rs in self.rulesets for r in rs["rules"]]), ""
         if "POST" in args:
             if self.create_fails:
                 return 1, "", "HTTP 500: server error"
@@ -125,7 +136,7 @@ class FakeGitHub:
             return 0, "true\n" if self.deletes_merged else "false\n", ""
         path = args[-1]
         if path.startswith("repos/") and "/issues" not in path:
-            return 0, json.dumps({"permissions": {"push": self.push}}), ""
+            return 0, json.dumps({"permissions": {"push": self.push}, "default_branch": "main"}), ""
         return 0, json.dumps([self.issues]), ""  # --paginate --slurp: one list per page
 
     def handle(self, q, v):
@@ -484,6 +495,36 @@ class TestExistingBoard(SetupCase):
         git(self.repo, "remote", "remove", "origin")
         self.assertEqual(1, self.run_setup())
         self.assertIn("no origin remote", self.text)
+
+
+class TestBranchRule(SetupCase):
+    def answer(self, yes, apply=True):
+        with mock.patch.object(backlog_setup, "_yes", return_value=yes) as asked:
+            code = self.run_setup(apply=apply)
+        return code, asked.call_count
+
+    def test_the_rule_is_shown_and_added_only_on_a_yes_and_asks_for_no_pull_request(self):
+        self.fake.rulesets = []
+        self.assertEqual((0, 0), self.answer(True, apply=False))
+        self.assertIn("non_fast_forward", self.text)
+        self.assertEqual([], self.fake.rulesets)
+        self.assertEqual((0, 1), self.answer(False))
+        self.assertEqual([], self.fake.rulesets)
+        self.assertIn("backlog-setup", self.text.split("was not added")[1])
+        self.assertEqual((0, 1), self.answer(True))
+        (rule,) = self.fake.rulesets
+        self.assertEqual({"deletion", "non_fast_forward"}, {r["type"] for r in rule["rules"]})
+        self.assertEqual(["~DEFAULT_BRANCH"], rule["conditions"]["ref_name"]["include"])
+
+    def test_a_repo_with_its_own_stricter_rule_is_left_and_not_asked(self):
+        self.assertEqual((0, 0), self.answer(True))
+        self.assertEqual(1, len(self.fake.rulesets))
+
+    def test_a_plan_that_cannot_set_rules_is_said_once_and_the_rest_of_setup_succeeds(self):
+        self.fake.rules_refused = True
+        self.assertEqual((0, 0), self.answer(True))
+        self.assertEqual(1, self.text.count("may not allow rules"))
+        self.assertTrue(self.fake.deletes_merged)
 
 
 class TestPlanning(unittest.TestCase):

@@ -80,6 +80,32 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:
     return found
 
 
+def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
+    """Each GitHub repo's default branch must be protected from a force push and a delete by a rule on GitHub, so a missed local guard
+    cannot lose work. A missing rule warns with the command that restores it. A read GitHub refuses, as on a plan with no rules, warns
+    once for the run."""
+    from lib import backlog_setup, repo_state  # noqa: PLC0415 -- backlog_setup loads the skills path, which health needs nowhere else
+    api = backlog_setup.Api()
+    found: list[Problem] = []
+    passed = 0
+    for name, path in repos:
+        slug = repo_state.origin(path) if (path / ".git").exists() else None
+        if not slug:
+            continue
+        try:
+            if backlog_setup.branch_wall(api, slug):
+                passed += 1
+            else:
+                found.append(row("WARN", f"{name}: {slug} has no GitHub rule refusing a force push or delete of its default branch. "
+                                         f"Add it: {backlog_setup.wall_restore_command(path)}"))
+        except backlog_setup.SetupError as exc:
+            found.append(row("WARN", f"branch rules were not checked ({exc}), so this plan or account may not allow them"))
+            break
+    if passed and not found:
+        found.append(row("OK", f"{passed} repo(s) protect the default branch on GitHub"))
+    return found
+
+
 def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> list[Problem]:
     """No tracked file may exceed GitHub's 100MB per-file limit: the push is rejected, and once the file is in history, deleting it
     from the tree does not fix the push."""
