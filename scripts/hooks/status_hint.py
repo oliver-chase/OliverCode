@@ -42,6 +42,9 @@ def first_shown(marker: Path) -> bool:
         return True
     return False
 
+HANDOFF_ASK = ('Reply with a short paste-ready note of the work, its state and the next step, then end with the line '
+               '"Copy this, run /clear, then paste it".')
+
 
 def owner_typed(data: dict) -> str:
     """The session id, for a prompt the owner typed in an interactive OliverCode chat, or '' for a headless build, a message the owner
@@ -186,9 +189,12 @@ def uptime(now: float) -> float:
 
 
 def handoff_note(data: dict, now: float) -> str:
-    """Recommend a handoff for a chat auto-compacted twice or a day old, repeated every six hours, for a prompt the owner typed, or '' (#2577)."""
+    """Ask for a paste-ready handoff note and a /clear, for a chat auto-compacted twice or a day old (repeated every six hours) or
+    a prompt of the owner's that asks for a handoff, or '' (#2577, #3090)."""
     if not (session := owner_typed(data)):
         return ""
+    if re.search(r"\bhand[- ]?off\b", str(data.get("prompt") or ""), re.I):
+        return HANDOFF_ASK
     count, first = 0, None
     with contextlib.suppress(OSError):
         for row in usage_sessions.rows(Path(str(data.get("transcript_path") or ""))):
@@ -204,8 +210,8 @@ def handoff_note(data: dict, now: float) -> str:
     if shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT:
         return ""
     failure_log.write_private(marker, json.dumps({"count": count, "at": now}))
-    return (f"Tell the user in one line: this chat has been summarized {count} time(s) by auto-compaction and its first entry is "
-            f"{int(age // 3600)} hours old, so detail may be lost. Recommend a handoff to a new thread.")
+    return (f"This chat has been summarized {count} time(s) by auto-compaction and its first entry is "
+            f"{int(age // 3600)} hours old, so detail may be lost. {HANDOFF_ASK}")
 
 
 def restart_note(data: dict, now: float) -> str:

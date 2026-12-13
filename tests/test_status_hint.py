@@ -137,7 +137,15 @@ class LongChat(unittest.TestCase):
         self.assertEqual("", self.handoff(6))
         self.assertIn("3 time(s)", self.handoff(7))
         self.write(0, 25)
-        self.assertIn("25 hours old", self.handoff(0, session="s2"))  # a day old with no summary
+        note = self.handoff(0, session="s2")  # a day old with no summary
+        self.assertIn("25 hours old", note)
+        self.assertIn("Copy this, run /clear, then paste it", note)
+
+    def test_handoff_note_answers_a_request_for_a_handoff_and_nothing_else_in_a_young_chat(self):
+        self.write(0, 1)
+        for prompt, asked in (("write me a handoff", True), ("hand-off please", True), ("fix the parser", False)):
+            data = {"prompt": prompt, "session_id": "s3", "transcript_path": str(self.transcript)}
+            self.assertEqual(asked, "Copy this, run /clear, then paste it" in hint.handoff_note(data, self.now), prompt)
 
     def test_restart_note_fires_once_a_day_past_the_uptime_limit(self):
         data = {"prompt": "fix the parser", "session_id": "s1"}
