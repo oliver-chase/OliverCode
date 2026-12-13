@@ -15,7 +15,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from _support import access, git, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
+from _support import access, git, recorded_writes, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
 import complete_story as cs  # noqa: E402
 from lib import gh_budget  # noqa: E402
 import log_action  # noqa: E402
@@ -257,16 +257,17 @@ class CompleteStory(unittest.TestCase):
         self.assertNotIn("def5678", posted)
 
     def test_each_write_of_a_drains_close_is_recorded_in_its_share_whether_sent_or_queued(self):  # #1693
-        stamps = Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json"
+        home = os.environ["OLIVERCODE_HOME"]
+        stamps = Path(home) / "gh-writes.json"
         with unittest.mock.patch.dict(os.environ, {gh_budget.LANE_ENV: "drain"}):
             self.assertEqual(0, self.run_it("builder-only.json", real=True)[0])
-            self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in json.loads(stamps.read_text())])  # comment, close, move and archive
+            self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in recorded_writes(home)])  # comment, close, move and archive
             stamps.unlink()
             gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
             self.run_it("builder-only.json", real=True)
         gh_budget.clear()
         gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
-        self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in json.loads(stamps.read_text())])  # the queued card write counts when replayed
+        self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in recorded_writes(home)])  # the queued card write counts when replayed
 
     def test_a_broken_paged_read_falls_back_to_the_one_issue_graphql_lookup(self):
         # The REST read fails partway and never reaches story 54, so its card comes from GraphQL (#1304).

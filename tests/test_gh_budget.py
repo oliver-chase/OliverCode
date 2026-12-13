@@ -268,7 +268,7 @@ class TestPointsReserve(Isolated):
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
         out = self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}})
         self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
-        pending = json.loads((self.home / "gh-pending.json").read_text())
+        pending = {k: v for k, v in json.loads((self.home / "gh-pending.json").read_text()).items() if k != "v"}
         self.assertEqual(["t"], list(pending), "only the REST call under its tool id is costed, and the refused GraphQL call is not")
 
 
@@ -807,6 +807,12 @@ class TestResourceHold(Isolated):
         self.assertEqual(0.0, gh_budget.blocked_until("rest"))
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"}):
             self.assertEqual({}, gh_budget.points_reading())
+
+    def test_a_window_file_that_is_not_parsed_is_set_aside_and_the_call_goes_ahead(self):
+        (self.home / "gh-calls.json").write_text("{broken")
+        self.assertEqual("", gh_budget.reserve_call())
+        self.assertEqual(1, len(list((self.home / "backups").glob("gh-calls.json.bad-*"))))
+        self.assertEqual(1, len(recorded_writes(self.home, "gh-calls.json")))
 
     def test_a_queued_write_waits_for_the_reset_then_runs_once_and_is_reported(self):
         self._graphql_out()

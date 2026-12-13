@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from _support import access, git, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
+from _support import access, git, recorded_writes, scratch_repo  # noqa: E402  isolates git and the local config from the machine's
 import log_action as la  # noqa: E402
 
 
@@ -178,8 +178,7 @@ class WritesAreCounted(unittest.TestCase):
         self.sent = self.enterContext(mock.patch.object(la.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "u", "")))
 
     def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
+        return recorded_writes(self.home)
 
     def send(self, writes):
         la.gh_api(["repos/o/r/issues/5/comments?per_page=100", "--paginate"])  # a read

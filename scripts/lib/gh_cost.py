@@ -9,12 +9,11 @@ import json
 import time
 
 try:
-    from lib import failure_log, gh_budget
-    from lib.failure_log import home
+    from lib import failure_log, gh_budget, saved_state
 except ImportError:  # loaded bare, with scripts/lib on the path
     import failure_log
     import gh_budget
-    from failure_log import home
+    import saved_state
 
 
 COST_LOG = "gh-cost.jsonl"
@@ -25,7 +24,7 @@ HOURLY_LIMIT = 5000
 def _read_rows(now: float, window: int) -> list[dict]:
     rows = []
     try:
-        for line in (home() / COST_LOG).read_text(encoding="utf-8").splitlines():
+        for line in saved_state.path(COST_LOG).read_text(encoding="utf-8").splitlines():
             try:
                 row = json.loads(line)
             except ValueError:
@@ -43,14 +42,14 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
     call. Fails open."""
     try:
         now = now or time.time()
-        path = home() / "gh-pending.json"
+        path = saved_state.path("gh-pending.json")
         left = gh_budget.points_reading(fetch, now)
         if "remaining" not in left:  # the read failed, so there is nothing to measure this call against
             return
         with failure_log.locked(path):
-            pending = {k: v for k, v in failure_log.read_json(path).items() if now - v["t"] < 600}
+            pending = {k: v for k, v in saved_state.read(path).items() if k != "v" and now - v["t"] < 600}
             pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest"), "reset": left.get("reset")}
-            failure_log.write_private(path, json.dumps(pending))
+            saved_state.write(path, pending)
     except Exception:  # noqa: BLE001 -- fail open
         pass
 
@@ -63,11 +62,11 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
     ~/.olivercode/gh-cost.jsonl, kept for 24 hours."""
     try:
         now = now or time.time()
-        path = home() / "gh-pending.json"
+        path = saved_state.path("gh-pending.json")
         with failure_log.locked(path):
-            pending = json.loads(path.read_text(encoding="utf-8"))
+            pending = saved_state.read(path)
             before = pending.pop(key)
-            failure_log.write_private(path, json.dumps(pending))
+            saved_state.write(path, pending)
         left = gh_budget.points_reading(fetch, now, fresh=True)
         if "remaining" not in left:
             return
@@ -76,7 +75,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
         points = max(0, before["remaining"] - left["remaining"]) if same and gh_budget._guard().spends_points(command) else 0
         rest = max(0, before["rest"] - left["rest"]) if same and before.get("rest") is not None and left.get("rest") is not None else 0
         row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
-        log = home() / COST_LOG
+        log = saved_state.path(COST_LOG)
         with failure_log.locked(log):
             try:
                 lines = log.read_text(encoding="utf-8").splitlines()
@@ -89,7 +88,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
             if stale:  # the oldest line is over 25 hours old, so rewrite without old ones
                 lines = [json.dumps(r) for r in _read_rows(now, COST_KEEP)]
                 failure_log.write_private(log, "".join(l + "\n" for l in lines))
-            failure_log.append_private(log, json.dumps(row) + "\n")
+            saved_state.append(log, row)
     except Exception:  # noqa: BLE001 -- fail open
         pass
 

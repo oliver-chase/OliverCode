@@ -77,8 +77,17 @@ def read_claims() -> dict:
     return claims
 
 
+def saved_list(path: Path, key: str) -> list:
+    """The list a window file or board copy holds under KEY. A file from before the version is a bare list and reads as it is."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    return data if isinstance(data, list) else saved_state.read(path).get(key, [])
+
+
 def _state() -> dict:
-    return failure_log.read_json(home() / "gh-limit.json")
+    return saved_state.read(saved_state.path("gh-limit.json"))
 
 
 RESOURCES = ("rest", "graphql")
@@ -147,12 +156,12 @@ def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str,
         state[name] = max(until, blocked_until(name, state))
         held = max(held, state[name])
     state.update({"seen": now, "by": who})
-    with failure_log.locked(home() / "gh-limit.json"):
+    with failure_log.locked(saved_state.path("gh-limit.json")):
         # the file is read again under the lock, so a limit another agent noted meanwhile keeps its longer hold
         latest = _state()
         for name in RESOURCES:
             state[name] = max(float(state.get(name, 0)), float(latest.get(name, 0)))
-        failure_log.write_private(home() / "gh-limit.json", json.dumps(state) + "\n")
+        saved_state.write(saved_state.path("gh-limit.json"), state)
     return held
 
 
@@ -321,7 +330,7 @@ def _replay(run) -> str:
             lines.append(f"kept: {cmd} ({err.splitlines()[-1][:100] if err else 'failed'})")
     moved = f", {owned} moved to the owner queue" if owned else ""
     report = f"{sent} of {len(rows)} queued gh command(s) written{moved}.\n" + "\n".join(lines)
-    failure_log.write_private(home() / QUEUE_REPORT, report + "\n")
+    failure_log.write_private(saved_state.path(QUEUE_REPORT), report + "\n")
     return report
 
 
@@ -336,29 +345,19 @@ def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count
     share or the burst.
     shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
     code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
-    with open(home() / name, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            try:
-                stamps = sorted(t for t in json.loads(fh.read() or "[]") if now - t < window)
-            except ValueError:
-                stamps = []
-            mine = [t for t in stamps if isinstance(t, int)]
-            recent = [t for t in stamps if now - t < 60]
-            full = [(held[len(held) + count - most - 1] + span, len(held), kind)
-                    for held, most, span, kind in ((stamps, cap, window, "cap"), (mine, share, window, "share"), (recent, burst, 60, "minute"))
-                    if most and len(held) + count > most]
-            if full:
-                return max(full, key=lambda stop: stop[0])
-            stamps += [int(now) if share else float(now)] * count
-            fh.seek(0)
-            fh.truncate()
-            fh.write(json.dumps(stamps))
-            fh.flush()
-            return 0.0, 0, ""
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    path = saved_state.path(name)
+    with failure_log.locked(path):
+        stamps = sorted(t for t in saved_list(path, "t") if now - t < window)
+        mine = [t for t in stamps if isinstance(t, int)]
+        recent = [t for t in stamps if now - t < 60]
+        full = [(held[len(held) + count - most - 1] + span, len(held), kind)
+                for held, most, span, kind in ((stamps, cap, window, "cap"), (mine, share, window, "share"), (recent, burst, 60, "minute"))
+                if most and len(held) + count > most]
+        if full:
+            return max(full, key=lambda stop: stop[0])
+        stamps += [int(now) if share else float(now)] * count
+        saved_state.write(path, {"t": stamps})
+        return 0.0, 0, ""
 
 
 def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> str:
@@ -436,8 +435,8 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     allows the call. OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all, so a test or offline run uses only the saved reading.
     Fails open."""
     now = now or time.time()
-    path = home() / "gh-points.json"
-    saved = failure_log.read_json(path)
+    path = saved_state.path("gh-points.json")
+    saved = saved_state.read(path)
     recent = now - saved.get("at", 0) <= POINTS_TTL
     if os.environ.get("OLIVERCODE_GH_PROBE", "1") == "0":
         return saved if recent else {}
@@ -448,7 +447,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     except Exception:  # noqa: BLE001 -- fail open: the last reading if it is under a minute old, else nothing to refuse on
         return saved if recent else {}
     try:
-        failure_log.write_private(path, json.dumps(data))
+        saved_state.write(path, data)
     except OSError:
         pass
     return data

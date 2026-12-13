@@ -9,21 +9,20 @@ Standard library only.
 from __future__ import annotations
 
 import fcntl
-import json
-import os
 import time
 from pathlib import Path
 
 try:
-    from lib import gh_budget
+    from lib import gh_budget, saved_state
 except ImportError:  # loaded bare, with scripts/lib on the path (batch_project.py and check_board_hygiene.py)
     import gh_budget
+    import saved_state
 
 FRESH_SECONDS = 600
 
 
 def _path(owner: str, number) -> Path:
-    return gh_budget.home() / f"board-{owner}-{number}.json"
+    return saved_state.path(f"board-{owner}-{number}.json")
 
 
 def _fresh(path: Path) -> bool:
@@ -37,16 +36,14 @@ def read(owner: str, number, fetch, use_cache: bool = True) -> list:
     """The board's items: the shared copy when under ten minutes old, else one locked refresh through `fetch`."""
     path = _path(owner, number)
     if use_cache and _fresh(path):
-        return json.loads(path.read_text(encoding="utf-8"))
+        return gh_budget.saved_list(path, "items")
     gh_budget.home().mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # a second agent waits here, then reads what the first one fetched
         if use_cache and _fresh(path):
-            return json.loads(path.read_text(encoding="utf-8"))
+            return gh_budget.saved_list(path, "items")
         items = fetch()
-        whole = path.with_suffix(".tmp")  # a lock-free reader must never see a half-written file, so swap it in whole
-        whole.write_text(json.dumps(items), encoding="utf-8")
-        os.replace(whole, path)
+        saved_state.write(path, {"items": items})  # swapped in whole, so a lock-free reader never sees half a file
         return items
 
 

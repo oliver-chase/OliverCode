@@ -1,7 +1,7 @@
 """Whether GitHub has archived a repo, so no command or hook touches it.
 
 An archived repo accepts no push, so a commit made there can never leave the machine. `archived(path)` asks GitHub once per repo and remembers the answer for a day in
-~/.olivercode/repo-state.json (gh_budget.home(), the folder the other shared state uses). A repo with no
+~/.olivercode/repo-state.json (the saved state folder). A repo with no
 GitHub origin, and any failure to ask (offline, auth, rate limit), answers None and is not remembered, so
 the helper fails open and never blocks work on its own trouble. Standard library only.
 """
@@ -18,11 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from lib import failure_log, gh_budget, gitfiles
+    from lib import gitfiles, saved_state
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
-    import failure_log  # type: ignore[no-redef]
-    import gh_budget  # type: ignore[no-redef]
     import gitfiles  # type: ignore[no-redef]
+    import saved_state  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
@@ -46,14 +45,14 @@ def origin(repo_path: Path | str, *, timeout: float = 1.5, any_host: bool = Fals
 
 
 def _cache() -> dict:
-    return failure_log.read_json(gh_budget.home() / FILE)
+    return saved_state.read(saved_state.path(FILE))
 
 
 def _remember(slug: str, state: str, now: float) -> None:
     try:
         entries = _cache()
         entries[slug] = {"state": state, "at": now}
-        failure_log.write_private(gh_budget.home() / FILE, json.dumps(entries) + "\n")
+        saved_state.write(saved_state.path(FILE), entries)
     except OSError:
         pass  # an unwritable cache only costs the next call another lookup
 

@@ -106,10 +106,11 @@ def access(args, push=True):
     return None
 
 
-def recorded_writes(home):
+def recorded_writes(home, name="gh-writes.json"):
     """The stamps of the GitHub writes recorded in the OliverCode `home` (gh-writes.json), or [] when none were."""
-    path = Path(home) / "gh-writes.json"
-    return json.loads(path.read_text()) if path.exists() else []
+    path = Path(home) / name
+    data = json.loads(path.read_text()) if path.exists() else []
+    return data["t"] if isinstance(data, dict) else data  # a file from before the version is a bare list
 
 
 def quiet(fn, *args, **kwargs):
