@@ -37,7 +37,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, standard, usage_sessions, validated
+from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -586,14 +586,22 @@ def cleanup(wt: Path) -> list[str]:
     if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
     lines = []
+    landed = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
     gone = gitfiles.run(main, "worktree", "remove", str(wt))
     lines.append(f"Removed worktree {wt}." if gone.returncode == 0 else f"Kept {wt}: {gone.stderr.strip()[:100]}")
     if gone.returncode != 0 or not branch or branch in {"main", "master", "develop"}:
         return lines
     if gitfiles.run(main, "branch", "-D", branch).returncode == 0:
         lines.append(f"Deleted local branch {branch}.")
-    if gitfiles.run(main, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
-        done = gitfiles.run(main, "push", "origin", "--delete", branch)
+    listed = gitfiles.run(main, "ls-remote", "--heads", "origin", branch).stdout.split()
+    if listed:
+        sha = listed[0]
+        default = f"origin/{agent_loop.default_branch(main)}"
+        if sha != landed and (gitfiles.run(main, "cat-file", "-e", f"{sha}^{{commit}}").returncode
+                              or not placement.held_by_default(main, sha, default)):
+            lines.append(f"Remote branch {branch} kept: it holds commits that are not on {default}.")
+            return lines
+        done = gitfiles.run(main, "push", f"--force-with-lease=refs/heads/{branch}:{sha}", "origin", "--delete", branch)
         lines.append(f"Deleted remote branch {branch}." if done.returncode == 0 else f"Remote branch {branch} stays: {done.stderr.strip()[:100]}")
     return lines
 

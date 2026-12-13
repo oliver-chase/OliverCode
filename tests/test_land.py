@@ -641,6 +641,18 @@ class TestCleanup(Base):
         self.assertIn("Removed worktree", out)
         self.assertIn("Deleted remote branch story/9", out)
 
+    def test_an_origin_branch_with_a_commit_the_land_did_not_start_from_is_kept(self):
+        other = self.root / "other"
+        git(self.root, "clone", "-q", str(self.root / "origin.git"), str(other))
+        git(other, "checkout", "-q", "story/9")
+        (other / "theirs.txt").write_text("x")
+        git(other, "add", ".")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "Work from elsewhere")
+        git(other, "push", "-q", "origin", "story/9")
+        out = self.landed()
+        self.assertIn("Remote branch story/9 kept", out)
+        self.assertIn("story/9", git(self.main, "ls-remote", "--heads", "origin").stdout)
+
     def test_a_worktree_with_uncommitted_files_is_refused_before_anything_lands_and_names_them(self):
         with mock.patch.object(cmd_land, "_validates", return_value=True):
             (self.wt / "c.txt").write_text("c")

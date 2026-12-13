@@ -214,6 +214,7 @@ class TestRepoStandards(unittest.TestCase):
         with mock.patch.object(placement, "_open_pr", return_value=False):
             _, out = self.check()
         self.assertIn(f"story/9-stray (safe to delete: its changes are on {self.branch})", out)
+        self.assertIn("git push origin --delete only story/9-stray; ask the owner about any branch not marked safe", out)
         self.assertEqual(len(self.REQUIREMENTS), result[1])
 
     def test_a_branch_check_that_cannot_reach_origin_is_skipped_and_not_passed(self):
