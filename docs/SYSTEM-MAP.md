@@ -407,3 +407,87 @@ Every other refusal stays. A stage only moves a guard's reading to the one reade
 | reset_guard, archived_guard | 22 + 10 | 62 + 45 |
 | pretool_guard, agent_loop | 13 + 9 | 19 |
 | **Total** | **880** | **1090** |
+
+## Transcript reading
+
+Source: every `.py` file under `scripts` and `skills` that opens a Claude Code transcript (`~/.claude/projects/*/ID.jsonl` and its `subagents/` folder) or reads a row of one, read from the code as it is, and a timing of the three hooks that read one. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3031 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
+
+`usage_sessions.py` already holds the line reader (`rows`, `json_objects`, `messages`, `_reply_in`), the file finder (`transcript`, `_recent`, `_session`), the rates and the two sums. It is the one module and keeps its name: eleven files import it. What is left is what each place still knows about the format itself: its own `json.loads` of a line, its own test for the shape of a row, and its own glob for a subagent folder. A change in the format is fixed in five of these places today, not one.
+
+**The one module** is `usage_sessions` with these added, each a plain function on one row or one path:
+- `reply_in(line)`, public: the cheap `"usage"` test, then (time, message, folder). `_chat_calls`, `day_spend`, `messages` and `_chat_lines` call it. It takes `chats_only`, which skips `isSidechain` and `sdk-cli` rows, as `_chat_calls` does.
+- `compaction(row)`: (trigger, tokens before, uuid) for a `compact_boundary` row, else None. `_chat_calls` and `handoff_note` call it.
+- `typed(row)`: the text blocks of a user row that is not `isMeta`. `model_guard.owner_text` calls it and keeps `from_owner`, which is a rule about words and stays in the hook.
+- `blocks(row)`: the content blocks of a row. `_transcript_blocks` and the `tool_result` loop in `_helpers_running` call it.
+- `agent_events(row)`: what `track_agents` reads today (`async_launched`, `resumedAgentId`, `task_id`, `<task-notification>`), moved from `process_table`, which keeps the process table.
+- `epoch(row)`: the row's time, from `iso_epoch(row["timestamp"])` with its four errors caught once. `handoff_note`, `track_agents` and `_chat_calls` call it.
+- `subagents(path)` and `recent(projects, since)`, public: the one glob for a subagent file and the one walk of the folder. `session_of(path)` is `_session` made public, so `report_days` stops calling `_recent`, `_session` and `messages` by their private names.
+
+**Hooks stay fast.** Measured today with the command `time -p python3 scripts/hooks/HOOK.py < INPUT.json`, three runs each, on one synthetic transcript of 30,000 assistant lines and 300 owner messages (21.6 MB, in a scratch home, so no real state is read or written):
+
+| Hook | Reads | Seconds today |
+|---|---|---|
+| `early-stop-guard.py` (Stop) | newest first, to the owner's last message | 0.04 |
+| `status_hint.py` (UserPromptSubmit) | `handoff_note`: the whole file; `day_spend`: new bytes only, 0.5 s cap (`SPEND_SECONDS`) | 0.15 |
+| `pretool_guard.py` (Agent call) | `owner_messages`: the whole file; `_helpers_running` reads the chat file and each helper file | 0.24 |
+
+Each stage that moves a hook's reading repeats the same command on the same input and states the three seconds in its commit message. The stage fails when a hook takes more than 0.05 s longer, or `early-stop-guard` stops reading newest first. The one module keeps three things that make today's times: the `"usage"` and `"compact_boundary"` substring test before any `json.loads`, `newest_first` for the Stop hook, and the byte offset `day_spend` saves. Neither a helper start nor a prompt reads more than it does now.
+
+**Places that read a transcript**, one row each, with the lines of code (whole functions, `ast`) and the test that covers each today.
+
+| Place | Reads for | Own parse today | Lines | Test today |
+|---|---|---|---|---|
+| `usage_sessions` | the module: `rows`, `messages`, `_reply_in`, `usage_between`, `_recent`, `split_in`, `day_spend` | none: it is the reader | 180 | `test_usage_sessions.py` (62 of 92) |
+| `model_guard.owner_text`, `owner_messages` | the owner's typed words, for the model guard and `pretool_guard` | the shape of a user row | 12 | `test_model_guard.py` (7 of 83) |
+| `early-stop-guard._current_turn`, `_transcript_blocks`, `_refused_calls` | the current turn, and which tool calls were refused | content blocks and `tool_result` | 36 | `test_early_stop_guard.py` (201, all cases run the hook on a written transcript) |
+| `pretool_guard._helpers_running` | helpers still running, from the chat file and `subagents/agent-*.jsonl` | `tool_use_id` in a user row, its own glob | 25 | `test_helper_guard.py` (147) |
+| `status_hint.handoff_note` | auto-compactions and the first row's age | `compact_boundary`, `timestamp` | 21 | `test_status_hint.py` (32 of 319) |
+| `status_hint` spend (`day_spend` call) | the day's spend, new bytes only | none: calls the module | 0 | `test_status_hint.py`, `test_usage_sessions.py` |
+| `health_chat._chat_calls`, `_chat_summaries`, `_chat_starts` | chats that passed the context limit or were summarized | its own `json.loads`, `isSidechain`, `sdk-cli`, `compactMetadata`, `fromisoformat`, `glob("*/*.jsonl")` | 69 | `test_health_checks.py` (81, the `Transcripts`, `AutoCompact` and `ChatStart` classes) |
+| `process_table.track_agents` | background agents a transcript still runs | `toolUseResult`, `<task-notification>` | 23 | `test_helper_guard.py` only; `test_process_table.py` has no case |
+| `cmd_land.log_chat_build` | token rows of a chat landing | its own `rglob("*/subagents/*.jsonl")` | 28 | `test_land.py` (31) |
+| `slowdowns._run_usage` | tokens of a scheduled task's run | its own `glob("subagents/**/*.jsonl")` | 10 | none |
+| `agent_loop.timed_out` | tokens of a run that timed out | none: calls `usage_between` | 6 | `test_agent_loop.py` (7) |
+| `report_days._chat_lines` | each chat's tokens and dollars | `_recent`, `_session`, `messages` by private name, its own sum and `seen` set | 33 | none |
+| `cmd_status.window_split` | each window's chat usage | none: calls `split_in` | 0 | `test_status.py` (11) |
+
+Not readers: `storage` names `~/.claude/projects` to size and list it, and `cmd_install`, `memory_guard` and `first_run_check.sh` name the folder as a path or in a pattern. None opens a transcript. `scripts/lib/health_chat.py` imports `TOKENS`, which is a constant and stays.
+
+**Stages.** Every place above that reads has a row.
+
+| Stage | File | Function | Change | Test |
+|---|---|---|---|---|
+| 1 The format | usage_sessions | `_reply_in`, `_recent`, `_session`; new `compaction`, `typed`, `blocks`, `epoch`, `subagents` | Make the three public; add the five, each on one row or path; `reply_in` takes `chats_only` | tests/test_usage_sessions.py |
+| 2 The hooks | model_guard | `owner_text`, `owner_messages` | `owner_text` calls `typed` and keeps `from_owner` | tests/test_model_guard.py |
+| 2 The hooks | early-stop-guard | `_current_turn`, `_transcript_blocks`, `_refused_calls` | `_transcript_blocks` calls `blocks`; the Stop turn still reads newest first | tests/test_early_stop_guard.py |
+| 2 The hooks | pretool_guard | `_helpers_running` | Find the files with `subagents` and read the `tool_result` ids from `blocks` | tests/test_helper_guard.py |
+| 2 The hooks | status_hint | `handoff_note` | Call `compaction` and `epoch` | tests/test_status_hint.py |
+| 3 Health and agents | health_chat | `_chat_calls`, `_chat_summaries`, `_chat_starts` | `_chat_calls` calls `recent`, `reply_in(chats_only=True)` and `compaction`; its own parse goes | tests/test_health_checks.py |
+| 3 Health and agents | usage_sessions, process_table | `track_agents` | Move to `agent_events` in `usage_sessions`; `pretool_guard` calls it there | tests/test_helper_guard.py |
+| 4 Spend | slowdowns, cmd_land | `_run_usage`, `log_chat_build` | Both call `subagents`; one glob | tests/test_land.py |
+| 4 Spend | report_days | `_chat_lines` | Call `recent`, `session_of` and `reply_in` by public name | tests/test_status.py |
+| 4 Spend | usage_sessions | `messages`, `usage_between`, `split_in`, `day_spend` | `day_spend` and `messages` share `reply_in`; no second `json.loads` of a line | tests/test_usage_sessions.py |
+
+Stage 1 comes first and adds code. Stages 2, 3 and 4 each remove a place's own parse, and each states the three hook seconds in its commit message. `agent_loop.timed_out` and `cmd_status.window_split` call the module already and have no row.
+
+**One set of tests.** `tests/test_usage_sessions.py` stays, and gains one table, `LINES`: a real-shaped transcript line and what each of `reply_in`, `compaction`, `typed`, `blocks`, `agent_events` and `epoch` gives for it. Rows: an assistant reply with usage, one with no usage, one still being written, a sidechain reply, an `sdk-cli` reply, a typed user message, a user message of text blocks, a `tool_result`, an `isMeta` row, an auto and a manual `compact_boundary`, `async_launched`, a resumed agent, `TaskStop`, a `<task-notification>`, and a time with `Z` and one with none. The hook tests keep what the hook does with the words.
+
+| Case that goes | Kept row in `LINES` |
+|---|---|
+| `test_model_guard`: the model the owner names is allowed; injected text that names opus does not unlock it | typed message, `isMeta` row, `tool_result` |
+| `test_early_stop_guard`: a question from an earlier turn does not count | typed message, which ends the turn |
+| `test_helper_guard`: a finished or stopped helper frees the chat, a resumed one counts | `async_launched`, `TaskStop`, resumed agent, `<task-notification>` |
+| `test_health_checks`: the `Transcripts` rows for a sidechain, a headless run and a repeated message id | sidechain reply, `sdk-cli` reply, reply with usage |
+| `test_land`: two stories of one session count each message once | stays: it pins `usage_between` and the span, not a row |
+
+A stage deletes a case only after the row that covers it passes. `report_days._chat_lines` and `slowdowns._run_usage` have no test today. The stage that moves them adds one row to the `usage_sessions` table, not a test file.
+
+**Lines today**, counted as the table above counts them. Each later stage reports the change, and stage 4 reports the total again.
+
+| | Code | Tests |
+|---|---|---|
+| usage_sessions | 180 | 62 (`test_usage_sessions.py`) |
+| model_guard, early-stop-guard, pretool_guard, status_hint | 12 + 36 + 25 + 21 | 7 + 201 + 147 + 32 |
+| health_chat, process_table | 69 + 23 | 81 + 0 |
+| cmd_land, slowdowns, agent_loop, report_days, cmd_status | 28 + 10 + 6 + 33 + 0 | 31 + 0 + 7 + 0 + 11 |
+| **Total** | **443** | **579** |
