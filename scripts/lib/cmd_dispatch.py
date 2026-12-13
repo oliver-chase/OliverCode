@@ -136,6 +136,7 @@ def _functions(path: Path, body: str) -> list[tuple[str, str]]:
 
 def _callers(repo: Path, name: str, skip: str) -> list[str]:
     """Up to CALLERS_PER_FUNCTION `file:line: code` lines in the repo that call the function, not counting its own definition."""
+    module = Path(skip).stem
     try:
         ran = subprocess.run(["git", "-C", str(repo), "grep", "-n", "-E", rf"(^|[^A-Za-z0-9_]){name}\(", "--", "*.py"], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -144,9 +145,10 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
     for line in ran.stdout.splitlines():
         if re.search(rf"def {re.escape(name)}\b", line) or line.startswith(skip + ":"):
             continue
-        # Drop hits for a name that is a method of another object (e.g., json.load when searching for load)
+        # a hit on another object's method (json.load for load) is dropped; module.name stays when that module is the one defining it
         parts = line.split(":", 2)
-        if len(parts) >= 3 and re.search(rf"\.{re.escape(name)}\(", parts[2]):
+        if len(parts) >= 3 and (dotted := re.findall(rf"([A-Za-z0-9_.]*)\.{re.escape(name)}\(", parts[2])) \
+                and not any(owner.rsplit(".", 1)[-1] == module for owner in dotted):
             continue
         found.append(line)
     return found[:CALLERS_PER_FUNCTION]
@@ -189,7 +191,7 @@ def file_excerpts(body: str, repo) -> str:
             continue
         text = (repo / rel).read_text("utf-8", "replace") if (repo / rel).is_file() else ""
         for name, source in _functions(repo / rel, body):
-            if total > EXCERPT_CHARS:  # the budget is full, so no further grep for callers or tests
+            if total >= EXCERPT_CHARS:  # the budget is full, so no further grep for callers or tests
                 continue
             callers = _callers(repo, name, rel)
             tests = _referencing_tests(repo, name) if total + len(callers) * 20 <= EXCERPT_CHARS else []
@@ -208,12 +210,10 @@ def file_excerpts(body: str, repo) -> str:
                 if left_out > 0:
                     tested += f"\n  ({left_out} more tests reference this function)"
             part = f"{rel}: {name}\n```python\n{source}\n```" + called + tested
-            parts.append(part)
-            total += len(part)
-    for part in parts:
-        if len(out) + len(part) > EXCERPT_CHARS:
-            break
-        out += part + "\n\n"
+            if total + len(part) <= EXCERPT_CHARS:  # a part too large for what is left is skipped alone, and the smaller ones after it still appear
+                parts.append(part)
+                total += len(part)
+    out = "".join(part + "\n\n" for part in parts)
     rows = map_rows(body, repo)
     sections = []
     if out:
@@ -246,9 +246,8 @@ ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine chan
 
 def read_claim(slug: str, n: int, now: float) -> str:
     """'held by NAME' for a claim under CLAIM_HOURS old, else ''."""
-    path = gh_budget.home() / "dispatch-claims.json"
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
-    with failure_log.locked(path):
+    with failure_log.locked(gh_budget.claims_path()):
         claims = gh_budget.read_claims()
     mine = claims.get(key) or {}
     return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
@@ -256,7 +255,7 @@ def read_claim(slug: str, n: int, now: float) -> str:
 
 def write_claim(slug: str, n: int, now: float, agent: str, owed: bool = False) -> None:
     """Record a claim for that agent. `owed` marks that release comment is still pending."""
-    path = gh_budget.home() / "dispatch-claims.json"
+    path = gh_budget.claims_path()
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
     with failure_log.locked(path):
         claims = gh_budget.read_claims()
@@ -270,7 +269,7 @@ def write_claim(slug: str, n: int, now: float, agent: str, owed: bool = False) -
 
 def clear_claim(slug: str, n: int) -> None:
     """Drop a local claim."""
-    path = gh_budget.home() / "dispatch-claims.json"
+    path = gh_budget.claims_path()
     key = f"{slug}#{n}"
     with failure_log.locked(path):
         claims = gh_budget.read_claims()

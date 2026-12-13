@@ -146,7 +146,7 @@ class TestRunReport(unittest.TestCase):  # #1662
 
     def record(self, **extra) -> dict:
         repos = [{"slug": f"o/{n}", "name": n, "path": f"/x/{n}", "why": "", "landed": 0} for n in ("a", "b")]
-        return {"start": self.START, "ended": self.START + 3600, "why": "Every repo is done.", "goal": "", "release": "", "cap": 100.0, "spent": 2.5,
+        return {"start": self.START, "ended": self.START + 3600, "why": "Every repo is done.", "goal": "", "cap": 100.0, "spent": 2.5,
                 "partial": False, "cap_reached": False, "repos": repos, **extra}
 
     def log(self) -> list[dict]:
@@ -212,7 +212,7 @@ class TestRunReport(unittest.TestCase):  # #1662
         boards = self.boards()
         boards["o/a"][0][0]["title"] = f"Mail {address} today"
         boards["o/a"][0][1]["title"] = "x" * 50 + " " + secret
-        record = self.record(goal="password: hunter2", release=f"ask {address}")
+        record = self.record(goal="password: hunter2")
         text = self.report(record, boards=boards, queued=[{"id": 1, "step": f"Use {secret}", "after": "token=abc123"}], changes=[f"links: {address}"])
         for leaked in (address, secret, secret[:12], "hunter2", "abc123"):
             self.assertNotIn(leaked, text)
@@ -220,6 +220,16 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertNotIn("|", text)
         self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", temp_dir(self)))  # #1863: no pattern file withholds the values and the report still finishes
         self.assertNotIn(address, self.report(record, boards=boards, changes=[f"links: {address}"]))
+
+    def test_the_totals_are_whole_when_every_session_recorded_and_keep_awake_shows_time_only(self):
+        sessions = {"time": [60.0], "tokens": [100], "dollars": [0.5]}
+        parts = {key: dict(sessions) for key in ("chats", "builders", "readers", "overhead")}
+        parts["keep-awake"] = {"time": [3600.0], "tokens": [], "dollars": []}
+        lines = cmd_status.split_lines(parts, "")
+        self.assertIn("- All parts: time 4 minutes, tokens 400 tokens, dollars $2.00.", lines)
+        self.assertEqual(["- Keep-awake: time 60 minutes."], [l for l in lines if l.startswith("- Keep-awake")])
+        self.assertNotIn("partial", "\n".join(lines))
+        self.assertNotIn("unknown", "\n".join(lines))
 
     def test_the_board_read_marks_why_each_story_is_held_and_leaves_epics_out(self):
         issues = [{"number": 1, "body": "Work type: Epic", "labels": [{"name": "epic"}]},
@@ -289,14 +299,14 @@ class TestReportDays(HomeCase):
         self.assertEqual(1, report_days.command_report(["--days", "0"]))
         self.assertEqual(1, report_days.command_report(["bad"]))
         now = 1_765_000_000.0
-        days = [report_days.day_of(now - 86400 * n) for n in (1, 2)]
-        report_days.failure_log.write_private(report_days.path(),
-                                              report_days.json.dumps({days[0]: {"completed": 9}}))
+        days = [report_days.day_of(now - 86400 * n) for n in (1, 2, 3)]
+        known = {"completed": 9, "added": 1, "not_planned": 0}
+        report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: known, days[2]: {**known, "added": None}}))
         with mock.patch.object(report_days, "time", mock.Mock(time=lambda: now)), \
                 mock.patch.object(report_days, "save_day", return_value={}) as save, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(0, report_days.command_report(["--days", "2"]))
-        save.assert_called_once_with(days[1])
+            self.assertEqual(0, report_days.command_report(["--days", "3"]))
+        self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the unsaved day and the one saved while GitHub was unreadable
 
 
 if __name__ == "__main__":

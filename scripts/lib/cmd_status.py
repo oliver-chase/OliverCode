@@ -821,16 +821,17 @@ dollar_words = _dollar_words  # the public name for status_hint.py, which is out
 
 def split_lines(parts: dict, why: str) -> list[str]:
     """One line for each of PARTS, then their sum, whose time leaves out keep-awake's. WHY says why chats are unknown, or is ''."""
-    lines, whole = [], together(list(parts.values()))
-    # held time is the run's own clock, which overlaps the sessions' working time, so it is not added to theirs
-    whole["time"] = together([part for key, part in parts.items() if key != "keep-awake"])["time"]
+    # held time is the run's own clock, which overlaps the sessions' working time, and it records no tokens or dollars, so the sum leaves it out
+    lines, whole = [], together([part for key, part in parts.items() if key != "keep-awake"])
     for name, part in [*((PARTS[key], parts[key]) for key in PARTS), ("All parts", whole)]:
+        if name == PARTS["keep-awake"]:
+            lines.append(f"- {name}: time {_figure(part['time'], lambda seconds: minutes(seconds) if seconds else 'none held')}.")
+            continue
         dollars = _figure(part["dollars"], _dollar_words)
         if name == PARTS["chats"] and dollars != "unknown":
             dollars += f" estimated at the rates of {usage_sessions.RATES_DATE}"
-        clock = minutes if name != PARTS["keep-awake"] else lambda seconds: minutes(seconds) if seconds else "none held"
         because = f" Chats are unknown because {why}." if why and name == PARTS["chats"] else ""
-        lines.append(f"- {name}: time {_figure(part['time'], clock)}, tokens {_figure(part['tokens'], token_words)}, dollars {dollars}.{because}")
+        lines.append(f"- {name}: time {_figure(part['time'], minutes)}, tokens {_figure(part['tokens'], token_words)}, dollars {dollars}.{because}")
     return lines
 
 
@@ -923,8 +924,8 @@ def _run_facts(rows: list[dict]) -> dict:
 
 
 def _record_lines(repo: dict) -> list[str]:
-    """The rewrites, epic closes and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked. A step
-    that makes one records it in the repo's entry: `rewrites` [{story, what}], `epics_closed` [{story}] and `changes` [{story, field, old, new}], each with
+    """The rewrites and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked. A step
+    that makes one records it in the repo's entry: `rewrites` [{story, what}] and `changes` [{story, field, old, new}], each with
     `checked` true once the run read the result back."""
     def mark(item: dict) -> str:
         return "" if item.get("checked") is True else " (unverified)"
@@ -933,7 +934,6 @@ def _record_lines(repo: dict) -> list[str]:
         return "unknown" if item.get(key) is None else _safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end
 
     lines = [f"- Rewrote #{value(i, 'story')}: {_safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
-    lines += [f"- Closed epic #{value(i, 'story')}{mark(i)}." for i in repo.get("epics_closed") or []]
     return lines + [f"- Changed {value(i, 'field')} on #{value(i, 'story')} from {value(i, 'old')} to {value(i, 'new')}{mark(i)}." for i in repo.get("changes") or []]
 
 
@@ -1025,9 +1025,6 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
                 title = f" {_safe(by_number[n].get('title'), 60)}"
                 waits = ", ".join(f"#{i['number']}" for i in issues if int(n) in i["blocked_by"]) or "no open story names it as a blocker"
             lines.append(f"- {slug}#{n}{title}: the run skipped it as owner-gated. Waits on it: {waits}. Recommendation: unknown.")
-    if record.get("release"):
-        lines.append(f"- A release was allowed at the start: {_sentence(_safe(record['release']))} The run releases nothing, so the release waits on you. "
-                     "Whether it is ready is unverified. Recommendation: unknown.")
     if any(facts.get(r["slug"]) is None for r in record["repos"]):
         lines.append("- Skipped owner-gated stories: unknown, because the run log could not be read.")
     if any(len(group) > 1 for group in groups.values()):
@@ -1154,7 +1151,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     if notes := [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]:
         lines += ["", "## Limits", "", *(f"- {n}" for n in notes)]
     lines += ["", "## What changed on the computer", ""]
-    stated = [f"- {_sentence(_safe(line))}" for line in record.get("computer") or []]
+    stated = []
     if changes is None:
         stated.append("- Maintenance changes: unknown, because the maintenance log could not be read.")
     elif changes:

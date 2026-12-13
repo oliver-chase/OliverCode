@@ -83,7 +83,8 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("| scripts | The helper scripts |", out)  # the folder's map row beside the code (#2450)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
-        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:
+        fits = len(cmd_dispatch.file_excerpts("Fix build_thing.\n\nFiles area: scripts/thing.py", repo).split("\n\n")[1])  # the first part alone
+        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", fits), spy as callers:
             cmd_dispatch.file_excerpts(body, repo)
         self.assertEqual(1, callers.call_count)  # a full budget stops the grep for the rest
 
@@ -104,6 +105,18 @@ class TestFileExcerpts(unittest.TestCase):
         callers = cmd_dispatch._callers(repo, "build_thing", "scripts/thing.py")
         self.assertTrue(any("caller.py" in c for c in callers), "Should find build_thing caller")
         self.assertFalse(any("loader.py" in c for c in callers), "Should not find loader.py with json.load")
+        (repo / "scripts" / "qualified.py").write_text("import thing\nresult = thing.build_thing(5)\n", encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "qualified caller")
+        self.assertTrue(any("qualified.py" in c for c in cmd_dispatch._callers(repo, "build_thing", "scripts/thing.py")))  # module.name, the defining module
+
+    def test_an_oversized_part_is_skipped_and_the_smaller_ones_still_appear(self):
+        repo = self.make_repo()
+        (repo / "scripts" / "thing.py").write_text("def big():\n" + "".join(f"    x{i} = {i}\n" for i in range(200)) + "\n\ndef build_thing(x):\n    return x + 1\n", encoding="utf-8")
+        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1000):
+            out = cmd_dispatch.file_excerpts("Fix big and build_thing.\n\nFiles area: scripts/thing.py", repo)
+        self.assertIn("def build_thing(x):", out)
+        self.assertNotIn("x199 = 199", out)
 
     def test_referencing_tests_finds_test_functions_that_use_the_name(self):
         repo = self.make_repo()

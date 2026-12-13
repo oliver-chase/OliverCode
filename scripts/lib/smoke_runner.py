@@ -405,7 +405,8 @@ def main(argv: list[str]) -> int:
         slow = sorted((n for n in now if not scope or n in scope), key=lambda n: -now[n])[:3]
         parts = [f"{n} {now[n]:.0f}s" + (f" ({before[n]:.0f}s earlier)" if n in before else "")
                  for n in slow]
-        print("  slowest " + ", ".join(parts))
+        if parts:
+            print("  slowest " + ", ".join(parts))
     return code
 
 

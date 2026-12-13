@@ -6,7 +6,7 @@ all stop at once. This module keeps the state in ~/.olivercode (outside every re
 - gh-limit.json records when a limit was seen and the time to hold off until
 - a rolling cap on writes per hour and per minute, so a burst of board writes stops before GitHub throttles it, and the
   drain is held to a share of the hourly cap, so queued board writes and the owner's sessions keep the rest. The runner's
-  comments and edits, the writes of landing, bug intake and closing, and the replayed writes are recorded and never refused
+  comments and edits, the writes of landing, bug intake and closing are recorded and never refused. A replayed write is counted first and held while a cap is full
 
 `scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a
 limit any agent hits, so one agent's failure protects all the others. Standard library only.
@@ -65,9 +65,13 @@ REREAD_SECONDS = 5  # the points check reads GitHub again past this age
 LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit", re.IGNORECASE)
 
 
+def claims_path() -> Path:
+    return home() / "dispatch-claims.json"
+
+
 def read_claims() -> dict:
     """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
-    return failure_log.read_json(home() / "dispatch-claims.json")
+    return failure_log.read_json(claims_path())
 
 
 def _state() -> dict:

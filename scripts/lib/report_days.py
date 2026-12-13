@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import statistics
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_status as status, failure_log, intake, local_config, usage_sessions
+from lib import agent_loop, cmd_dispatch, cmd_status as status, failure_log, intake, local_config, usage_sessions
 
 MIN_COMPARE = 5  # shortcut: five answered stories before a share prints, as fewer swing on one story, upgrade if the share proves noisy at this size
 
@@ -35,10 +36,19 @@ def rework(slug: str, stories: list[dict]) -> tuple[list[dict], list[dict]]:
     """Split landed STORIES ({story, at, cost}) into those a later story of SLUG names, and those none does. gh's unanswered ones are in neither."""
     # shortcut: any later story whose text has the number counts, Blocked by lines included, upgrade to a fix-line match when a groom needs it
     fixed, clean = [], []
+    if not stories:
+        return fixed, clean
+    first = min(day_of(s["at"]) for s in stories)
+    got = cmd_dispatch.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .title, .body // \"\"] | @json",
+                           "-f", f"q=is:issue repo:{slug} created:>={first}", "-f", "per_page=100"])
+    if got.returncode != 0:  # unanswered stays in neither
+        return fixed, clean
+    issues = [json.loads(line) for line in got.stdout.splitlines() if line.startswith("[")]
     for s in stories:
-        later = _gh_count([slug], f'created:>={day_of(s["at"])} "#{s["story"].rsplit("-", 1)[-1]}"')
-        if later is not None:
-            (fixed if later else clean).append(s)
+        number = int(s["story"].rsplit("-", 1)[-1])
+        named = re.compile(rf"#{number}(?!\d)")
+        later = any(n != number and made >= day_of(s["at"]) and named.search(f"{title} {body}") for n, made, title, body in issues)
+        (fixed if later else clean).append(s)
     return fixed, clean
 def save_day(day: str, rows: list[dict] | None = None) -> dict:
     """Compute, merge and save DAY's figures from ROWS (kept log when unset) and gh; return them."""
@@ -116,7 +126,7 @@ def command_report(argv: list[str]) -> int:
     saved = failure_log.read_json(path())
     lines = ["# Daily report figures", ""]
     for day in wanted:
-        if day not in saved:
+        if day not in saved or any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")):  # a day saved while GitHub was unreadable
             with contextlib.suppress(Exception):  # unread stays unknown; the rest still prints
                 saved[day] = save_day(day)
         lines += ["", f"## {day}", *day_lines(saved.get(day))]

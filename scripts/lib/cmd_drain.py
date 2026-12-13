@@ -737,7 +737,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             why = run_end_reason(io, state, code)  # `watch --until-exit` prints it
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
-            pace = bug_speed.run_pace(len(state["closed"]), began)
+            pace = bug_speed.run_pace(len(state["closed"]), began, slug)
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
                                 landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),

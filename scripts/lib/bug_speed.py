@@ -189,15 +189,16 @@ def _since(seconds: float) -> str:
     return then.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def run_pace(landed: int, began: float) -> dict:
-    """The landings per hour of the run that began at `began`, and the median seconds and test
-    processes of its full test runs (at least half the most tests any of them ran). A figure with
+def run_pace(landed: int, began: float, slug: str) -> dict:
+    """The landings per hour of the run of `slug` that began at `began`, and the median seconds and test
+    processes of its repo's full test runs (at least half the most tests any of them ran). A figure with
     no run is left out, and {} when the run log cannot be read."""
     seconds = max(time.time() - began, 60)
     try:
         start = _since(seconds)
         runs = [r for r in agent_loop.run_log_rows() if r.get("check") == "validation"
-                and r.get("at", "") >= start and r.get("exit") == 0 and r.get("tests")]
+                and r.get("at", "") >= start and r.get("exit") == 0 and r.get("tests")
+                and str(r.get("slug", "")).lower() == slug.lower()]
     except Exception:  # noqa: BLE001 -- a figure never hides the run's end
         return {}
     pace: dict = {"perHour": round(landed * 3600 / seconds, 1)}
