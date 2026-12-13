@@ -1360,37 +1360,29 @@ class TestStateFolder(Base):
         self.assertFalse(old.exists())
         self.assertFalse(digest.exists())
         self.assertTrue(all(p.exists() for p in kept))
-        aged = self.home / "marks" / "spend-shown-2020-01-01"
-        aged.write_text("x")
-        os.utime(aged, (1, 1))
-        maintain_state.check_state(True, self.home, self.LIMITS)  # a marker past MARK_DAYS goes and a fresh one stays
-        self.assertFalse(aged.exists())
-        self.assertTrue(all(p.exists() for p in kept))
-        near, past = self.home / "marks" / "spend-shown-near", self.home / "marks" / "spend-shown-past"
-        for path, age in ((near, 30 * 86400 - 60), (past, 30 * 86400 + 60)):  # a minute either side of 30 days
+        rows = (("2020-01-01", time.time() - 1, True), ("near", 30 * 86400 - 60, False), ("past", 30 * 86400 + 60, True))  # a marker past MARK_DAYS goes: a minute either side of 30 days
+        for name, age, goes in rows:
+            path = self.home / "marks" / f"spend-shown-{name}"
             path.write_text("x")
             os.utime(path, (time.time() - age,) * 2)
         maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertTrue(near.exists())
-        self.assertFalse(past.exists())
+        for name, age, goes in rows:
+            self.assertEqual(not goes, (self.home / "marks" / f"spend-shown-{name}").exists(), name)
+        self.assertTrue(all(p.exists() for p in kept))
 
     def test_a_log_is_left_within_the_last_hour_or_under_its_byte_limit_and_cut_to_its_newest_lines_once_both_pass(self):
         log = self.home / "maintenance.log"
-        fix = lambda: maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertEqual([], fix())  # no log yet
-        log.write_text("short\n")
-        self.assertEqual([], fix())  # short: under the limit
         lines = [f"line {n:03d}\n" for n in range(40)]  # 9 bytes each, so 11 whole lines fit in 100 bytes
-        log.write_text("".join(lines))
-        self.assertEqual(360, log.stat().st_size)
-        os.utime(log, (time.time() - 3600 + 60,) * 2)  # a minute short of an hour: a writer may still be at it
-        self.assertEqual([], fix())
-        os.utime(log, (time.time() - 3600 - 60,) * 2)  # a minute past: safe to cut
-        found = maintain_state.check_state(False, self.home, self.LIMITS)
-        self.assertIn("1 log(s) over 100 bytes", found[0].text)
-        found = fix()
-        self.assertTrue(found[0].fixed)
-        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
+        self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))  # no log yet
+        for check, text, age, cut in (("short", ["short\n"], 7200, False), ("a minute short of an hour", lines, 3600 - 60, False), ("a minute past", lines, 3600 + 60, True)):
+            log.write_text("".join(text))
+            os.utime(log, (time.time() - age,) * 2)
+            with self.subTest(check):
+                if cut:
+                    self.assertIn("1 log(s) over 100 bytes", maintain_state.check_state(False, self.home, self.LIMITS)[0].text)
+                found = maintain_state.check_state(True, self.home, self.LIMITS)
+                self.assertEqual(cut, bool(found) and found[0].fixed)
+                self.assertEqual(lines[-11:] if cut else text, log.read_text().splitlines(keepends=True))
 
 
 class TestRunFolders(Base):
@@ -1475,27 +1467,25 @@ class TestTempSweep(Base):
     def names(self, folder=None):
         return sorted(p.name for p in (folder or self.tmp).iterdir())
 
-    def test_an_old_leftover_folder_or_file_is_removed_and_counted(self):
-        self.folder("olivercode-test-home-ab_9cd0e")
+    def test_an_old_unheld_leftover_of_this_user_goes_and_every_other_entry_stays(self):
+        """Each row is an entry named, aged and made as the row says, and whether the sweep removes it."""
+        days3 = 3 * 86400
+        other_names = ["olivercode-abcdefgh", "olivercode-test-abcdefg", "olivercode-test-abcdefghi", "olivercode-test-ABCDEFGH", "olivercode-test-abcdefgh.log",
+                       "my-olivercode-test-abcdefgh", "oc-run-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
+        rows = [("olivercode-test-home-ab_9cd0e", None, True), ("olivercode-test-aaaaaaaa", 86400, False), ("olivercode-test-cccccccc", days3 - 60, False),
+                ("olivercode-test-dddddddd", days3 + 60, True), *((name, None, False) for name in other_names)]
+        for name, age, goes in rows:
+            path = self.folder(name)
+            if age:
+                os.utime(path, (self.later - age,) * 2)
         (self.tmp / "olivercode-gates-12345678").write_text("x")
+        self.young(self.folder("inner", self.folder("olivercode-test-bbbbbbbb")) / "file")  # one young part keeps its folder
         [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertEqual([], self.names())
+        self.assertEqual(sorted([name for name, _, goes in rows if not goes] + ["olivercode-test-bbbbbbbb"]), self.names())
         self.assertTrue(problem.fixed)
         self.assertIn("olivercode-test-home-ab_9cd0e", problem.text)
         self.assertIn("olivercode-gates-12345678", problem.removed)
         self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-
-    def test_young_entries_stay_and_so_does_a_folder_with_one_young_part(self):
-        self.young(self.folder("olivercode-test-aaaaaaaa"))
-        deep = self.folder("inner", self.folder("olivercode-test-bbbbbbbb"))
-        self.young(deep / "file")
-        self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb"], self.names())
-        os.utime(self.folder("olivercode-test-cccccccc"), (self.later - 3 * 86400 + 60,) * 2)  # a minute short of 3 days: stays
-        os.utime(self.folder("olivercode-test-dddddddd"), (self.later - 3 * 86400 - 60,) * 2)  # a minute past: removed
-        [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertIn("olivercode-test-dddddddd", problem.text)
-        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb", "olivercode-test-cccccccc"], self.names())
 
     def test_an_entry_just_made_with_an_old_modification_time_stays(self):
         self.clock.stop()
@@ -1506,80 +1496,50 @@ class TestTempSweep(Base):
         self.assertTrue(path.exists())
         self.clock.start()
 
-    def test_any_other_name_stays(self):
-        names = ["olivercode-abcdefgh", "olivercode-test-abcdefg", "olivercode-test-abcdefghi", "olivercode-test-ABCDEFGH", "olivercode-test-abcdefgh.log",
-                 "my-olivercode-test-abcdefgh", "oc-run-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
-        for name in names:
-            self.folder(name)
-        self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual(sorted(names), self.names())
-
-    def test_another_users_entry_stays(self):
-        self.folder("olivercode-test-aaaaaaaa")
-        with mock.patch.object(maintain_state.os, "getuid", return_value=os.getuid() + 1):
-            self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual(["olivercode-test-aaaaaaaa"], self.names())
-
-    def test_a_link_stays_and_no_link_is_followed(self):
+    def test_another_users_entry_and_a_link_stay_and_no_link_is_followed(self):
         outside = temp_dir(self, resolve=True)
         kept = self.folder("olivercode-test-outside1", outside)
         (self.tmp / "olivercode-test-linklink").symlink_to(kept)
         (self.folder("olivercode-test-aaaaaaaa") / "way-out").symlink_to(outside)
+        with mock.patch.object(maintain_state.os, "getuid", return_value=os.getuid() + 1):
+            self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
+        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-linklink"], self.names())
         maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
         self.assertEqual(["olivercode-test-linklink"], self.names())
         self.assertEqual(["file"], self.names(kept))
 
-    def test_a_held_entry_stays(self):
-        busy, free = self.folder("olivercode-test-busybusy"), self.folder("olivercode-test-freefree")
-        self.held.side_effect = lambda paths: {p for p in paths if p == busy}
-        [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertIn("olivercode-test-freefree", problem.text)
-        self.assertTrue(busy.exists())
-        self.assertFalse(free.exists())
-
-    def test_each_entry_is_judged_again_just_before_its_removal(self):
-        first, held_late, changed = (self.folder(f"olivercode-test-{c * 8}") for c in "abc")
+    def test_a_held_entry_or_one_changed_before_its_removal_stays(self):
+        busy, free, held_late, changed = (self.folder(f"olivercode-test-{name}") for name in ("busybusy", "freefree", "heldlate", "changeme"))
 
         def holders(paths):
-            if paths == [held_late]:
-                return {held_late}
             if paths == [changed]:
                 self.young(changed / "file")
-            return set()
+            return {p for p in paths if p in (busy, held_late)}
 
         self.held.side_effect = holders
         [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertIn("olivercode-test-aaaaaaaa", problem.text)
-        self.assertEqual([False, True, True], [p.exists() for p in (first, held_late, changed)])
+        self.assertIn("olivercode-test-freefree", problem.text)
+        self.assertEqual([False, True, True, True], [p.exists() for p in (free, busy, held_late, changed)])
 
-    def test_a_failed_holder_check_removes_nothing_and_the_report_says_why(self):
-        self.folder("olivercode-test-aaaaaaaa")
-        self.held.side_effect = OSError("lsof exited 1")
-        for fix in (True, False):
-            problems = maintain_state.sweep_test_leftovers(fix, [str(self.tmp)])
-            self.assertIn("kept", problems[0].text)
-            self.assertIn("lsof exited 1", problems[0].text)
-            self.assertEqual([False], [p.fixed for p in problems])
-        self.assertEqual(["olivercode-test-aaaaaaaa"], self.names())
-        self.assertIn("failed: lsof exited 1", quiet(maintain.report, problems, False)[1])
-
-    def test_a_holder_check_that_fails_part_way_reports_what_went_and_why_the_rest_stayed(self):
-        self.folder("olivercode-test-aaaaaaaa")
-        self.folder("olivercode-test-bbbbbbbb")
-        self.held.side_effect = [set(), set(), OSError("lsof exited 1")]
-        problems = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertEqual([True, False], [p.fixed for p in problems])
-        self.assertIn("kept", problems[1].text)
-        self.assertEqual(["olivercode-test-bbbbbbbb"], self.names())
-
-    def test_check_only_names_the_count_and_removes_nothing(self):
-        self.folder("olivercode-test-aaaaaaaa")
-        self.folder("olivercode-test-bbbbbbbb")
-        [problem] = maintain_state.sweep_test_leftovers(False, [str(self.tmp)])
-        self.assertTrue(problem.fixable)
-        self.assertFalse(problem.fixed)
-        self.assertIn("olivercode-test-bbbbbbbb", problem.text)
-        self.assertEqual(2, len(self.names()))
+    def test_a_failed_holder_check_removes_nothing_it_cannot_judge_and_the_report_says_why(self):
+        down = OSError("lsof exited 1")
+        for check, fix, folders, effects, fixed, left in (
+                ("fix", True, "a", down, [False], "a"), ("check", False, "a", down, [False], "a"),
+                ("part way", True, "ab", [set(), set(), down], [True, False], "b"), ("check only", False, "ab", None, [False], "ab")):
+            with self.subTest(check):
+                tmp = temp_dir(self, resolve=True)
+                for c in folders:
+                    self.folder(f"olivercode-test-{c * 8}", tmp)
+                self.held.side_effect = effects
+                problems = maintain_state.sweep_test_leftovers(fix, [str(tmp)])
+                self.assertEqual(fixed, [p.fixed for p in problems])
+                self.assertTrue(problems[0].fixable)
+                self.assertEqual([f"olivercode-test-{c * 8}" for c in left], self.names(tmp))
+                if effects is None:
+                    self.assertIn("olivercode-test-bbbbbbbb", problems[0].text)
+                else:
+                    self.assertIn("kept", problems[-1].text)
+                    self.assertIn("failed: lsof exited 1", quiet(maintain.report, problems, False)[1])
 
     def test_only_the_real_daily_run_sweeps_the_user_temp_folder_and_the_run_folder_base(self):
         user = temp_dir(self, resolve=True)

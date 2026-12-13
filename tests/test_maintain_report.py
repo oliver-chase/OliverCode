@@ -90,19 +90,17 @@ class TestOwnerLines(Base):
             self.daily(real=("main_checkout",))
         self.assertIn("maintain checkout: an earlier line", self.lines())
 
-    def test_a_repo_root_that_cannot_be_listed_closes_nothing(self):
-        cmd_owner.add("maintain", LINE)
-        self.cfg = placement.Config(root=self.root / "unmounted", worktrees=self.cfg.worktrees, archive=self.cfg.archive, watch=[], allow=[])
-        self.daily()
-        self.assertEqual([LINE], self.lines())
-
-    def test_a_line_the_report_does_not_own_stays_open(self):
+    def test_a_line_the_report_does_not_own_or_one_under_a_root_that_cannot_be_listed_stays_open(self):
         others = [("maintain", "outsider o/r#4 (issue, open) by someone: https://example.com/4"), ("s1", "maintain placement: asked by a chat"),
                   ("maintain", "maintain a step no job runs: x")]
         for session, step in others:
             cmd_owner.add(session, step)
         self.daily()
         self.assertEqual([step for _, step in others], self.lines())
+        cmd_owner.add("maintain", LINE)
+        self.cfg = placement.Config(root=self.root / "unmounted", worktrees=self.cfg.worktrees, archive=self.cfg.archive, watch=[], allow=[])
+        self.daily()
+        self.assertEqual([step for _, step in others] + [LINE], self.lines())
 
     def test_an_answered_problem_is_queued_again_only_after_a_run_stopped_reporting_it_and_an_unanswered_one_at_once(self):
         self.daily(placement=[OUT])
@@ -315,21 +313,19 @@ class TestMainCheckout(Base):
         git(work, "commit", "-qam", "two"); git(work, "push", "-q", "origin", "main")
         return mine
 
-    def test_a_clean_checkout_with_an_untracked_file_fast_forwards_and_then_reports_nothing(self):
-        mine = self.clone()
-        (mine / "scratch.txt").write_text("untracked")
-        self.assertEqual((1, "clean"), maintain.main_checkout_lag(mine, fetch=True))
-        self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
-        self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
-        self.assertEqual([], maintain.check_main_checkout(False, mine))
-
-    def test_an_edited_checkout_is_not_touched_and_health_counts_the_commits_behind(self):
+    def test_an_edited_checkout_is_not_touched_and_a_clean_one_with_an_untracked_file_fast_forwards_and_then_reports_nothing(self):
         mine = self.clone()
         (mine / "a.txt").write_text("local edit")
         [problem] = maintain.check_main_checkout(True, mine)  # drift alone names the lag
         self.assertFalse(problem.fixed)
         self.assertEqual("local edit", (mine / "a.txt").read_text())
         self.assertEqual((1, "edited"), maintain.main_checkout_lag(mine))
+        git(mine, "checkout", "a.txt")
+        (mine / "scratch.txt").write_text("untracked")
+        self.assertEqual((1, "clean"), maintain.main_checkout_lag(mine, fetch=True))
+        self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
+        self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
+        self.assertEqual([], maintain.check_main_checkout(False, mine))
 
 
 if __name__ == "__main__":
