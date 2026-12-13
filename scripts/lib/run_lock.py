@@ -8,21 +8,20 @@ STALL_MINUTES, is dead, and the next run takes the lock over. Different repos ha
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import failure_log, gh_budget
+from lib import failure_log, gh_budget, saved_state
 
 STALL_MINUTES = 30  # a lock that has not reported for this long is dead (#987 reports the same limit as a stall)
 BEAT_SECONDS = 60
 
 
 def path(slug: str) -> Path:
-    return gh_budget.home() / "runs" / (slug.replace("/", "__") + ".json")
+    return saved_state.path("runs/" + slug.replace("/", "__") + ".json")
 
 
 @contextmanager
@@ -35,8 +34,8 @@ def _exclusive(slug: str):
 
 def _write(target: Path, rec: dict) -> None:
     """Save the record, and remove one with nothing left in it."""
-    if rec:
-        failure_log.write_private(target, json.dumps(rec))
+    if set(rec) - {"v"}:  # "v" is the version, not content
+        saved_state.write(target, rec)
     else:
         target.unlink(missing_ok=True)
 
@@ -55,7 +54,7 @@ def live_pids(now: float, alive=None) -> list[int]:
     """The process of every live run lock, and of each run still finishing after a hand over."""
     pids = []
     for record in sorted((gh_budget.home() / "runs").glob("*.json")):
-        rec = failure_log.read_json(record)
+        rec = saved_state.read(record)
         if not dead_reason(rec, now, alive):
             pids.append(int(rec["pid"]))
         if kept := _finishing(rec, alive):
@@ -89,7 +88,7 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
 
 def active(slug: str, now: float | None = None, alive=None) -> dict:
     """The live run's record for a repo, or {} when none holds it. It reads and changes nothing."""
-    rec = failure_log.read_json(path(slug))
+    rec = saved_state.read(path(slug))
     return {} if dead_reason(rec, now if now is not None else time.time(), alive) else rec
 
 
@@ -99,7 +98,7 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     own = path(slug).name
     total = 0
     for record in path(slug).parent.glob("*.json"):
-        rec = failure_log.read_json(record)
+        rec = saved_state.read(record)
         if record.name != own and not dead_reason(rec, now, alive):
             total += len(rec.get("building") or [])
     return total
@@ -110,9 +109,9 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
     and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, ''). A live run still finishing stays on the record."""
     pid = pid or os.getpid()
     with _exclusive(slug) as target:
-        rec = failure_log.read_json(target)
+        rec = saved_state.read(target)
         kept = _finishing(rec, alive)
-        if set(rec) == {"finishing"}:  # no holder, only the run still finishing
+        if set(rec) - {"v"} == {"finishing"}:  # no holder, only the run still finishing
             rec = {}
         why = dead_reason(rec, now, alive)
         if rec and not why and rec.get("pid") != pid and rec.get("handing"):  # its code moved
@@ -131,7 +130,7 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
 def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> None:
     """Report that the holder is alive, and what it is building when `building` is given. A record another run took over is left alone."""
     with _exclusive(slug) as target:
-        rec = failure_log.read_json(target)
+        rec = saved_state.read(target)
         if (rec.get("finishing") or {}).get("pid") == pid and building is not None:
             rec["finishing"]["building"] = sorted(building)
             _write(target, rec)
@@ -146,7 +145,7 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
 def release(slug: str, pid: int) -> list[int]:
     """Drop the lock when this process holds it. Returns the stories other runs appended since the last call, which the caller works before it leaves; the lock stays until a call finds the queue empty."""
     with _exclusive(slug) as target:
-        rec = failure_log.read_json(target)
+        rec = saved_state.read(target)
         if (rec.get("finishing") or {}).get("pid") == pid:  # the run that handed over has finished
             del rec["finishing"]
             _write(target, rec)
@@ -164,7 +163,7 @@ def release(slug: str, pid: int) -> list[int]:
 def hand_off(slug: str, pid: int, stories=()) -> None:
     """Let the next run take the lock while this one, the holder, finishes `stories`, which no other run takes until it ends."""
     with _exclusive(slug) as target:
-        rec = failure_log.read_json(target)
+        rec = saved_state.read(target)
         if rec.get("pid") == pid:
             _write(target, {**rec, "handing": True, "stories": sorted(stories)})
 
@@ -172,7 +171,7 @@ def hand_off(slug: str, pid: int, stories=()) -> None:
 def finisher(slug: str, alive=None) -> dict:
     """The live run that handed this repo over and still finishes its stories, as
     {"pid", "building", "stories"}, else {}."""
-    return _finishing(failure_log.read_json(path(slug)), alive)
+    return _finishing(saved_state.read(path(slug)), alive)
 
 
 def _finishing(rec: dict, alive=None) -> dict:

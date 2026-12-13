@@ -64,6 +64,9 @@ class TestRunLock(LockCase):
         run_lock.release("o/r", 111)  # the old run ends and its record goes
         self.assertEqual({}, run_lock.finisher("o/r", alive))
         self.assertEqual(222, run_lock.active("o/r", NOW + 31, alive)["pid"])
+        run_lock.release("o/r", 222)
+        self.assertFalse(run_lock.path("o/r").exists())  # nothing left but the version, so no record and no false takeover
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 40))
 
     def test_a_second_run_starts_no_builder_and_its_stories_join_the_queue(self):
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 111))

@@ -11,7 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings
-from lib import failure_log
+from lib import failure_log, saved_state
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.health_standards import MANAGED_SETTINGS
@@ -30,7 +30,7 @@ EARLY_CALLS = 20  # a summary by this many calls in is an early one (#1756)
 
 def auto_compact_record() -> dict:
     """{"window": tokens, "at": epoch seconds} when install set the auto-compact window, else {}."""
-    data = failure_log.read_json(failure_log.home_path() / AUTO_COMPACT_RECORD)
+    data = saved_state.read(failure_log.home_path() / AUTO_COMPACT_RECORD)
     try:
         return {"window": int(data["window"]), "at": float(data["at"])}
     except (ValueError, KeyError, TypeError):

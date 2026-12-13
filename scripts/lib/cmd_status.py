@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, local_config, intake, open_issues, run_lock
+from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, local_config, intake, open_issues, run_lock, saved_state
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -500,7 +500,7 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
 def report_path() -> Path:
-    return failure_log.home() / "headsdown" / "report.md"
+    return saved_state.path("headsdown/report.md")
 
 
 @functools.cache

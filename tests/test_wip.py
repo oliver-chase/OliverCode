@@ -178,7 +178,7 @@ class TestHook(WipCase):
         now = time.time()
         marks_file.write_text(json.dumps({"old": now - 7 * 86400 - 60, "young": now - 7 * 86400 + 60}))
         self.run_hook()
-        self.assertEqual(sorted(json.loads(marks_file.read_text())), ["s1", "young"])
+        self.assertEqual(sorted(json.loads(marks_file.read_text())), ["s1", "v", "young"])
 
     def test_the_two_second_budget_decides_which_trees_start(self):
         hook = load_script("scripts/hooks/wip_save.py", "wip_save_hook")

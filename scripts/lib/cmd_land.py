@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, board_api, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, backlog_setup, board_api, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -666,11 +666,11 @@ def command_land(argv: list[str]) -> int:
         print(USAGE)
         return 2
     wt, story = Path(argv[0]).resolve(), argv[1].lstrip("#")
-    (folder := failure_log.home() / "land").mkdir(parents=True, exist_ok=True)
     began = _began(wt)
     key = f"{_repo_name(wt)}-{story}"
-    path = folder / f"land-{key}.log"
-    with _claim(folder / f"land-{key}.lock") as running:
+    path = saved_state.path(f"land/land-{key}.log")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _claim(saved_state.path(f"land/land-{key}.lock")) as running:
         if running:
             print(f"A land for story #{story} is already running (pid {running}). Its log: {path}")
             return 1

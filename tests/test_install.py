@@ -307,6 +307,15 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertIn("[REMOVED] autoCompactWindow 283000", out)
         self.assertFalse(self.settings.exists())
 
+    def test_uninstall_leaves_the_window_and_says_so_when_its_record_was_set_aside(self):
+        self.install()
+        home = Path(os.environ["OLIVERCODE_HOME"])
+        (home / health_chat.AUTO_COMPACT_RECORD).write_text("{not json")
+        out = quiet(cmd_install._remove_auto_compact, self.settings)[1]
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertIn(f"[KEPT] {health_chat.AUTO_COMPACT_RECORD} could not be read and is set aside", out)
+        self.assertEqual(1, len(list((home / "backups").glob(health_chat.AUTO_COMPACT_RECORD + ".bad-*"))))
+
 
 class UninstallLeavesNothing(unittest.TestCase):
     """Uninstall unsets the hooksPath sync-hooks set in OliverCode, each private repo and each adopted repo, keeps an owner's own

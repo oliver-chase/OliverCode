@@ -19,7 +19,7 @@ from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, p
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state
+from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state, saved_state
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
@@ -360,7 +360,16 @@ AUTO_MEMORY_RECORD = "auto-memory.json"  # in the OliverCode home: what install 
 
 def _install_record() -> dict:
     """What install set in ~/.claude/settings.json: `added` True when it set autoMemoryEnabled false, `allow` the ALLOW rules it added."""
-    return failure_log.read_json(failure_log.home_path() / AUTO_MEMORY_RECORD)
+    return saved_state.read(failure_log.home_path() / AUTO_MEMORY_RECORD)  # a read makes no home
+
+
+def _record_set_aside(name: str, record: dict) -> bool:
+    """True, and say so, when a record install keeps is empty because it could not be read and was set aside: uninstall then leaves what install
+    set in ~/.claude/settings.json, since it cannot tell that from what the owner set."""
+    found = [] if record else sorted((failure_log.home_path() / "backups").glob(f"{name}.bad-*"))
+    if found:
+        print(f"  [KEPT] {name} could not be read and is set aside at {found[-1]}, so uninstall leaves what install set in ~/.claude/settings.json")
+    return bool(found)
 
 
 def _record_install(memory: bool, allow: list[str]) -> None:
@@ -371,7 +380,7 @@ def _record_install(memory: bool, allow: list[str]) -> None:
     rules = [*old, *(a for a in allow if a not in old)]
     if not (memory or rules):
         return
-    (failure_log.home() / AUTO_MEMORY_RECORD).write_text(json.dumps({"added": memory or prev.get("added") is True, "allow": rules}) + "\n")
+    saved_state.write(saved_state.path(AUTO_MEMORY_RECORD), {"added": memory or prev.get("added") is True, "allow": rules})
     if memory:
         print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory. "
               'To turn auto memory back on, set "autoMemoryEnabled": true there.')
@@ -412,7 +421,7 @@ def _set_auto_compact(settings_path: Path) -> None:
     if choices and recorded == AUTO_COMPACT_WINDOW:
         return  # the window install set is already the current one: a repeat install prints nothing and writes nothing
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
-    (failure_log.home() / AUTO_COMPACT_RECORD).write_text(json.dumps({"window": AUTO_COMPACT_WINDOW, "at": time.time()}) + "\n")
+    saved_state.write(saved_state.path(AUTO_COMPACT_RECORD), {"window": AUTO_COMPACT_WINDOW, "at": time.time()})
     earlier = f", replacing {recorded} that install set earlier" if choices and recorded != AUTO_COMPACT_WINDOW else ""
     print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json{earlier}: a long chat is summarized near 250,000 tokens. "
           "To change it, set another number there, 100000 or more. A chat already running may need a restart.")
@@ -422,6 +431,7 @@ def _remove_auto_compact(settings_path: Path) -> None:
     """Take out the auto-compact window install recorded. A value changed since stays."""
     window = auto_compact_record().get("window")
     if window is None:
+        _record_set_aside(AUTO_COMPACT_RECORD, {})
         return
     try:
         current = _claude_settings._read(settings_path)
@@ -945,6 +955,7 @@ def command_uninstall(oc_root: Path) -> int:
     try:
         # The ALLOW rules install added (#1859) and whether it set autoMemoryEnabled (#1686): uninstall takes out only those.
         record = _install_record()
+        _record_set_aside(AUTO_MEMORY_RECORD, record)
         result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=record.get("added") is True,
                                          allow=list(record.get("allow") or []))
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")

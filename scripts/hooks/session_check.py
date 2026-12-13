@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
-from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates  # noqa: E402
+from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
 
 
 class Note(str):
@@ -218,7 +218,7 @@ def update_notes(root: Path | None = None) -> list[str]:
 
 def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
     """Start one background fetch when the last fetch and the last attempt are both over a day old."""
-    stamp = failure_log.home() / "update-fetch-attempt"
+    stamp = saved_state.path("update-fetch-attempt")
     now = time.time()
     for path in (fetch_head, stamp):
         if path.exists() and now - path.stat().st_mtime < STALE_FETCH_SECONDS:

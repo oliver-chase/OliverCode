@@ -29,7 +29,7 @@ import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import failure_log, local_config, main_checkout, policy, usage_sessions  # noqa: E402
+from lib import failure_log, local_config, main_checkout, policy, saved_state, usage_sessions  # noqa: E402
 
 # shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
 # silent for longer.
@@ -116,18 +116,19 @@ def helper_reason(data: dict) -> str:
     session, transcript, call = (str(data.get(k) or "") for k in ("session_id", "transcript_path", "tool_use_id"))
     if not (session and transcript and call):
         return ""
-    state = failure_log.home() / "helpers.json"
+    state = saved_state.path("helpers.json")
     with failure_log.locked(state):  # starts made together are judged one at a time
-        saved = failure_log.read_json(state)
+        saved = saved_state.read(state)
         now = time.time()
-        chats = {chat: kept for chat, starts in saved.items() if (kept := {c: s for c, s in starts.items() if now - s["at"] < 86400})}
+        chats = {chat: kept for chat, starts in saved.items() if isinstance(starts, dict)  # "v" is the version, not a chat
+                 and (kept := {c: s for c, s in starts.items() if now - s["at"] < 86400})}
         mine = chats.setdefault(session, {})
         mine.pop(call, None)
         running = _helpers_running(Path(transcript), mine)
         limit = local_config.max_helpers()
         if len(running) < limit:
             mine[call] = {"at": now, "name": str(tool_input.get("description") or "unnamed")}
-        failure_log.write_private(state, json.dumps(chats))
+        saved_state.write(state, chats)
     if len(running) < limit:
         return ""
     return (f"This chat's limit is {limit} helper{'' if limit == 1 else 's'} at once (maxHelpers in olivercode.local.json), and still running: "

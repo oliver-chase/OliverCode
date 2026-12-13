@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
-from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, usage_sessions  # noqa: E402
+from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, saved_state, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
 import audit  # noqa: E402
 
@@ -30,9 +30,9 @@ AUDIT_TRIGGERS = {"audit", "run the audit", "run an audit", "run a audit", "run 
 
 def mark_path(name: str) -> Path:
     """Where a marker goes: the `marks` folder, made when missing, so all markers together add one entry to the OliverCode home (#1726)."""
-    folder = failure_log.home() / "marks"
-    folder.mkdir(mode=0o700, exist_ok=True)
-    return folder / name
+    path = saved_state.path(f"marks/{name}")
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    return path
 
 
 def first_shown(marker: Path) -> bool:
@@ -112,20 +112,19 @@ def spend_line(data: dict) -> str:
         # shortcut: one line per headless prompt, never trimmed; trim by age if the file reaches megabytes
         failure_log.append_private(mark_path("build-sessions"), f"{data.get('session_id')}\n")  # a running build has no run-log row yet
         return ""
-    day, marks = date.today(), failure_log.home() / "marks"  # read without making the folder
-    shown = f"spend-shown-{day}"
-    if not owner_typed(data) or (marks / shown).exists():
+    day, shown = date.today(), f"spend-shown-{date.today()}"
+    if not owner_typed(data) or saved_state.path(f"marks/{shown}").exists():  # read without making the folder
         return ""
     from lib import agent_loop, intake, local_config, usage_sessions
-    state = failure_log.read_json(marks / "spend-day.json")
+    state = saved_state.read(saved_state.path("marks/spend-day.json"))
     state, partial = usage_sessions.day_spend(state, datetime.combine(day, datetime.min.time()).timestamp(), SPEND_SECONDS)
     if state["read"]:
-        failure_log.write_private(mark_path("spend-day.json"), json.dumps(state))
+        saved_state.write(mark_path("spend-day.json"), state)
     total, cap = sum(state["sessions"].values()), local_config.daily_cap()
     if total <= cap:
         return ""
     try:
-        builds = set((marks / "build-sessions").read_text(encoding="utf-8").split())
+        builds = set(saved_state.path("marks/build-sessions").read_text(encoding="utf-8").split())
     except OSError:
         builds = set()
     builds |= {row.get("session") for row in agent_loop.run_log_rows() if intake.runner(row) == "drain"}
@@ -140,7 +139,7 @@ def spend_line(data: dict) -> str:
 
 def digest(data: dict) -> str:
     """What waits on the owner and what is slipping, for the day's first typed prompt, or ''."""
-    shown = failure_log.home() / "marks" / f"digest-shown-{date.today()}"
+    shown = saved_state.path(f"marks/digest-shown-{date.today()}")
     if shown.exists() or not owner_typed(data):
         return ""
     from lib import slowdowns, usage_sessions
@@ -149,7 +148,7 @@ def digest(data: dict) -> str:
               if figures.epoch(r.get("at")) >= since]
     ended = Counter(s for *_, s in {(repo, r.get("story"), r.get("stage")) for repo, r in recent})
     yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
-    state = failure_log.read_json(shown.with_name("spend-day.json"))  # read on before spend_line
+    state = saved_state.read(shown.with_name("spend-day.json"))  # read on before spend_line
     state, partial = usage_sessions.day_spend(state, yesterday, SPEND_SECONDS)
     waiting = [i for i in cmd_owner.open_items() if not i.get("slowdown")]  # oldest first
     slow = [line for line, one in slowdowns.confirmed(slowdowns.figure_series(rows))
@@ -205,10 +204,10 @@ def handoff_note(data: dict, now: float) -> str:
     if count < 2 and age < THREAD_AGE:
         return ""
     marker = mark_path(f"thread-{session}")
-    shown = failure_log.read_json(marker)
+    shown = saved_state.read(marker)
     if shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT:
         return ""
-    failure_log.write_private(marker, json.dumps({"count": count, "at": now}))
+    saved_state.write(marker, {"count": count, "at": now})
     return (f"This chat has been summarized {count} time(s) by auto-compaction and its first entry is "
             f"{int(age // 3600)} hours old, so detail may be lost. {HANDOFF_ASK}")
 
@@ -216,7 +215,7 @@ def handoff_note(data: dict, now: float) -> str:
 def restart_note(data: dict, now: float) -> str:
     """Recommend a restart, once a day, once this computer has been up UPTIME_LIMIT or more, for a prompt the owner typed, or '' (#2577)."""
     restart = f"restart-shown-{date.today()}"
-    if not owner_typed(data) or (failure_log.home() / "marks" / restart).exists() or uptime(now) < UPTIME_LIMIT:
+    if not owner_typed(data) or saved_state.path(f"marks/{restart}").exists() or uptime(now) < UPTIME_LIMIT:
         return ""
     return ("Tell the user in one line: this computer has been up 7 days or more, "
             "so recommend a restart between drains.") if first_shown(mark_path(restart)) else ""

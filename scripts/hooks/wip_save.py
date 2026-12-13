@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lib import failure_log, wip  # noqa: E402
+from lib import saved_state, wip  # noqa: E402
 
 INTERVAL_S = 600
 BUDGET_S = 2.0
@@ -26,13 +26,13 @@ BUDGET_S = 2.0
 
 def _due(session: str, now: float) -> bool:
     """True when this session has not saved in the last INTERVAL_S, and records this save."""
-    path = failure_log.home() / "wip-last.json"
-    marks = failure_log.read_json(path)
+    path = saved_state.path("wip-last.json")
+    marks = saved_state.read(path)
     if now - float(marks.get(session, 0) or 0) < INTERVAL_S:
         return False
     marks = {k: v for k, v in marks.items() if isinstance(v, (int, float)) and now - v < 7 * 86400}
     marks[session] = now
-    failure_log.write_private(path, json.dumps(marks))
+    saved_state.write(path, marks)
     return True
 
 

@@ -74,25 +74,25 @@ STILL_HELD = "the drain started after a GitHub reset landed nothing, and GitHub 
 
 
 def record_path() -> Path:
-    return gh_budget.home() / "headsdown" / "run.json"
+    return saved_state.path("headsdown/run.json")
 
 
 def end_path() -> Path:
     """The one end-time file every drain of the run reads."""
-    return gh_budget.home() / "headsdown" / "end"
+    return saved_state.path("headsdown/end")
 
 
 def stop_path() -> Path:
-    return gh_budget.home() / "headsdown" / "stop"
+    return saved_state.path("headsdown/stop")
 
 
 def read() -> dict:
     """The newest run's record, or {} when none can be read."""
-    return failure_log.read_json(record_path())
+    return saved_state.read(record_path())
 
 
 def write(record: dict) -> None:
-    failure_log.write_private(record_path(), json.dumps(record))
+    saved_state.write(record_path(), record)
 
 
 def take_written(record: dict) -> None:
