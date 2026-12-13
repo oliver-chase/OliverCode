@@ -112,6 +112,19 @@ class OneLedger(Base):
         led = findings.load(self.path)
         self.assertEqual([f["id"] for f in led["findings"]], ["F1", "F2", "F3"])
 
+    def test_a_ledger_under_the_home_that_cannot_be_read_is_set_aside_and_a_newer_one_is_not_replaced(self):
+        home = Path(self.tmp.name) / "home"
+        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
+            path = home / "audits" / "owner__repo" / "AUDIT-FINDINGS.json"
+            findings.start(path, "repo", "lead", ["a"])
+            path.write_text("{torn")
+            self.assertRefused(findings.load, path)
+            self.assertEqual("{torn", next((home / "backups").glob("AUDIT-FINDINGS.json.bad-*")).read_text())
+            findings.start(path, "repo", "lead", ["a"])
+            path.write_text('{"v": 99, "chunks": {}}')
+            self.assertRefused(findings.save, path, {"target": "x"})
+            self.assertIn('"v": 99', path.read_text())
+
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
         for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),

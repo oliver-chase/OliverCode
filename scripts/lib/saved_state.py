@@ -25,10 +25,12 @@ class Row(NamedTuple):
     writer: str
     version: int  # 0 for a form that carries none
     cap: str
+    age: int | None = None  # seconds a folder entry stays unchanged before a sweep may remove it
+    loses: bool = False  # losing it loses work, so no sweep removes it by age alone
 
 
-def _rows(form: str, writer: str, cap: str, *names: str) -> dict[str, Row]:
-    return {name: Row(form, writer, 1 if form in ("object", "rows") else 0, cap) for name in names}
+def _rows(form: str, writer: str, cap: str, *names: str, days: int | None = None, loses: bool = False) -> dict[str, Row]:
+    return {name: Row(form, writer, 1 if form in ("object", "rows") else 0, cap, days and days * 86400, loses) for name in names}
 
 
 FILES: dict[str, Row] = {
@@ -64,13 +66,13 @@ FILES: dict[str, Row] = {
     **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
     **_rows("object", "cmd_stop, run_lock", "removed by resume", "stopped"),
     **_rows("text", "cmd_land", "14 days, by storage.prune", "land/*"),
-    **_rows("folder", "wip", "STATE_SECONDS", "wip-restore/*"),
-    **_rows("folder", "placement", "rescuedDays", "rescued/*"),
-    **_rows("folder", "failure_log.cut, placement, maintain, cmd_install", "kept on purpose", "backups/*"),
-    **_rows("folder", "placement", "WORK_SECONDS", "work/*"),
+    **_rows("folder", "wip", "30 days", "wip-restore/*", days=30),
+    **_rows("folder", "placement", "rescuedDays, the owner's setting", "rescued/*", loses=True),
+    **_rows("folder", "failure_log.cut, placement, maintain, cmd_install", "kept on purpose", "backups/*", loses=True),
+    **_rows("folder", "placement", "7 days unchanged, by maintain_state", "work/*", days=7, loses=True),
     **_rows("object", "findings.save", "none", "audits/*/AUDIT-FINDINGS.json"),
-    **_rows("folder", "findings", "30 days", "audits/*/runs/*"),
-    **_rows("folder", "audit", "STATE_SECONDS", "audits/sessions/*"),
+    **_rows("folder", "findings", "30 days", "audits/*/runs/*", days=30),
+    **_rows("folder", "audit", "30 days", "audits/sessions/*", days=30),
     **_rows("owner", "the owner", "none", "fleet/repo-profiles.json", "skills/*"),
     **_rows("folder", "no code writes it", "none", "adopt/*"),
     **_rows("text", "failure_log.locked", "none", "*.lock"),
@@ -84,6 +86,13 @@ def row(path: Path) -> Row | None:
     except ValueError:
         return None
     return next((r for key, r in FILES.items() if fnmatch(rel, key)), None)
+
+
+def path(name: str) -> Path:
+    """NAME under the home, a path some FILES row covers. A name no row covers is refused."""
+    if not any(fnmatch(name, key) for key in FILES):
+        raise ValueError(f"{name} is not a saved file: add its row to saved_state.FILES")
+    return failure_log.home() / name
 
 
 def set_aside(path: Path) -> Path:

@@ -9,13 +9,13 @@ closes the audit. `require` is what findings.py calls before it files or deliver
 the line the full report prints first. A session with no open audit is not gated.
 Tests: python3 -m unittest test_audit
 """
-import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 import failure_log  # noqa: E402
+import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
 
@@ -32,11 +32,14 @@ def _path(session):
 
 
 def load(session):
-    return failure_log.read_json(_path(session))
+    return saved_state.read(_path(session))  # an unreadable session file is set aside
 
 
 def _save(session, state):
-    failure_log.write_private(_path(session), json.dumps(state))
+    path = _path(session)
+    with failure_log.locked(path):
+        if not saved_state.write(path, state):
+            raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then retry")
 
 
 def is_open(session):

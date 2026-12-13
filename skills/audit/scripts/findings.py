@@ -47,6 +47,8 @@ from pathlib import Path
 
 import audit
 import audit_ledger
+import failure_log  # on the path audit.py adds
+import saved_state
 from _fleet import BACKLOG_SKILL, tracked
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -96,12 +98,16 @@ def load(path):
     p = Path(path)
     if not p.exists():
         raise Refused(f"no ledger at {path}. Fix: run start first")
-    return json.loads(p.read_text(encoding="utf-8"))
+    led = saved_state.read(p)  # an unreadable ledger under the home is set aside first
+    if not led:
+        raise Refused(f"the ledger at {path} cannot be read. Fix: run start first")
+    return led
 
 
 def save(path, led):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(led, indent=1) + "\n", encoding="utf-8")
+    with failure_log.locked(Path(path)):
+        if not saved_state.write(Path(path), led):
+            raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
 
 
 def start(path, target, coordinator, chunks):

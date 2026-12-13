@@ -249,12 +249,12 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `headsdown/run.json`, `end`, `stop`, `report.md` | object, text | `cmd_headsdown`, `cmd_status` | the same | none | No: the run record is rebuilt from the run log |
 | `runs/SLUG.json` | object | `run_lock` | `run_lock`, `maintain` | removed by `maintain` when its run is gone | No |
 | `land/land-REPO-N.log`, `*.lock` | text | `cmd_land` | `cmd_land`, `cmd_status` | 14 days, by `storage.prune` | No |
-| `wip-restore/` | folder | `wip` | `wip` | `STATE_SECONDS` 30 days | Yes: uncommitted work saved from a session |
+| `wip-restore/` | folder | `wip` | `wip` | 30 days, the `age` of its `FILES` row | No: a copy of a snapshot, so storage removes it by age |
 | `rescued/` | folder | `placement` (one patch per removed worktree) | the owner | `rescuedDays` | Yes: uncommitted work of a removed worktree |
 | `backups/` | folder | `failure_log.cut`, `placement` (bundles), `maintain` (stashes), `cmd_install` | the owner, `maintain_state` | kept on purpose, left out of `stateBytes`, never cleared by `maintain --fix` | Yes: the only copy of a cut line, a branch or an install file |
-| `work/` | folder | `placement` (story worktrees) | `placement`, `maintain_state` | removed after `WORK_SECONDS` 7 days unchanged | Yes: uncommitted work in a worktree |
+| `work/` | folder | `placement` (story worktrees) | `placement`, `maintain_state` | removed after 7 days unchanged, the `age` of its `FILES` row | Yes: uncommitted work in a worktree |
 | `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (plain `write_text`, no lock), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes: an audit split across sessions |
-| `audits/sessions/*.json` | folder | `audit` | `audit` | `STATE_SECONDS` 30 days | No |
+| `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days, the `age` of its `FILES` row | No |
 | `fleet/repo-profiles.json`, `skills/` | owner | the owner | `cmd_fleet`, `cmd_install` | none | Yes: the owner's own words and overrides |
 | `adopt/` | folder | no code under `scripts`, `skills` or `core` writes it; a session wrote the files there | none | none | Unknown: the files have no owner. A stage names one or removes the folder with the owner |
 | `*.lock` beside each file above | folder | `failure_log.locked` | `maintain_state` (removes a free one) | none | No |

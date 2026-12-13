@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
-from lib import failure_log, gitfiles, repo_state
+from lib import gitfiles, repo_state, saved_state
 
 FRESH_HOURS = 2
 
@@ -267,10 +267,10 @@ def remove_checkout(path: Path) -> str:
         branch = gitfiles.run(path, "branch", "--show-current", timeout=30).stdout.strip()
         story = CLOSED_BRANCH.fullmatch(branch) if branch else None
         name = f"story-{story.group(1)}" if story else re.sub(r"[^\w.-]", "-", branch or path.name)
-        rescued = failure_log.home() / "rescued"
-        rescued.mkdir(parents=True, exist_ok=True)
         try:
-            (rescued / f"{name}-{time.time_ns()}.patch").write_bytes(diff.stdout)
+            patch = saved_state.path(f"rescued/{name}-{time.time_ns()}.patch")
+            patch.parent.mkdir(parents=True, exist_ok=True)
+            patch.write_bytes(diff.stdout)
         except OSError:
             return unsaved
     owner = (path / common.stdout.strip()).resolve().parent
@@ -500,7 +500,7 @@ def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
 def _remove_closed(main: Path, slug: str, gone: list[tuple]) -> list[str]:
     """Bundle the refs of `gone`, `sweep`'s rows, then remove them. No bundle, no removal."""
     from log_action import gh_api, write_refusal  # noqa: PLC0415 -- it reaches this module
-    bundle = failure_log.home() / "backups" / f"{main.name}-{time.time_ns()}.bundle"
+    bundle = saved_state.path(f"backups/{main.name}-{time.time_ns()}.bundle")
     bundle.parent.mkdir(parents=True, exist_ok=True)
     every = (ref for row in gone for ref in row[2])
     saved = gitfiles.run(main, "bundle", "create", str(bundle), *every, timeout=600)

@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, placement, run_scope, process_table
+from lib import failure_log, gitfiles, local_config, placement, process_table, run_scope, saved_state
 from lib.repo_state import Problem
 
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
@@ -29,7 +29,6 @@ CACHE_STEP = "tool cache"
 BACKUP_STEP = "backups"
 LOG_SECONDS = 14 * 86400  # a land log or a backup is unchanged this long before it is removed
 BASE_SECONDS = 3 * 86400  # and a base worktree this long
-STATE_SECONDS = 30 * 86400  # a restore, audit session or audit run folder is unchanged this long before it is removed
 # land-REPO-STORY.log, and landSTORY.log. Its .lock goes with it unless a land holds it.
 LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
 # the other files lands and drains leave in the land folder: locks, handovers and lead outputs
@@ -211,7 +210,7 @@ def _listed(repo: Path, *args: str) -> list[str]:
 
 def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> list[Problem]:
     """The old land logs in `land` and the base worktrees in `worktrees` that no process holds.
-    The entries of the restore, audit session and audit run folders in the home of `land` unchanged for STATE_SECONDS, and, only when the
+    The entries of each home folder whose `saved_state.FILES` row has an age and holds no work (restore, audit session and audit run) unchanged that long, and, only when the
     `rescuedDays` setting is a number of days, the rescued patches unchanged that long. For each of `repos`, what its declared `retention`
     (REFERENCE.md) allows, with the bytes."""
     def size(paths: list[Path]) -> str:
@@ -233,7 +232,11 @@ def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> l
 
     found += sweep(fix, [land], "old land lock, handover or lead file(s)", left, drop, step, size)
     home, kept = land.parent, local_config.setting("rescuedDays")
-    ages = [([home / "wip-restore", home / "audits" / "sessions", *(home / "audits").glob("*/runs")], STATE_SECONDS, "old restore or audit state entry(ies)")]
+    old = {}
+    for key, saved in saved_state.FILES.items():
+        if saved.age and not saved.loses and key.endswith("/*"):
+            old.setdefault(saved.age, []).extend(home.glob(key[:-2]))
+    ages = [(folders, seconds, "old restore or audit state entry(ies)") for seconds, folders in old.items()]
     if isinstance(kept, (int, float)) and not isinstance(kept, bool) and kept > 0:  # no default age: deleting rescued work is the owner's call
         ages.append(([home / "rescued"], kept * 86400, f"rescued patch(es) past {kept:g} days"))
     for folders, seconds, what in ages:

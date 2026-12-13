@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, storage
+from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, saved_state, storage
 from lib import repo_state
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
@@ -38,7 +38,6 @@ SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old has its days sav
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 STRAY_FILE = re.compile(r"out-.*")
 STRAY_FOLDER = re.compile(r"scratch-.*")
-WORK_SECONDS = 7 * 86400  # nothing in the work folder changed for this long before a sweep removes it
 
 
 def _free_lock(path: Path, remove: bool) -> bool:
@@ -201,7 +200,7 @@ def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
 
     def ours(path: Path) -> bool:
         if path.parent == work:
-            return unchanged_since(path, time.time() - WORK_SECONDS)
+            return unchanged_since(path, time.time() - saved_state.FILES["work/*"].age)
         return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
     def remove(path: Path) -> None:
         if (path / ".git").exists():

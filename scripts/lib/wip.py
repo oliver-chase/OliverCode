@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import failure_log, gitfiles
+from lib import gitfiles, saved_state
 
 PRUNE_DAYS = 7
 NS = "refs/wip"
@@ -189,8 +189,7 @@ def restore(start: Path, ref: str, target: Path | None = None) -> Path:
     if not sha:
         raise ValueError(f"no snapshot named {ref}; `olivercode wip list` shows them")
     if target is None:
-        base = failure_log.home_path() / "wip-restore"
-        target = base / f"{repo.name}-{ref.rstrip('/').rsplit('/', 1)[-1]}"
+        target = saved_state.path(f"wip-restore/{repo.name}-{ref.rstrip('/').rsplit('/', 1)[-1]}")
     target = Path(target).expanduser().resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ValueError(f"{target} already holds files; pick a new folder with --to")

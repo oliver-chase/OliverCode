@@ -209,12 +209,13 @@ class Prune(Case):
                  self.file(self.home / "audits" / "repo" / "runs" / "r.json")]
         keep = self.file(self.home / "audits" / "repo" / "AUDIT-FINDINGS.json")
         patch = self.file(self.home / "rescued" / "story-1.patch")
+        work = self.file(self.home / "work" / "w")  # its row holds work, so no age alone removes it
         self.later(15)
         storage.prune(True, self.land, self.tmp / "trees")
         self.assertEqual([True, True, True], [p.exists() for p in state])  # under 30 days
         self.later(31)
         storage.prune(True, self.land, self.tmp / "trees")
-        self.assertEqual(([False] * 3, True, True), ([p.exists() for p in state], keep.exists(), patch.exists()))
+        self.assertEqual(([False] * 3, True, True), ([p.exists() for p in state], keep.exists(), patch.exists() and work.exists()))
         self.settings.write_text('{"rescuedDays": 60}')
         storage.prune(True, self.land, self.tmp / "trees")
         self.assertTrue(patch.exists())  # 31 days old, under the 60 set
