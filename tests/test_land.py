@@ -649,7 +649,7 @@ class TestAfterLandingStep(Base):
         self.assertIn("A lead converts the live data with convert.py.", item["step"])
         self.assertNotIn("Not part of it", item["step"])
         notify.assert_called_once()
-        self.assertIn("#9", notify.call_args.args[0])
+        self.assertEqual("Landed: a story. A step after landing is still pending.", notify.call_args.args[0])
         self.assertEqual([item["step"]], [line for line in out.splitlines() if "convert.py" in line])
 
     def test_a_chat_landing_prints_that_the_step_is_pending_and_queues_the_same_line(self):

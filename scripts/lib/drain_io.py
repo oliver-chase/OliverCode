@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log,
+from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
@@ -33,13 +33,26 @@ HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this b
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
 HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
 DROUGHT, REPEAT = 1800, 7200  # seconds: no landing before it is said, and a refusal counts again
+NOTICE_CHARS = 200  # the banner's length: macOS cuts a longer one by itself
 last_notice = time.monotonic()  # the monotonic clock at the last notification, which the heartbeat waits out
+announcer = None  # the running drain's banner builder, set by `drain` and cleared when the command ends
+titles: dict = {}  # story number -> title, kept by the running drain so a notification names a story by words
+
+
+def announce(lead: str) -> None:
+    """Tell the owner LEAD with where the run stands, in the running drain's banner. With no drain running it is sent as it is."""
+    (announcer or notify)(lead)
+
+
+def story_words(n: int) -> str:
+    return figures.short_title(titles.get(n, "a story"))
 
 
 def notify(text: str) -> None:
     """One macOS notification for the owner. A missing osascript, or the suite's guard standing in for it, sends nothing and the run goes on."""
     global last_notice
     last_notice = time.monotonic()
+    text = text if len(text) <= NOTICE_CHARS else text[:NOTICE_CHARS - 1] + "…"  # the state leads the text, so a cut banner still shows it
     script = f'display notification "{text.replace(chr(92), "").replace(chr(34), chr(39))}" with title "OliverCode heads down"'
     try:
         subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
@@ -679,7 +692,7 @@ class Io:
 
         out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
                                   post=lambda text: self.comment(n, text),
-                                  warn=lambda: notify(f"Story #{n} has timed out twice. It stops at the next timeout."))
+                                  warn=lambda: announce(f"Running long: {story_words(n)} has timed out twice. It stops at the next timeout."))
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
@@ -792,7 +805,7 @@ class Io:
         out = subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "land", str(worktree), str(n)], capture_output=True, text=True, env=drain_env())
         if pending := next((line for line in out.stdout.splitlines() if line.startswith(cmd_land.PENDING)), ""):  # land queued the owner line
             print(pending, flush=True)
-            notify(f"#{n} landed. A step after landing is still pending.")
+            announce(f"Landed: {story_words(n)}. A step after landing is still pending.")
         if out.returncode == 0:
             self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
@@ -985,7 +998,7 @@ class Io:
             agent_loop.STORY_SIZE[f"story-{n}"] = size
         agent_loop.STORY_SLUG[f"story-{n}"] = self.slug
         agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent
-        agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed")
+        agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed", title=titles.get(n, ""))
         move(Story(self, n, "open"), "claimed", self.agent)
 
 

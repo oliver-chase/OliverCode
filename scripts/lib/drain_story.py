@@ -305,7 +305,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
                 state["reset"] = max(out["reset"], state.get("reset", 0))
             stopped = _stop(io, n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")
-            drain_io.notify(limit_stop(state))
+            drain_io.announce(limit_stop(state))
             return stopped, tokens
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
             return _stop(io, n, "environment", "none", f"Drain blocked: {out['reason']}"), tokens
@@ -338,7 +338,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             return _stop(io, n, "end-or-cap", "builder", f"Drain blocked: {note}{report}"), tokens
         if out.get("timed_out"):  # a third timeout: the work is saved, the card waits in Backlog and the drain's end settles the story
             state.setdefault("stuck", {})[n] = time.time()
-            drain_io.notify(f"Story #{n} timed out three times, so it stopped. Its work is saved on its branch and its card is in Backlog.")
+            drain_io.announce(f"Stuck: {drain_io.story_words(n)} timed out three times, so it stopped. Its work is saved on its branch and its card is in Backlog.")
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or the backstop decided the story stops; the stopped row takes this comment as its reason
             return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap", ask=not out.get("timed_out")), tokens
     saved = io.save_work(worktree, n)

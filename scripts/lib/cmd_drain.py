@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_owner, cmd_status, drain_io, figures, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
@@ -226,7 +226,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     if fault := io.fence_failure():  # a builder that cannot commit would spend its cap on rounds that change nothing
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=f"a builder cannot write and commit in its fence: {fault}")
         say(f"Drain stopped: a builder cannot write and commit in its fence: {fault}")
-        drain_io.notify("No builder starts: the builder's fence cannot write and commit. The drain log has the error.")
+        drain_io.notify(cmd_status.banner(time.time(), time.time(), (0, 0, 0), [], "No builder starts: the builder's fence cannot write and commit. The drain log has the error."))
         return 1
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
@@ -245,6 +245,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     state.setdefault("head", io.code_head())  # the code this run started on
     due = time.monotonic() + RECHECK  # when the next pick during a build or landing reads the board again
     open_now = 0  # the open stories at the last read
+    names, began = drain_io.titles, time.time()  # story number -> its title, from every read; when this run started
     drain_io.last_notice = time.monotonic()  # this run's quiet starts now
 
     def halted() -> bool:
@@ -255,7 +256,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if state.get("gone") and not state.get("gone_told"):  # kept in the state, so a second pass for a queued story says nothing again
             state["gone_told"] = True
             say(f"No new story starts: validation calls a command that is gone: {next(iter(state['gone'].values()))}")
-            drain_io.notify("Validation calls a command that no longer exists, so no new story starts.")
+            drain_io.announce("Validation calls a command that no longer exists, so no new story starts.")
         if getattr(io, "checkout_held", False):  # a close was refused for the checkout: nothing starts until it is clean, and a clean one is updated
             if io.checkout_blocker():
                 return True
@@ -350,18 +351,30 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         io.beat([i["number"] for i in running.values()])
         pulse()
 
+    def announce(lead: str = "") -> None:
+        """Tell the owner where the run stands, in the one text banner builds. LEAD says what the run waits for or that it ended, and with none the owner's open
+        steps come first, then whether the longest story is stuck or running long."""
+        now, log = time.time(), cmd_status.run_log()
+        building = []
+        for issue in [*running.values(), *committed.values()]:
+            n = issue["number"]
+            claimed = io.claim_start.get(n, began)
+            seen = [figures.epoch(r.get("at")) for r in cmd_status.own_rows(log, io.slug, str(n)) if r.get("story") == f"story-{n}"]
+            building.append((issue["title"], claimed, max([claimed, *seen])))
+        needs = [i["step"] for i in cmd_owner.open_items()]
+        lead = lead or (f"Needs you: {needs[0]}" + (f" and {len(needs) - 1} more." if len(needs) > 1 else "") if needs else "")
+        left = open_now - len(running) - len(committed)
+        drain_io.notify(cmd_status.banner(now, began, (len(state["closed"]), len(state["blocked"]), max(0, left)), building, lead))
+
+    drain_io.announcer = announce
+
     def told_landed(n: int) -> None:
-        drain_io.notify(f"#{n} landed. {len(state['closed'])} stories landed so far.")
+        announce(f"Landed: {figures.short_title(names.get(n, 'a story'))}.")
 
     def pulse(waiting_on: str = "") -> None:
-        """After HEARTBEAT quiet seconds, tell the owner what a live run is doing: building which stories, or what it waits on."""
-        if time.monotonic() - drain_io.last_notice < HEARTBEAT:
-            return
-        if running:
-            doing = "building " + ", ".join(f"#{i['number']}" for i in running.values())
-        else:
-            doing = waiting_on or "validating and landing " + ", ".join(f"#{n}" for n in committed)
-        drain_io.notify(f"Still working: {doing}, {len(state['closed'])} stories landed so far, {open_now} open.")
+        """After HEARTBEAT quiet seconds, tell the owner where a live run stands."""
+        if time.monotonic() - drain_io.last_notice >= HEARTBEAT:
+            announce(waiting_on)
 
     def reap(finished) -> None:
         for fut in finished:
@@ -409,15 +422,15 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     state["held"] = f"GitHub's rate-limit hold was still on after the reset it named, about {reset}"
                     agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=state["held"])
                     say(f"Drain stopped: {state['held']}.")
-                    drain_io.notify("Stopped at GitHub's limit, which is still on. Start it again later.")
+                    drain_io.announce("Stopped at GitHub's limit, which is still on. Start it again later.")
                     return 1
                 hold_waited = True
-                drain_io.notify(f"Paused for GitHub's limit. Back at about {time.strftime('%-I:%M', time.localtime(until))}.")
+                announce(f"Waiting until about {time.strftime('%-I:%M', time.localtime(until))}: GitHub's limit.")
                 agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=f"GitHub's rate-limit hold lasts until about {reset}")
                 say(f"Waiting for GitHub's rate-limit reset at about {reset}.{waiting_line(state)}")
                 for _ in range(-(-int(max(0.0, until - time.time()) + 1) // HEARTBEAT)):  # woken each HEARTBEAT to say what it waits on
                     sleep(min(HEARTBEAT, max(0.0, until - time.time()) + 1))
-                    pulse(f"waiting for GitHub's limit until about {reset}")
+                    pulse(f"Waiting until about {reset}: GitHub's limit.")
                 gh_budget.replay()  # the writes queued during the hold go first
                 continue
             hold_waited = False
@@ -434,11 +447,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 say("Drain stopped: the open stories were not read.")
                 return 1
             close_waiting_in_qa(io, issues, say, state["closed"])  # every read, so a close the checkout refused is retried
+            names.update({i["number"]: i["title"] for i in issues})
             issues = [i for i in issues if i["number"] not in state["closed"]]
             titles = {i["number"]: i["title"] for i in issues}
             open_now = len(issues)
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
-                drain_io.notify(titles[n])  # the title is the thing to do
+                drain_io.announce(f"Needs you: {titles[n]}")  # the title is the thing to do
             for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
                     del state["carried"][n]
@@ -493,7 +507,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if red and red != told:
                     say(f"Staging fails validation: {red}. Only P0 stories build until it passes.")
                     if not told:
-                        drain_io.notify(f"Staging fails validation ({red}). Routine stories wait until staging passes.")
+                        drain_io.announce(f"Staging fails validation ({red}). Routine stories wait until staging passes.")
                 told = red
                 if red:
                     if any(intake.priority_of(i) != "P0" for i in todo):
@@ -792,9 +806,10 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended += slowdowns.pace_said(pace)
             skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
             if not state.get("handed"):  # the drain on the new code tells the owner when it ends
-                drain_io.notify(f"{ended}{skipped_summary(skipped, repo.name)}")
+                drain_io.notify(cmd_status.banner(time.time(), began, (len(state["closed"]), len(state["blocked"]), len(skipped)), [], f"{ended}{skipped_summary(skipped, repo.name)}"))
         if code == 130:
             run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here
+        drain_io.announcer = None
         for sig, handler in previous.items():  # put back after stop_all, so a second hangup cannot end the process while it works
             signal.signal(sig, handler)
     if code == 130:  # builder threads would hold the exit until their sessions end, so a stopped run ends the process here

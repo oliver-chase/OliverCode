@@ -36,7 +36,7 @@ def having(io, **attrs):
 
 def told(notify) -> list[str]:
     """Every text sent through the patched `notify` except a story's landed notice."""
-    return [c.args[0] for c in notify.call_args_list if " landed. " not in c.args[0]]
+    return [c.args[0] for c in notify.call_args_list if not c.args[0].startswith("Landed: ")]
 
 
 class DrainCase(Patched):
@@ -66,7 +66,7 @@ class DrainCase(Patched):
                 self.assertEqual(1, len(told(self.notify)))
                 self.assertIn(line, told(self.notify)[0])
                 self.assertIn("wait until staging passes", told(self.notify)[0])
-                self.assertEqual(f"#2 landed. 1 stories landed so far.", self.notify.call_args.args[0])
+                self.assertTrue(self.notify.call_args.args[0].startswith("Landed: Story 2. Run under a minute: 1 landed, 0 stopped"))
         with self.subTest("heartbeat"):  # each loop pass's wait sets the fake clock, and the build runs until the script is spent
             self.notify.reset_mock()
             sent, now, go, real_wait = [], [0], threading.Event(), cmd_drain.wait
@@ -96,8 +96,18 @@ class DrainCase(Patched):
             with mock.patch.object(cmd_drain.time, "monotonic", lambda: now[0]), mock.patch.object(cmd_drain, "wait", wait):
                 self.run_drain(io)
             self.notify.side_effect = None
-            still = "Still working: building #1, 0 stories landed so far, 1 open."
-            self.assertEqual([(600, still), (1000, "Paused for GitHub's limit."), (1600, still), (10**6, "Still working: validating and landing #1, 0 stories landed so far, 1 open."), (10**6, "#1 landed. 1 stories landed so far.")], sent)
+            work = "Working, nothing needs you. Run under a minute: 0 landed, 0 stopped, 0 left. Now: Story 1, 0 min."
+            self.assertEqual([(600, work), (1000, "Paused for GitHub's limit."), (1600, work)], sent[:3])
+            self.assertTrue(sent[3][1].startswith("Working, nothing needs you.") and sent[4][1].startswith("Landed: Story 1."))
+
+    def test_the_banner_leads_with_the_state(self):
+        now = 10000.0
+        for building, lead, first in (([("Fix the drain heartbeat now please", now - 3000, now - 60)], "", "Running long: Fix the drain heartbeat now, 50 minutes."),
+                                      ([("Fix the drain", now - 600, now - cmd_status.STALL_MINUTES * 60)], "", "Stuck: Fix the drain,"),
+                                      ([("Fix the drain", now - 600, now - 60)], "Needs you: sign", "Needs you: sign Run"),
+                                      ([], "", "Working, nothing needs you.")):
+            with self.subTest(first):
+                self.assertTrue(cmd_status.banner(now, now - 600, (1, 2, 3), building, lead).startswith(first))
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")
@@ -380,7 +390,7 @@ class DrainCase(Patched):
         with mock.patch("lib.settle_stopped.settle") as settle:
             _, _, st = self.run_drain(io)
         self.assertEqual(([1, 2], [1], {1}, []), (io.started, io.kept, io.saved, io.owner))
-        self.assertIn("#1", self.notify.call_args_list[0].args[0])
+        self.assertIn("Stuck: Story 1 timed out three times", self.notify.call_args_list[0].args[0])
         self.assertEqual(([1], 1), (list(st["stuck"]), settle.call_count))
         self.assertEqual([2], io.closed)
 
@@ -1189,7 +1199,7 @@ class SpendCap(DrainStubs):
                 reached = f"{cmd_headsdown.CAP_REACHED} {spent} ({figures.PRICE_NOTE})."
                 self.assertIn(f"No new story starts. {reached}", out)
                 self.assertEqual(reached, rows[-1]["reason"])
-                self.assertEqual(f"{reached} 2 stories landed.", self.notify.call_args.args[0])
+                self.assertEqual(f"{reached} 2 stories landed. Run under a minute: 2 landed, 0 stopped, 0 left.", self.notify.call_args.args[0])
                 for text in (cmd_status.exit_line("r", cmd_status.run_rows(rows, "r")), cmd_status.watch_line(rows[-1], rows),
                              cmd_status.last_run(rows, "o/r")[0]):
                     self.assertIn(reached, text)
@@ -1726,7 +1736,7 @@ class NotTheStorysFailure(DrainStubs):
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \
                 mock.patch.object(cmd_drain.cmd_dispatch, "is_engine", return_value=False):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
-        self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again."), self.notify.call_args)
+        self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again. Run under a minute: 0 landed, 0 stopped, 0 left."), self.notify.call_args)
         self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)
 
 

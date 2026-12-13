@@ -430,3 +430,8 @@ def speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, 
             parts = split["total"] if heading == "Total" else split["repos"][heading]
             lines += [f"{name}:", *figures(slugs, first, last, why), *split_lines(parts, split["chats"])]
     return lines
+
+
+def short_title(title: str) -> str:
+    """The first five words of a story's title, which name it without its number."""
+    return " ".join(title.split()[:5])

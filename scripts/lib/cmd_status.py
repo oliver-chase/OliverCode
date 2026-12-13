@@ -112,6 +112,38 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {figures.minutes(now - since)}, {figures.minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
+LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in ten landings finish within it
+
+
+def banner(now: float, began: float, counts: tuple[int, int, int], building: list[tuple[str, float, float]], lead: str = "") -> str:
+    """The one text of every drain notification, state first: LEAD when the caller has one (what is needed, what it waits for, that it is done), else that
+    the longest idle story is stuck, that the longest story runs long, or that the run works and needs nothing. Then how long the run has gone, its
+    (landed, stopped, left) COUNTS and, unless LEAD named it, the current story. BUILDING holds each story's (title, claimed at, last progress at)."""
+    title, claimed, progress = max(building, key=lambda b: (now - b[2], now - b[1]), default=("", now, now))
+    words, total, idle = figures.short_title(title), int((now - claimed) // 60), int((now - progress) // 60)
+    named = not lead and bool(building) and (idle >= STALL_MINUTES or total > LONG_MINUTES)
+    lead = lead or (f"Stuck: {words}, no progress for {idle} minutes." if building and idle >= STALL_MINUTES
+                    else f"Running long: {words}, {total} minutes." if building and total > LONG_MINUTES else "Working, nothing needs you.")
+    landed, stopped, left = counts
+    now_on = f" Now: {words}, {total} min." if building and not named else ""
+    return f"{lead} Run {figures.minutes(now - began)}: {landed} landed, {stopped} stopped, {left} left.{now_on}"
+
+
+def where_banner(now: float, held: dict, log: list[dict], slug: str) -> str:
+    """The banner of SLUG's live run, from the log and the claims alone: the run's rows since it began, and for each story HELD its title (from its claimed row)
+    and its last log row."""
+    rows = run_rows(own_rows(log, slug), slug.rsplit("/", 1)[-1])
+    building = []
+    for key, mine in held.items():
+        n = key.rpartition("#")[2]
+        mine_rows = [r for r in own_rows(log, slug, n) if r.get("story") == f"story-{n}"]
+        title = next((r["title"] for r in reversed(mine_rows) if r.get("title")), "a story")
+        building.append((title, float(mine.get("at", 0)), max([float(mine.get("at", 0)), *(figures.epoch(r.get("at")) for r in mine_rows)])))
+    ready = next((r["ready"] for r in reversed(rows) if r.get("stage") == "queue"), [])
+    count = lambda stage: sum(r.get("stage") == stage for r in rows)
+    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, len(ready) - len(held))), building)
+
+
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
     it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing. A story is keyed by
@@ -319,6 +351,8 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     stamp = time.time()
     held = claims(stamp, slug)
     lines = activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
+    if slug and alive():
+        lines.insert(0, where_banner(stamp, held, log, slug))
     needs = [f"#{i['id']} {i['step']}" for i in cmd_owner.open_items()]
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = figures.spend_words(figures.row_tokens(today), figures.row_cost(today)) or "none recorded"
