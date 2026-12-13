@@ -638,8 +638,7 @@ class Pipeline(Base):
         self.assertIn("report: complete.", out)
         [record] = (Path(self.path).parent / "runs").glob("*-record.json")
         self.assertLessEqual({"date", "commit", "counts"}, json.loads(record.read_text(encoding="utf-8")).keys())
-        self.assertEqual(self.run_cli(*full, "--final", run=fake_run([], issues))[0], 0)
-        self.assertFalse(Path(self.path).exists(), "ledger should be deleted after report --full --final")
+        self.assertTrue(Path(self.path).exists(), "the report keeps the ledger")
 
     def test_a_report_with_no_finding_says_what_was_checked(self):
         self.cross_all()

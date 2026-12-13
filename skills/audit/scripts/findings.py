@@ -15,8 +15,8 @@ Usage:
     findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
         # file each confirmed finding as a story; --design is a JSON list of rows with the keys
         # label (keep|merge|delete), what, files, evidence, loses, replaces and an optional title; a keep row needs only label
-    findings.py LEDGER report --full --session S [--target TARGET] [--final]
-        # the report for every route, from the ledger; closes the audit once no file is unread, then --final deletes the ledger
+    findings.py LEDGER report --full --session S [--target TARGET]
+        # the report for every route, from the ledger; closes the audit once no file is unread
 
 LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit". Only the
 coordinator named at start runs verdict, file, verdicts, stories and report, and a finding is added at any
@@ -920,8 +920,6 @@ def _report_cli(path, led, opts, flags):
             return 1
         audit.close(session)
         print("report: complete.")
-        if "--final" in flags:
-            Path(path).unlink()
         return 0
     raise Refused("report needs --brief or --full. Fix: pass one of them")
 
@@ -967,7 +965,7 @@ def main(argv):
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
-    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief", "--final")}
+    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief")}
     rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:

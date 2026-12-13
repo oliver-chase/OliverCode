@@ -11,7 +11,6 @@ scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -58,14 +57,6 @@ from lib.cmd_repo import (
     command_policy, command_worktree,
 )  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
-
-
-def command_docs_check() -> int:
-    """Run the managed docs check on this repo, so it cannot drift from the copy fleet repos get."""
-    spec = importlib.util.spec_from_file_location("docs_check", OC_ROOT / "core" / "templates" / "project" / "scripts" / "docs_check.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.main([str(OC_ROOT)])
 
 
 def main() -> int:
@@ -139,9 +130,6 @@ def main() -> int:
             return 1
         from lib import intake
         return intake.command_fit(argv[1:])
-    if cmd == "docs-check":
-        _reject_extra(cmd, argv)
-        return command_docs_check()
     if cmd == "drain":
         return command_drain(argv)
     if cmd == "limits":

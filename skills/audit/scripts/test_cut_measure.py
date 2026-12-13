@@ -40,22 +40,6 @@ class CutMeasureTest(unittest.TestCase):
         self.assertEqual([["commit", added, "2"], ["commit", deleted, "-2"]], rows[2:4])
         self.assertEqual([["burst", "m.py", "10"]], rows[4:])
 
-    def test_similar_lists_only_function_pairs_70_percent_alike_with_their_difference_and_saving(self):
-        self.assertEqual([("t.py", "test_a:1", "test_b:6", 100, 0, 3)], list(cut_measure.similar_rows("t.py", "def test_a():\n    assertEqual(1, f('a'))\n    assertTrue(g(2))\n    close()\n\ndef test_b():\n    assertEqual(3, f('bb'))\n    assertTrue(g(4))\n    close()\n\ndef test_c():\n    assertEqual(5, f('c'))\n    other()\n")))
-
-    def test_a_trace_marks_each_function_ran_not_run_or_kept(self):
-        root = scratch_repo(temp_dir(self), files={
-            "scripts/olivercode": "import sys\nsys.path.insert(0, __file__.rsplit('/', 1)[0])\nfrom lib import a\na.used()\n",
-            "scripts/lib/a.py": "def used():\n    pass\n\n\ndef unused():\n    pass\n\n\ndef do_install():\n    pass\n",
-            "scripts/hooks/h.py": "def hook():\n    pass\n"})
-        out = root / "trace.txt"
-        with contextlib.redirect_stdout(io.StringIO()):
-            cut_measure.main(["cut_measure.py", "--trace", str(out), str(root), "--", "x"])
-        rows = [l.split("\t") for l in out.read_text().splitlines()]
-        self.assertEqual([["ran", "scripts/lib/a.py:1", "used"], ["not run", "scripts/lib/a.py:5", "unused"],
-                          ["kept", "scripts/lib/a.py:9", "do_install"], ["not run", "scripts/hooks/h.py:1", "hook"]],
-                         rows)
-
     def test_module_rows_sum_test_lines_per_module_and_sort_by_ratio(self):
         root = scratch_repo(temp_dir(self, resolve=True), files={"a.py": "x\n"})
         maps = {"t1.py": f"test\tx\ta\nmodule\t{root}/a.py\t4\t10\nmodule\t{root}/b.py\t9\t3\n",

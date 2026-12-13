@@ -4,8 +4,6 @@
 Usage:
     cut_measure.py [repo]
     cut_measure.py --map [repo]           # adds `module` rows: file, test lines, code lines, ratio (runs every test)
-    cut_measure.py --similar [repo]       # adds `similar` rows: function pairs in one Python file that are 70% or more alike
-    cut_measure.py --trace OUT [repo] -- ARGS...   # runs `olivercode ARGS` and its child Python processes under sys.monitoring, writes OUT (any path the caller gives, e.g. in the audit report folder)
 Prints tab-separated rows:
     test     file, lines, tests, repeated, text_only, doc_reading, longest
     commit   hash, net new tests (for each commit that changes a test file)
@@ -13,66 +11,19 @@ Prints tab-separated rows:
 repeated: lines of 25+ characters used again after their first use. text_only: tests whose only calls are self.assert* checks
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
 module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
-OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
 Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 """
 
 import ast
-import collections, difflib, itertools
-import os
+import collections, difflib
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from _fleet import git, is_test, read, tracked
 
 WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
-KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
-CODE_DIRS = ("scripts/lib", "scripts/hooks")
-
-
-HOOK = """import atexit, os, sys
-mon, ran, dirs = sys.monitoring, set(), tuple(os.environ["CUT_TRACE_DIRS"].split(os.pathsep))
-def start(code, offset):
-    if code.co_filename.startswith(dirs):
-        ran.add((code.co_filename, code.co_firstlineno))
-    return mon.DISABLE
-def save():
-    with open(os.path.join(os.environ["CUT_TRACE_OUT"], str(os.getpid())), "w") as f:
-        f.write("".join(f"{n}\\t{l}\\n" for n, l in ran))
-mon.use_tool_id(mon.PROFILER_ID, "cut_measure")
-mon.register_callback(mon.PROFILER_ID, mon.events.PY_START, start)
-mon.set_events(mon.PROFILER_ID, mon.events.PY_START)
-atexit.register(save)
-"""
-
-
-def trace_run(repo, args):
-    """The (file, line) of every function under CODE_DIRS that starts while `olivercode ARGS` runs, child Python processes included.
-
-    shortcut: a child that runs `python -I`/`-S` or ends with os._exit is not seen, upgrade when a real drain shows a gap."""
-    dirs = os.pathsep.join(str((repo / d).resolve()) + "/" for d in CODE_DIRS)
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "sitecustomize.py").write_text(HOOK, encoding="utf-8")
-        env = {**os.environ, "CUT_TRACE_DIRS": dirs, "CUT_TRACE_OUT": tmp, "PYTHONPATH": os.pathsep.join(filter(None, [tmp, os.environ.get("PYTHONPATH")]))}
-        subprocess.run([sys.executable, str(repo / "scripts/olivercode"), *args], env=env, check=False)
-        return {(n, int(l)) for f in Path(tmp).glob("[0-9]*") for n, l in (x.split("\t") for x in f.read_text().splitlines())}
-
-
-def trace_rows(repo, ran):
-    """(status, file:line, name) for every function under CODE_DIRS: kept when its file or name holds a KEPT word, else ran or not run."""
-    rows = []
-    for d in CODE_DIRS:
-        for path in sorted((repo / d).glob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    first = min([node.lineno] + [x.lineno for x in node.decorator_list])
-                    kept = any(w in path.stem or w in node.name for w in KEPT)
-                    status = "kept" if kept else "ran" if (str(path.resolve()), first) in ran else "not run"
-                    rows.append((status, f"{path.relative_to(repo)}:{node.lineno}", node.name))
-    return rows
 
 
 def measure(source):
@@ -108,14 +59,6 @@ def alike(x, y):
     if not x or not y or 2 * min(len(x), len(y)) < SIMILAR * (len(x) + len(y)): return None  # a length gap alone rules a pair out
     shared = sum(k.size for k in difflib.SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
     if 2 * shared >= SIMILAR * (len(x) + len(y)): return round(200 * shared / (len(x) + len(y))), len(x) + len(y) - 2 * shared, shared
-
-
-def similar_rows(rel, source):
-    """(file, a:line, b:line, percent alike, lines that differ, lines a merge saves) for each pair of functions in a file."""
-    funcs = functions(source)
-    for (a, x), (b, y) in itertools.combinations(funcs, 2):
-        hit = alike(x, y)
-        if hit: yield (rel, a, b, *hit)
 
 
 def commit_rows(repo):
@@ -166,25 +109,15 @@ def module_rows(repo, files):
 
 def main(argv):
     argv = list(argv)
-    out = argv.pop(argv.index("--trace") + 1) if "--trace" in argv else None
-    args = argv[argv.index("--") + 1:] if "--" in argv else []
-    argv = argv[:argv.index("--")] if "--" in argv else argv
-    flags = [a for a in argv if a in ("--map", "--trace", "--similar")]
+    flags = [a for a in argv if a in ("--map",)]
     argv = [a for a in argv if a not in flags]
     repo = Path(argv[1] if len(argv) > 1 else ".")
-    if out:
-        rows = trace_rows(repo, trace_run(repo.resolve(), args))
-        Path(out).write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf-8")
-        print(f"trace: {sum(r[0] == 'ran' for r in rows)} ran, {sum(r[0] == 'not run' for r in rows)} not run, {sum(r[0] == 'kept' for r in rows)} kept -> {out}")
-        return 0
     tests = sorted(f for f in tracked(repo) if is_test(f) and f.endswith(".py"))
     for rel in tests:
         print("test", rel, *measure(read(repo, rel)), sep="\t")
     if "--map" in flags:
         for f, test_lines, code_lines in module_rows(repo, tests):
             print("module", f, test_lines, code_lines, f"{test_lines / code_lines:.2f}", sep="\t")
-    if "--similar" in flags:
-        for row in (r for f in tracked(repo) if f.endswith(".py") for r in similar_rows(f, read(repo, f))): print("similar", *row, sep="\t")
     for row in commit_rows(repo):
         print("commit", *row, sep="\t")
     for row in burst_rows(repo):
