@@ -80,17 +80,24 @@ def stale_hook_text(path, why: str) -> str:
             "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
 
+def hooks_not_compared_text() -> str:
+    """The line when origin/main is not in this checkout, else "". With no origin/main every merge-base fails, so no worktree is named
+    stale and nothing was compared (#1886). Shared by `olivercode health` and `olivercode maintain`."""
+    base = install_base(OC_ROOT)
+    if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", base, timeout=30).returncode:
+        return f"{base} is not in this checkout, so hooks were not compared with it"
+    return ""
+
+
 def _check_worktree_hooks() -> list[Problem]:
     """Warn on each linked worktree whose commit hooks predate origin/main, and name it with its fix (#902). It warns because every hook change
     leaves each older branch behind on a correct machine. A worktree with no gates says nothing."""
     from lib import placement
     stale = stale_worktree_hooks(placement.worktrees())
     if not stale:
-        base = install_base(OC_ROOT)
-        if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", base, timeout=30).returncode:
-            # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
-            return [row("WARN", f"{base} is not in this checkout, so hooks were not compared with it")]
-        return [row("OK", f"every worktree's commit hooks are current with {base}")]
+        if text := hooks_not_compared_text():
+            return [row("WARN", text)]
+        return [row("OK", f"every worktree's commit hooks are current with {install_base(OC_ROOT)}")]
     return [row("WARN", stale_hook_text(path, why)) for path, why in stale]
 
 

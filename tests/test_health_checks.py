@@ -6,6 +6,7 @@ A check that reads outside this repo must degrade to a skip or a warning when th
 
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -443,8 +444,19 @@ class StaleWorktreeHook(HealthBase):
         bare = scratch_repo(self.root / "bare-checkout", branch="main")
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
             self.assertEqual((0, 0, 0, 1), looked(health_standards._check_worktree_hooks)[0])
+            self.assertIn(health_standards.hooks_not_compared_text(), looked(health_standards._check_worktree_hooks)[1])
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
             self.assertEqual((1, 0, 0, 0), looked(health_standards._check_worktree_hooks)[0])
+
+    def test_a_job_on_an_old_python_fails_with_the_line_maintain_reports(self):
+        agents = self.root / "agents"
+        agents.mkdir()
+        plist = agents / "com.olivercode.maintain.plist"
+        plist.write_bytes(plistlib.dumps({"ProgramArguments": [sys.executable]}))
+        with mock.patch.object(health_machine, "python_version", return_value=(3, 9)):
+            result, out = looked(health_machine._check_scheduled_jobs, agents)
+            self.assertEqual((0, 1, 0, 0), result)
+            self.assertIn(health_machine.old_job_python(plist), out)
 
 
 class WeakenedCommitGate(HealthBase):

@@ -10,9 +10,10 @@ import time
 import unittest
 from unittest import mock
 
-from _support import HomeCase, quiet, started, temp_dir
+from _support import HomeCase, quiet, scratch_repo, started, temp_dir
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake heads down run and the questions it queues
 from lib import cmd_headsdown, cmd_owner, intake, local_config, maintain, policy, settle_stopped
+from lib import health_standards
 from lib.health_standards import stale_hook_text
 
 
@@ -115,6 +116,13 @@ class TestHooksOwnerLine(unittest.TestCase):
         self.assertTrue(problems[0].unread)
         self.run_daily(problems)
         self.assertEqual([step], self.open_steps())
+
+    def test_a_missing_base_ref_is_one_hooks_problem(self):
+        bare = scratch_repo(temp_dir(self, resolve=True), branch="main")
+        with mock.patch.object(maintain.placement, "worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
+            [problem] = maintain.check_worktree_hooks(self.cfg)
+            self.assertEqual(("hooks", health_standards.hooks_not_compared_text()), (problem.step, problem.text))
+            self.assertIn("not compared", problem.text)
 
 
 class TestPreparedOwnerSteps(unittest.TestCase):

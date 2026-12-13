@@ -20,7 +20,6 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from lib.cli import MIN_PYTHON, python_version
 from lib import gh_budget
 from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
@@ -262,11 +261,13 @@ def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 def check_worktree_hooks(cfg: placement.Config) -> list[Problem]:
     """Each linked worktree whose commit hooks predate origin/main, named once. Left alone: a rebase is the owner's call."""
-    from lib.health_standards import stale_hook_text, stale_worktree_hooks
+    from lib.health_standards import hooks_not_compared_text, stale_hook_text, stale_worktree_hooks
     try:
         stale = stale_worktree_hooks(placement.worktrees(cfg))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return [Problem("hooks", f"the worktree commit hooks could not be read: {error}", unread=True)]
+    if not stale and (text := hooks_not_compared_text()):
+        return [Problem("hooks", text)]
     return [Problem("hooks", stale_hook_text(path, why)) for path, why in stale]
 
 
@@ -538,16 +539,9 @@ def check_memory(before: tuple | None = None, steps: list[Problem] | None = None
 
 
 def check_job_python(agents: Path | None = None) -> list[Problem]:
-    """The installed daily job must run a python3 at the minimum; the plist names the one it runs."""
-    plist_file = (agents or launchd.agents_dir()) / f"{LABEL}.plist"
-    args = launchd.job_arguments(plist_file)
-    if not args:
-        return []
-    exe = args[0]
-    found = python_version(exe)
-    if found is not None and found >= MIN_PYTHON:
-        return []
-    return [Problem("jobpython", f"the daily job runs {exe} ({'.'.join(map(str, found)) if found else 'unknown version'}), below {'.'.join(map(str, MIN_PYTHON))}: run `olivercode maintain --schedule` to reinstall it with {launchd.job_python()}")]
+    """The installed daily job must run a python3 at the minimum; health_machine.old_job_python words it."""
+    text = health_machine.old_job_python((agents or launchd.agents_dir()) / f"{LABEL}.plist")
+    return [Problem("jobpython", text)] if text else []
 
 
 def close_resolved() -> int:

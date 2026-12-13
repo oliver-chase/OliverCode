@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from lib import launchd, process_table
+from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, python_version
 from lib.health_report import row
 from lib.storage import Problem
 from lib.health_standards import install_linked
@@ -36,6 +37,20 @@ def job_lines() -> tuple[list[str], list[str]]:
     return missing, removed
 
 
+def old_job_python(plist_file: Path) -> str:
+    """The line when the job in `plist_file` runs a python3 below the minimum, else "". Shared by `olivercode health` and
+    `olivercode maintain`."""
+    args = launchd.job_arguments(plist_file)
+    if not args or not isinstance(args[0], str):
+        return ""
+    found = python_version(args[0])
+    if found is not None and found >= MIN_PYTHON:
+        return ""
+    shown = ".".join(map(str, found)) if found else "unknown version"
+    return (f"{plist_file.stem} runs {args[0]} ({shown}), below {MIN_PYTHON_TEXT}: run `olivercode maintain --schedule` "
+            f"to reinstall it with {launchd.job_python()}")
+
+
 def _check_scheduled_jobs(agents: Path | None = None) -> list[Problem]:
     """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an
     olivercode script that is gone: launchd keeps the job and it fails on every run, so a worktree removed after its install turns
@@ -49,9 +64,10 @@ def _check_scheduled_jobs(agents: Path | None = None) -> list[Problem]:
     gone = [(plist_file.stem, a) for plist_file in jobs for a in launchd.job_arguments(plist_file)[:2]
             if isinstance(a, str) and not Path(a).exists()]
     rows = [row("INFO", line) for line in removed]
-    if not gone and not missing:
+    old = [text for plist_file in jobs if plist_file.stem not in {label for label, _ in gone} and (text := old_job_python(plist_file))]
+    if not gone and not missing and not old:
         return rows + [row("OK", "every OliverCode scheduled job runs a file that exists")]
-    lines = missing + [f"{label} runs {path}, which does not exist. Reschedule the job from a checkout that exists, or remove it "
+    lines = missing + old + [f"{label} runs {path}, which does not exist. Reschedule the job from a checkout that exists, or remove it "
                        "with its unschedule command" for label, path in gone]
     return rows + [row("FAIL", line) for line in lines]
 
