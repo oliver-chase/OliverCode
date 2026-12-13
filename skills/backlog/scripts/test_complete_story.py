@@ -541,6 +541,11 @@ class CloseEpics(unittest.TestCase):
 class LogLandedBuilder(unittest.TestCase):
     """#2029: a story whose commit already names it on the landing branch gets its builder entry from the close."""
 
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name}))
+
     def make_repo(self, subject, files=()):
         root = repo(Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, root, True)

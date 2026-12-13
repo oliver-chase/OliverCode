@@ -1,5 +1,6 @@
 import atexit
 import io
+import os
 import shutil
 import json
 import subprocess
@@ -12,7 +13,8 @@ import sweep
 
 
 def commit(root):
-    subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "t"], check=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "t"], check=True, env=env)
 
 
 def git_repo(files):

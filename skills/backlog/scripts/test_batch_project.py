@@ -5,11 +5,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: F401  a temporary home for every class, so no test touches the real queue
 import batch_project as bp
 
 
