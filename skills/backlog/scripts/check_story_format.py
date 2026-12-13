@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
-from lib import repo_name_guard  # noqa: E402
+from lib import gitfiles, repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -261,8 +261,29 @@ CHANGE_LINE = re.compile(r"^\W*Change:\s*(edit|repair|new)\s+"
                          r"(?:::([\w.]+))?"
                          r"[\s,-]+\w", re.I | re.M)
 REPRODUCED_LINE = re.compile(r"^\W*Reproduced:.*`[^`]+`.*\w", re.I | re.M)
+TEMPORARY_LINE = re.compile(r"^\W*Temporary:.*#\d+", re.I | re.M)  # a P0 patch that names the rewrite story
+# shortcut: a repair is a commit whose subject says fix, repair, bug or no longer; add a word when a repair commit is missed.
+REPAIR_SUBJECT = re.compile(r"\b(?:fix(?:es|ed)?|repair(?:s|ed)?|bug|no longer)\b", re.I)
+REPAIR_LIMIT, REPAIR_DAYS = 2, 30
 TESTS_LINE = re.compile(r"^\W*Tests:\W*(none|add|change|new)\b.*\w", re.I | re.M)
 TESTS_MODE_LINE = re.compile(r"^\W*Tests:\W*(none|add|change|new)\b([^\n]*)$", re.I | re.M)
+
+
+def recent_repairs(root, path, name):
+    """The subjects of the commits of the last 30 days that repaired function NAME of PATH, read from git history.
+    A function git cannot follow has none, so the story is not refused on a history that cannot be read."""
+    log = gitfiles.out(Path(root), "log", f"--since={REPAIR_DAYS}.days.ago", "-s", "--format=%s", f"-L:{name}:{path}")
+    return [subject for subject in log.splitlines() if REPAIR_SUBJECT.search(subject)]
+
+
+def needs_rewrite(root, path, name, body=""):
+    """The count of recent repairs of the function when it is at the limit and the BODY gives no way past it: a `Rewrite:` line, or a P0
+    with a `Temporary:` line naming the rewrite story. Else 0. The bug intake's reader is asked for a rewrite on the same count."""
+    if intake.is_rewrite(body):
+        return 0
+    urgent = (field(PRIORITY, body + " ") or [None, ""])[1].upper() == "P0" and TEMPORARY_LINE.search(body)
+    count = 0 if urgent else len(recent_repairs(root, path, name))
+    return count if count >= REPAIR_LIMIT else 0
 
 
 def no_tests_problems(body, root):
@@ -296,6 +317,10 @@ def plan_problems(body, root):
         elif verb.lower() != "new" and (text is None or (last and not found)):
             problems.append((f"Change: {verb} {path}", "not found in the repo: name the file "
                              "and function you read"))
+        elif verb.lower() == "repair" and last and (count := needs_rewrite(root, path, last, body)):
+            problems.append((f"Change: repair {path}::{last}",
+                             f"it was repaired {count} times in {REPAIR_DAYS} days: ask for a rewrite of the whole job with a `Rewrite:` line, "
+                             "or for a P0 add `Temporary: <the patch>, until #<the rewrite story>`"))
     if any(verb.lower() == "repair" for verb, _, _, _ in changes) and not REPRODUCED_LINE.search(body):
         problems.append(("Reproduced line", "a `repair` change needs `Reproduced: `COMMAND` and what it printed`"))
     if not TESTS_LINE.search(body):

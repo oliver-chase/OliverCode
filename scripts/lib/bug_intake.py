@@ -29,7 +29,7 @@ LANDING = re.compile(r"^Landing refused: ([a-z][a-z-]+)$")  # a landing the gate
 CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the cause a reader states, in a slowdown or a bug line
 STORY_ASK = ("a line `Title: <short title>`, "
              "then `**As the owner**, I want ..., so that ...`, a gherkin block in which every scenario has a Given, a When and a Then line, in that order, "
-             "`Root cause: <file and line>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
+             "`Root cause: <file::function>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
              "`Existing coverage checked: <what you searched>`, `Size: XS|S|M|L|XL. Work type: Story.` and `Files area: <every file the fix changes, not folders, with their tests and guides listed in the same story>`. No scenario sets a line-count target. Leave out the Epic, Blocked by and Priority lines, "
              "which the runner adds.")
 BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it against this checkout with Read, Grep and Glob, and change nothing. Open the files the failure "
@@ -143,6 +143,17 @@ def own_code(root: Path, rest: str) -> bool:
     if path.is_absolute():
         return OC_ROOT in path.parents and root not in path.parents
     return (OC_ROOT / path).exists() and not (root / path).exists()
+
+
+def rewrite_ask(root: Path, rest: str) -> str:
+    """What to tell the reader when its story's Root cause function was repaired twice in the last 30 days and the story is no rewrite, else ''."""
+    m = re.search(r"^\W*Root cause:\s*`?([^\s`:]+)::([\w.]+)", rest, re.M)
+    if not m:
+        return ""
+    from check_story_format import needs_rewrite  # noqa: PLC0415
+    count = needs_rewrite(OC_ROOT if own_code(root, rest) else root, m.group(1), m.group(2).split(".")[-1], rest)
+    return (f"\n\nYour story's root cause, {m.group(2)} in {m.group(1)}, was repaired {count} times in the last 30 days. Write the story again as a rewrite "
+            "of the whole job it does, with a line `Rewrite: <the job, whole>`, and not as a smaller patch.") if count else ""
 
 
 def closed_at(slug: str, number: int, gh) -> str:
@@ -320,13 +331,17 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             reads += 1
             titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader
             stories = "" if scheduled else f"\n\nThe open stories:\n{titles}"
-            reply = read(f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", root, "bug-intake", "",
-                         brief=TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF, say=say)
+            prompt, brief = f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF
+            reply = read(prompt, root, "bug-intake", "", brief=brief, say=say)
             if reply["verdict"] == "none":
                 continue  # no answer, so nothing is recorded and the next run reads it again
             answer, rest = parse(reply["text"])
             if answer is None:
                 continue  # the reader gave no verdict, so nothing is recorded and the next run reads it again
+            if answer in ("bug", "regression") and (ask := rewrite_ask(root, rest)):
+                again = read(prompt + ask, root, "bug-intake", "", brief=brief, say=say)
+                if again["verdict"] != "none" and parse(again["text"])[0] in ("bug", "regression"):
+                    answer, rest = parse(again["text"])  # a reader that gives no rewrite story leaves the first one
             if slow:
                 new += report_slowdown(c, answer, rest)
                 continue

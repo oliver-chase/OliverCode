@@ -15,7 +15,7 @@ A story body has these parts, in this order:
 7. For a story the runner builds, a last line `Files area:` naming the files it changes. It names files and never a folder, because the runner never builds two stories whose areas overlap and a folder overlaps every story that touches a file inside it
 8. Optionally, a `**Do**` list of bullets naming what the story changes
 9. A `Deletes:` line that names a story number has a `Reverses #N:` line giving the figure #N protected and how this story keeps it or why it no longer holds
-10. A new story is laid out from the code: one `Change: edit|repair|new FILE::FUNCTION, what changes` line for each change, and one `Tests: none|add|change|new ...` line with why or which case, by the test rule in `$OC/scripts/lib/standard.py`. Read the code before writing them. A `repair` change also needs a `Reproduced: `COMMAND` and what it printed` line, so the story holds a tested problem. Editing or repairing what exists comes first
+10. A new story is laid out from the code: one `Change: edit|repair|new FILE::FUNCTION, what changes` line for each change, and one `Tests: none|add|change|new ...` line with why or which case, by the test rule in `$OC/scripts/lib/standard.py`. Read the code before writing them. A `repair` change also needs a `Reproduced: `COMMAND` and what it printed` line, so the story holds a tested problem. A function repaired twice in the last 30 days takes no third repair: file a `Rewrite:` line for its whole job, or for a P0 a `Temporary:` line naming the rewrite story. Editing or repairing what exists comes first
 
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 

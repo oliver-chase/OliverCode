@@ -239,8 +239,29 @@ class ChangePlan(unittest.TestCase):
                                                    "Reproduced: `python3 check_story_format.py` printed only coverage complaints"), []),
         }
         for name, (lines, expect) in rows.items():
-            with self.subTest(name):
+            with self.subTest(name), mock.patch.object(sf, "recent_repairs", return_value=[]):
                 self.assertEqual(expect, self.parts(*lines))
+
+    def test_a_third_repair_of_one_function_is_a_rewrite(self):
+        """A function repaired twice in 30 days is refused a repair, unless the story rewrites the job or is an urgent P0 naming the rewrite."""
+        change = (f"Change: repair {self.FILE}::main, one check", self.TESTS_LINE, "Reproduced: `python3 x.py` printed a wrong line")
+        rows = {
+            "a third repair": ((), ["Change: repair " + self.FILE + "::main"], ["Fix a", "Fix b"]),
+            "a first repair": ((), [], []),
+            "a second repair": ((), [], ["Fix a"]),
+            "a rewrite of the job": (("Rewrite: the whole job",), [], ["Fix a", "Fix b"]),
+            "a P0 with its Temporary line": (("Priority: P0. Size: S. Work type: Story.", "Temporary: guard the call, until #3000"), [], ["Fix a", "Fix b"]),
+            "a P0 with no Temporary line": (("Priority: P0. Size: S. Work type: Story.",), ["Change: repair " + self.FILE + "::main"], ["Fix a", "Fix b"]),
+        }
+        for name, (extra, expect, history) in rows.items():
+            with self.subTest(name), mock.patch.object(sf, "recent_repairs", return_value=history):
+                self.assertEqual(expect, self.parts(*change, *extra))
+
+    def test_only_repair_commits_count(self):
+        """Commits that added a feature do not make a function a repeat repair."""
+        log = "Add a check\nFix the wrong refusal\nThe gate no longer drops a line\nRemove the old reader\n"
+        with mock.patch.object(sf.gitfiles, "out", return_value=log):
+            self.assertEqual(["Fix the wrong refusal", "The gate no longer drops a line"], sf.recent_repairs(self.ROOT, self.FILE, "main"))
 
     def test_files_area_new_files_require_creates_line(self):
         """A Files area entry that is not in the repo must be named on a Creates line."""
