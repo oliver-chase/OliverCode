@@ -38,7 +38,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 
 ## The reviewer brief
 
-Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py --batches`, run in waves as the procedure's `read` step (`audit.py`'s driver) says until no batch is left.
+Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py <target> --batches 3000`, run in waves as the procedure's `read` step (`audit.py`'s driver) says until no batch is left.
 
 > You are auditing one slice of `<target>`, line by line. Make no edits.
 >

@@ -47,6 +47,18 @@ class Scripted:
         return item
 
 
+class TestValidationCommand(unittest.TestCase):
+    """The audit's done check and fleet check run this same rule, so its order is pinned here."""
+
+    def test_the_claude_md_named_script_wins_over_validate_or_check_and_no_script_is_none(self):
+        repo = temp_dir(self)
+        self.assertIsNone(agent_loop.validation_command(repo))
+        (repo / "package.json").write_text(json.dumps({"scripts": {"check": "x", "verify": "y"}}))
+        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))
+        (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
+        self.assertEqual(["npm", "run", "verify"], agent_loop.validation_command(repo))
+
+
 class TestValidateOnce(unittest.TestCase):
     """The runner's pass is recorded so land never repeats it."""
 

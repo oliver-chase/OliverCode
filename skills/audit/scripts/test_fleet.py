@@ -1,5 +1,5 @@
 """Tests for _fleet.py: the fleet root, the scan-root argument, the shared skill walk, the tracked-file listing,
-the test-file naming rules, the validation command and the description word count."""
+the test-file naming rules and the description word count."""
 
 import os
 import subprocess
@@ -11,9 +11,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _fleet  # noqa: E402
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import agent_loop  # noqa: E402
 
 
 class ScanRoot(unittest.TestCase):
@@ -70,25 +67,6 @@ class Tracked(unittest.TestCase):
         for rel in ("tests/a.py", "x/test_a.py", "a_test.py", "a.test.js", "a.spec.ts"):
             self.assertTrue(_fleet.is_test(rel), rel)
         self.assertFalse(_fleet.is_test("scripts/latest.py"))
-
-    def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-
-            def same():  # _fleet's copy and the loop's own
-                self.assertEqual(" ".join(agent_loop.validation_command(root) or []) or None, _fleet.validation_command(root))
-
-            same()
-            self.assertIsNone(_fleet.validation_command(root))
-            (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
-            self.assertEqual("npm run check", _fleet.validation_command(root))
-            same()
-            (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
-            self.assertEqual("npm run verify", _fleet.validation_command(root))
-            same()
-            (root / "scripts").mkdir()
-            (root / "scripts" / "validate.sh").write_text("true\n")
-            same()
 
 
 class FleetRoot(unittest.TestCase):

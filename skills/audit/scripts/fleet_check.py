@@ -21,7 +21,10 @@ import time
 from pathlib import Path
 
 import load_guard
-from _fleet import BACKLOG_SKILL, load_local, read, tracked, validation_command
+from _fleet import BACKLOG_SKILL, load_local, read, tracked
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib, for the one validation rule
+from lib import agent_loop  # noqa: E402
 
 BASELINE_SCRIPT = BACKLOG_SKILL / "scripts" / "check_kanban_baseline.py"
 sys.path.append(str(BASELINE_SCRIPT.parent))  # the backlog checkers import each other by name, and the folder may be absent
@@ -41,7 +44,7 @@ def run_validation(repo):
     if load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0] == 0:
         return None
     start = time.monotonic()
-    done = subprocess.run(validation_command(repo) or "false", cwd=repo, shell=True, capture_output=True, text=True)
+    done = subprocess.run(agent_loop.validation_command(repo) or ["false"], cwd=repo, capture_output=True, text=True)
     last = ((done.stdout + done.stderr).strip().splitlines() or [""])[-1][:120]
     return round(time.monotonic() - start, 1), done.returncode == 0, last
 

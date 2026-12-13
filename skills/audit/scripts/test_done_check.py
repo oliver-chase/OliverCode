@@ -116,6 +116,14 @@ class DoneCheckTest(unittest.TestCase):
         self.assertEqual(1, sum("validate" in str(c) for c in calls))
         self.assertTrue(all("--time" not in c for c in calls if isinstance(c, list)))
 
+    def test_a_skills_repo_with_no_command_of_its_own_runs_the_drain_default(self):
+        root = repo("Sharing: portable\n")
+        (root / ".olivercode").mkdir()
+        (root / ".olivercode/policy.json").write_text('{"kind": "skills"}')
+        (root / "skills/a").mkdir(parents=True)
+        (root / "skills/a/SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
+        self.assertIn("validation", self.names(done_check.checks(root, run=fake({"check_skill_structure": (1, "bad\n")}))))
+
     def test_a_prose_line_is_not_a_sharing_verdict(self):
         self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing portable tools are easy to clone.\n"), run=fake({}))))
 

@@ -3,7 +3,7 @@
 
 Usage:
     done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
-Checks: the repo's validation passes (scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge and untested-refusal rows are listed, never counted); a sharing verdict is recorded ("Sharing:
+Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge and untested-refusal rows are listed, never counted); a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters (a note is none); and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled
@@ -18,9 +18,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _fleet import BACKLOG_SKILL, LISTED, accepted, validation_command
+from _fleet import BACKLOG_SKILL, LISTED, accepted
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "scripts"))  # OliverCode's lib, for the one validation rule
+from lib import agent_loop  # noqa: E402
 # "personal" counts only with its reason after a dash or colon.
 VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S))", re.I | re.M)
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
@@ -68,7 +70,7 @@ def checks(repo, epics=(), run=sh):
     repo = Path(repo)
     skip = accepted(repo)
     out = []
-    cmd = validation_command(repo) or "false"  # no validation fails the row, as the docstring says
+    cmd = agent_loop.validation_command(repo) or ["false"]  # no validation fails the row, as the docstring says
     rc, text = run(cmd, repo)
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)
