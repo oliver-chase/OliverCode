@@ -1,5 +1,6 @@
 """#1651: a heads down run over several repos, with fake drains and a fake clock."""
 
+import json
 import os
 import shutil
 import sys
@@ -12,7 +13,7 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status,  # noqa: E402
-                 drain_story, run_lock, settle_stopped)
+                 drain_story, failure_log, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -181,12 +182,27 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("Heads down run started", out)
         record = cmd_headsdown.read()
         self.assertEqual(["o/a"], [r["slug"] for r in record["repos"]])
-        code, out = self.start(io, repos=self.repos[1:])  # start on b while a run is live
+        running = cmd_headsdown.read()  # what the run's own process holds in memory
+        code, out = self.start(io, repos=self.repos[1:], hours=2, goal="g")  # start on b while a run is live
         self.assertEqual(0, code)
         self.assertIn("The run now holds o/a, o/b", out)
+        self.assertIn("--hours, --goal are ignored", out)
         self.assertNotIn("second process", out)
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
+        cmd_headsdown.adopt_cap(running)  # the run's next look keeps the added repo
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in running["repos"]])
+
+    def test_stop_now_signals_only_the_drains_the_run_recorded(self):
+        io = FakeDrains()
+        self.assertEqual(0, self.start(io)[0])
         record = cmd_headsdown.read()
-        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
+        record["repos"][0]["pid"] = 1111
+        cmd_headsdown.write(record)
+        foreign = {"pid": 4242, "beat": io.now(), "who": "another drain"}  # another drain holds the second repo
+        failure_log.write_private(run_lock.path("o/b"), json.dumps(foreign))
+        with mock.patch.object(run_lock, "pid_alive", return_value=True), mock.patch.object(cmd_headsdown.os, "kill") as kill:
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io, True)[0])
+        self.assertEqual([mock.call(1111, cmd_headsdown.signal.SIGTERM)], kill.call_args_list)
 
     def test_a_start_on_a_repo_the_live_run_already_holds_is_refused(self):
         io = FakeDrains()
@@ -828,6 +844,12 @@ class TestAutonomous(HeadsDownCase):
         record["ended"] = record["start"] + 60
         report = cmd_status.build_report(record, None, boards, [], [])
         self.assertIn("- Answered itself: " + question + " Recommendation given: Keep it.", report)
+
+    def test_a_recommendation_that_holds_a_secret_is_never_answered_by_the_run(self):
+        self.start(FakeDrains(), autonomous=True)
+        item = ask(recommend="Use password: hunter2hunter2")
+        cmd_headsdown.answer_own(FakeDrains(), cmd_headsdown.read())
+        self.assertEqual([item["id"]], [i["id"] for i in cmd_owner.open_items()])
 
 
 if __name__ == "__main__":

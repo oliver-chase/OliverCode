@@ -97,13 +97,21 @@ def write(record: dict) -> None:
     failure_log.write_private(record_path(), json.dumps(record))
 
 
-def adopt_cap(record: dict) -> None:
-    """Take in the cap and its changes as `cap_change` last wrote them.
-    The run rewrites its record at each look, so a cap written elsewhere would be lost.
-    shortcut: a cap written between this read and the run's next write is lost,
+def take_written(record: dict) -> None:
+    """Take in what others wrote to the record: the cap and its changes as `cap_change` last wrote them, and each repo a later `start` added.
+    The run rewrites its record at each look, so either would be lost.
+    shortcut: a change written between this read and the run's next write is lost,
     upgrade to a file only the run writes, as `stop` is."""
     written = read()
     record.update({key: written[key] for key in ("cap", "caps") if key in written})
+    held = {repo["slug"] for repo in record["repos"]}
+    record["repos"].extend(repo for repo in written.get("repos", []) if repo["slug"] not in held)
+
+
+def adopt_cap(record: dict) -> None:
+    """`take_written` under the record lock, so a `start` or `cap_change` is whole or not yet written."""
+    with failure_log.locked(record_path()):
+        take_written(record)
 
 
 def reap(now: float, io=None) -> dict:
@@ -277,7 +285,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running["repos"].extend(list(scope[slug] for slug in sorted(new_slugs)))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
-            print(f"The run now holds {repos_str}.")
+            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]
+            print(f"The run now holds {repos_str}."
+                  + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
@@ -309,8 +319,10 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
 def stop(io=None, now: bool = False) -> int:
     """Tell the run in progress to stop: no new story starts, and the run ends after the work in
     progress.
-    With `now`, each of its drains is ended at once, which releases the stories it was
-    building."""
+    With `now`, each drain the run started is ended at once, which releases the stories it was
+    building, and no other drain is signaled.
+    shortcut: a drain that restarted on new code has a pid the run never recorded, so it ends with the run's time,
+    upgrade by having the drain write its run into the lock row."""
     io = io or Io()
     if not (record := active(io.now())):
         print("No heads down run is in progress.")
@@ -319,10 +331,8 @@ def stop(io=None, now: bool = False) -> int:
     failure_log.write_private(end_path(), _stamp(io.now()))
     if now:
         for repo in record["repos"]:
-            lock = run_lock.active(repo["slug"], io.now())
-            for pid in (lock.get("pid"), (lock.get("finishing") or {}).get("pid")):
-                if pid and run_lock.pid_alive(pid):
-                    os.kill(pid, signal.SIGTERM)  # the drain releases its claims on the way out
+            if (pid := repo.get("pid")) and run_lock.pid_alive(pid):
+                os.kill(pid, signal.SIGTERM)  # the drain releases its claims on the way out
     print("The run was told to stop. No new story starts, and "
           + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0
@@ -422,7 +432,7 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
-        adopt_cap(record)
+        take_written(record)  # the lock is held here
         record["answers_closed"] = True
         write(record)
     return True
@@ -649,6 +659,7 @@ def run(io=None) -> int:
                 continue
             if not drain_running(io, repo, drain["process"], drain["before"]):
                 del drains[repo["slug"]]
+                repo.pop("pid", None)  # the number may name another process by now
                 drain_ended(io, record, counted, repo, drain)
             elif (record["limit"] or {}).get("try") == repo["slug"] and any(row not in drain["landings"] for row in landed_rows(repo)):
                 record["limit"] = None
@@ -683,6 +694,7 @@ def run(io=None) -> int:
                 io.send_cards(repo)  # the drain's first read sees every story set to Ready before it (#2096)
                 drain = {"before": end_rows(repo), "landings": landed_rows(repo), "started": io.now(), "after_hold": repo.pop("resume", None) is not None}
                 drains[slug] = {**drain, "process": start_drain(io, repo, ("--parallel", "1") if limit else ())}
+                repo["pid"] = drains[slug]["process"].pid  # what `stop --now` signals
                 if limit:  # the one try of this hour
                     limit["try"], limit["tries"] = slug, limit["tries"] + 1
                 repo["state"], repo["why"], repo["starts"] = "running", "", repo["starts"] + 1

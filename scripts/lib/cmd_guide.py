@@ -18,7 +18,7 @@ from lib.skills_catalog import skill_dirs
 # How work runs, printed first (#972). cmd_install's introduction quotes THREAD_LINE.
 HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
-    "The one-story rule is stated in `CLAUDE.md`. For unattended execution today, explicitly delegated work is represented by a story on the repo's board; the owner may need to create or choose that story before it can run.",
+    "You ask for the change in chat and Claude files the story on the repo's board and tells you its number, apart from a small one-file change, which it commits directly. `olivercode drain` builds only filed stories.",
     "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, runs validation and safely lands or reports blocked work.",
     "`olivercode watch` shows what is building, the last landings and the next story.",
 )
@@ -42,7 +42,7 @@ USING_IT_WELL = (
 # An example of one story from the first thread to the landed commit, printed after how it works.
 EXAMPLE = (
     "1. You tell Claude Code: \"The export button times out on large reports.\" You talk it through in chat; nothing is queued.",
-    "2. You decide to hand it over. File the story on the repo's board and note its number, say 42.",
+    "2. You ask Claude to fix it. Claude files the story on the repo's board and names its number, say 42.",
     "3. olivercode drain REPO: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
     "4. olivercode watch shows it building, then landed. A step only you can take appears in olivercode owner list.",
     "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is back on Ready.",
@@ -51,18 +51,13 @@ EXAMPLE = (
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
-    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
+    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy · never-ship"),
     ("Build and deliver work",
-     "drain · watch · speed · replay · land · promote · wip · validated · worktree"),
+     "drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "owner · status · report"),
+    ("Keep track of work", "owner · report"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
 )
-# The scheduled jobs as the README names them: each key is the command `--schedule` goes on, and the value says what it does.
-JOBS = {
-    "maintain": "Daily, checks this machine and repairs what is safe",
-    "gh-limit": "Every 10 minutes, sends the GitHub writes queued during a rate limit",
-}
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {
     "addAllowRules": "False keeps install from adding the session tools to permissions.allow; rules an earlier install added stay",
@@ -90,8 +85,7 @@ SETTING_LINES = {
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
 }
-# One line for each mode a user asks for by words in a chat: what it does and how to ask. The guide tests fail for a skill section named by one of
-# its trigger phrases, or a message prefix a hook reads, that has no line here.
+# One line for each mode a user asks for by words in a chat: what it does and how to ask.
 MODE_LINES = {
     "heads down": HEADS_DOWN,
     "audit and fix": "Say audit and fix to have an audit fix what it files, where an audit of a whole repo otherwise stops at the report and the filed issues",
@@ -130,12 +124,16 @@ def gate_rows(oc_root: Path) -> list[tuple[str, str]]:
     return rows
 
 
-def guard_rows(oc_root: Path) -> list[tuple[str, str]]:
-    """Each (guard, what it does) pair from the guards' own docstrings: the guard hooks and the main checkout guard."""
+def _guard_files(oc_root: Path) -> list[tuple[str, Path]]:
+    """Each (guard, file) pair: the guard hooks and the main checkout guard."""
     files = [(p.stem, p) for p in sorted((oc_root / "scripts" / "hooks").glob("*guard.py"))]
-    files.append(("main_checkout_guard", oc_root / "scripts" / "lib" / "main_checkout.py"))
+    return [*files, ("main_checkout_guard", oc_root / "scripts" / "lib" / "main_checkout.py")]
+
+
+def guard_rows(oc_root: Path) -> list[tuple[str, str]]:
+    """Each (guard, what it does) pair from the guards' own docstrings."""
     rows = []
-    for name, path in files:
+    for name, path in _guard_files(oc_root):
         text = re.sub(r"^Claude Code [^:]*:\s*|\s*\(#\d+\)", "", first_sentence(_doc_first(path)))
         rows.append((name, text[:1].upper() + text[1:]))
     return rows
@@ -159,6 +157,7 @@ def _doc_first(path: Path) -> str:
 
 def explain(oc_root: Path, name: str) -> list[str]:
     """What NAME is and where it lives, for each command, gate, guard, job or skill that carries it. Empty when none does."""
+    from lib.cmd_install import install_jobs  # loaded here, since cmd_install quotes this module's lines at import
     key = name.lower().removeprefix("olivercode ").strip()
     out: list[str] = []
     for cmd, desc in COMMANDS:
@@ -166,8 +165,9 @@ def explain(oc_root: Path, name: str) -> list[str]:
         if words[1] == key.split()[0]:
             out.append(f"Command: {cmd}\n  {desc}\n  Lives in {_lives(oc_root, words[1])}")
             break
-    if key in JOBS:
-        out.append(f"Scheduled job: `olivercode {key} --schedule` installs it through launchd and `--unschedule` removes it. It starts no model.")
+    for job in install_jobs():
+        if job.command == key:
+            out.append(f"Scheduled job: {job.summary}, {job.when}. `olivercode {key} --schedule` installs it through launchd and `--unschedule` removes it. It starts no model.")
     for skill, text in skill_triggers(oc_root):
         if skill == key:
             out.append(f"Skill: {skill}\n  {text}\n  Lives in skills/{skill}/SKILL.md")
@@ -175,10 +175,9 @@ def explain(oc_root: Path, name: str) -> list[str]:
         if row[0].lower() == key:
             out.append(f"Gate: {row[0]}\n  Blocks: {row[1]}\n  Lives in docs/GATES.md, and its script under core/hooks/")
             break
-    for cand in (f"{key}.py", f"{key.replace('-', '_')}.py", f"{key.replace('-', '_')}_guard.py", f"{key}-guard.py"):
-        hook = oc_root / "scripts" / "hooks" / cand
-        if hook.is_file() and ("guard" in cand or "guard" in _doc_first(hook).lower() or key.endswith("guard")):
-            out.append(f"Guard: {key}\n  {_doc_first(hook)}\n  Lives in scripts/hooks/{cand}")
+    for (name, path), (_, text) in zip(_guard_files(oc_root), guard_rows(oc_root)):
+        if key.replace("-", "_") in (name.replace("-", "_"), name.replace("-", "_").removesuffix("_guard")):
+            out.append(f"Guard: {name}\n  {text}\n  Lives in {path.relative_to(oc_root)}")
             break
     return out
 
@@ -227,12 +226,13 @@ def _design_topic(oc_root: Path) -> list[str]:
 
 
 def _tour_topic(oc_root: Path) -> list[str]:
+    from lib.cmd_install import install_jobs  # as in explain
     saved = local_config.load_local()
     groups = (
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
         ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),
-        ("Scheduled jobs", [(name, f"{line}. `olivercode {name} --schedule` turns it on") for name, line in JOBS.items()]),
+        ("Scheduled jobs", [(job.command, f"{job.summary}, {job.when}. `olivercode {job.command} --schedule` turns it on") for job in install_jobs()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
         ("Settings in olivercode.local.json",

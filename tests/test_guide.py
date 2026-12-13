@@ -8,7 +8,7 @@ from unittest import mock
 from _support import REPO_ROOT, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cli, cmd_guide, local_config  # noqa: E402
+from lib import cmd_guide, local_config  # noqa: E402
 from lib.cli import COMMANDS  # noqa: E402
 
 
@@ -33,3 +33,10 @@ class TestTour(unittest.TestCase):
             self.assertEqual(f"scripts/lib/{path}", cmd_guide._lives(REPO_ROOT, cmd), cmd)
         for cmd, _ in COMMANDS:
             self.assertTrue((REPO_ROOT / cmd_guide._lives(REPO_ROOT, cmd.split()[1])).is_file(), cmd)
+
+    def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):
+        listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]
+        self.assertEqual(sorted(cmd.split()[1] for cmd, _ in COMMANDS), sorted(listed))
+        from lib.cmd_install import install_jobs
+        for name in [*(n for n, _ in cmd_guide.guard_rows(REPO_ROOT)), *(job.command for job in install_jobs())]:
+            self.assertTrue(cmd_guide.explain(REPO_ROOT, name), name)
