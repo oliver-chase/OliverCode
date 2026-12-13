@@ -225,3 +225,92 @@ A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits
 | 7 Owner waits | maintain | `close_resolved`, `_close_gone`, `_queue_decision` | Close a story's line through `move` when its cause clears | tests/test_owner_queue.py |
 
 Stages 2 and 7 wait on the upward-import stages named in their rows. Every function that writes a card Status, a claim, a stopped row or a story owner line is in a row above.
+
+## Saved state
+
+Source: every path under the OliverCode home (`failure_log.home()`, `OLIVERCODE_HOME` overrides it) that code or a hook writes, read from the code as it is. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3027 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
+
+Today the home has no list of its files. Each writer picks its own name, mode and cut. The only version in saved state is `"version": 1` in a repo's `.olivercode/policy.json`, which is not in the home. `docs/LIMITS.json` caps the home as a whole (`stateEntries` 80, `stateBytes` 50 MB, `stateLogBytes` 256 KB). A file with no cap of its own grows until `maintain --fix` cuts it.
+
+**The module** is `saved_state.py` in the basics layer. It holds `FILES`, one row per file or folder below (name, form, writer, version, cap), and the calls `read`, `write` and `append`, built on the lock, the temp-file write and the private mode in `failure_log`. A name not in `FILES` is refused, and a validation check fails a home path in code that has no row. `failure_log.read_json` becomes a call to `read`.
+
+**Forms.** `object` is one JSON object replaced whole. `rows` is JSON lines appended. `text` is a log appended. `folder` holds one file per key. `owner` is a file the owner writes.
+
+| File | Form | Writers | Readers | Limit today | Losing it loses work |
+|---|---|---|---|---|---|
+| `owner-queue.jsonl` | rows | `cmd_owner._append` (plain open) | `cmd_owner`, `cmd_status`, `status_hint`, `drain_io`, `settle_stopped`, `cmd_land`, `agent_loop` | none | Yes: a decision the owner has not answered |
+| `gh-queue.jsonl` | rows | `gh_budget` (plain `a+` open), `cmd_ghreplay` | `gh_budget`, `cmd_ghreplay` | none | Yes: a GitHub write not yet sent |
+| `gh-project-queue.json` | object | `batch_project` (copies a bad file to `.bad`) | `batch_project` | none | Yes: card changes not yet sent |
+| `dispatch-claims.json` | object | `cmd_dispatch.write_claim`, `clear_claim`, `drain_io` | `gh_budget.read_claims`, `cmd_dispatch`, `drain_io` | entries past `CLAIM_HOURS` | No: a story may be taken twice until the issue comment is read |
+| `drain-owner-told.json` | object | `drain_io` | `drain_io` | none | No: the owner is told twice |
+| `gh-limit.json`, `gh-calls.json`, `gh-writes.json`, `gh-points.json` | object | `gh_budget` | `gh_budget` | a window of 60 or 3600 seconds | No: the budget restarts |
+| `gh-pending.json`, `gh-cost.jsonl` | object, rows | `gh_cost` | `gh_cost`, `cmd_status` | 24 hours | No |
+| `gh-queue-report.txt` | text | `gh_budget` (one write) | `cmd_ghreplay`, the owner | one report | No |
+| `board-OWNER-N.json` | object | `board_mirror` | `board_mirror`, `board_api` | stale files removed by `board_mirror` | No: it is a cache |
+| `repo-state.json` | object | `repo_state` | `repo_state`, `health_checks` | none | No: re-read from GitHub |
+| `run-log.jsonl`, `run-log.jsonl.1` | rows | `agent_loop` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `bug_speed`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `RUN_LOG_CAP` (32 × `stateLogBytes`), then `roll` | No: the speed and spend history |
+| `run-summary.jsonl` | rows | `agent_loop.summarize_runs` | `cmd_status` | rows kept a year | No |
+| `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `LOG_CAP` (`stateLogBytes`), then `roll` | No |
+| `failures.log`, `health-notes.log` | text | `failure_log.record`; the shell hooks (`core/hooks/failure-log.sh`, the copies in `core/templates/project`) | `failure_log.entries`, `cmd_status`, `health_checks` | `KEEP_LINES` 1000, cut lines go to `backups/` | No |
+| `maintenance.log`, `maintain.out`, `gh-replay.out` | text | `maintain`, the launchd jobs | `cmd_status` | `stateLogBytes`; `cut_log` keeps the cut lines nowhere | No |
+| `validated.jsonl`, `launcher` | rows, text | `validated.record` | `validated.check`, `core/hooks/pre-push.sh` | 200 lines, 7 days | No: the push is refused until the tree is validated again |
+| `validate-slots/`, `validate-timings-NAME-HASH.json` | folder, object | `smoke_runner` | `smoke_runner` | one file per repo | No |
+| `limits.json`, `validate-turns/` | object, folder | `agent_loop` | `agent_loop` | none | No: the turn limits are learned again |
+| `report-days.json`, `context-words.json`, `clean-clone-suite.json` | object | `report_days`, `context_budget`, `maintain` | the same, `health_checks` | none | No: `context-words.json` keeps a record that only a lower total lowers |
+| `bug-seen.json` | object | `bug_intake` | `bug_intake` | `SEEN_DAYS` 90 | Yes: a held bug that is not yet filed |
+| `helpers.json`, `wip-last.json`, `update-fetch-attempt` | object, object, text | `pretool_guard`, `wip_save`, `session_check` | the same | 24 hours, none, none | No |
+| `auto-compact.json`, `auto-memory.json` | object | `cmd_install`, `health_chat` | `cmd_install` (uninstall), `health_chat`, `claude_settings` | none | Yes: uninstall then cannot tell what install set from what the owner set |
+| `marks/` | folder | `status_hint` | `status_hint` | `MARK_DAYS` 30, by `maintain_state` | No |
+| `headsdown/run.json`, `end`, `stop`, `groomed.json`, `report.md` | object, text | `cmd_headsdown`, `settle_groom`, `cmd_status` | the same | none | No: the run record is rebuilt from the run log |
+| `runs/SLUG.json` | object | `run_lock` | `run_lock`, `maintain` | removed by `maintain` when its run is gone | No |
+| `land/land-REPO-N.log`, `*.lock` | text | `cmd_land` | `cmd_land`, `cmd_status` | 14 days, by `storage.prune` | No |
+| `wip-restore/` | folder | `wip` | `wip` | `STATE_SECONDS` 30 days | Yes: uncommitted work saved from a session |
+| `rescued/` | folder | `placement` (one patch per removed worktree) | the owner | `rescuedDays` | Yes: uncommitted work of a removed worktree |
+| `backups/` | folder | `failure_log.cut`, `placement` (bundles), `maintain` (stashes), `cmd_install` | the owner, `maintain_state` | kept on purpose, left out of `stateBytes`, never cleared by `maintain --fix` | Yes: the only copy of a cut line, a branch or an install file |
+| `work/` | folder | `placement` (story worktrees) | `placement`, `maintain_state` | removed after `WORK_SECONDS` 7 days unchanged | Yes: uncommitted work in a worktree |
+| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (plain `write_text`, no lock), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes: an audit split across sessions |
+| `audits/sessions/*.json` | folder | `audit` | `audit` | `STATE_SECONDS` 30 days | No |
+| `fleet/repo-profiles.json`, `skills/` | owner | the owner | `cmd_fleet`, `cmd_install` | none | Yes: the owner's own words and overrides |
+| `adopt/` | folder | no code under `scripts`, `skills` or `core` writes it; a session wrote the files there | none | none | Unknown: the files have no owner. A stage names one or removes the folder with the owner |
+| `*.lock` beside each file above | folder | `failure_log.locked` | `maintain_state` (removes a free one) | none | No |
+
+**Old state.** Nothing is deleted to read it.
+- Every `object` file gets `"v": 1` on its next write, and every `rows` line gets `"v": 1`. A file or line with no `v` is version 0, which is the format today: it is read as it is and written back with `v`. So an update never needs a bulk move.
+- A `v` above the one the code knows is read as far as its known keys go and never written: the writer says the file came from a newer version and leaves it. An older checkout cannot overwrite a newer file.
+- A file that cannot be parsed is moved to `backups/NAME.bad-TIME` before the read returns empty, as `batch_project` does today for its queue. `failure_log.read_json` today returns `{}` and the next write replaces the file, which is how `dispatch-claims.json` or `gh-limit.json` would be lost silently.
+- A `rows` line that cannot be parsed or lacks its key stays in the file. The reader skips it, as `cmd_owner._lines` does, and a cut moves the lines it removes to `backups/`. `cut_log` and `roll` today drop theirs.
+- A `folder` entry or `text` log has no version. Its limit is its age or size, and what a cut removes moves to `backups/` when the row says it loses work.
+- An `owner` file is read only. No code writes it, and a malformed one is named in `olivercode health`, not repaired.
+
+| Stage | File | Function | Change | Test |
+|---|---|---|---|---|
+| 1 The list | saved_state (new) | `FILES`, `read`, `write`, `append`, `set_aside` | One row per file above; versioned read and write; an unparsed file goes to `backups/NAME.bad-TIME` first; a `v` above the known one is read and not written | tests/test_failure_log.py |
+| 1 The list | failure_log | `read_json`, `write_private`, `locked` | `read_json` calls `read`; no caller keeps its own copy | tests/test_failure_log.py |
+| 1 The list | quality_checks, validate_gates | new `home_files` | A home path in code with no `FILES` row fails, with a baseline for the files still unlisted | tests/test_validate_checks.py |
+| 2 Files that hold work | cmd_owner | `_append`, `_lines` | `append` with `v` and mode 600; a line it cannot read stays in the file | tests/test_owner_queue.py |
+| 2 Files that hold work | gh_budget, cmd_ghreplay | the `QUEUE` append and rewrite | `append` with `v`; the rewrite after a replay keeps unread lines | tests/test_gh_budget.py |
+| 2 Files that hold work | batch_project | the `gh-project-queue.json` read | Call `set_aside` in place of its own `.bad` copy | skills/backlog/scripts/test_batch_project.py |
+| 2 Files that hold work | cmd_dispatch, gh_budget, drain_io | `write_claim`, `clear_claim`, `read_claims`, `drain-owner-told.json` | `read` and `write`; an unreadable claims file is set aside, not read as no claims | tests/test_claims.py |
+| 2 Files that hold work | bug_intake | the `bug-seen.json` read and write | `read` and `write` | tests/test_drain_io.py |
+| 3 GitHub state | gh_budget | `_reserve`, the `gh-limit.json` and `gh-points.json` reads and writes | `read` and `write`; a window file is rebuilt when it is old and set aside when it is not parsed | tests/test_gh_budget.py |
+| 3 GitHub state | gh_cost | the `gh-pending.json` and `gh-cost.jsonl` reads and writes | `read`, `write`, `append` | tests/test_gh_budget.py |
+| 3 GitHub state | gh_budget | the `gh-queue-report.txt` write | A `text` row, written through `write` | tests/test_gh_budget.py |
+| 3 GitHub state | board_mirror, repo_state | the `board-OWNER-N.json` and `repo-state.json` reads and writes | `read` and `write` | tests/test_board_mirror.py |
+| 4 Logs and records | agent_loop | `roll`, `summarize_runs`, the run-log append, `limits.json` and `validate-turns/` | `append` with `v`; `roll` moves what it drops to `backups/` | tests/test_agent_loop.py |
+| 4 Logs and records | maintain_state | `cut_log` | The cut lines move to `backups/`, as `failure_log.cut` does | tests/test_maintain.py |
+| 4 Logs and records | cmd_drain, cmd_headsdown, drain_io | the `logs/*.log`, `maintenance.log`, `maintain.out` and `gh-replay.out` writes | `text` rows with `stateLogBytes` as their cap | tests/test_drain_io.py |
+| 4 Logs and records | failure_log, core/hooks/failure-log.sh | `record`, `trim`, `cut` | `record` keeps its form, a text log; the shell writer and the templates name the same file and cut | tests/test_failure_log.py |
+| 4 Logs and records | validated, smoke_runner | `record`, `check`, the slot and timing files | `read` and `write`, with `v` on each row | tests/test_validated_push.py |
+| 4 Logs and records | maintain, report_days, context_budget | the `clean-clone-suite.json`, `report-days.json` and `context-words.json` reads and writes | `read` and `write`; the context record is set aside, not reset, when it cannot be read | tests/test_context_budget.py |
+| 5 Files that hold saved work | wip, placement | `wip-restore/`, `rescued/`, `work/`, the bundle in `backups/` | Each folder has a `FILES` row with its age; a removal checks the row says the folder holds no work | tests/test_wip.py, tests/test_placement.py |
+| 5 Files that hold saved work | storage | `prune`, `_retention`, the age lists | Read the ages from `FILES`, not from a second list | tests/test_storage.py |
+| 5 Files that hold saved work | findings, audit | `save`, `load`, the session path | `write` through the lock and the temp file; an unreadable ledger is set aside, not raised over | skills/audit/scripts/test_findings.py |
+| 6 Caches and markers | cmd_install, health_chat | `auto-memory.json`, `auto-compact.json` | `read` and `write`; uninstall refuses to guess when the record is set aside | tests/test_install.py |
+| 6 Caches and markers | pretool_guard, wip_save, session_check, status_hint | `helpers.json`, `wip-last.json`, `update-fetch-attempt`, `marks/` | `read` and `write` | tests/test_pretool_guard.py, tests/test_status_hint.py |
+| 6 Caches and markers | cmd_headsdown, settle_groom, cmd_status, run_lock | `headsdown/`, `runs/` | `read` and `write` | tests/test_headsdown.py, tests/test_run_lock.py |
+| 6 Caches and markers | cmd_land | the land log and its lock | A `text` row with its 14 days | tests/test_land.py |
+| 7 Owner files and the limit | cmd_fleet, cmd_install | `repo-profiles.json`, `skills/` | `owner` rows; health names a file that cannot be read | tests/test_fleet_name_check.py |
+| 7 Owner files and the limit | adopt (folder) | the folder | Ask the owner to name its writer or remove it | tests/test_health_checks.py |
+| 7 Owner files and the limit | health_checks, maintain_state | `state_limits`, `check_state` | The whole-home caps read the per-file caps in `FILES`, and a file over its own cap is named | tests/test_health_checks.py |
+
+Stage 1 comes first. Stages 2 and 5 hold the files whose loss loses work and are filed before 3, 4 and 6. Every file in the table above is in a row of the stage table, and every function that writes a file under the home is in a row.
