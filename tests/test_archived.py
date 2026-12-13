@@ -145,7 +145,7 @@ class TestTheGuard(FakeGh):
     def deny(self, command, cwd=None):
         return archived_guard.reason(command, Path(cwd or self.tmp))
 
-    def test_commit_and_push_are_denied_in_an_archived_or_deleted_checkout(self):
+    def test_commit_and_push_are_denied_in_an_archived_checkout_and_allowed_when_the_repo_cannot_be_resolved(self):
         # A verb split by quoting (git "com""mit" -m x) still reaches the guard.
         for command in (f"git -C {self.old} commit -m x", f"git -C {self.old} push origin main",
                         f"cd {self.old} && git add -A && git commit -m x", f"cd {self.old} && git push",
@@ -166,8 +166,8 @@ class TestTheGuard(FakeGh):
         self.assertEqual("", self.deny("ls"))
 
     def test_it_fails_open_on_a_lookup_failure_and_on_its_own_error(self):
-        for mode in ("offline", "bogus"):
-            with mock.patch.dict(os.environ, {"FAKE_GH_MODE": mode, "FAKE_GH_ARCHIVED": ""}):
+        for mode in ("offline", "gone"):  # the archived list names the repo, so only a failed lookup lets the push through
+            with mock.patch.dict(os.environ, {"FAKE_GH_MODE": mode, "FAKE_GH_ARCHIVED": f"acme/fresh-{mode}"}):
                 self.assertEqual("", self.deny(f"git -C {self.checkout('fresh-' + mode)} push"))
         self.assertEqual("", self.deny("git commit -m 'unterminated"))
         with mock.patch.object(archived_guard.repo_state, "archived", side_effect=RuntimeError("boom")):

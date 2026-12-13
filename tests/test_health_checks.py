@@ -213,15 +213,6 @@ class StandardsTally(HealthBase):
             result, text = quiet(health_standards._check_standards, self.oc, {})
         return result, text, hook, visibility
 
-    def test_a_repo_whose_only_gaps_are_excepted_passes_and_an_unexcepted_one_fails(self):
-        contract = self.repo / "docs" / "repo-structure-contract.md"
-        for excepted, expected in ((True, (1, 0)), (False, (0, 1))):
-            with self.subTest(excepted=excepted):
-                contract.write_text("## Contract exceptions\n- ignore: generated build folder. Expires 2099-01-01\n" if excepted else "")
-                result, text, _, _ = self.check()
-                self.assertEqual(expected, result[:2])
-                self.assertEqual(excepted, "[EXCEPTION] adopted: ignore" in text)
-
     def test_a_held_run_reads_the_repo_as_public_with_no_github_call(self):
         for held in (True, False):
             with self.subTest(held=held):

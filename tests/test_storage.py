@@ -447,6 +447,7 @@ class Retention(Case):
         clip = self.file(self.work / "clip.mp4", "x" * 1000)
         fresh = self.file(self.work / "day" / "new.mp4")
         log = self.file(self.repo / "server.log", self.LOG)
+        size = log.stat().st_size
         self.later(8)
         # changed today, so its folder stays
         os.utime(fresh, (time.time() + 8 * DAY, time.time() + 8 * DAY))
@@ -456,6 +457,7 @@ class Retention(Case):
         self.assertEqual((True, True), (fresh.exists(), (self.work / "kept.mp4").exists()))
         self.assertTrue(log.read_text().endswith("line\n"))
         self.assertLessEqual(log.stat().st_size, storage.REPO_LOG_BYTES)
+        self.assertEqual(f"shop: {storage.readable(1000 + size - log.stat().st_size)} freed by retention", problem.text)
         self.assertEqual([], self.retain(True))
 
     def test_a_log_written_within_the_hour_is_not_cut(self):
@@ -471,7 +473,7 @@ class Retention(Case):
         self.later(8)
         problem = self.retain(False)[-1]
         self.assertEqual((storage.STORAGE_STEP, False), (problem.step, problem.fixed))
-        self.assertTrue(problem.text.startswith("shop: "))
+        self.assertEqual(f"shop: {storage.readable(1000 + size - storage.REPO_LOG_BYTES)} reclaimable by retention", problem.text)
         self.assertEqual((True, size), (clip.exists(), log.stat().st_size))
 
     def test_retention_refuses_a_path_at_the_repo_root_outside_it_or_under_git(self):

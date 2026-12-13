@@ -295,7 +295,7 @@ class TestRepoStandards(unittest.TestCase):
             self.assertIn("[INFO] widgets: no QUALITY_BASELINE.md", line)
             self.assertEqual(0, result[1], out)
 
-    def test_health_changes_no_file_or_commit_and_names_no_past_commit(self):
+    def test_health_changes_no_file_or_commit_and_prints_one_line_per_requirement(self):
         self.break_all()
 
         def state():
@@ -303,8 +303,9 @@ class TestRepoStandards(unittest.TestCase):
             return files, git(self.repo, "rev-parse", "HEAD").stdout, git(self.repo, "config", "--local", "--list").stdout
 
         before = state()
-        _, out = self.check()
+        result, out = self.check()
         self.assertEqual(before, state())
+        self.assertEqual(1, result[0], out)
         self.assertEqual(len(self.REQUIREMENTS), len(self.lines(out)), out)
 
 

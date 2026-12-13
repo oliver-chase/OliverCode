@@ -194,6 +194,14 @@ class TestBootstrapWithoutOrigin(unittest.TestCase):
         (self.repo / "scripts" / "validate.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
         self.assertEqual(["bash", "scripts/validate.sh"], agent_loop.validation_command(self.repo))
 
+    def test_the_structure_contract_script_fails_a_package_script_git_does_not_track(self):
+        run_bootstrap(self.repo, git_env())
+        (self.repo / "scripts" / "x.sh").write_text("echo x\n")
+        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh"}}')
+        ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(1, ran.returncode, ran.stdout + ran.stderr)
+        self.assertIn("not git-tracked", ran.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):
         run_bootstrap(self.repo, git_env())

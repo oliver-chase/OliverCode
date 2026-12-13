@@ -123,6 +123,8 @@ class TestListAndRestore(WipCase):
         self.assertEqual(code, 0)
         self.assertIn("refs/wip/sess1/", out)
         self.assertIn("  .  ", out)
+        stamp = int(git(self.repo, "for-each-ref", self.refs()[0], "--format=%(committerdate:unix)").stdout)
+        self.assertIn(f"  {time.strftime('%Y-%m-%d %H:%M', time.localtime(stamp))}  ", out)
         self.assertIn("2 files", out)
 
     def test_restore_brings_back_a_changed_and_an_untracked_file_into_a_new_folder(self):

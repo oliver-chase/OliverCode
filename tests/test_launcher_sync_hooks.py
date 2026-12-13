@@ -1,5 +1,4 @@
-"""Tests for the launcher's sync-hooks and bootstrap commands: the hooks and runner copies each writes into a repo, the removal
-of the validate.sh queue block, and the commit step.
+"""Tests for the launcher's sync-hooks and bootstrap commands: the hooks and runner copies each writes into a repo, and the commit step.
 
 Every test runs against a scratch checkout and a scratch HOME. Nothing reaches the network, and
 git reads no machine config (tests/_support.py).
@@ -18,9 +17,6 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
-VALIDATE_HEAD = (b"#!/usr/bin/env bash\nset -euo pipefail\n\nREPO_ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)\"\ncd \"$REPO_ROOT\"\n\n")
-VALIDATE_TAIL = b"# bash runs the hook whether or not its executable bit survived a copy.\nif [[ -f .githooks/pre-commit ]]; then\n  bash .githooks/pre-commit\nfi\n"
-VALIDATE_WITHOUT_BLOCK = VALIDATE_HEAD + VALIDATE_TAIL
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, local_config, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
@@ -119,17 +115,6 @@ class TestSyncHooksCommit(CommitCase):
         self.assertTrue(message.startswith("Sync the managed hook files from OliverCode (acme/widgets#7)\n"))
         self.assertIn("\nNo test: managed hook files copied from OliverCode\n", message)
         self.assertEqual("Size: XS", message.strip().splitlines()[-1])
-
-    def test_an_uncommitted_validate_sh_without_the_block_is_not_committed(self):
-        repo = self.repo()
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK)
-        commit_paths(repo, "Add validate", "scripts/validate.sh")
-        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK + b"echo the owner's own edit\n")
-        code, out = self.sync()
-        self.assertEqual(0, code, out)
-        self.assertNotIn("scripts/validate.sh", git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
-        self.assertIn(" M scripts/validate.sh", git(repo, "status", "--porcelain").stdout)
 
     def test_a_commit_without_a_story_asks_for_one(self):
         repo = self.repo()

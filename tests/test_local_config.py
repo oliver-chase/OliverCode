@@ -42,6 +42,13 @@ class LocalConfig(unittest.TestCase):
             with self.subTest(engine=engine):
                 self.write({"engineBranch": engine})
                 self.assertEqual(local_config.backlog_config(repo)["errorEpic"], want)
+        other = temp_dir(self) / "other"  # a second repo with its own origin reads its own copy whatever the engine branch
+        (other / "docs").mkdir(parents=True)
+        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(other), "remote", "add", "origin", "https://github.com/me/other.git"], check=True, capture_output=True)
+        (other / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 9}')
+        self.write({"engineBranch": "staging"})
+        self.assertEqual(9, local_config.backlog_config(other)["errorEpic"])
 
     def test_the_builder_limit_follows_cores_and_memory_unless_the_owner_sets_it(self):
         """#1055: half the cores or the memory in GB less 4, whichever is smaller, and never below 1."""

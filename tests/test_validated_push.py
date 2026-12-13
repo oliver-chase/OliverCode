@@ -176,6 +176,24 @@ class FullValidationConditions(unittest.TestCase):
         git(self.repo, "rm", "-q", "tests/test_a.py")
         self.assertIsNone(validated.touching(self.repo))
 
+    def add(self, rel, text):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git(self.repo, "add", rel)
+
+    def test_a_low_risk_change_runs_only_the_tests_that_name_it(self):
+        self.add("scripts/a.py", "def area():\n    return 2\n")
+        self.assertEqual(["tests/test_a.py"], validated.touching(self.repo))
+
+    def test_a_line_that_deletes_files_runs_every_test(self):
+        self.add("scripts/a.py", "shutil.rmtree(path)\n")
+        self.assertIsNone(validated.touching(self.repo))
+
+    def test_a_changed_file_no_test_names_runs_every_test(self):
+        self.add("scripts/unnamed.py", "x = 1\n")
+        self.assertIsNone(validated.touching(self.repo))
+
     def test_a_risky_path_runs_every_test(self):
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "validate.sh").write_text("echo ok\n")

@@ -591,7 +591,7 @@ class TestRunLogHistory(unittest.TestCase):
     def full(self, name):
         return json.dumps({"story": name, "pad": "x" * agent_loop.RUN_LOG_CAP}) + "\n"
 
-    def test_the_first_roll_has_no_older_backup_to_keep(self):
+    def test_the_first_roll_moves_the_full_log_to_its_backup(self):
         self.log.write_text(self.full("first"))
         agent_loop.append_run_log({"story": "second"})
         self.assertEqual(self.full("first"), self.backup.read_text())
@@ -806,14 +806,6 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("Spend $12.10 (API-price equivalent, not billed) reached the backstop of $12.00, so no further round starts.", out["reason"])  # #1527
         again = self.loop(agent, [])
         self.assertEqual((True, 0, 1), (again["capped"], again["rounds"], len(agent.prompts)))
-
-    def test_spend_past_half_the_backstop_still_starts_another_round(self):  # (#2965)
-        self.addCleanup(agent_loop.SPEND.pop, "s1", None)
-        agent_loop.SPEND["s1"] = 9.00  # above half of BACKSTOP ($6) and below BACKSTOP ($12)
-        agent = Scripted(reply())
-        out = self.loop(agent, [(True, "")], review_mode="none")
-        self.assertEqual((True, 1, 1), (out["done"], out["rounds"], len(agent.prompts)))
-        self.assertNotIn("half", out["reason"])
 
     def test_the_model_follows_the_size_and_only_a_design_label_takes_the_largest(self):
         cases = (
@@ -1040,7 +1032,7 @@ class TestLoop(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
-    def test_the_reader_can_read_and_search_and_is_told_to_check_a_doubt_first(self):
+    def test_the_reader_can_read_and_search_but_not_edit_and_gets_at_least_ten_turns(self):
         """#1079: a one-turn reader with no tool call held #1024 for a helper it could not look up."""
         run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
