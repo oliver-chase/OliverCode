@@ -19,7 +19,7 @@ MOVES = frozenset({
     ("open", "claimed"), ("claimed", "building"), ("claimed", "open"), ("building", "open"),
     ("building", "checking"), ("checking", "building"), ("building", "landing"), ("checking", "landing"),
     ("landing", "close-waits"), ("close-waits", "closed"),
-    ("building", "stopped"), ("checking", "stopped"), ("landing", "stopped"),
+    ("building", "stopped"), ("checking", "stopped"), ("landing", "stopped"), ("close-waits", "stopped"), ("open", "stopped"),
     ("stopped", "building"), ("stopped", "settled"), ("stopped", "open"), ("stopped", "owner-waits"),
     ("settled", "owner-waits"), ("owner-waits", "settled"), ("owner-waits", "open"),
 } | {(state, "closed") for state in STATES if state != "closed"})
@@ -75,9 +75,19 @@ def release(io, n: int) -> bool:
     return not why
 
 
-def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None) -> bool | None:
-    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move from a held state to open or
-    closed ends it and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
+def close(io, n: int, held: tuple) -> tuple[bool, str]:
+    """The write of a move to closed: close through complete_story.py with HELD, (worktree, why, stage). A close the installed checkout refuses for lacking the commit is made once more after an update."""
+    worktree, why, stage = held
+    closed, reason = io.close_by_script(worktree, n, why, stage=stage)
+    if not closed and "installed checkout" in reason and io.update_checkout():
+        closed, reason = io.close_by_script(worktree, n, why, stage=stage)
+    return closed, reason
+
+
+def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None, held: tuple = ()) -> bool | str | None:
+    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move to landing writes the queued row.
+    A move to close-waits files HELD, (worktree, why, stage), in io.waiting for the limit's end and keeps the claim. A move to closed with HELD writes the close and returns
+    the gate's refusal, or "" once it closed. A move from a held state to open or closed ends the claim and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
     stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
     (Backlog while the reader or the owner acts next, else Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value."""
     io, n, was = story
@@ -86,6 +96,17 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
         raise ValueError(f"story #{n} cannot move from {was} to {to}")
     if to == "claimed":
         return hold(io, n)
+    if to == "landing":
+        agent_loop.log_stage(f"story-{n}", io.repo.name, "queued")
+        return None
+    if to == "close-waits":
+        io.waiting[n] = held
+        return None
+    if to == "closed" and held:
+        closed, refusal = close(io, n, held)
+        if closed and was in HELD:
+            io.release(n, "closed")
+        return "" if closed else refusal
     if to in ("open", "closed") and was in HELD:
         return release(io, n)
     if to != "stopped":

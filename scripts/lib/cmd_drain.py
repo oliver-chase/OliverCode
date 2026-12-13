@@ -27,6 +27,7 @@ from lib.drain_story import land_batch
 from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
+from lib.story_state import Story, move
 from lib.placement import config as placement_config
 
 _FIX = "validate-failed|unplanned-file"
@@ -156,7 +157,7 @@ def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None)
             say(f"Put off closing #{n}: {blocker}.")
             return
         try:
-            finish(io, io.repo, n, "already on the engine branch", stage="closed")
+            finish(io, io.repo, n, "already on the engine branch", stage="closed", was="open")
         except CloseRefused as exc:  # finish has commented and logged the refusal
             say(f"Left open #{n}: {exc}")
         else:
@@ -240,6 +241,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
     io.blocked = state["blocked"]  # a stop through move counts its story in the run's state
+    io.waiting = state.setdefault("waiting", {})  # a move to close-waits files the landed story here
     hold_waited = False
     hold_end = 0.0  # when the oldest waiting story's batch hold ends
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
@@ -283,7 +285,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if not waiting:
             hold_end = time.monotonic() + BATCH_HOLD
         waiting.append((issue, worktree))
-        agent_loop.log_stage(f"story-{issue['number']}", io.repo.name, "queued")
+        move(Story(io, issue["number"], "building"), "landing", "the drain")
 
     def retry(issue: dict, brief: str) -> bool:
         """Start a stopped story's builder once more in this run, still claimed, with `brief` as its note. False when it had its one retry or no story may start."""
@@ -317,14 +319,14 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 state["closed"].append(n)
                 told_landed(n)
             elif status == "waits":
-                state.setdefault("waiting", {})[n] = note
+                move(Story(io, n, "landing"), "close-waits", "the drain", held=note)
             elif status == "blameless":
                 attempt(lambda: put_back(io, state, n, note))
             if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
                 attempt(lambda: io.keep_open(n, "refused-landing" if status == "failed" else "crashed", "reader" if n in io.saved else "builder", f"Drain blocked: {why}"))  # saved work waits for a split, and a refused landing for a fix, not a rebuild
-            if status != "waits" and (status not in ("failed", "crashed") or n in io.claimed_at):  # a landed story that waits on the limit keeps its claim until its close, and a stop the reader or owner acts on released it already
-                attempt(lambda: io.release(n, "closed" if status == "closed" else "open"))
+            if status not in ("waits", "closed") and (status not in ("failed", "crashed") or n in io.claimed_at):  # a landed story that waits on the limit keeps its claim until its close, a close ended it, and a stop the reader or owner acts on released it already
+                attempt(lambda: io.release(n))
 
     def holding() -> bool:
         """True while a builder that has not committed still runs and the oldest waiting story is under BATCH_HOLD old."""
@@ -569,7 +571,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if status == "closed":
                     state["closed"].append(issue["number"])
                     unfinished.pop(issue["number"], None)
-                    attempt(lambda: io.release(issue["number"], "closed"))
         stop_builders(io, unfinished, reasons)
         say(f"Drain stopped: {len(unfinished)} building stories released to Ready. Their builders are not waited for.")
         raise

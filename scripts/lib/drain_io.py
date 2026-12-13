@@ -158,6 +158,7 @@ class Io:
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
         self.blocked: list[int] = []  # the stories this run stopped, which the drain's state shares
+        self.waiting: dict[int, tuple] = {}  # story number -> (worktree, why, stage) of each landed story the write limit holds, which the drain's state shares
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit
         self.fixes: dict[int, str] = {}  # story number -> the base's failing line it carries, so that failure counts as its own
@@ -508,8 +509,8 @@ class Io:
                 if not (result := self.rerun(n))[0]:
                     self.comment(n, f"The commit's tests still fail: {failing_line(result[1])}")
                     continue
-                if not (closed := self.close_by_script(self.repo, n, result[1] or "no test changed", stage="closed"))[0]:
-                    self.comment(n, f"The sweep could not close it: {closed[1]}")
+                if refusal := move(Story(self, n, "open"), "closed", "the drain", held=(self.repo, result[1] or "no test changed", "closed")):
+                    self.comment(n, f"The sweep could not close it: {refusal}")
         if (not self.ready or time.monotonic() - self.dry < DROUGHT
                 or "landed" in set().union(*(held := self.holds(DROUGHT)).values())):
             return

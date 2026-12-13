@@ -157,7 +157,7 @@ Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `set
 | landing | closed | the landing queue | `land_and_close`, `finish` |
 | landing | close-waits | the write limit | `CloseWaits`, `close_held` |
 | close-waits | closed | the drain, at the limit's end | `close_held` |
-| building, checking, landing | stopped | the drain | `_stop`, `struggling_stop`, `policy_stopped`, `put_back`, `Io.keep_open`, `settle` |
+| building, checking, landing, close-waits, open | stopped | the drain | `_stop`, `struggling_stop`, `policy_stopped`, `put_back`, `Io.keep_open`, `settle` |
 | stopped | building | the drain, once | `retry`, `state["again"]` |
 | stopped | settled | the settle pass | `settle_stopped.settle`, `act` |
 | stopped | open | `act`, `split_stopped` or a restart | `Io.set_card`, `settle_groom` |

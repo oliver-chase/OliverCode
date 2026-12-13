@@ -70,10 +70,22 @@ class StoryMoves(unittest.TestCase):
     def test_a_move_the_list_does_not_name_is_refused_and_logged_and_writes_nothing(self):
         io = mock.Mock()
         with mock.patch.object(story_state.agent_loop, "log_stage") as logged, self.assertRaises(ValueError):
-            story_state.move(story_state.Story(io, 4, "open"), "stopped", "the drain", "crashed", "none")
+            story_state.move(story_state.Story(io, 4, "open"), "building", "the drain")
         self.assertEqual("refused-move", logged.call_args.args[2])
         io.stopped.assert_not_called()
         io.set_card.assert_not_called()
+
+    def test_a_move_to_closed_ends_the_claim_once_only_when_the_close_was_made_and_close_waits_files_the_held_story(self):
+        held = (Path("/wt/1"), "why", "landed")
+        for closes, was, refusal, released in (([(True, "")], "landing", "", [mock.call(1, "closed")]), ([(False, "refused")], "landing", "refused", []),
+                                              ([(True, "")], "open", "", []),
+                                              ([(False, "the installed checkout lacks it"), (True, "")], "landing", "", [mock.call(1, "closed")])):
+            io = mock.Mock(close_by_script=mock.Mock(side_effect=closes), update_checkout=mock.Mock(return_value=True))
+            self.assertEqual(refusal, story_state.move(story_state.Story(io, 1, was), "closed", "the drain", held=held), (closes, was))
+            self.assertEqual(released, io.release.mock_calls, (closes, was))
+        io = mock.Mock(waiting={})
+        story_state.move(story_state.Story(io, 1, "landing"), "close-waits", "the drain", held=held)
+        self.assertEqual(({1: held}, []), (io.waiting, io.release.mock_calls))  # the claim stays
 
 
 class StopMoves(unittest.TestCase):

@@ -85,7 +85,7 @@ class CloseRefused(RuntimeError):
 
 
 class CloseWaits(CloseRefused):
-    """GitHub's write limit stopped the close of a landed story. Nothing is commented or logged: the story waits in state["waiting"] for the limit's end."""
+    """GitHub's write limit stopped the close of a landed story. Nothing is commented or logged: the story waits in io.waiting for the limit's end."""
 
     def __init__(self, reason: str, held: tuple):
         super().__init__(reason)
@@ -113,40 +113,41 @@ def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
     return True, why
 
 
-def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
-    """Close a landed story, or with stage "met" one whose report a reader passed, through complete_story.py, which accepts a commit on the engine branch as well as the default branch.
-    A refused close comments the gate's message, logs its one stopped row and raises CloseRefused."""
-    closed, reason = io.close_by_script(worktree, n, why, stage=stage)
-    if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more
-        closed, reason = io.close_by_script(worktree, n, why, stage=stage)
-    if not closed and gh_budget.is_limit(reason):  # a story that landed is not a failure of the story: it closes when the limit ends
-        raise CloseWaits(reason, (worktree, why, stage))
-    repeat = False
-    if not closed and "installed checkout" in reason and (blocker := io.checkout_blocker()):  # an update that changed nothing means an edit: ask the owner once and name the file
-        reason, repeat, io.checkout_held = blocker, getattr(io, "checkout_held", False), True  # a repeat adds no second "left open" line
-    if not closed:
-        if not repeat:
-            move(Story(io, n, "landing"), "stopped", "the drain", "close-refused", "none", f"Close refused: {reason}", f"Close refused by complete_story.py: {reason}")  # the row's text is the reason status shows, and bug intake reads its prefix
-        # no notification: the gate's message stays in the comment and the stopped row
-        raise CloseRefused(reason)
+def finish(io, worktree: Path, n: int, why: str, stage: str = "landed", was: str = "landing") -> None:
+    """Close a landed story, or with stage "met" one whose report a reader passed, through the move to closed, which closes through complete_story.py and accepts a commit on the engine branch as well as the default branch.
+    WAS is the state it moves from. A refused close comments the gate's message, logs its one stopped row and raises CloseRefused."""
+    held = (worktree, why, stage)
+    reason = move(Story(io, n, was), "closed", "the drain", held=held)
+    if not reason:
+        return
+    if gh_budget.is_limit(reason):  # a story that landed is not a failure of the story: it closes when the limit ends
+        raise CloseWaits(reason, held)
+    code, repeat = "close-refused", False
+    if "installed checkout" in reason:
+        code = "environment"
+        if blocker := io.checkout_blocker():  # an update that changed nothing means an edit: ask the owner once and name the file
+            reason, repeat, io.checkout_held = blocker, getattr(io, "checkout_held", False), True  # a repeat adds no second "left open" line
+    if not repeat:
+        move(Story(io, n, was), "stopped", "the drain", code, "none", f"Close refused: {reason}", f"Close refused by complete_story.py: {reason}")  # the row's text is the reason status shows, and bug intake reads its prefix
+    # no notification: the gate's message stays in the comment and the stopped row
+    raise CloseRefused(reason)
 
 
 def close_held(io, state: dict, say=print) -> None:
     """Close the landed stories the write limit held, in the order they landed, once the limit's time has passed. The first refusal by the limit stops the pass."""
-    for n, (worktree, why, stage) in list(state.get("waiting", {}).items()):
+    for n, (worktree, why, stage) in list(io.waiting.items()):
         if gh_budget.blocked_until("rest"):
             return
         try:
-            finish(io, worktree, n, why, stage)
+            finish(io, worktree, n, why, stage, "close-waits")
         except CloseWaits:
             return
-        except CloseRefused as exc:  # finish has commented and logged the refusal
+        except CloseRefused as exc:  # finish has commented, logged the refusal and ended the claim
             say(f"Left open #{n}: {exc}")
         else:
             state["closed"].append(n)
             placement.remove_landed(worktree)
-        del state["waiting"][n]
-        io.release(n)
+        del io.waiting[n]
 
 
 def restart_hold(io, state: dict, say) -> str:
@@ -175,7 +176,7 @@ def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         put_back(io, state, n, exc)
         return False, 0
     except CloseWaits as exc:
-        state.setdefault("waiting", {})[n] = exc.held
+        move(Story(io, n, "landing"), "close-waits", "the drain", held=exc.held)
         handed = True  # the claim stays until the close settles, so no other session takes a landed story
         return False, 0
     except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row
@@ -280,7 +281,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             verdict = io.read_report(issue, worktree, report)
             if verdict["verdict"] == "pass":
                 try:
-                    finish(io, worktree, n, report, stage="met")
+                    finish(io, worktree, n, report, stage="met", was="checking")
                 except CloseRefused:  # a rebuild would meet the same refusal, so it waits in Backlog
                     io.set_card(n, {"status": "Backlog"})
                     state["tokens"] += tokens
