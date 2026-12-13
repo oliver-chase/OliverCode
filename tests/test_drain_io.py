@@ -436,21 +436,23 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(("story-8", "Run output:\nOK", drain_io.REPORT_BRIEF), (session, tail, review.call_args.kwargs["brief"]))
         self.assertIn("Scenario: A", drain_io.REPORT_BRIEF.format(task=task, diff="", tail=tail))
 
-    def test_keep_open_reopens_a_closed_story_and_queues_its_card_back_to_ready(self):
-        calls, queued = [], []
-        def gh(args):
-            calls.append(args)
-            return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
-        cfg = {"repoOwner": "o"}
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued:
-            self.io.keep_open(9, "claude exited 1")
-        self.assertTrue(any("PATCH" in c and "state=open" in c for c in calls))
-        self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
-        self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": "Ready"}}]}], queued)
+    def test_keep_open_reopens_a_closed_story_and_queues_its_card_to_ready_or_to_backlog_when_owner_gated(self):
+        owner_gated = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
+        for name, reply, status, reopened in (("closed", json.dumps({**OWN, "state": "closed"}), "Ready", True), ("owner-gated", owner_gated, "Backlog", False)):
+            with self.subTest(name):
+                calls, cfg = [], {"repoOwner": "o"}
+                gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
+                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued:
+                    self.io.keep_open(9, "claude exited 1")
+                self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
+                self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
+                self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": status}}]}], queued)
 
     def resume_saved_work(self, finishes):
         """Save a stopped builder's work on story 7's branch, then work the story with a next builder that commits only when `finishes`.
         Returns (closed, subjects landed, comments)."""
+        self.repo = self.scratch()
+        self.io = drain_io.Io(self.repo, "o/r")
         remote = scratch_repo(temp_dir(self), bare=True)
         git(self.repo, "remote", "add", "origin", str(remote))
         wt = temp_dir(self) / "wt"
@@ -481,14 +483,12 @@ class TestRealIo(unittest.TestCase):
             closed, _ = drain_story._work_story(self.io, issue(7), state(), lambda i, w: land(w, i["number"]))
         return closed, landed, comments
 
-    def test_saved_work_the_next_builder_adds_nothing_to_does_not_land_and_the_comment_quotes_its_report(self):  # #1642
+    def test_saved_work_lands_only_under_the_next_builders_commit_and_a_report_quotes_a_builder_that_added_none(self):  # #1642
         closed, landed, comments = self.resume_saved_work(finishes=False)
         self.assertEqual((False, []), (closed, landed))
         self.assertEqual(1, len(comments))
         self.assertIn("no commit", comments[0])
         self.assertIn("The builder's last report:\nThe story is not finished.", comments[0])
-
-    def test_saved_work_the_next_builder_commits_on_lands_under_that_commits_subject(self):  # #1642
         self.assertEqual((None, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
 
     def test_saved_work_alone_is_not_queued_and_still_holds_off_the_landed_shortcut(self):  # #1642
@@ -499,16 +499,13 @@ class TestRealIo(unittest.TestCase):
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=folder, worktrees=folder)):
             self.assertTrue(self.io.pending(7))
 
-    def test_a_stopped_owner_gated_story_goes_to_backlog_and_not_ready(self):  # #1496
-        story = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, story, "")), queued_stories() as queued:
-            self.io.keep_open(9)
-        self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
-
     def test_a_stopped_builders_uncommitted_work_is_committed_on_its_branch_and_not_pushed(self):
         """#1328, #2854: the changes go to one local commit that names the story, nothing is pushed, and the card then moves to Backlog."""
         remote = scratch_repo(temp_dir(self), bare=True)
         git(self.repo, "remote", "add", "origin", str(remote))
+        before = git(self.repo, "rev-parse", "HEAD").stdout
+        self.assertEqual([], self.io.save_work(self.repo, 7))  # a clean worktree makes no commit
+        self.assertEqual((before, False), (git(self.repo, "rev-parse", "HEAD").stdout, 7 in self.io.saved))
         (self.repo / "old.py").write_text("x = 0\n")
         git(self.repo, "add", "old.py")
         git(self.repo, "commit", "-qm", "base")
@@ -521,12 +518,6 @@ class TestRealIo(unittest.TestCase):
         with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
             self.io.keep_open(7)
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
-
-    def test_a_clean_worktree_makes_no_commit(self):
-        before = git(self.repo, "rev-parse", "HEAD").stdout
-        self.assertEqual([], self.io.save_work(self.repo, 7))
-        self.assertEqual(before, git(self.repo, "rev-parse", "HEAD").stdout)
-        self.assertNotIn(7, self.io.saved)
 
     def test_only_a_refusal_no_retry_can_pass_sends_the_card_to_backlog_with_the_gates_text(self):  # #1539
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:80 removes 5 assertion(s) without removing the code they cover."
@@ -1172,26 +1163,21 @@ class NotTheStorysFailure(DrainStubs):
     PRINTS = "    def test_passes(self):\n        print('FAIL: printed on purpose')\n"
     UNITTEST = f'"{sys.executable}" -B -m unittest test_x\n'
 
-    def test_an_errored_or_failed_test_is_named_and_a_passing_tests_printed_fail_line_is_not(self):
-        """#1602: stdout is flushed after unittest's summary, so the printed line is the output's last one that says FAIL."""
-        tests = self.PRINTS + "    def test_errors(self):\n        raise ValueError\n    def test_wrong(self):\n        self.fail()\n"
-        line, _ = self.checked(self.UNITTEST, tests)
-        self.assertRegex(line, r"^ERROR: test_errors \(test_x\.T[\w.]*\), FAIL: test_wrong \(test_x\.T[\w.]*\)$")
-
-    def test_a_named_test_is_found_when_the_kept_tail_has_lost_its_heading(self):
-        script = self.UNITTEST.strip() + "; seq 200; echo 'FAIL: printed on purpose'; exit 1\n"
-        line, _ = self.checked(script, "    def test_errors(self):\n        raise ValueError\n")
-        self.assertIn("ERROR: test_errors", line)
+    def test_the_base_check_names_the_failing_test_or_step_and_no_passing_tests_printed_fail_line(self):
+        """#1602: stdout is flushed after unittest's summary, so a printed line is the output's last one that says FAIL."""
+        errors = "    def test_errors(self):\n        raise ValueError\n"
+        for name, script, tests, named in (
+                ("an errored and a failed test", self.UNITTEST, self.PRINTS + errors + "    def test_wrong(self):\n        self.fail()\n",
+                 r"^ERROR: test_errors \(test_x\.T[\w.]*\), FAIL: test_wrong \(test_x\.T[\w.]*\)$"),
+                ("a tail that lost its heading", self.UNITTEST.strip() + "; seq 200; echo 'FAIL: printed on purpose'; exit 1\n", errors, r"ERROR: test_errors"),
+                ("a step without unittest", self.UNITTEST + "echo 'docs check FAILED'\nexit 1\n", self.PRINTS, r"^docs check FAILED$")):
+            with self.subTest(name):
+                self.assertRegex(self.checked(script, tests)[0], named)
 
     def test_a_landing_log_is_compared_by_the_tests_its_last_run_names(self):
         heading = "=" * 70 + "\nERROR: {} (test_x.T)\n"
         log = f"{heading.format('test_first')}--- validate failed, rerun\n{heading.format('test_last')}--- validate failed, rerun\nRESULT validate-failed\n"
         self.assertEqual("ERROR: test_last (test_x.T)", drain_io.failing_line(cmd_drain.agent_loop.gate_tail(log)))
-
-    def test_a_step_that_fails_without_unittest_is_named_by_its_failure_line(self):
-        script = self.UNITTEST + "echo 'docs check FAILED'\nexit 1\n"
-        line, _ = self.checked(script, self.PRINTS)
-        self.assertEqual("docs check FAILED", line)
 
     def test_a_new_drain_starts_a_storys_backstop_from_what_the_run_log_says_it_spent(self):
         rows = [{"story": "story-5", "round": 1, "cost_usd": 11.50, "slug": "o/r"}, {"story": "story-5-review", "round": 1, "cost_usd": 0.20, "slug": "o/r"},
