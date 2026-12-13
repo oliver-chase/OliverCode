@@ -35,9 +35,6 @@ from lib import failure_log, local_config, main_checkout, policy, usage_sessions
 # silent for longer.
 HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
-# validate.sh run as a command: first, after ; & | or (, or as a shell's script; naming it is fine
-SUITE = re.compile(r"\bunittest\s+discover\b"
-                   r"|(?:^|[;&|(]\s*|\b(?:ba|z)?sh\s+)(?:\w+=\S*\s+)*(?:\S*/)?validate\.sh\b")
 # test files a builder's smoke_runner call may name; more is the suite by another name
 SMOKE_MAX = 12
 
@@ -46,9 +43,13 @@ def suite_reason(command: str) -> str:
     """Why a headless builder may not run the full suite, which the landing runs once."""
     if not failure_log.headless():
         return ""
-    many = "smoke_runner" in command and len(re.findall(r"\btest_\w+\.py\b", command)) > SMOKE_MAX
-    wrapped = any(name == "validate.sh" for _, _, name, _ in policy.commands_with_env(command))  # `then scripts/validate.sh`
-    if not (SUITE.search(command) or wrapped or many):
+    suite = many = False
+    for _, _, name, args in policy.commands_with_env(command):
+        base = [os.path.basename(w) for w in args]
+        suite |= (name == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
+                  or ("unittest" in args and "discover" in args))
+        many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > SMOKE_MAX
+    if not (suite or many):
         return ""
     return ("A build runs only the tests that cover its change, "
             "and the landing runs the full suite once. "

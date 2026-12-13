@@ -27,7 +27,6 @@ COMPARES = re.compile(r"(?<!\S)(-(lt|le|gt|ge|eq|ne)|<|[<>=!]=)(?!\S)|(\w|\+\+|-
 MOVES = re.compile(r"[A-Za-z_](\+\+|--)(?!\w)|\+\+[A-Za-z_]|[+-]=|\bSECONDS\b|\bdate\b|"
                    r"\b([A-Za-z_]\w*) ?= ?(?:\$[ (\[]*)?(?:expr )?(?:\$?\2 ?[+-] ?(?!0\b)\$?\w|[1-9]\d* ?\+ ?\$?\2\b)")  # `t=$((t+10))`
 TESTS = re.compile(r"\(\([^;\n]*?\)\)|\[\[[^;\n]*?\]\]")  # where `>` compares and does not redirect
-SUBSTITUTION = re.compile(r"(?:\$\(|`)([^`]*)")  # a quoted one stays inside its word
 ENDLESS = ("Refused: this loop waits on `pgrep` with no time limit or attempt count, so it can poll for a day. Bound it: "
            "`for i in $(seq 60); do pgrep -f NAME >/dev/null || break; sleep 10; done`, or "
            "`timeout 600 bash -c 'while pgrep -f NAME >/dev/null; do sleep 10; done'`.")
@@ -43,20 +42,11 @@ def _timed(words: list[str], args: list[str]) -> bool:
     return bool({"timeout", "gtimeout"} & {os.path.basename(w) for w in words[:len(words) - len(args)]})
 
 
-def _substituted(word: str) -> set[str]:
-    """The names of the commands a word substitutes."""
-    try:
-        return {policy.head(words)[0] for body in SUBSTITUTION.findall(word)
-                for words in policy.segments(body)}
-    except ValueError:
-        return set()
-
-
 def _endless(command: str, depth: int = 0) -> bool:
     """True when a `while` or `until` loop runs `pgrep` and `sleep` with no bound, here or in a shell body without `timeout`."""
     # shortcut: reads the loop's words, not its logic, so a counter that never stops it passes; parse the condition if one polls for hours
     try:
-        segments = list(policy.segments(TESTS.sub(lambda m: m[0].replace(">", "<"), command)))
+        segments = list(policy.commands(TESTS.sub(lambda m: m[0].replace(">", "<"), command), policy.NESTING))  # a shell body is read below, so `timeout` can bound it
         bodies = []
         for match in policy.HEREDOC.finditer(command):
             line = command.rfind("\n", 0, match.start()) + 1
@@ -71,7 +61,7 @@ def _endless(command: str, depth: int = 0) -> bool:
         name, args = policy.head(words)
         loops += [(w, set(), []) for w in [*stepped, name] if w in LOOPS]  # `while ((...))` leaves the keyword alone
         for _, names, seen in loops:
-            names.update({name}, *map(_substituted, words))
+            names.add(name)
             seen.extend(words)
         if "done" in stepped and loops:
             keyword, names, seen = loops.pop()
@@ -96,12 +86,13 @@ def reason(data: dict) -> str:
         return ENDLESS
     if not (tool == "Monitor" or (tool == "Bash" and tool_input.get("run_in_background"))):
         return ""
+    logged = any(RUN_LOG in w for words in policy.commands(command) for w in words)  # also a path held in a variable
     for stepped, _, name, args in policy.commands_with_env(command):
         looped = bool(LOOPS & {*stepped, name})
         if name.startswith("python") and args:
             name, args = os.path.basename(args[0]), args[1:]
         if name == "olivercode" and args[:1] == ["watch"] and "--until-exit" not in args:
             return REFUSAL
-        if RUN_LOG in command and (looped or (name == "tail" and _follows(args))):
+        if logged and (looped or (name == "tail" and _follows(args))):
             return REFUSAL
     return ""

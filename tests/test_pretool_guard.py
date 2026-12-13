@@ -154,6 +154,7 @@ class TestAgentDefaultModel(unittest.TestCase):
         many = smoke + " ".join(f"tests/test_{n}.py" for n in range(13))
         few = smoke + "tests/test_drain.py tests/test_land.py"
         cases = [("python3 -m unittest discover -s tests", True),
+                 ("uv run python -m unittest discover", True), ("coverage run -m unittest discover", True),
                  ("bash scripts/validate.sh", True), ("./scripts/validate.sh", True),
                  ("cd x && scripts/validate.sh", True), ("A=1 scripts/validate.sh", True),
                  ("if true; then scripts/validate.sh; fi", True), ("function f { ./scripts/validate.sh; }", True),
