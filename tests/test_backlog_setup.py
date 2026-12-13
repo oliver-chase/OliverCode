@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import unittest
 from unittest import mock
 
@@ -579,16 +580,11 @@ class TestWorkflows(SetupCase):
 
 
 class TestDefaultRunner(unittest.TestCase):
-    def test_a_missing_gh_returns_one_line_not_a_traceback(self):  # #1884
-        with mock.patch.object(board_api.subprocess, "run", side_effect=FileNotFoundError(2, "No such file or directory", "gh")):
-            self.assertEqual((127, "", "gh is not installed. Install it from https://cli.github.com"), board_api.default_runner(["api"]))
-
-    def test_a_stalled_gh_returns_one_line_after_its_limit(self):
-        stalled = board_api.subprocess.TimeoutExpired("gh", board_api.GH_SECONDS)
-        with mock.patch.object(board_api.subprocess, "run", side_effect=stalled) as run:
-            code, _, err = board_api.default_runner(["api", "user"])
-        self.assertEqual((124, board_api.GH_SECONDS), (code, run.call_args.kwargs["timeout"]))
-        self.assertIn("within 120 seconds: gh api user", err)
+    def test_the_runner_sends_stdin_through_the_door_and_returns_code_out_err(self):
+        done = subprocess.CompletedProcess(["api"], 3, "o", "e")
+        with mock.patch.object(board_api.gh_budget, "run", return_value=done) as run:
+            self.assertEqual((3, "o", "e"), board_api.default_runner(["api", "x"], "body"))
+        run.assert_called_once_with(["api", "x"], input="body")
 
 
 class TestNextSteps(SetupCase):

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -38,18 +37,9 @@ def field_key(name: str) -> str:
     return words[0].lower() + "".join(w.title() for w in words[1:])
 
 
-GH_SECONDS = 120  # a stalled gh call fails here, so backlog-setup never hangs
-
-
 def default_runner(args, stdin=None):
-    try:
-        p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True,
-                           timeout=GH_SECONDS)
-    except subprocess.TimeoutExpired:
-        return 124, "", f"gh did not answer within {GH_SECONDS} seconds: gh {' '.join(args[:2])}"
-    except OSError:
-        return 127, "", "gh is not installed. Install it from https://cli.github.com"
-    return p.returncode, p.stdout, p.stderr
+    done = gh_budget.run(args, input=stdin)
+    return done.returncode, done.stdout, done.stderr
 
 
 def project_url(owner_type: str, owner: str, number) -> str:
@@ -368,9 +358,8 @@ def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "
 
 
 def gh_api(args, lane: str = ""):
-    """One `gh api` call through log_action.gh. A write is recorded in `lane`, else the environment's, and never refused."""
-    from log_action import gh  # noqa: PLC0415
-    return gh(["api", *args], lane)
+    """One `gh api` call through gh_budget.run. A write is recorded in `lane`, else the environment's, and never refused."""
+    return gh_budget.run(["api", *args], lane)
 
 
 def epic_state(slug: str, epic: int, gh=gh_api) -> str:

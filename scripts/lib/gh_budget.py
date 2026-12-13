@@ -264,8 +264,9 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
     return run(argv[1:], lane=None, cwd=cwd if os.path.isdir(cwd) else None)  # the replay counted the write before it sent
 
 
-def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None) -> subprocess.CompletedProcess:
-    """The one runner of `gh ARGS`. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
+def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None,
+        input: str | None = None) -> subprocess.CompletedProcess:
+    """The one runner of `gh ARGS`, with `input` on its stdin. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
     while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), and nothing is recorded.
     Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
     if refuse:
@@ -274,7 +275,7 @@ def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: i
     elif lane is not None:
         record_if_write(["gh", *args], lane)
     try:
-        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, cwd=cwd, input=input)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 1, "", f"gh timed out after {timeout}s")
     except OSError as exc:
