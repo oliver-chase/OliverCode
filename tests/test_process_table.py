@@ -1,12 +1,9 @@
 """What real work a process does, judged by the program it runs, so a waiting command never counts as work (#1613)."""
 
-import sys
 import unittest
 
-from _support import REPO_ROOT
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import process_table  # noqa: E402
+import _support  # noqa: F401  puts scripts/ on the path
+from lib import process_table
 
 
 class Work(unittest.TestCase):

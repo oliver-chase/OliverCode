@@ -61,9 +61,11 @@ for _tool in ("gh", "claude", "osascript"):
     _guard.chmod(0o755)
 os.environ["PATH"] = GUARD_DIR + os.pathsep + os.environ.get("PATH", "")
 
+# The one scripts/ path insert: every test imports this module first, so `lib.*` is importable from any test.
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
 # A sandbox that refuses `ps` fails no test: every reader of the process table goes through process_table._ps, and here a refused
 # `ps` reads as an empty table. A test that wants rows patches _ps itself, and where `ps` runs the real table is read.
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import process_table  # noqa: E402
 
 _real_ps = process_table._ps
@@ -193,7 +195,6 @@ class RepoCase(unittest.TestCase):
 
 def refusing_git(verb, code, stderr):
     """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))  # lib.* is importable only once scripts/ is on the path, as in run_install
     from lib import gitfiles
     real = gitfiles.run
 
@@ -222,13 +223,7 @@ def ship_earlier_runner(oc, current, text):
 
 
 def load_script(relative, name=None):
-    """Load a script under the repo root as a module, whether or not it ends in .py.
-
-    scripts/ goes on sys.path first, because the scripts import `lib.*`.
-    """
-    scripts = str(REPO_ROOT / "scripts")
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)
+    """Load a script under the repo root as a module, whether or not it ends in .py."""
     path = REPO_ROOT / relative
     name = name or path.stem.replace("-", "_")
     loader = SourceFileLoader(name, str(path))
@@ -248,7 +243,6 @@ def run_install(claude, owner=False, **extra_patches):
     """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, inherit and checkout-gates steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
                "_inherit_memory": None, **extra_patches}
@@ -269,7 +263,6 @@ def run_install(claude, owner=False, **extra_patches):
 
 def run_uninstall(claude, trash):
     """Run `olivercode uninstall` on REPO_ROOT into CLAUDE, the trash at TRASH, with the launcher, jobs and hooks steps patched out. Returns (code, printed text)."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from lib import cmd_install
     with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), mock.patch.object(cmd_install, "_trash_dir", return_value=trash), \
             mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), mock.patch.object(cmd_install, "_launcher"), \

@@ -6,17 +6,14 @@ import functools
 import io
 import json
 import os
-import sys
 import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, started, temp_dir  # noqa: E402
-from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # noqa: E402  the fake heads down run and the questions it queues
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_headsdown, cmd_owner, local_config, maintain, policy, settle_stopped  # noqa: E402
-from lib.health_standards import stale_hook_text  # noqa: E402
+from _support import HomeCase, quiet, started, temp_dir
+from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake heads down run and the questions it queues
+from lib import cmd_headsdown, cmd_owner, intake, local_config, maintain, policy, settle_stopped
+from lib.health_standards import stale_hook_text
 
 
 class TestOwnerQueue(unittest.TestCase):
@@ -268,6 +265,26 @@ class TestOwnerAnswer(HeadsDownCase):
         self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "usage limit", True))
         record["cap_reached"] = True
         self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "", True))
+
+
+
+class TestClosedStoryLines(HomeCase):
+    def test_a_question_closes_once_its_story_closed_and_stays_open_while_it_is_open_or_unreadable(self):
+        for key in ("settle:o/r#2", "groom:o/r#2"): cmd_owner.add("s1", "Answer the question about story #2", key=key)
+        for state, closed in (("open", 0), ("unreadable", 0), ("closed", 2)):
+            with self.subTest(state=state), mock.patch.object(intake, "epic_state", return_value=state) as read:
+                self.assertEqual(closed, maintain.close_resolved())
+                read.assert_called_with("o/r", 2)
+        answers = [i["answer"] for i in cmd_owner.items() if i["status"] == "done"]
+        self.assertEqual(2, sum("Closed: the story it waits on is closed" in a for a in answers))
+        self.assertEqual([], cmd_owner.open_items())
+
+    def test_an_after_landing_step_stays_open_when_its_story_closes(self):
+        cmd_owner.add("s1", "After-landing step pending for story #3: run check",
+                      key="settle:o/r#3")
+        with mock.patch.object(intake, "epic_state", return_value="closed"):
+            self.assertEqual(0, maintain.close_resolved())
+        self.assertEqual(1, len(cmd_owner.open_items()))
 
 
 if __name__ == "__main__":

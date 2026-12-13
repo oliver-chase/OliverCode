@@ -215,7 +215,7 @@ class World:
             step = "building: the builder's commit is not on its branch"
         else:
             step = "starting: no claim was posted, so the story was never picked up"
-        drain = [n for n in notes if n.startswith(("Drain blocked", "Builder stopped", "Close refused", "Landing"))]
+        drain = [n for n in notes if n.startswith(("Drain blocked", "Drain stopped", "Builder stopped", "Close refused", "Landing"))]
         return (f"The story stopped at {step}.\nStory comments from the drain: {drain or 'none'}\nThe drain's last lines:\n" + "\n".join(out.splitlines()[-8:]))
 
 

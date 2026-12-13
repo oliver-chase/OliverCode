@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health_machine, model, settle_stopped  # noqa: E402
 
 

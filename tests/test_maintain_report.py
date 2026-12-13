@@ -11,7 +11,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import git, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
-from lib import cmd_owner, failure_log, health_checks, health_machine, health_standards, launchd, maintain, maintain_state, placement, repo_repair
+from lib import cmd_owner, failure_log, health_checks, health_standards, launchd, maintain, maintain_state, placement, repo_repair
 
 
 class TestReport(Base):
@@ -35,23 +35,6 @@ GONE = "the daily job no longer reports it"
 
 class TestOwnerLines(Base):
     """The daily job's owner lines stay while it reports them and close once it stops (#1723)."""
-
-    def daily(self, fix=True, real=(), cfg=None, with_health=True, **found):
-        """A daily run and its report, on this machine's config unless `cfg` is given. Each check returns found[its name] or nothing, and one named
-        in `real` runs."""
-        checks = Base.stub_checks(keep=tuple("check_" + r for r in real))
-        for name, stub in checks.items():
-            stub.return_value = found.get(name[6:], [])
-        with contextlib.ExitStack() as patches:
-            patches.enter_context(mock.patch.multiple(maintain, **checks))
-            for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_machine, "memory_pressure", None),
-                                        (maintain.agent_loop, "append_run_log", None)):
-                patches.enter_context(mock.patch.object(target, name, return_value=value))
-            problems = quiet(maintain.run, fix, cfg, with_health)[0]
-            quiet(maintain.report, problems, fix)
-
-    def lines(self, status="open"):
-        return [i["step"] for i in cmd_owner.items() if i["status"] == status]
 
     def test_a_line_stays_while_its_problem_is_reported_and_closes_once_when_it_is_gone(self):
         for step in ("health", "tidy", "branches"):

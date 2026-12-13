@@ -3,17 +3,14 @@
 import json
 import os
 import subprocess
-import sys
 import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, drain_io  # noqa: E402
+from _support import temp_dir
+from lib import cmd_drain, drain_io
 
 
 OWN = {"author_association": "OWNER"}

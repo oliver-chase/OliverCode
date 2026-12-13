@@ -1,15 +1,12 @@
 """The scratch folders and config the maintain tests share."""
 
+import contextlib
 import os
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))  # lib.main_checkout imports repo_gates by its bare name
-from lib import maintain, placement  # noqa: E402
+from _support import git, quiet, scratch_repo, temp_dir
+from lib import cmd_owner, health_machine, maintain, placement, repo_repair
 
 
 class Base(unittest.TestCase):
@@ -42,3 +39,20 @@ class Base(unittest.TestCase):
     def stub_checks(keep=()):
         """The patches for mock.patch.multiple: every maintain check returns nothing, except the names in `keep`."""
         return {n: mock.Mock(return_value=[]) for n in dir(maintain) if n.startswith("check_") and n not in keep}
+
+    def daily(self, fix=True, real=(), cfg=None, with_health=True, **found):
+        """A daily run and its report, on this machine's config unless `cfg` is given. Each check returns found[its name] or nothing, and one named
+        in `real` runs."""
+        checks = self.stub_checks(keep=tuple("check_" + r for r in real))
+        for name, stub in checks.items():
+            stub.return_value = found.get(name[6:], [])
+        with contextlib.ExitStack() as patches:
+            patches.enter_context(mock.patch.multiple(maintain, **checks))
+            for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_machine, "memory_pressure", None),
+                                        (maintain.agent_loop, "append_run_log", None)):
+                patches.enter_context(mock.patch.object(target, name, return_value=value))
+            problems = quiet(maintain.run, fix, cfg, with_health)[0]
+            quiet(maintain.report, problems, fix)
+
+    def lines(self, status="open"):
+        return [i["step"] for i in cmd_owner.items() if i["status"] == status]

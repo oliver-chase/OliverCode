@@ -151,17 +151,7 @@ class TestPullRequests(Base):
             yield outsiders.rest_rows
 
     def daily(self, fix=False):
-        """A daily run on this machine's config, with every other check returning nothing, then its report."""
-        with contextlib.ExitStack() as patches:
-            patches.enter_context(mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_pull_requests",))))
-            for target, name, value in ((maintain.placement, "config", self.cfg), (maintain.repo_repair, "check", []),
-                                        (health_machine, "memory_pressure", None)):
-                patches.enter_context(mock.patch.object(target, name, return_value=value))
-            problems = quiet(maintain.run, fix, None, False)[0]
-            quiet(maintain.report, problems, fix)
-
-    def lines(self):
-        return [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+        super().daily(fix, real=("pull_requests",))
 
     def test_an_open_pull_request_is_reported_and_queued_once_and_only_read(self):
         with self.backlog_repo([self.pull(12)]) as read:
@@ -219,14 +209,9 @@ class TestTemporary(Base):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}))
 
     def daily(self):
-        """A fixing daily run and its report, with only the temporary check and one open
-        issue, number 8."""
-        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_temporary",))), \
-                mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
-                mock.patch.object(health_machine, "memory_pressure", return_value=None), \
-                mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
-            problems = quiet(maintain.run, True, None, False)[0]
-            quiet(maintain.report, problems, True)
+        """A fixing daily run and its report, with only the temporary check and one open issue, number 8."""
+        with mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
+            super().daily(real=("temporary",))
 
     def test_a_met_condition_runs_the_undo_and_drops_the_record_and_an_unmet_one_stays(self):
         done = self.home / "done"
@@ -788,14 +773,11 @@ class RepoRepairCase(Base):
     def head(self, repo):
         return git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    def files(self, repo):
-        return tree_bytes(repo)
-
     def checked_unchanged(self, fix=True):
         """Run the repair check, which must leave the clone's head and files where they were; returns its problems."""
-        before, files = self.head(self.mine), self.files(self.mine)
+        before, files = self.head(self.mine), tree_bytes(self.mine)
         problems = repo_repair.check(self.cfg, fix)
-        self.assertEqual((before, files), (self.head(self.mine), self.files(self.mine)))
+        self.assertEqual((before, files), (self.head(self.mine), tree_bytes(self.mine)))
         return problems
 
 
