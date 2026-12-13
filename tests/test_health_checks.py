@@ -760,8 +760,6 @@ class PlacementDrift(ScratchHome):
         rows = (
             ("no link", [("alpha", None)], "beta", True),
             ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
-            ("a dangling link", [("alpha", None), ("beta", self.tmp / "moved")], "beta", True),
-            ("a broken link", [("alpha", None), ("beta", None), ("stale", self.tmp / "moved")], "stale", False),
         )
         for case, links, named, must_stay_off in rows:
             with self.subTest(case):
@@ -775,3 +773,12 @@ class PlacementDrift(ScratchHome):
                 self.assertIn(named, out)
                 if must_stay_off:
                     self.assertNotIn("correctly symlinked", out)
+
+    def test_a_broken_link_fails_once_in_the_activation_check_and_not_here(self):
+        self.link("alpha")
+        self.link("beta", self.tmp / "moved")
+        self.assertEqual(0, self.drift()[0][1])
+        (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
+        failed, out = quiet(health._check_activation_links, self.home / ".claude")
+        self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
+        self.assertIn("olivercode install", out)

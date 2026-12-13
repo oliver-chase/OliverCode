@@ -377,6 +377,15 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(77, saved["here"]["story"])
         self.assertNotIn("story", saved["gone"])
 
+    def test_a_record_over_90_days_old_expires_unless_it_holds_a_story_a_body_or_an_open_rise(self):
+        old = "2000-01-01T00:00:00Z"
+        seen = {"covered": {"verdict": "covered #9", "at": old}, "not-a-bug": {"verdict": "not a bug", "at": old},
+                "story": {"verdict": "bug", "at": old, "story": 4}, "body": {"verdict": "bug", "at": old, "title": "t", "body": BODY, "repo": str(self.home / "gone")},
+                "rise": {"verdict": "regression", "at": old, "then": 1, "now": 2}, "new": {"verdict": "covered #9", "at": failure_log.stamp()}}
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": seen}))
+        self.run_bugs("")
+        self.assertEqual({"story", "body", "rise", "new"}, set(json.loads(bug_intake.seen_path().read_text())["seen"]))
+
     def test_a_bug_is_held_and_the_owner_is_told_the_key_when_its_errorEpic_is_deleted(self):  # #1567, #1694
         self.prime()
         for reply, told in ((mock.Mock(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)"), True),
@@ -979,9 +988,9 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         """Runs of scheduled task `nightly` in this test's own home, with its SKILL.md unless SKILL is None."""
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions")}))
         scheduled_runs(self.home, "nightly", list(tokens), first=first, model="claude-opus-5-5")
+        path = self.home / ".claude" / "scheduled-tasks" / "nightly" / "SKILL.md"
+        path.parent.mkdir(parents=True, exist_ok=True)  # a task whose folder is gone is not read, so the folder stays when only its SKILL.md is missing
         if skill:
-            path = self.home / ".claude" / "scheduled-tasks" / "nightly" / "SKILL.md"
-            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(skill, encoding="utf-8")
 
     TASK_FIX = "REGRESSION\nProposed fix: its instructions list every ticket twice, so list them once."

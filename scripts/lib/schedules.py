@@ -3,8 +3,8 @@
 A scheduled task (~/.claude/scheduled-tasks/NAME/SKILL.md) or a launchd job (~/Library/LaunchAgents/*.plist)
 that points at a moved script or a retired repo fails on every run and nobody sees it. `check()` reads both,
 pulls out the absolute and ~-relative paths, and reports a FAIL for a missing path, a retired name or an
-archived repo, and a WARN for a script no repo tracks. It also WARNs when a task's last three runs
-all ended interrupted or failed. Run history is read from the Claude desktop app's session files, one per run,
+archived repo, and a WARN for a script its own repo does not track (untracked means untracked by its repo; a script in no repo is skipped). It also WARNs when a live task's last three runs
+all ended interrupted or failed; a task whose folder is deleted is not read. Run history is read from the Claude desktop app's session files, one per run,
 or from an injected source. Standard library only; GitHub is asked only through repo_state's daily cache.
 """
 
@@ -110,7 +110,7 @@ def _plist_paths(data: dict, home: Path) -> list[str]:
 
 
 def _ours(label: str, paths: list[str], home: Path, prefixes: tuple[str, ...]) -> bool:
-    if label.startswith(prefixes) if prefixes else False:
+    if prefixes and label.startswith(prefixes):
         return True
     if label.startswith(THIRD_PARTY):
         return False
@@ -166,6 +166,11 @@ def task_runs(directory: Path | None = None) -> dict[str, list[Run]] | None:
     for lst in runs.values():
         lst.sort(key=lambda r: r.at)
     return runs
+
+
+def deleted(task: str, tasks_dir: Path | None = None) -> bool:
+    """True when the scheduled task's folder is gone, so the runs the app still holds for it are history of nothing."""
+    return not ((tasks_dir or Path.home() / ".claude" / "scheduled-tasks") / task).is_dir()
 
 
 def _git_root(path: Path) -> Path | None:
@@ -227,6 +232,8 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
                     out.append(Finding("WARN", name, f"{raw} is not tracked by git in {root.name}"))
     history = runs if runs is not None else task_runs()
     for task, lst in sorted((history or {}).items()):
+        if deleted(task, tasks_dir):
+            continue
         last = lst[-LAST_RUNS:]
         if len(last) == LAST_RUNS and all(r.state != "ok" for r in last):
             out.append(Finding("WARN", task, f"its last {LAST_RUNS} runs ended {', '.join(r.state for r in last)}"))

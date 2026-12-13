@@ -72,6 +72,9 @@ def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
         raise SetupError(f"{target} has no git dir to keep the board snapshot in. Run git init there first.")
     path = Path(found.stdout.strip()) / "backlog-backups" / f"backlog-snapshot-{stamp}.json"
     write_config(path, snapshot)
+    for old in path.parent.glob("backlog-snapshot-*.json"):  # only the last snapshot is kept
+        if old != path:
+            old.unlink(missing_ok=True)
     return path
 
 

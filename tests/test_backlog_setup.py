@@ -392,9 +392,13 @@ class TestExistingBoard(SetupCase):
 
     def test_snapshot_is_written_before_the_change(self):
         project = self.seed_existing_board()
+        earlier = self.repo / ".git" / "backlog-backups" / "backlog-snapshot-2000-01-01.json"
+        earlier.parent.mkdir(parents=True, exist_ok=True)
+        earlier.write_text("{}")
         self.run_setup()
         files = list((self.repo / ".git" / "backlog-backups").glob("backlog-snapshot-*.json"))
-        self.assertEqual(1, len(files))
+        self.assertEqual(1, len(files))  # only the newest snapshot is kept
+        self.assertFalse(earlier.exists())
         snap = json.loads(files[0].read_text())
         self.assertEqual(4, snap["itemCount"])
         self.assertEqual({"Todo": 2, "In Progress": 1, "Done": 1}, snap["counts"]["status"])

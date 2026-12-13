@@ -109,6 +109,8 @@ class Schedules(unittest.TestCase):
 
     def test_three_interrupted_or_failed_runs_in_a_row_warn_but_two_or_an_ok_run_do_not(self):
         three = {"t": [schedules.Run(1, "interrupted"), schedules.Run(2, "interrupted"), schedules.Run(3, "failed")]}
+        self.assertEqual(self.check(runs=three), [])  # no folder for "t": a deleted task raises no warning
+        self.task("t", "nothing")
         self.assertEqual([(f.level, f.task) for f in self.check(runs=three)], [("WARN", "t")])
         self.assertEqual(self.check(runs={"t": three["t"][1:]}), [])
         mixed = {"t": [schedules.Run(1, "interrupted"), schedules.Run(2, "ok"), schedules.Run(3, "failed")]}

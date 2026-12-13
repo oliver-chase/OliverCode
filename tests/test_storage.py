@@ -204,6 +204,24 @@ class Prune(Case):
         self.assertRegex(left.text, r"^1 base worktree\(s\) left behind \([\d.]+ (B|KB)\): shop-base-ab_9cd0e$")
         self.assertTrue(all(p.exists() for p in (*logs, tree)))
 
+    def test_old_restore_and_audit_state_go_by_age_and_rescued_patches_only_with_an_age_set(self):
+        state = [self.file(self.home / "wip-restore" / "a" / "f"), self.file(self.home / "audits" / "sessions" / "s.json"),
+                 self.file(self.home / "audits" / "repo" / "runs" / "r.json")]
+        keep = self.file(self.home / "audits" / "repo" / "AUDIT-FINDINGS.json")
+        patch = self.file(self.home / "rescued" / "story-1.patch")
+        self.later(15)
+        storage.prune(True, self.land, self.tmp / "trees")
+        self.assertEqual([True, True, True], [p.exists() for p in state])  # under 30 days
+        self.later(31)
+        storage.prune(True, self.land, self.tmp / "trees")
+        self.assertEqual(([False] * 3, True, True), ([p.exists() for p in state], keep.exists(), patch.exists()))
+        self.settings.write_text('{"rescuedDays": 60}')
+        storage.prune(True, self.land, self.tmp / "trees")
+        self.assertTrue(patch.exists())  # 31 days old, under the 60 set
+        self.later(61)
+        storage.prune(True, self.land, self.tmp / "trees")
+        self.assertFalse(patch.exists())
+
     def test_a_log_that_cannot_be_removed_is_named(self):
         self.file(self.land / "land14.log")
         self.later(15)

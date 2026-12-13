@@ -827,7 +827,7 @@ SUMMARY_SECONDS = 2 * 3600  # the window one summary row covers
 def summarize_runs(old: list[str], more: list[str]) -> list[str]:
     """Adds to run-summary.jsonl one row per repo and 2-hour window that the run-log lines `old`
     hold, with the lines of `more` completing those windows. A line in both counts once, and a
-    window already there is not written again. Returns the windows written, and raises OSError when
+    window already there is not written again. A row older than a year is dropped. Returns the windows written, and raises OSError when
     the file does not read them back."""
     stamp = "%Y-%m-%dT%H:%M:%SZ"
     names: dict = {}  # story -> repo name, since a reader's row names no repo
@@ -854,9 +854,14 @@ def summarize_runs(old: list[str], more: list[str]) -> list[str]:
     path = failure_log.home() / "run-summary.jsonl"
     with failure_log.locked(path):
         have = _windows(path)
-        new = sorted(keys - have)
+        year_ago = datetime.fromtimestamp(time.time() - 365 * 86400, timezone.utc).strftime(stamp)
+        new = sorted(k for k in keys - have if k[1] >= year_ago)
         text = "".join(json.dumps(_window_row(key, placed[key], claimed)) + "\n" for key in new)
         failure_log.append_private(path, text)
+        rows = list(json_objects(_lines_of(path)))
+        kept = [r for r in rows if str(r.get("window", "")) >= year_ago]
+        if len(kept) < len(rows):
+            failure_log.write_private(path, "".join(json.dumps(r) + "\n" for r in kept))
         if not set(new) <= _windows(path):
             raise OSError(f"{path} does not read back the windows written")
     return [f"{name} {window}" for name, window in new]

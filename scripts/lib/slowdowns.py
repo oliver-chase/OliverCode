@@ -140,6 +140,8 @@ def task_series() -> list[dict] | None:
         return None
     found = []
     for task, held in sorted(runs.items()):
+        if schedules.deleted(task):
+            continue
         seen, points, models = set(), [], {}
         for run in held[-RUN_NEW - RISE_BEFORE:]:  # oldest first, so a message a resumed session copied counts in the run that made it
             used, names = _run_usage(run.session, None, seen)

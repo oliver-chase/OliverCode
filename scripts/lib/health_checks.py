@@ -23,7 +23,7 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
 from lib.health_report import NOTHING, PASSED, SKIPPED, Tally, fail, info, ok, section, warn
-from lib.skill_links import broken_links, link_states
+from lib.skill_links import link_states
 from lib.skills_catalog import skill_dirs
 
 
@@ -125,8 +125,8 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> Tally:
 
 
 def _check_placement_drift(oc_root: Path) -> Tally:
-    """Every OliverCode skill has a correct symlink at ~/.claude/skills/<name>, which makes it invocable from any repo, and no link
-    there is broken. That folder also holds real vendor and product folders, so only the links are checked."""
+    """Every OliverCode skill has a correct symlink at ~/.claude/skills/<name>, which makes it invocable from any repo. A broken link is the
+    activation check's, which names `olivercode install`. That folder also holds real vendor and product folders, so only the links are checked."""
     section("Placement drift (docs/RULES.md)")
     claude_skills_dir = _claude_dir() / "skills"
     if not claude_skills_dir.is_dir():
@@ -150,8 +150,6 @@ def _check_placement_drift(oc_root: Path) -> Tally:
         total += fail(f"symlinked but pointing elsewhere: {', '.join(wrong_target)}")
     elif "broken" not in states.values():
         total += ok(f"all {len(names)} OliverCode skills correctly symlinked at ~/.claude/skills/")
-    if broken := broken_links(claude_skills_dir):
-        return total + fail(f"broken symlinks in ~/.claude/skills/: {', '.join(broken)}")
     return total + PASSED
 
 
@@ -481,9 +479,14 @@ def _check_temp_folder(*bases: str) -> Tally:
         probe, end = tree / f"oc-spotlight-probe-{uuid.uuid4().hex}", time.time() + SPOTLIGHT_WAIT
         probe.touch()
         try:
-            ask = ["mdfind", "-onlyin", str(tree), "-name", probe.name]
-            while not (hit := subprocess.run(ask, capture_output=True, text=True).stdout.strip()) \
-                    and time.time() < end:
+            ask, hit = ["mdfind", "-onlyin", str(tree), "-name", probe.name], ""
+            while True:
+                try:  # a hung Spotlight reads as not found
+                    hit = subprocess.run(ask, capture_output=True, text=True, timeout=SPOTLIGHT_WAIT + 1).stdout.strip()
+                except subprocess.TimeoutExpired:
+                    break
+                if hit or time.time() >= end:
+                    break
                 time.sleep(1)
         finally:
             probe.unlink(missing_ok=True)
