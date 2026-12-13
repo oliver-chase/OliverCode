@@ -9,7 +9,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Commit message check | Requires a story reference, a standard co-author line and the voice | core/hooks/gates/commit-msg.sh, scripts/lib/cmd_commit_check.py, scripts/build-hooks.py | tests/test_commit_msg.py |
 | Hook assembly and deployment | Builds each hook from its sources and keeps every repo's copy current | scripts/build-hooks.py, core/hooks, scripts/lib/repo_gates.py, scripts/lib/cmd_fleet.py, scripts/lib/backlog_setup.py, scripts/lib/repo_repair.py, scripts/lib/health_standards.py | tests/test_build_hooks.py, tests/test_launcher_sync_hooks.py, tests/test_hook_install_health.py, tests/test_repo_hooks_path.py |
 | Push and branch protection | Refuses unsafe, forced or unvalidated pushes and destructive resets | core/hooks/pre-push.sh, scripts/lib/policy.py, scripts/hooks/policy_guard.py, scripts/hooks/reset_guard.py, scripts/lib/validated.py | tests/test_pre_push.py, tests/test_validated_push.py, tests/test_reset_guard.py, tests/test_policy.py |
-| Shell command reading | Splits a command line into words and targets for every guard | scripts/lib/policy.py, scripts/lib/main_checkout.py, scripts/lib/placement_gate.py, scripts/hooks/commit_guard.py, scripts/hooks/gh_guard.py, scripts/hooks/gh_watch.py, scripts/hooks/watch_guard.py, scripts/hooks/memory_guard.py, scripts/hooks/placement_guard.py | tests/test_policy.py, tests/test_commit_guard.py, tests/test_watch_guard.py, tests/test_memory_guard.py, tests/test_pretool_guard.py |
+| Shell command reading | Splits a command line into words and targets for every guard | scripts/lib/policy.py, scripts/lib/main_checkout.py, scripts/lib/placement_gate.py, scripts/hooks/commit_guard.py, scripts/hooks/gh_guard.py, scripts/hooks/gh_watch.py, scripts/hooks/watch_guard.py, scripts/hooks/memory_guard.py, scripts/hooks/placement_guard.py, scripts/hooks/reset_guard.py, scripts/hooks/archived_guard.py, scripts/hooks/pretool_guard.py | tests/test_policy.py, tests/test_commit_guard.py, tests/test_watch_guard.py, tests/test_memory_guard.py, tests/test_pretool_guard.py, tests/test_reset_guard.py, tests/test_archived.py, tests/test_placement.py, tests/test_main_checkout.py, tests/test_gh_budget.py |
 | Tool-call guards | Runs every permission, model, helper and gate-skip guard once per call | scripts/hooks/pretool_guard.py, scripts/hooks/model_guard.py, scripts/hooks/archived_guard.py, scripts/lib/policy.py, scripts/lib/claude_settings.py | tests/test_pretool_guard.py, tests/test_model_guard.py, tests/test_helper_guard.py, tests/test_commit_guard.py, tests/test_archived.py |
 | Early stop and work saving | Stops a turn that ends early and saves uncommitted work | scripts/hooks/early-stop-guard.py, scripts/hooks/wip_save.py, scripts/lib/wip.py | tests/test_early_stop_guard.py, tests/test_wip.py |
 | Session notes and hints | Reports stale state at session start and spend at each prompt | scripts/hooks/session_check.py, scripts/hooks/status_hint.py, scripts/lib/usage_sessions.py, scripts/lib/cmd_owner.py | tests/test_session_check.py, tests/test_status_hint.py |
@@ -314,3 +314,96 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 7 Owner files and the limit | health_checks, maintain_state | `state_limits`, `check_state` | The whole-home caps read the per-file caps in `FILES`, and a file over its own cap is named | tests/test_health_checks.py |
 
 Stage 1 comes first. Stages 2 and 5 hold the files whose loss loses work and are filed before 3, 4 and 6. Every file in the table above is in a row of the stage table, and every function that writes a file under the home is in a row.
+
+## Command reading
+
+Source: every `.py` and `.sh` file under `scripts`, `skills` and `core` that splits a command line, read from the code as it is, and a probe of each guard with the commands below. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3029 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
+
+`policy.py` already holds most of the reading (`lex`, `read_line`, `unwrap`, `commands_with_env`, `write_segments`, `_view`), and #2881 and #2903 moved the guards onto it. What is left is what each guard still does itself: which nested forms it follows, what it does with a line it cannot parse, and how it finds a redirect. Two functions named `segments` exist, one in `policy.py` and one in `gh_guard.py`, and they return different words.
+
+**The one reader** is `policy.commands(command, bodies=False, spell=False)`. It yields one row per simple command: the words stepped past, the environment, the name, the words after it, whether a loop or `xargs` repeats it, and the folder it runs in. It follows `bash -c`, `sh -c`, `eval`, a heredoc a shell reads, `$(...)` and backticks inside double quotes, and `xargs`, to the depth `commands_with_env` allows today. It lexes with `REDIRECT_CHARS`, so a redirect is its own word, and it reads a line that does not parse part by part, as `gh_guard._steps` does. Each guard keeps its rule and loses its reading. `commands_with_env`, `write_segments`, `segments`, `commands_by_folder`, `gh_guard._steps` and `gh_guard.segments` become calls to it or go.
+
+**Readers today**, one row each.
+
+| Reader | Splits with | Follows | A line it cannot parse |
+|---|---|---|---|
+| `policy.commands_with_env`, `commands_by_folder`, `evaluate_bash`, `headless_download` | `lex` with `OPERATOR_CHARS` | `bash -c`, `eval`, shell heredoc, `cd`, `git -C` | read as nothing |
+| `policy.write_segments` | `lex` with `REDIRECT_CHARS` | `bash -c`, `eval`, shell heredoc, every heredoc body | the body is skipped |
+| `policy._view`, `_pattern_views` | `shlex` with `OPERATOR_CHARS`, rendered as text for `DENY_COMMANDS` | `bash -c`, `eval`, shell heredoc | the line as written |
+| `policy.redirect_targets`, `_write_targets` | the words from `write_segments` or `commands_with_env`, then a split on `>` inside a word | none | none |
+| `commit_guard._commits` | `policy.segments`, then its own walk and `shlex.split` for an alias | `bash -c`, `eval`, shell heredoc, `cd`, `export`, aliases | read as nothing |
+| `reset_guard.reason`, `archived_guard.reason`, `main_checkout.reason` | `commit_guard._commits`, a private name | what `_commits` follows | read as nothing |
+| `gh_guard._steps`, `segments`, `top_level_steps` | `policy.lex`, then its own wrapper, `xargs` and loop walk, and a character scan | `bash -c`, `python -c` strings, shell heredoc, `$(...)` and backticks in quotes, `xargs`, loops | `re.split`, then `shlex.split` of each part |
+| `gh_guard._step_writes`, `_script_word`, `_writes_by_untracked_script`, `refusal` | the steps above, plus `command.split()` and a regex on the raw line (`gh project item-edit`) | a script file | follows `_steps` |
+| `gh_watch._reads`, `_printed`, `saw_limit` | `gh_guard.segments` | what `gh_guard` follows | follows `_steps` |
+| `watch_guard._endless`, `_substituted`, `reason` | `policy.segments`, its own `SUBSTITUTION` regex, and `RUN_LOG in command` on the raw line | `eval`, `bash -c`, shell heredoc, `$(...)` | not a loop |
+| `memory_guard._shell_targets` | `policy.write_segments`, `head`, `_write_targets`, `after_cd` | what `write_segments` follows | no targets |
+| `main_checkout._shell_writes` | the same four calls in the same loop | what `write_segments` follows | no targets |
+| `placement_guard.reason` | `policy.lex(read_line(bodies=True))`, so a heredoc body counts as lines | `cd` only | the parts before the break, then it stops |
+| `placement_gate.scratch_violation`, `violation`, `repo_create_violation` | its own redirect rule (a word that starts with `>`) and `words.index("git")` | none | none |
+| `pretool_guard.suite_reason` | the `SUITE` regex and a `test_*.py` count on the raw line, and `commands_with_env` | a keyword before the script | read as nothing |
+| `agent_loop.plain_argv` | `shlex` with `punctuation_chars` | none: it runs a named check without a shell and refuses any operator | not run |
+
+These are not readers and stay as they are: the `shlex.quote` and `shlex.join` calls that build a command (`cmd_dispatch`, `agent_loop`, `cmd_drain`, `health_standards`, `repo_repair`, `launchd`, `cmd_repo`, `update_state`, `health_report`, `cmd_install`, `gates/repo-local.sh`, and `commit_guard` when it rebuilds an alias line) and the `shlex.split` in `scripts/qa/rehearse-upgrade.sh`, which reads the installed hook commands in a settings file.
+
+**Commands two readers judge differently**, each run against the guards as they are.
+
+| Command | Follows or refuses it | Passes it | After |
+|---|---|---|---|
+| `bash -c 'touch out-x.txt'`, `eval "git clone URL /tmp/zz"` | `memory_guard`, `main_checkout`, `commit_guard`, `gh_guard` | `placement_guard` | `placement_guard` follows it |
+| `echo "$(git commit --no-verify)"`, `echo "$(echo x > ~/.claude/projects/a/memory/m.md)"` | `gh_guard` | `commit_guard`, `reset_guard`, `archived_guard`, `memory_guard`, `main_checkout` | every guard follows a substitution inside quotes |
+| `echo . \| xargs git reset --hard`, `echo a \| xargs git commit --no-verify`, `echo x \| xargs git clone URL /tmp/zz`, `echo \| xargs bash -c 'while pgrep a; do sleep 1; done'` | `gh_guard` | `reset_guard`, `commit_guard`, `archived_guard`, `placement_guard`, `watch_guard` | every guard follows `xargs` |
+| `git commit --no-verify; echo "x` (an odd quote) | `gh_guard` reads each part; `placement_guard` reads the first part | `commit_guard`, `reset_guard`, `archived_guard`, `commands_with_env` read none | every guard reads part by part |
+| `echo a>out-x.txt` | `policy._write_targets` names `out-x.txt` | `placement_gate` keeps `a>out-x.txt` as one word | one rule: `>` is its own word, so both refuse |
+| `grep 'p->x' f` | `policy._write_targets` names `x`, so a write guard refuses a protected `x` | `placement_gate`, and `tests/test_placement.py` pins it | stays: the write guards keep refusing a protected `x`, since a quoted `>` may still be a redirect to a shell that unquotes it; `placement_gate` keeps passing it, and `FORMS` pins both |
+| `cat <<EOF` with `git clone URL /tmp/q` in its body | `placement_guard` reads the body as lines | `commit_guard` and `gh_guard` read it as data | stays: the one reader keeps the `bodies` option for `placement_guard`, so no refusal goes |
+
+Every other refusal stays. A stage only moves a guard's reading to the one reader, and each command in the table above is a test row in the stage that adopts it. No refusal goes: the `grep 'p->x'` row keeps the write guards' refusal, and each guard's own pass stays as it is.
+
+**Stages.** Every place above has a row.
+
+| Stage | File | Function | Change | Test |
+|---|---|---|---|---|
+| 1 The reader | policy | `lex`, `commands_with_env`, `write_segments`, `segments`, `commands_by_folder`, `read_line` | Add `commands`, with the nested forms, `xargs`, the part-by-part fallback and `REDIRECT_CHARS`; the others call it or go | tests/test_policy.py |
+| 1 The reader | policy | `_view`, `_pattern_views` | Build the view from `commands` | tests/test_policy.py |
+| 1 The reader | policy | `redirect_targets`, `_write_targets` | Keep the split on `>` inside a word for the write guards, in one place, so `grep 'p->x'` still names `x`; unquoted `>` comes from the lexer | tests/test_policy.py |
+| 1 The reader | policy | `evaluate_bash`, `headless_download` | Call `commands` | tests/test_policy.py |
+| 2 The commit family | commit_guard | `_commits`, `_alias` | Call `commands`; keep the alias walk, `export`, `cd` and the config keys; `_alias` splits with the same lexer | tests/test_commit_guard.py |
+| 2 The commit family | reset_guard, archived_guard | `reason` | Call a public name for `_commits` | tests/test_reset_guard.py, tests/test_archived.py |
+| 2 The commit family | main_checkout | `reason` | Call the same public name | tests/test_main_checkout.py |
+| 3 The write guards | memory_guard, main_checkout | `_shell_targets`, `_shell_writes` | One call in policy returns the write targets with their folder; both call it | tests/test_memory_guard.py, tests/test_main_checkout.py |
+| 3 The write guards | placement_guard | `reason` | Call `commands(bodies=True)`; follow `bash -c` and `eval` | tests/test_placement.py |
+| 3 The write guards | placement_gate | `scratch_violation` | Call `redirect_targets` in place of its own rule | tests/test_placement.py |
+| 4 The GitHub guards | gh_guard | `_steps`, `segments`, `top_level_steps`, `_shell_options` | `_steps` calls `commands` and keeps the gh rules; `xargs`, loops and the quoted substitution move into `commands`; the second `segments` goes | tests/test_gh_budget.py |
+| 4 The GitHub guards | gh_guard | `_step_writes`, `_script_word`, `_writes_by_untracked_script`, `refusal` | Read the words from `commands`; the raw `item-edit` regex and `command.split()` read its words | tests/test_gh_budget.py |
+| 4 The GitHub guards | gh_watch | `_reads`, `_printed`, `saw_limit` | Call `commands` in place of `gh_guard.segments` | tests/test_gh_budget.py |
+| 5 Watch and suite | watch_guard | `_endless`, `_substituted`, `reason` | Call `commands`; drop `SUBSTITUTION`; match `RUN_LOG` on the words | tests/test_watch_guard.py |
+| 5 Watch and suite | pretool_guard | `suite_reason` | Match `validate.sh` and `smoke_runner` on the words from `commands`; drop `SUITE` | tests/test_pretool_guard.py |
+| 5 Watch and suite | agent_loop | `plain_argv` | None: it runs a check and refuses any operator, which no guard needs | none |
+
+**One set of tests.** `tests/test_policy.py` stays. It gains one table, `FORMS`: a command and the guards that must refuse it, run through the entry of each guard (`commit_guard.reason`, `reset_guard.reason`, `archived_guard.reason`, `gh_guard.refusal`, `watch_guard.reason`, `memory_guard.reason`, `main_checkout.reason`, `placement_guard.reason`). It holds one row for each command in the table above, and the plain forms: a wrapper, a shell keyword, a group, a function, a flag cluster, `bash -c`, `eval`, a chain, `cd` then a write, a quoted word that names the command, and a heredoc. The guard files keep only what the guard does with the words: alias depth, the hold, loop bounds, memory rules and path homes.
+
+| Case that goes | Kept row in `FORMS` |
+|---|---|
+| `test_reset_guard`: chained commands are read, keywords are read | chain, keyword |
+| `test_memory_guard`: a redirect or `tee` is refused and quoted text is not; a write after `cd` is resolved | redirect, quoted word, `cd` then a write |
+| `test_main_checkout`: a shell write is refused and quoted text is not | redirect, quoted word |
+| `test_placement`: a command that only names `git clone`; a wrapped clone or scratch write; `grep 'p->tmp-name'` | quoted word, wrapper, `grep 'p->x'` |
+| `test_watch_guard`: other loops and quoted text run | quoted word |
+| `test_gh_budget` `TestUsesGh`: a heredoc to `bash`, a file that is only named | heredoc, quoted word |
+| `test_pretool_guard`: a script run after a shell keyword | keyword |
+| `test_policy`: wrapper, keyword group or function, flag cluster or `eval`, descriptor redirect | the same rows, moved into the table |
+
+**Lines today**, counted from the functions in the rows above (`ast`, whole functions) and the tests of reading in each file. Each later stage reports the change, and the last stage reports the total again.
+
+| | Code | Tests |
+|---|---|---|
+| policy | 212 | 434 (`test_policy.py`) |
+| commit_guard | 135 | 111 |
+| gh_guard, gh_watch | 225 + 64 | 158 (`test_gh_budget.py`, `TestGuardCheck` to `TestEveryWriteIsCounted`) |
+| watch_guard | 61 | 104 |
+| memory_guard, main_checkout | 15 + 13 | 78 + 20 |
+| placement_guard, placement_gate | 14 + 87 | 59 |
+| reset_guard, archived_guard | 22 + 10 | 62 + 45 |
+| pretool_guard, agent_loop | 13 + 9 | 19 |
+| **Total** | **880** | **1090** |
