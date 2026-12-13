@@ -682,7 +682,7 @@ class TestCleanCloneSuite(unittest.TestCase):
         with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
             self.assertEqual([], maintain.check_suite(True, record=self.record))
         run.assert_called_once()
-        self.assertEqual(0, json.loads(self.record.read_text())["exit"])
+        self.assertEqual((0, 1), tuple(json.loads(self.record.read_text())[k] for k in ("exit", "v")))
 
     def health(self, record, head=""):
         self.record.write_text(json.dumps(record))
@@ -1404,6 +1404,9 @@ class TestStateFolder(Base):
                 found = maintain_state.check_state(True, self.home, self.LIMITS)
                 self.assertEqual(cut, bool(found) and found[0].fixed)
                 self.assertEqual(lines[-11:] if cut else text, log.read_text().splitlines(keepends=True))
+                if cut:  # the cut lines are kept, in order, in the backups folder
+                    [saved] = (self.home / "backups").glob("maintenance.log.*")
+                    self.assertEqual(lines[:-11], saved.read_text().splitlines(keepends=True))
 
 
 class TestRunFolders(Base):

@@ -46,7 +46,7 @@ FILES: dict[str, Row] = {
     **_rows("object", "board_mirror", "stale files removed by board_mirror", "board-*.json"),
     **_rows("object", "repo_state", "none", "repo-state.json"),
     **_rows("rows", "failure_log.append_run_log", "failure_log.log_cap(True), then failure_log.roll", "run-log.jsonl", "run-log.jsonl.1"),
-    **_rows("text", "cmd_drain, cmd_headsdown, drain_io", "failure_log.log_cap(), then failure_log.roll", "logs/*.log"),
+    **_rows("text", "cmd_drain, cmd_headsdown, drain_io", "stateLogBytes, then failure_log.roll to backups", "logs/*.log"),
     **_rows("text", "failure_log.record, failure-log.sh", "KEEP_LINES, cut lines go to backups", "failures.log", "health-notes.log"),
     **_rows("text", "maintain, launchd jobs", "stateLogBytes", "maintenance.log", "maintain.out", "gh-replay.out"),
     **_rows("rows", "validated", "200 lines, 7 days", "validated.jsonl"),

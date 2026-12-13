@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, failure_log, slowdowns
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
@@ -642,10 +642,10 @@ def slug_of(repo: Path) -> str:
 def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None = None) -> int:
     """Start this drain again as its own session with its output in a log, so it outlives the chat or terminal that started it.
     Python runs unbuffered, so a line is in the log as soon as the drain says it."""
-    log = failure_log.home() / "logs"
-    log.mkdir(mode=0o700, exist_ok=True)
-    agent_loop.roll(log / f"drain-{repo.name}.log")
-    with open(log / f"drain-{repo.name}.log", "a", encoding="utf-8") as out:
+    log = saved_state.path(f"logs/drain-{repo.name}.log")
+    log.parent.mkdir(mode=0o700, exist_ok=True)
+    agent_loop.roll(log)
+    with open(log, "a", encoding="utf-8") as out:
         spawn([sys.executable, "-u", str(OC_ROOT / "scripts" / "olivercode"), "drain", *argv, "--foreground"], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
     print(f"Drain started for {repo.name} in its own process. Log: {out.name}. Ask where are we, or run `olivercode where {repo.name}`.")
     return 0

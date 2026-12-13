@@ -64,13 +64,14 @@ def _size_mtime(path: Path) -> tuple[int, float]:
 
 def cut_log(path: Path, cap: int) -> None:
     """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a
-    process that holds it open keeps its handle. The cut lines are saved nowhere."""
+    process that holds it open keeps its handle. The cut lines move to the home's backups folder."""
     data = path.read_bytes()
     start = max(len(data) - cap, 0)
     if start and data[start - 1:start] != b"\n":  # the window starts mid-line, so that line is cut too
         newline = data.find(b"\n", start)
         start = len(data) if newline < 0 else newline + 1
-    path.write_bytes(data[start:])
+    if start:
+        failure_log.cut(path, data[start:], data[:start], in_place=True, folder=failure_log.home_path() / "backups")
 
 
 def _summarize_backups(fix: bool, home: Path) -> list[Problem]:

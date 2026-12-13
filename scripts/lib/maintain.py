@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
-import json
 import os
 import platform
 import re
@@ -23,7 +22,7 @@ from pathlib import Path
 from lib import gh_budget
 from lib import agent_loop, board_api, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
-from lib import local_config, update_state
+from lib import local_config, saved_state, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
 from lib.main_checkout import fast_forward
@@ -792,8 +791,7 @@ def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None
         if result["commit"]:  # a clone that failed names none, so the row keeps the checkout's own
             daily["commit"] = result["commit"]
     record = record or suite_record_path()
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps(result))
+    saved_state.write(record, result)
     if not result["exit"]:
         return []
     return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or result.get('note') or 'no module was named'}")]
@@ -974,7 +972,7 @@ def report(problems: list[Problem], fix: bool) -> int:
     text = "\n".join(lines)
     if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back; the log still records it
         print(text)
-    log = failure_log.home() / "maintenance.log"
+    log = saved_state.path("maintenance.log")
     failure_log.append_private(log, text + "\n")
     failure_log.trim(log)
     return 1 if left else 0

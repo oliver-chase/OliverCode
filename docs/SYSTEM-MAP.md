@@ -226,9 +226,9 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `board-OWNER-N.json` | object | `board_mirror` | `board_mirror`, `board_api` | stale files removed by `board_mirror` | No: it is a cache |
 | `repo-state.json` | object | `repo_state` | `repo_state`, `health_checks` | none | No: re-read from GitHub |
 | `run-log.jsonl`, `run-log.jsonl.1` | rows | `failure_log.append_run_log` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `failure_log.log_cap(True)` (32 × `stateLogBytes`), then `failure_log.roll` | No: the speed and spend history |
-| `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `failure_log.log_cap()` (`stateLogBytes`), then `failure_log.roll` | No |
+| `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `stateLogBytes`, then `failure_log.roll`, which moves the backup it replaces to `backups/` | No |
 | `failures.log`, `health-notes.log` | text | `failure_log.record`; the shell hooks (`core/hooks/failure-log.sh`, the copies in `core/templates/project`) | `failure_log.entries`, `cmd_status`, `health_checks` | `KEEP_LINES` 1000, cut lines go to `backups/` | No |
-| `maintenance.log`, `maintain.out`, `gh-replay.out` | text | `maintain`, the launchd jobs | `cmd_status` | `stateLogBytes`; `cut_log` keeps the cut lines nowhere | No |
+| `maintenance.log`, `maintain.out`, `gh-replay.out` | text | `maintain`, the launchd jobs | `cmd_status` | `stateLogBytes`; `cut_log` moves the cut lines to `backups/` | No |
 | `validated.jsonl`, `launcher` | rows, text | `validated.record` | `validated.check`, `core/hooks/pre-push.sh` | 200 lines, 7 days | No: the push is refused until the tree is validated again |
 | `validate-slots/`, `validate-timings-NAME-HASH.json` | folder, object | `smoke_runner` | `smoke_runner` | one file per repo | No |
 | `limits.json`, `validate-turns/` | object, folder | `agent_loop`; `cmd_drain` deletes `limits.json` through `limits.state_file` | `limits`, `agent_loop` | none | No: the turn limits are learned again |

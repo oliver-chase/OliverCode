@@ -398,7 +398,7 @@ class InstallLeavesARow(unittest.TestCase):
     def row(self) -> dict:
         rows = [json.loads(line) for line in (self.home / "run-log.jsonl").read_text().splitlines()]
         (row,) = [r for r in rows if r.get("check") == "install"]
-        self.assertLessEqual(set(row), {"commit", "check", "code", "step", "at"})
+        self.assertLessEqual(set(row), {"v", "commit", "check", "code", "step", "at"})
         return row
 
     def test_a_step_that_stops_install_is_named(self):

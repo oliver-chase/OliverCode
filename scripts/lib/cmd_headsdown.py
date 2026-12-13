@@ -43,8 +43,8 @@ from functools import partial
 from pathlib import Path
 
 from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status,
-                 failure_log, figures, gh_budget, intake, local_config, maintain, run_lock, settle_groom,
-                 settle_stopped)
+                 failure_log, figures, gh_budget, intake, local_config, maintain, run_lock, saved_state,
+                 settle_groom, settle_stopped)
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
@@ -295,10 +295,10 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         record = {"beat": now, "start": now, "until": until, "ended": None, "why": "", "goal": goal,
                   "autonomous": autonomous,
                   "cap": cap, "spent": 0.0, "partial": False, "cap_reached": False, "limit": None, "waits": [], "repos": list(scope.values())}
-        log = failure_log.home() / "logs"
-        log.mkdir(mode=0o700, exist_ok=True)
-        agent_loop.roll(log / "headsdown.log")
-        with open(log / "headsdown.log", "a", encoding="utf-8") as out:
+        log = saved_state.path("logs/headsdown.log")
+        log.parent.mkdir(mode=0o700, exist_ok=True)
+        agent_loop.roll(log)
+        with open(log, "a", encoding="utf-8") as out:
             process = io.spawn([sys.executable, "-u", "-m", "lib.cmd_headsdown"], cwd=str(OC_ROOT / "scripts"), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                                start_new_session=True)
         awake = io.keep_awake(process.pid)
@@ -749,7 +749,7 @@ def follow(after: int = 0, io=None) -> int:
     elif record.get("ended"):
         print(f"The heads down run ended. {record['why']} Report: {cmd_status.report_path()}")
     else:
-        print(f"The heads down run stopped without ending: {over}. Log: {failure_log.home() / 'logs' / 'headsdown.log'}")
+        print(f"The heads down run stopped without ending: {over}. Log: {saved_state.path('logs/headsdown.log')}")
     return 0
 
 

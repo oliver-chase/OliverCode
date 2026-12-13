@@ -272,7 +272,7 @@ class UpdateLeavesARow(Checkout):
 
     def assert_row(self, code: int, step: str | None, before: str, after: str):
         (row,) = self.rows("update")
-        self.assertEqual({"commit", "check", "code", "before", "after", "at"} | ({"step"} if step else set()), set(row))
+        self.assertEqual({"v", "commit", "check", "code", "before", "after", "at"} | ({"step"} if step else set()), set(row))
         self.assertEqual((code, step, before, after), (row["code"], row.get("step"), row["before"], row["after"]))
 
     def test_an_update_that_succeeds_leaves_one_install_row_and_one_update_row_with_both_commits(self):

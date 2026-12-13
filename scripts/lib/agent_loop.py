@@ -11,7 +11,6 @@ import contextlib
 import contextvars
 import functools
 import hashlib
-import json
 import os
 import re
 import shlex
@@ -22,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import cmd_owner, failure_log, gitfiles, limits, model, process_table, run_scope, smoke_runner, standard, usage_sessions, validated
+from lib import cmd_owner, failure_log, gitfiles, limits, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # the one JSON line reader, re-exported for cmd_status and report_days
 from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # re-exported: the loop's callers read the run log through it
 from lib.gitfiles import default_branch, is_engine_repo, origin_of  # re-exported for the same callers
@@ -152,7 +151,7 @@ def _tune(calm, say=print):
         calm = "hard" if hard or calm == "hard" else False
         if spent and drop:
             say("Not raised: the GitHub budget has under half its points left.", flush=True)
-    state = failure_log.read_json(limits.state_file())
+    state = saved_state.read(limits.state_file())
     for name in LIMITS:
         if is_fixed(name):
             continue
@@ -163,8 +162,7 @@ def _tune(calm, say=print):
             level, reason = level - 1, why
         state[name] = {"start": limits.start_of(name), "level": max(1, level), "why": reason}
     with contextlib.suppress(OSError):
-        limits.state_file().parent.mkdir(parents=True, exist_ok=True)
-        limits.state_file().write_text(json.dumps(state))
+        saved_state.write(limits.state_file(), state)
     return calm
 
 

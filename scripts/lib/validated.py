@@ -15,7 +15,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from lib import failure_log, gitfiles
+from lib import failure_log, gitfiles, saved_state
 
 KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
@@ -25,7 +25,7 @@ STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def path() -> Path:
-    return failure_log.home() / "validated.jsonl"
+    return saved_state.path("validated.jsonl")
 
 
 def working_tree(root: Path) -> str:
@@ -38,13 +38,12 @@ def working_tree(root: Path) -> str:
 
 def record(root: Path, tree: str | None = None) -> None:
     """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads."""
-    line = json.dumps({"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0})
+    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0}
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    (failure_log.home() / "launcher").write_text(str(Path(__file__).resolve().parent.parent / "olivercode") + "\n", encoding="utf-8")
+    failure_log.write_private(saved_state.path("launcher"), str(Path(__file__).resolve().parent.parent / "olivercode") + "\n")
     with failure_log.locked(target):  # held across the append and the trim, so two drains that record at once keep both rows
-        with target.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+        saved_state.append(target, row)
         lines = target.read_text(encoding="utf-8").splitlines()
         if len(lines) > KEEP_LINES:
             failure_log.write_private(target, "\n".join(lines[-KEEP_LINES:]) + "\n")

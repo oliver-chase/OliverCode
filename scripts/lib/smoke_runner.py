@@ -45,6 +45,13 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+try:  # beside this file in OliverCode; a repo's copy of the runner has no saved_state and keeps the plain file
+    from lib import saved_state
+except ImportError:
+    try:
+        import saved_state  # type: ignore[no-redef]
+    except ImportError:
+        saved_state = None  # shortcut: a copy writes timings with no version, upgrade when copies share the module
 
 MAX_CHUNKS = 6
 PROCESS_GB = 0.5  # measured peak of one test process with its children: 0.10 GB on 29 Nov 2026, floored at 0.5 GB (docs/GATES.md)
@@ -77,8 +84,8 @@ def load_timings(root: Path = ROOT) -> dict[str, float]:
     """Seconds per module from the last run. A missing file is a first run (no timings); a damaged one is ignored and named."""
     path = timings_file(root)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return {k: float(v) for k, v in data.items() if float(v) >= 0}
+        data = saved_state.read(path) if saved_state else json.loads(path.read_text(encoding="utf-8"))
+        return {k: float(v) for k, v in data.items() if k != "v" and float(v) >= 0}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, TypeError, AttributeError):
@@ -88,10 +95,16 @@ def load_timings(root: Path = ROOT) -> dict[str, float]:
 
 def save_timings(seconds: dict[str, float], root: Path = ROOT) -> None:
     path = timings_file(root)
+    data = {k: round(v, 1) for k, v in sorted(seconds.items())}
     try:  # the home is OliverCode's own folder, so a run never creates it: with none, the write fails and nothing is saved
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({k: round(v, 1) for k, v in sorted(seconds.items())}), encoding="utf-8")
-        tmp.replace(path)
+        if not path.parent.is_dir():
+            raise FileNotFoundError(path.parent)
+        if saved_state:
+            saved_state.write(path, data)
+        else:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
     except OSError:
         pass  # timings only tune the split, so a read-only home loses nothing
 

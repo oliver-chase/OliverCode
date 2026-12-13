@@ -251,7 +251,7 @@ class Io:
                 return ""
             line, detail = "", ""
             if code:
-                line, saved = failing_line(tail), failure_log.home() / "logs" / f"base-{self.repo.name}.log"
+                line, saved = failing_line(tail), saved_state.path(f"logs/base-{self.repo.name}.log")
                 self.base_output = getattr(tail, "whole", tail)
                 failure_log.write_private(saved, self.base_output)
                 detail = f": {line} (whole output: {saved})"

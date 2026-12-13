@@ -9,11 +9,10 @@ higher one fails. Growth stops and a trim never has to be forced. The owner rais
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
-from lib import failure_log
+from lib import failure_log, saved_state
 from lib.local_config import claude_dir
 from lib.skills_catalog import skill_dirs
 
@@ -52,17 +51,13 @@ def record_path() -> Path:
 
 def budget() -> int | None:
     """The recorded total, or None before the first run."""
-    try:
-        value = json.loads(record_path().read_text(encoding="utf-8")).get("words")
-    except (OSError, ValueError, AttributeError):
-        return None
+    value = saved_state.read(record_path()).get("words")  # a record that cannot be read is set aside, so the next run starts one
     return value if isinstance(value, int) and value > 0 else None
 
 
 def _record(total: int) -> None:
-    path = record_path()
     try:
-        failure_log.write_private(path, json.dumps({"words": total}) + "\n")
+        saved_state.write(record_path(), {"words": total})
     except OSError:
         pass
 

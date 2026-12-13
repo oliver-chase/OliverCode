@@ -199,7 +199,7 @@ class SmokeRunner(unittest.TestCase):
 
         done = runner("tests/test_a.py")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual({"test_a", "test_unnamed"}, set(json.loads(timings.read_text())))
+        self.assertEqual({"test_a", "test_unnamed"}, set(json.loads(timings.read_text())) - {"v"})
         done = runner("tests/test_a.py", "more/test_b.py")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("planted failure", done.stdout)

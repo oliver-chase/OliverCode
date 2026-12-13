@@ -58,7 +58,8 @@ class TestContextBudget(unittest.TestCase):
         (self.claude / "VOICE.md").write_text("word " * 250)
         self.assertFalse(context_budget.report()[0])
 
-    def test_a_damaged_record_is_treated_as_a_first_run(self):
+    def test_a_damaged_record_is_set_aside_and_the_next_run_starts_a_new_one(self):
         (self.home / "context-words.json").write_text("not json")
         self.assertTrue(context_budget.report()[0])
         self.assertEqual(400, self.record())
+        self.assertEqual(["not json"], [p.read_text() for p in (self.home / "backups").glob("context-words.json.bad-*")])

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import fcntl
 import functools
-import json
 import os
 import tempfile
 import time
@@ -47,13 +46,17 @@ def home() -> Path:
     return path
 
 
-def read_json(path: Path) -> dict:
-    """The JSON object in `path`, or {} when it is absent, unreadable or not an object (saved_state.read)."""
+def _saved_state():
     try:
         from lib import saved_state
     except ImportError:  # loaded bare, with scripts/lib on the path
         import saved_state  # type: ignore[no-redef]
-    return saved_state.read(path)
+    return saved_state
+
+
+def read_json(path: Path) -> dict:
+    """The JSON object in `path`, or {} when it is absent, unreadable or not an object (saved_state.read)."""
+    return _saved_state().read(path)
 
 
 def privatize(path: Path) -> None:
@@ -122,17 +125,18 @@ def record(gate: str, reason: str, repo: str = "") -> None:
 KEEP_LINES = 1000
 
 
-def cut(path: Path, kept: bytes, removed: bytes) -> None:
-    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into the backups folder beside it under a name no later cut overwrites (#1622).
+def cut(path: Path, kept: bytes, removed: bytes, in_place: bool = False, folder: Path | None = None) -> None:
+    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into a backups folder (beside the log unless `folder` names one) under a name no later cut overwrites (#1622).
+    With `in_place` the log's own file is rewritten, so a process that holds it open keeps its handle; otherwise a rename replaces it.
     If either write fails, the log keeps every line and the saved copy is removed, so a line is never in both places or in neither."""
-    folder = path.parent / "backups"
+    folder = folder or path.parent / "backups"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     saved = folder / f"{path.name}.{time.time_ns()}"
     fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: a taken name raises, it is never overwritten
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(removed)
-        write_private(path, kept)
+        path.write_bytes(kept) if in_place else write_private(path, kept)
     except OSError:
         saved.unlink(missing_ok=True)
         raise
@@ -189,21 +193,18 @@ def log_cap(run_log: bool = False) -> int:
 
 def roll(path: Path, keep: bool = False) -> None:
     """Move a log over log_cap() to its one backup `<name>.1`, so the next append starts a small live
-    log. With `keep`, for the run log, the cap is log_cap(True) and the backup it replaces moves to
-    `backups/<name>.<time>`, where maintain saves its days before it trims them. A log that cannot
+    log. The backup it replaces moves to `backups/<name>.<time>`, where maintain saves the run log's days
+    before it trims them. With `keep`, for the run log, the cap is log_cap(True). A log that cannot
     be moved is left as it is."""
     try:
         if path.stat().st_size <= log_cap(keep):
             return
         backup = path.with_name(path.name + ".1")
-        if not keep:
-            os.replace(path, backup)
-            return
         with locked(path):  # two writers that roll at once would lose a backup
-            if path.stat().st_size <= log_cap(True):
+            if path.stat().st_size <= log_cap(keep):
                 return
             if backup.exists():
-                (path.parent / "backups").mkdir(exist_ok=True)
+                (path.parent / "backups").mkdir(mode=0o700, exist_ok=True)
                 os.replace(backup, path.parent / "backups" / f"{path.name}.{time.time_ns()}")
             os.replace(path, backup)
     except OSError:
@@ -241,7 +242,6 @@ def append_run_log(row: dict) -> None:
     try:
         path = home() / "run-log.jsonl"
         roll(path, keep=True)
-        line = json.dumps({"commit": engine_commit(), **row})
-        append_private(path, line + "\n")
+        _saved_state().append(path, {"commit": engine_commit(), **row})
     except OSError:
         pass

@@ -638,20 +638,22 @@ class TestRunLogHistory(unittest.TestCase):
         [moved] = (self.home / "backups").glob("run-log.jsonl.*")
         self.assertEqual("old\n", moved.read_text())
 
-    def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
+    def test_a_plain_log_rolls_at_its_own_cap_and_its_replaced_backup_moves_to_backups(self):
         log = self.home / "drain-x.log"
         log.write_text("n" * (failure_log.log_cap() + 1))
         log.with_name("drain-x.log.1").write_text("old")
         agent_loop.roll(log)
         self.assertEqual("n" * (failure_log.log_cap() + 1), log.with_name("drain-x.log.1").read_text())
         self.assertFalse(log.exists())
-        self.assertFalse((self.home / "backups").exists())
+        [moved] = (self.home / "backups").glob("drain-x.log.*")
+        self.assertEqual("old", moved.read_text())
 
     def test_a_written_row_is_not_changed(self):
         old = '{"story": "old"}\n'
         self.log.write_text(old)
         agent_loop.append_run_log({"story": "new"})
         self.assertTrue(self.log.read_text().startswith(old))
+        self.assertEqual(1, json.loads(self.log.read_text().splitlines()[-1])["v"])  # the new row carries its version, the old one stays without
 
 
 class TestLoop(unittest.TestCase):

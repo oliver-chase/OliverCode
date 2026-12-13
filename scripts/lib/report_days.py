@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, usage_sessions
+from lib import cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, saved_state, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -84,9 +84,9 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
                    _sum([r.get("waited") for r in checks]) if checks else None,
                "stops": {name: stops.count(name) for name in set(stops)} or None,
                "cost": figures.row_cost(mine) if costed else None}
-    found = failure_log.read_json(path())
+    found = saved_state.read(path())
     found[day] = {k: merged(found.get(day, {}).get(k), v) for k, v in values.items()}
-    failure_log.write_private(path(), json.dumps(found, sort_keys=True))
+    saved_state.write(path(), found)
     return found[day]
 def _or_unknown(value, words=str) -> str:
     return words(value) if value is not None else "unknown"
@@ -121,7 +121,7 @@ def command_report(argv: list[str]) -> int:
         return 1
     now = time.time()
     wanted = [figures.day(now - 86400 * n) for n in range(1, days + 1)]
-    saved = failure_log.read_json(path())
+    saved = saved_state.read(path())
     lines = ["# Daily report figures", ""]
     for day in wanted:
         if day not in saved or any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")):  # a day saved while GitHub was unreadable
