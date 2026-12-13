@@ -35,12 +35,14 @@ def rebase(wt: Path, base: str, *flags: str) -> subprocess.CompletedProcess:
 
 @contextlib.contextmanager
 def temp_worktree(repo: Path, rev: str, path: Path, timeout: float | None = None):
-    """Make a detached worktree of REV at PATH, yield whether git made it, and delete it and its folder on exit."""
+    """Make a detached worktree of REV at PATH, yield whether git made it, and delete it and its folder on exit only when it did."""
+    made = run(repo, "worktree", "add", "--detach", "-f", str(path), rev, timeout=timeout).returncode == 0
     try:
-        yield run(repo, "worktree", "add", "--detach", "-f", str(path), rev, timeout=timeout).returncode == 0
+        yield made
     finally:
-        run(repo, "worktree", "remove", "--force", str(path), timeout=timeout)
-        shutil.rmtree(path, ignore_errors=True)
+        if made:  # a failed add leaves a path someone else may hold, so nothing is removed
+            run(repo, "worktree", "remove", "--force", str(path), timeout=timeout)
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def tracked_files(repo_root: Path, *args: str) -> list[str]:

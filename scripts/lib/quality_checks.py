@@ -27,3 +27,28 @@ def hardcoded_main(dir_: str, files: list[str]) -> list[str]:
             if GIT_READ_OF_MAIN.search(line) and "default_branch" not in line:
                 found.append(f"{rel}:{n}")
     return found
+
+
+# A call that deletes a worktree, a local branch or an origin branch. placement.py holds the rule they all go through.
+REMOVAL_CALL = re.compile(r'"worktree",\s*"remove"|"branch",\s*"-[dD]"|"push".*"--delete"')
+# The calls each file still makes outside placement.py; each stage that moves a caller lowers its row, and temp_worktree stays.
+REMOVAL_BASELINE = {"scripts/lib/cmd_land.py": 3, "scripts/lib/gitfiles.py": 1, "scripts/lib/maintain.py": 1, "scripts/lib/storage.py": 1}
+
+
+# shortcut: a removal call on one line and no `shutil.rmtree`, which cannot be told from a scratch folder, upgrade when a delete slips past
+def removals(dir_: str, files: list[str]) -> list[str]:
+    """Each removal call in scripts/lib outside placement.py and this file beyond REMOVAL_BASELINE, and each file whose baseline lists more calls than it has."""
+    if "scripts/lib/placement.py" not in files:
+        return []
+    found = []
+    for rel in files:
+        if not (rel.startswith("scripts/lib/") and rel.endswith(".py")) or rel in ("scripts/lib/placement.py", "scripts/lib/quality_checks.py"):  # the rule, and the pattern that names it
+            continue
+        lines = (Path(dir_) / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        hits = [n for n, line in enumerate(lines, 1) if REMOVAL_CALL.search(line)]
+        allowed = REMOVAL_BASELINE.get(rel, 0)
+        if len(hits) > allowed:
+            found += [f"{rel}:{n} removes without placement.remove_checkout or remove_branch" for n in hits[allowed:]]
+        elif len(hits) < allowed:
+            found.append(f"{rel} has {len(hits)} removal call(s) and its baseline lists {allowed}; lower REMOVAL_BASELINE")
+    return found

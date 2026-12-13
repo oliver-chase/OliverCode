@@ -8,7 +8,7 @@ from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_di
 
 VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
 REPO_CHECKS = load_script("scripts/lib/repo_checks.py").__file__
-from lib import quality_checks  # noqa: E402 -- load_script put scripts/ on the path
+from lib import gitfiles, quality_checks  # noqa: E402 -- load_script put scripts/ on the path
 
 
 class ScratchCheck(unittest.TestCase):
@@ -65,6 +65,23 @@ class CheckRepo(ScratchCheck):
                 result = self.run_check()
                 self.assertEqual(1, result.returncode)
                 self.assertIn(named, result.stdout)
+
+    def test_a_removal_call_outside_placement_fails_beyond_its_baseline_and_a_stale_baseline_fails_too(self):
+        self.add("scripts/lib/placement.py", 'gitfiles.run(r, "worktree", "remove", p)\n')
+        self.add("scripts/lib/other.py", 'gitfiles.run(r, "branch", "-D", b)\ngitfiles.run(r, "push", "origin", "--delete", b)\n')
+        self.add("scripts/lib/storage.py", "x = 1\n")  # its baseline lists one call it no longer has
+        self.add("scripts/lib/gitfiles.py", 'run(repo, "worktree", "remove", "--force", p)\n')  # the baseline's temp_worktree row
+        self.assertEqual(["scripts/lib/other.py:1 removes without placement.remove_checkout or remove_branch",
+                          "scripts/lib/other.py:2 removes without placement.remove_checkout or remove_branch",
+                          "scripts/lib/storage.py has 0 removal call(s) and its baseline lists 1; lower REMOVAL_BASELINE"],
+                         quality_checks.removals(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
+
+    def test_a_temp_worktree_whose_add_failed_removes_nothing(self):
+        held = temp_dir(self, "olivercode-held-")
+        (held / "keep.txt").write_text("someone else's\n")
+        with gitfiles.temp_worktree(self.repo, "no-such-rev", held) as made:
+            self.assertFalse(made)
+        self.assertEqual("someone else's\n", (held / "keep.txt").read_text())
 
 
 class UnknownOption(unittest.TestCase):

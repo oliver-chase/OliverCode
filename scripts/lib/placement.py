@@ -256,17 +256,21 @@ def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
     return next((line.split("\t")[0] for line in ran.stdout.splitlines() if f"(#{n})" in line), "") if ran.returncode == 0 else ""
 
 
-def save_and_remove(path: Path) -> bool:
-    """Save `path`'s tracked and untracked changes as one patch under ~/.olivercode/rescued, named for its story, then remove the worktree.
-    False, leaving it in place, when the patch cannot be saved or an ignored env, secrets or local file is there, which no patch holds. The patch is
-    git's bytes, binary files included, so `git apply` restores them exactly. The one save-then-remove step `sweep`, `clean` and `remove_landed` share."""
+def remove_checkout(path: Path) -> str:
+    """The one removal of a worktree, as one line: `REMOVE path`, `KEEP   path (why)` or `FAILED path: why`.
+    It stays when OliverCode runs from it or an ignored env, secrets or local file is there, which no patch holds. Its tracked and untracked changes are
+    saved as one patch under ~/.olivercode/rescued, named for its story, and it is removed only once the patch is written. The patch is git's bytes,
+    binary files included, so `git apply` restores them exactly. Whether its commits are landed or a builder is using it stays with the caller."""
+    if runs_olivercode(path):
+        return f"KEEP   {path} (OliverCode runs from it)"
     common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
     if common.returncode or _holds_local_files(path):
-        return False
+        return f"KEEP   {path} (it holds an ignored env, secrets or local file, or git cannot read it)"
     added = gitfiles.run(path, "add", "-A", "-N", timeout=60)  # a new file's presence only, so the diff below carries its content too
     diff = gitfiles.run(path, "diff", "HEAD", "--binary", "--no-textconv", "--no-ext-diff", timeout=60, text=False)
+    unsaved = f"FAILED {path}: the patch could not be saved, so nothing was removed"
     if added.returncode or diff.returncode:
-        return False
+        return unsaved
     if diff.stdout.strip():
         branch = gitfiles.run(path, "branch", "--show-current", timeout=30).stdout.strip()
         story = CLOSED_BRANCH.fullmatch(branch) if branch else None
@@ -276,16 +280,46 @@ def save_and_remove(path: Path) -> bool:
         try:
             (rescued / f"{name}-{time.time_ns()}.patch").write_bytes(diff.stdout)
         except OSError:
-            return False
+            return unsaved
     owner = (path / common.stdout.strip()).resolve().parent
-    return gitfiles.run(owner, "worktree", "remove", "--force", str(path), timeout=30).returncode == 0  # its changes are saved above, so force past them
+    gone = gitfiles.run(owner, "worktree", "remove", "--force", str(path), timeout=30)  # its changes are saved above, so force past them
+    return f"REMOVE {path}" if gone.returncode == 0 else f"FAILED {path}: {gone.stderr.strip()[:80]}"
+
+
+def save_and_remove(path: Path) -> bool:
+    """True when `remove_checkout` removed `path`; the step `sweep`, `clean` and `remove_landed` share."""
+    return remove_checkout(path).startswith("REMOVE")
 
 
 def remove_landed(path: Path) -> bool:
     """Remove a worktree whose story just landed unless it holds a change or OliverCode runs from it. git keeps one that changed since."""
-    if uncommitted(path) is not False or runs_olivercode(path):
-        return False
-    return save_and_remove(path)
+    return uncommitted(path) is False and remove_checkout(path).startswith("REMOVE")
+
+
+def remove_branch(repo: Path, name: str, where: str) -> str:
+    """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s. It stays when git cannot list the worktrees,
+    the name is the default, `main`, `master`, `develop` or the engineBranch, a worktree has it checked out, the default branch lacks a commit of it,
+    or, on origin, a pull request is open or GitHub cannot say. The origin delete carries a lease on the sha just read, so a branch that moved stays."""
+    from lib import local_config  # local import: local_config imports modules that import this one
+    default = _default_ref(repo)
+    ref = f"origin/{name}" if where == "origin" else name
+    listing = gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=30)
+    if listing.returncode:
+        why = "git cannot list its worktrees"
+    elif name in PROTECTED_REMOTE_BRANCHES | {local_config.setting("engineBranch"), default.removeprefix("origin/")}:
+        why = "it is a protected branch"
+    elif name in checked_out(listing.stdout):
+        why = "a worktree has it checked out"
+    elif not held_by_default(repo, ref, default):
+        why = f"it holds commits that are not on {default}"
+    elif where == "origin" and _open_pr(repo, name):
+        why = "an open pull request holds it, or GitHub cannot say"
+    else:
+        sha = gitfiles.run(repo, "rev-parse", "--verify", "--quiet", ref, timeout=30).stdout.strip()
+        args = ("push", f"--force-with-lease=refs/heads/{name}:{sha}", "origin", "--delete", name) if where == "origin" else ("branch", "-D", name)
+        gone = gitfiles.run(repo, *args, timeout=30)
+        return f"REMOVE {where} branch {name}" if gone.returncode == 0 else f"FAILED {where} branch {name}: {gone.stderr.strip()[:80]}"
+    return f"KEEP   {where} branch {name} ({why})"
 
 
 _reading: list[list[Worktree] | None] = []  # the list read once inside one_reading, for every step that needs it
@@ -571,10 +605,8 @@ def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]
             if not apply:
                 lines.append(f"REMOVE {repo.name}: {ref} (changes already on {default}; run with --apply)")
                 continue
-            # The lease makes the push refuse if origin's branch has moved since the merge check, so unmerged commits survive.
-            sha = gitfiles.run(repo, "rev-parse", "--verify", "--quiet", ref, timeout=30).stdout.strip()
-            done = gitfiles.run(repo, "push", f"--force-with-lease=refs/heads/{name}:{sha}", "origin", "--delete", name, timeout=30)
-            lines.append(f"REMOVE {repo.name}: {ref} (changes already on {default})" if done.returncode == 0
-                         else f"FAILED {repo.name}: {ref} {done.stderr.strip()[:80]}")
+            done = remove_branch(repo, name, "origin")  # the lease inside makes the push refuse if origin's branch moved since the merge check
+            lines.append(f"REMOVE {repo.name}: {ref} (changes already on {default})" if done.startswith("REMOVE")
+                         else f"FAILED {repo.name}: {ref} {done.partition(': ')[2] or done}")
     return lines
 

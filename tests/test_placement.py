@@ -212,7 +212,7 @@ class TestClean(unittest.TestCase):
         odd = {"image.bin": bytes(range(256)), "crlf.txt": b"a\r\nb\r\n", "latin.txt": "caf\xe9\n".encode("latin-1")}  # binary, CRLF, non-UTF-8
         for name, data in odd.items():
             (path / name).write_bytes(data)
-        self.assertTrue(placement.save_and_remove(path))
+        self.assertEqual(f"REMOVE {path}", placement.remove_checkout(path))
         self.assertFalse(path.exists())
         rescued = Path(os.environ["OLIVERCODE_HOME"]) / "rescued"
         patches = list(rescued.glob("story-77-*.patch"))
@@ -236,6 +236,7 @@ class TestClean(unittest.TestCase):
         (path / ".env").write_text("TOKEN=local\n")
         (path / ".secrets").mkdir()
         (path / ".secrets" / "key").write_text("k")
+        self.assertIn("KEEP", placement.remove_checkout(path))
         self.assertFalse(placement.save_and_remove(path))
         self.assertEqual("TOKEN=local\n", (path / ".env").read_text())
         self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
@@ -253,8 +254,23 @@ class TestClean(unittest.TestCase):
             return real_write(self_path, *a, **kw)
 
         with mock.patch.object(Path, "write_bytes", no_write):
-            self.assertFalse(placement.save_and_remove(path))
+            self.assertEqual(f"FAILED {path}: the patch could not be saved, so nothing was removed", placement.remove_checkout(path))
         self.assertTrue(path.exists())
+
+    def test_a_branch_goes_only_when_it_is_not_protected_or_checked_out_and_the_default_holds_it(self):
+        checked_out = self.add("held", branch="story/80")
+        git(self.repo, "branch", "story/81")  # at main's commit: held
+        git(self.repo, "branch", "story/82")
+        git(self.repo, "worktree", "add", "-q", str(self.cfg.worktrees / "ahead"), "story/82")
+        git(self.cfg.worktrees / "ahead", "commit", "--allow-empty", "-q", "-m", "more")
+        git(self.cfg.worktrees / "ahead", "checkout", "-q", "--detach")  # no longer checked out, still ahead
+        for name, line in (("main", "KEEP   local branch main (it is a protected branch)"),
+                           ("story/80", "KEEP   local branch story/80 (a worktree has it checked out)"),
+                           ("story/82", "KEEP   local branch story/82 (it holds commits that are not on origin/main)"),
+                           ("story/81", "REMOVE local branch story/81")):
+            self.assertEqual(line, placement.remove_branch(self.repo, name, "local"))
+        self.assertEqual({"main", "story/80", "story/82"}, set(git(self.repo, "branch", "--format=%(refname:short)").stdout.split()) - {"held"})
+        self.assertTrue(checked_out.exists())
 
     def test_a_change_that_landed_under_another_name_counts_as_merged_and_one_that_never_landed_does_not(self):  # #2592
         landed, open_ = self.add("story-92", branch="story/92"), self.add("story-93", branch="story/93")
