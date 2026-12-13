@@ -17,7 +17,7 @@ from lib import launcher as _launcher
 from lib import failure_log, gitfiles, model, repo_gates, repo_state
 from lib.cmd_repo import wanted
 from lib.health_report import row
-from lib.storage import Problem
+from lib.repo_state import Problem
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
 
 

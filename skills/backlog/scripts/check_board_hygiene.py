@@ -24,7 +24,7 @@ import check_kanban_baseline as kanban  # noqa: E402
 import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import complete_story as cs  # noqa: E402
-from lib import backlog_setup, cmd_dispatch, gh_budget  # noqa: E402
+from lib import backlog_setup, claims, gh_budget  # noqa: E402
 from lib.repo_name_guard import own_repo  # noqa: E402  the shared OWNER/NAME builder
 from log_action import gh_api, write_refusal  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
@@ -198,7 +198,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             continue
         try:
             not_planned = closed_as_not_planned(own, number, runner)
-            mine, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), own, number)  # nobody else's close mark counts; drops the `api` word own_comments adds
+            mine, why = claims.own_comments(lambda a: runner(a[1:]), own, number)  # nobody else's close mark counts; drops the `api` word own_comments adds
             if why:
                 raise RuntimeError(why)
         except (RuntimeError, ValueError) as exc:
@@ -227,7 +227,7 @@ def open_issue_comments(items, config, runner=run_gh):
         number = i.get("content", {}).get("number")
         if i.get("status") not in WAITING_STATUSES or not number or is_foreign(i, config):
             continue
-        out[number], why = cmd_dispatch.own_comments(lambda a: subprocess.CompletedProcess(a, 0, runner(a), ""), repo, number)
+        out[number], why = claims.own_comments(lambda a: subprocess.CompletedProcess(a, 0, runner(a), ""), repo, number)
         if why:
             sys.exit(f"cannot read #{number}: {why}")
     return out

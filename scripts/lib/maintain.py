@@ -26,8 +26,9 @@ from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
-from lib.main_checkout import fast_forward, main_checkout_lag
-from lib.storage import STORAGE_STEP, Problem
+from lib.main_checkout import fast_forward
+from lib.repo_state import Problem
+from lib.storage import STORAGE_STEP
 from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
 
 LABEL = "com.olivercode.maintain"
@@ -48,15 +49,6 @@ MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull 
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
                      r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more")
 GONE_REASON = "the daily job no longer reports it"
-
-
-def _repos(cfg: placement.Config) -> list[Path]:
-    found = placement.repos(cfg)
-    if cfg.root.is_dir():  # a broken .git symlink on a protected repo leaves its nosync folder
-        have = {p.resolve() for p in found}
-        found += [p for p in sorted(cfg.root.iterdir()) if p.resolve() not in have
-                  and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
-    return [p for p in found if not repo_state.skipped(p.name, p)]
 
 
 def dataless_files(repo: Path) -> list[Path]:
@@ -97,7 +89,7 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
     folder, which Spotlight indexes, is named, and with --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo,
     and the emptied older folder goes."""
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if not (gone := _missing(repo)):
             continue
         problem = Problem("worktrees", f"{repo.name}: {len(gone)} worktree(s) with no folder: {', '.join(gone[:3])}", fixable=True)
@@ -151,7 +143,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
     now = time.time() if now is None else now
     found, swept = [], swept_repos(cfg)
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if (base := _base_ref(repo)) is None:
             continue
         busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {agent_loop.default_branch(repo)}
@@ -197,7 +189,7 @@ def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
     shortcut: merge-tree --merge-base needs git 2.40, so an older git keeps every stash;
     upgrade when a machine on an older git piles them up."""
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if (base := _base_ref(repo)) is None:
             continue
         tree = gitfiles.out(repo, "rev-parse", f"{base}^{{tree}}", timeout=60).split() or [None]
@@ -236,7 +228,7 @@ def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
 def check_icloud(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Evicted .git files make git hang. Reading them downloads them."""
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if not (files := dataless_files(repo)):
             continue
         found.append(problem := Problem("icloud", f"{repo.name}: {len(files)} git file(s) evicted by iCloud", fixable=True))
@@ -249,7 +241,7 @@ def check_icloud(cfg: placement.Config, fix: bool) -> list[Problem]:
 def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
     """An absolute core.hooksPath in a repo that ships .githooks breaks worktree commits, and resetting it to `.githooks` loses nothing."""
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if not (configured := repo_gates.hooks_path(repo)) or not Path(configured).expanduser().is_absolute() or not repo_gates.has_gates(repo):
             continue
         found.append(problem := Problem("hookspath", f"{repo.name}: core.hooksPath is the absolute path {configured}", fixable=True))
@@ -279,7 +271,7 @@ def check_placement(cfg: placement.Config) -> list[Problem]:
 def check_copies(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Numbered sync-conflict copies: identical ones are deleted, older ones archived, newer ones left for the owner."""
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if not (copies := hygiene.stray_copies(repo, fetch=hygiene.download if fix else None)):
             continue
         keep = [c for c in copies if c.verdict == "newer"]
@@ -297,7 +289,7 @@ def check_copies(cfg: placement.Config, fix: bool) -> list[Problem]:
 def check_git_sync(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Under a synced repoRoot, a plain .git folder can be evicted, duplicated or half-synced. Moving it out of the sync is safe."""
     found, marker = [], placement.synced_place(cfg.root)
-    for repo in _repos(cfg) if marker else []:
+    for repo in repo_state.fleet_repos(cfg.root) if marker else []:
         if hygiene.git_protected(repo):
             continue
         found.append(problem := Problem("gitsync", f"{repo.name}: .git is inside {marker}", fixable=True))
@@ -331,7 +323,7 @@ def check_synced(cfg: placement.Config, fleet: list[Path] | None = None, home: P
 
 def check_docs(cfg: placement.Config) -> list[Problem]:
     """A document that trails the code it names is advisory: only the owner knows which side is right."""
-    return [Problem("docs", f"{repo.name}: {line}") for repo in _repos(cfg) for line in hygiene.stale_docs(repo)]
+    return [Problem("docs", f"{repo.name}: {line}") for repo in repo_state.fleet_repos(cfg.root) for line in hygiene.stale_docs(repo)]
 
 
 MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to upgrade: a last-asked stamp
@@ -344,7 +336,7 @@ def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = N
     if not fix or now.day != MONTHLY_DAY:
         return []
     found = []
-    for repo in _repos(cfg):
+    for repo in repo_state.fleet_repos(cfg.root):
         if lines := hygiene.dead_weight(repo, now.timestamp()):
             found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
     return found
@@ -357,7 +349,7 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True, unread=True)] if fetched.returncode else []
     branch = agent_loop.default_branch(root)
-    behind, state = main_checkout_lag(root, branch=branch)
+    behind, state = repo_state.main_checkout_lag(root, branch=branch)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
     if not behind or state != "clean":  # drift names edited, off-main and diverged lag, and an unread lag counts 0 behind
@@ -464,7 +456,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     trees = placement.worktrees(cfg)
     sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
-        lines = placement.clean(cfg, apply=True)  # a branch whose changes main holds loses nothing
+        lines = placement.clean(swept_repos(cfg), cfg, apply=True)  # a branch whose changes main holds loses nothing
         removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
         if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
             found.append(Problem("tidy", f"deleted {len(branches)} origin branch(es) whose changes main holds: " + "; ".join(branches), fixable=True, fixed=True, removed=f"{len(branches)} origin branch(es)"))
@@ -589,7 +581,7 @@ def _backlog_repos(cfg: placement.Config):
     is (repo, the error, None). A user's install leaves its OliverCode checkout out."""
     maintainer = local_config.is_maintainer()
     checked: set[str] = set()
-    for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
+    for repo in [OC_ROOT, *repo_state.fleet_repos(cfg.root), *repo_repair.adopted(cfg)]:
         if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
             continue
         try:

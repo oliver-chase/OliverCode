@@ -17,9 +17,6 @@ from lib import agent_loop, failure_log, gitfiles
 from lib.cmd_fleet import FROM_UPDATE_ENV
 from lib.local_config import OC_ROOT
 
-LOCAL_BRANCH = "olivercode-local"
-
-
 def _git_path(root: Path, name: str) -> Path:
     out = Path(gitfiles.run(root, "rev-parse", "--git-path", name).stdout.strip())
     return out if out.is_absolute() else root / out
@@ -27,15 +24,6 @@ def _git_path(root: Path, name: str) -> Path:
 
 def _lines(proc: subprocess.CompletedProcess) -> set[str]:
     return {line for line in proc.stdout.splitlines() if line.strip()}
-
-
-def _free_branch(root: Path) -> str:
-    """The first olivercode-local branch name this checkout does not use yet."""
-    name, n = LOCAL_BRANCH, 1
-    while gitfiles.run(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0:
-        n += 1
-        name = f"{LOCAL_BRANCH}-{n}"
-    return name
 
 
 def detached(root: Path) -> bool:
@@ -64,34 +52,11 @@ def move_to_stable(root: Path) -> tuple[str, str] | None:
     return old, gitfiles.run(root, "rev-parse", "HEAD").stdout.strip()
 
 
-def upstream(root: Path) -> str:
-    """The branch this checkout tracks, or origin/main when none is set (#1032)."""
-    out = gitfiles.run(root, "rev-parse", "--abbrev-ref", "@{u}")
-    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "origin/main"
-
-
-def _commits(root: Path, *revs: str) -> list[str]:
-    """One line per commit `git log REVS` lists, as `SHA AUTHOR: subject`. Empty when git refuses."""
-    out = gitfiles.run(root, "log", "--format=%h %an: %s", *revs)
-    return [line for line in out.stdout.splitlines() if line.strip()] if out.returncode == 0 else []
-
-
-def ahead_commits(root: Path) -> list[str]:
-    """The commits this checkout holds that its upstream lacks. Empty when there are none or no upstream is known (#785, #1032)."""
-    return _commits(root, f"{upstream(root)}..HEAD")
-
-
-def ahead_fix(root: Path) -> str:
-    """The one command that moves this checkout's local commits to a branch and leaves it level with its upstream. It needs no write access to origin (#785)."""
-    q = shlex.quote(str(root))
-    return f"git -C {q} branch {_free_branch(root)} && git -C {q} reset --keep {upstream(root)}"
-
-
 def rewritten(root: Path) -> bool:
     """True when the remote history was rewritten: the upstream holds a replaced copy of a commit this checkout holds, matched by subject (#1032).
     A local commit beside an ordinary release shares no subject with it, so it is not a rewrite and stays refused (#785).
     Reads refs already fetched, so the caller fetches first."""
-    up = upstream(root)
+    up = gitfiles.upstream(root)
     theirs = gitfiles.run(root, "log", "--format=%s", f"HEAD..{up}")
     mine = gitfiles.run(root, "log", "--format=%s", f"{up}..HEAD")
     if theirs.returncode != 0 or mine.returncode != 0:
@@ -102,8 +67,8 @@ def rewritten(root: Path) -> bool:
 def realign(root: Path) -> tuple[str, str] | None:
     """Save the old main to a free backup branch and reset to the upstream. Returns (backup branch, upstream), or None when git refused (#1032).
     `reset --keep` leaves a tracked edit alone, so the caller has already refused a dirty checkout."""
-    target = upstream(root)
-    backup = _free_branch(root)
+    target = gitfiles.upstream(root)
+    backup = gitfiles.free_branch(root)
     if gitfiles.run(root, "branch", backup).returncode != 0 or gitfiles.run(root, "reset", "--keep", target).returncode != 0:
         return None
     return backup, target
@@ -132,10 +97,10 @@ def problem(root: Path) -> tuple[str, str] | None:
     if detached(root):  # a steady copy on the stable tag moves to the tag, which origin moves by hand (#1611)
         if gitfiles.run(root, "fetch", "--quiet", "--tags", "--force").returncode != 0:
             return ("could not fetch from origin", f"git -C {q} fetch --tags --force")
-        stranded = _commits(root, "HEAD", "--not", "--branches", "--remotes=origin")
+        stranded = gitfiles.commits(root, "HEAD", "--not", "--branches", "--remotes=origin")
         if stranded:  # a move to the tag would leave these on no ref, so the fix names a branch that keeps them
             return (f"this detached checkout holds {len(stranded)} commit(s) that no branch or origin ref holds: {'; '.join(stranded)}. "
-                    "The fix keeps them on a local branch", f"git -C {q} branch {_free_branch(root)}")
+                    "The fix keeps them on a local branch", f"git -C {q} branch {gitfiles.free_branch(root)}")
         if stable_commit(root) is None:
             return ("origin has no stable tag to move this checkout to", f"git -C {q} switch main")
         return _untracked_clash(root, _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "refs/tags/stable")), q)
@@ -144,11 +109,11 @@ def problem(root: Path) -> tuple[str, str] | None:
     if gitfiles.run(root, "fetch", "--quiet").returncode != 0:
         return ("could not fetch from origin", f"git -C {q} fetch")
     behind = int(gitfiles.run(root, "rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
-    held = ahead_commits(root)
+    held = gitfiles.ahead_commits(root)
     if held and not rewritten(root):  # a checkout that holds commits origin lacks is refused, and the fix moves them to a branch (#785)
         more = f", and origin has {behind} more" if behind else ""
         return (f"{len(held)} commit(s) on this checkout are not on origin{more}: {'; '.join(held)}. The fix keeps them on a local branch, "
-                f"needs no write access to origin, and leaves the checkout level with {upstream(root)}", ahead_fix(root))
+                f"needs no write access to origin, and leaves the checkout level with {gitfiles.upstream(root)}", gitfiles.ahead_fix(root))
     incoming = _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "@{u}")) if behind else set()
     return _untracked_clash(root, incoming, q)
 
@@ -199,8 +164,8 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
             print("olivercode update changed nothing: could not save the old main to a backup "
                   "branch and realign.")
             q = shlex.quote(str(root))
-            print(f"Fix: git -C {q} branch {_free_branch(root)} && "
-                  f"git -C {q} reset --keep {upstream(root)}")
+            print(f"Fix: git -C {q} branch {gitfiles.free_branch(root)} && "
+                  f"git -C {q} reset --keep {gitfiles.upstream(root)}")
             return 1
         print(f"origin's history was rewritten. The old main is saved on branch {saved[0]}, and this checkout now matches {saved[1]}.")
     if stuck:

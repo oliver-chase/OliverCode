@@ -13,7 +13,7 @@ from pathlib import Path
 from lib import claude_settings as _claude_settings
 from lib import failure_log
 from lib.health_report import row
-from lib.storage import Problem
+from lib.repo_state import Problem
 from lib.health_standards import MANAGED_SETTINGS
 from lib.usage_sessions import TOKENS
 

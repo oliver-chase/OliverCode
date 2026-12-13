@@ -47,14 +47,10 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 
 ## Upward imports
 
-Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 49 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
+Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 45 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
 
 | Stage | Entry | Function | Change |
 |---|---|---|---|
-| 2 Safety parts: guards that import daily upkeep, update state or dispatch | placement → maintain | clean | Move `swept_repos` to repo_state.py |
-| 2 Safety parts: guards that import daily upkeep, update state or dispatch | repo_repair → maintain | adopted, _fast_forward, _problem | Move `_repos`, `main_checkout_lag` and `Problem` to repo_state.py |
-| 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → update_state | top of file | Move `ahead_commits`, `upstream` and `ahead_fix` to gitfiles.py |
-| 2 Safety parts: guards that import daily upkeep, update state or dispatch | validated → cmd_dispatch | only_drain_landings | Move `own_comments` to a new claims.py in the work layer |
 | 3 Other guards | health_checks → intake | _check_error_epic | Move `epic_of` to board_api.py |
 | 3 Other guards | health_standards → backlog_setup | _github_gaps, _check_standards | Move `kanban` and `origin_owner_name` to board_api.py |
 | 3 Other guards | health_standards → cmd_fleet | _check_standards | Move `_repos_under_root` to repo_state.py |

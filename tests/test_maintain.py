@@ -45,7 +45,7 @@ class TestEpicsAndJobPython(Base):
                 mock.patch.object(maintain.local_config, "backlog_config", return_value=board), \
                 mock.patch.object(maintain.intake, "engine_checkout", return_value=False), \
                 mock.patch.object(maintain.agent_loop, "origin_of", return_value="o/r"), \
-                mock.patch.object(maintain, "_repos", return_value=[]), mock.patch.object(maintain.repo_repair, "adopted", return_value=[]):
+                mock.patch.object(maintain.repo_state, "fleet_repos", return_value=[]), mock.patch.object(maintain.repo_repair, "adopted", return_value=[]):
             self.assertEqual([], maintain.check_epics(self.cfg, False))
             close.assert_not_called()
             self.assertEqual([], maintain.check_epics(self.cfg, True))

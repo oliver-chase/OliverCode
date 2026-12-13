@@ -3,7 +3,7 @@
 `prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other
 large folders and removes none of them, bar the replaced and old backups in the OliverCode home, and
 `clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain_state.check_state calls all three, and a drain
-calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` and `Problem` serve maintain too, which imports this module.
+calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` serves maintain too, which imports this module.
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from lib import failure_log, gitfiles, local_config, placement, run_scope, process_table
+from lib.repo_state import Problem
 
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
 LEFT_STEP = "run leftovers"
@@ -43,20 +43,6 @@ DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a d
 REPO_LOG_BYTES = 1024 ** 2  # a git-ignored log with no retention keeps its last 1 MB
 CLEAN_SECONDS = 900
 CLEANUPS = {"npm": ["npm", "cache", "clean", "--force"], "pip": ["python3", "-m", "pip", "cache", "purge"], "brew": ["brew", "cleanup"]}
-
-
-@dataclass
-class Problem:
-    step: str
-    text: str
-    fixable: bool = False
-    fixed: bool = False
-    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem
-    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed
-    level: str = "FAIL"  # health: FAIL, WARN, OK, INFO or EXCEPTION. The text is the cause, with no repo name in it
-    repo: str = ""  # health: the repo the cause is found in
-    path: str = ""  # health: that repo's folder, which `fix` names
-    fix: str = ""  # health: what to run
 
 
 def names(paths: list[Path]) -> str:

@@ -136,7 +136,7 @@ class TestFindings(unittest.TestCase):
                 mock.patch.object(placement, "held_reason", return_value=""), \
                 mock.patch.object(placement, "remove_checkout", return_value="REMOVE /x/gone"), \
                 placement.one_reading():
-            placement.clean(self.cfg, apply=True)
+            placement.clean(set(), self.cfg, apply=True)
             self.assertEqual([kept], placement.worktrees())
 
 
@@ -164,7 +164,7 @@ class TestClean(unittest.TestCase):
         fresh, active = self.add("fresh", age_hours=0), self.add("active")
         os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
         near, past = self.add("near", age_hours=1.9), self.add("past", age_hours=2.1)  # either side of the 2-hour window
-        lines = placement.clean(self.cfg, apply=True)
+        lines = placement.clean(set(), self.cfg, apply=True)
         for path in (fresh, active, near):
             self.assertTrue(path.exists())
             self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
@@ -172,7 +172,7 @@ class TestClean(unittest.TestCase):
 
     def test_a_merged_clean_worktree_is_listed_and_kept_without_apply(self):
         path = self.add("done")
-        self.assertIn(f"REMOVE {path}", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"REMOVE {path}", " ".join(placement.clean(set(), self.cfg)))
         self.assertTrue(path.exists())
         # An ignored .env exists nowhere else, so a worktree holding one is kept.
         common = Path(subprocess.run(["git", "-C", str(path), "rev-parse", "--git-common-dir"], capture_output=True, text=True).stdout.strip())
@@ -180,8 +180,8 @@ class TestClean(unittest.TestCase):
         exclude.parent.mkdir(parents=True, exist_ok=True)
         exclude.write_text(".env\n")
         (path / ".env").write_text("TOKEN=local\n")
-        self.assertIn(f"KEEP   {path}", " ".join(placement.clean(self.cfg)))
-        self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"KEEP   {path}", " ".join(placement.clean(set(), self.cfg)))
+        self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(set(), self.cfg)))
 
     def test_a_story_worktree_is_left_to_the_sweep_and_a_landed_one_can_be_removed(self):
         story = self.add("story-90", branch="story/90")
@@ -191,11 +191,9 @@ class TestClean(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         with mock.patch.object(placement, "remote_branches", return_value=[]), \
                 mock.patch.object(placement, "FRESH_HOURS", 0):
-            swept = {self.repo.resolve()}
-            with mock.patch.object(maintain, "swept_repos", return_value=swept):
-                self.assertEqual([], placement.clean(self.cfg, apply=True))
+            self.assertEqual([], placement.clean({self.repo.resolve()}, self.cfg, apply=True))
             self.assertTrue(story.exists() and backup.exists())
-            placement.clean(self.cfg, apply=True)  # a repo the sweep never visits
+            placement.clean(set(), self.cfg, apply=True)  # a repo the sweep never visits
         self.assertFalse(story.exists() or backup.exists())
         landed = self.add("landed")
         self.assertTrue(placement.remove_landed(landed))
@@ -299,7 +297,7 @@ class TestClean(unittest.TestCase):
         (home / ".claude" / "CLAUDE.md").symlink_to(installed / "CLAUDE.md")
         with mock.patch.object(placement, "OC_ROOT", engine), mock.patch.dict(os.environ, {"HOME": str(home)}):
             for apply in (False, True):
-                lines = placement.clean(self.cfg, apply=apply)
+                lines = placement.clean(set(), self.cfg, apply=apply)
                 for path in (engine, installed):
                     self.assertIn(f"KEEP   {path} (OliverCode runs from it)", lines)
         for path in (engine, installed):
@@ -317,14 +315,14 @@ class TestClean(unittest.TestCase):
     def test_uncommitted_work_is_kept(self):
         path = self.add("busy")
         (path / "note.txt").write_text("work\n")
-        lines = placement.clean(self.cfg, apply=True)
+        lines = placement.clean(set(), self.cfg, apply=True)
         self.assertTrue(path.exists())
         self.assertTrue(any(line.startswith("KEEP") and "uncommitted" in line for line in lines))
 
     def test_unmerged_commits_are_kept(self):
         path = self.add("ahead")
         git(path, "commit", "--allow-empty", "-q", "-m", "more work (#656)")
-        lines = placement.clean(self.cfg, apply=True)
+        lines = placement.clean(set(), self.cfg, apply=True)
         self.assertTrue(path.exists())
         self.assertTrue(any(line.startswith("KEEP") and "not on origin/main" in line and "finish or discard story #656" in line for line in lines))
 

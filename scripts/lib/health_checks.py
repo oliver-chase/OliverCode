@@ -25,7 +25,7 @@ from lib.local_config import has_backlog_config, backlog_config
 from lib.health_report import row
 from lib.skill_links import link_states
 from lib.skills_catalog import skill_dirs
-from lib.storage import Problem
+from lib.repo_state import Problem
 
 
 def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> list[Problem]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -134,3 +135,38 @@ def default_branch(cwd: str | Path) -> str:
     except (OSError, subprocess.SubprocessError):
         pass
     return "main"
+
+
+LOCAL_BRANCH = "olivercode-local"
+
+
+def free_branch(root: Path) -> str:
+    """The first olivercode-local branch name this checkout does not use yet."""
+    name, n = LOCAL_BRANCH, 1
+    while run(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0:
+        n += 1
+        name = f"{LOCAL_BRANCH}-{n}"
+    return name
+
+
+def upstream(root: Path) -> str:
+    """The branch this checkout tracks, or origin/main when none is set (#1032)."""
+    out = run(root, "rev-parse", "--abbrev-ref", "@{u}")
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "origin/main"
+
+
+def commits(root: Path, *revs: str) -> list[str]:
+    """One line per commit `git log REVS` lists, as `SHA AUTHOR: subject`. Empty when git refuses."""
+    out = run(root, "log", "--format=%h %an: %s", *revs)
+    return [line for line in out.stdout.splitlines() if line.strip()] if out.returncode == 0 else []
+
+
+def ahead_commits(root: Path) -> list[str]:
+    """The commits this checkout holds that its upstream lacks. Empty when there are none or no upstream is known (#785, #1032)."""
+    return commits(root, f"{upstream(root)}..HEAD")
+
+
+def ahead_fix(root: Path) -> str:
+    """The one command that moves this checkout's local commits to a branch and leaves it level with its upstream. It needs no write access to origin (#785)."""
+    q = shlex.quote(str(root))
+    return f"git -C {q} branch {free_branch(root)} && git -C {q} reset --keep {upstream(root)}"

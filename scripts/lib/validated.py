@@ -84,7 +84,7 @@ def only_drain_landings(root: Path, ref: str, slug: str, gh) -> bool:
     """True when every commit on `ref` since one whose tree passed under 15 minutes ago closed
     its story through a drain's landing. GitHub holds that close, so any computer's landing counts.
     shortcut: only the newest 50 commits are read, raise it when more land within 15 minutes."""
-    from lib import cmd_dispatch  # late, as is the next: both import agent_loop, which imports this
+    from lib import claims  # late, as is the next: both import agent_loop, which imports this
     import complete_story
     since = []
     log = gitfiles.out(root, "log", "--first-parent", "-n", "50", "--format=%H %T %s", ref)
@@ -101,7 +101,7 @@ def only_drain_landings(root: Path, ref: str, slug: str, gh) -> bool:
             return False
         if stories[-1] in closed:
             continue
-        notes = cmd_dispatch.own_comments(gh, slug, int(stories[-1]))[0]
+        notes = claims.own_comments(gh, slug, int(stories[-1]))[0]
         logged = complete_story.builder_commits([n["body"] for n in notes])
         # a close of a commit found already on the branch landed nothing
         landed = [n for n in notes if n["body"].startswith("Landed by ")

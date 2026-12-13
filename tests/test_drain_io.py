@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain, maintain_state, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain_state, run_lock, storage  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -1313,7 +1313,7 @@ class DrainCase(Patched):
         for lag, update_ok, asks, want, closes in [((0, "clean"), True, 0, "", 1), ((3, "clean"), True, 0, "", 1), ((3, "clean"), False, 0, "failed", 0),
                                                    ((0, "edited"), True, 1, "edited (a.py)", 0), ((3, "off main"), True, 1, "off main", 0),
                                                    ((0, "unknown"), True, 0, "", 0), (None, True, 0, "", 0)]:
-            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(maintain, "main_checkout_lag", return_value=lag or (3, "off main")), \
+            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(drain_io.repo_state, "main_checkout_lag", return_value=lag or (3, "off main")), \
                     mock.patch.object(drain_io.agent_loop, "is_engine_repo", return_value=lag is not None), \
                     mock.patch.object(drain_io.gitfiles, "out", return_value="a.py\n"), mock.patch.object(drain_io.cmd_owner, "add") as add, \
                     mock.patch.object(drain_io.cmd_owner, "close_key") as close:

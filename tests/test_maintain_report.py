@@ -11,7 +11,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import fake_health, git, looked, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
-from lib import cmd_owner, failure_log, health_checks, health_standards, launchd, maintain, maintain_state, placement, repo_repair
+from lib import cmd_owner, failure_log, health_checks, health_standards, launchd, maintain, maintain_state, placement, repo_repair, repo_state
 
 
 class TestReport(Base):
@@ -237,7 +237,7 @@ class TestTidy(Base):
 
     def test_merged_and_clean_worktrees_are_removed_dirty_and_unpushed_ones_are_named_and_kept(self):
         found, clean = self.tidy(True)
-        clean.assert_called_once_with(self.cfg, apply=True)
+        clean.assert_called_once_with(set(), self.cfg, apply=True)
         self.assertTrue(any(p.fixed and "removed 1" in p.text and " freed" in p.text for p in found))
         self.assertIn(("deleted 1 origin branch(es) whose changes main holds: origin/story/7", "1 origin branch(es)"), [(p.text, p.removed) for p in found])
         text = " ".join(p.text for p in found)
@@ -319,10 +319,10 @@ class TestMainCheckout(Base):
         [problem] = maintain.check_main_checkout(True, mine)  # drift alone names the lag
         self.assertFalse(problem.fixed)
         self.assertEqual("local edit", (mine / "a.txt").read_text())
-        self.assertEqual((1, "edited"), maintain.main_checkout_lag(mine))
+        self.assertEqual((1, "edited"), repo_state.main_checkout_lag(mine))
         git(mine, "checkout", "a.txt")
         (mine / "scratch.txt").write_text("untracked")
-        self.assertEqual((1, "clean"), maintain.main_checkout_lag(mine, fetch=True))
+        self.assertEqual((1, "clean"), repo_state.main_checkout_lag(mine, fetch=True))
         self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
         self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
         self.assertEqual([], maintain.check_main_checkout(False, mine))

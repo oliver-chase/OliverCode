@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log,
+from lib import (agent_loop, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
-                 model, policy, run_lock, standard, storage, validated)
+                 model, policy, repo_state, run_lock, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move, stop_from
 from lib.validate_gates import PROGRESS
@@ -190,8 +190,7 @@ class Io:
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
         if not agent_loop.is_engine_repo(self.repo):
             return ""
-        from lib import maintain
-        behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
+        behind, state = repo_state.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
         if state == "unknown":
             return ""  # git could not read the checkout, so the condition is not shown cleared and an open line stays
         if state == "clean" and behind:
@@ -560,7 +559,7 @@ class Io:
 
     def own_comments(self, n: int) -> tuple[list[dict], str]:
         """(comments, error): story n's comments by the repo's own people, oldest first, from every page."""
-        return cmd_dispatch.own_comments(self.gh, self.slug, n)
+        return claims.own_comments(self.gh, self.slug, n)
 
     def held_finding(self, n: int) -> str:
         """The finding in story n's latest held comment, or '' when it has none. Only the repo's own people are read, since the text goes into a builder's brief.

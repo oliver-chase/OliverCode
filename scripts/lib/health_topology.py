@@ -15,7 +15,7 @@ from pathlib import Path
 from lib import gitfiles
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.health_report import row
-from lib.storage import Problem
+from lib.repo_state import Problem
 from lib.local_config import claude_dir as _claude_dir
 
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024

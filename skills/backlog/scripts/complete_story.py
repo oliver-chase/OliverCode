@@ -20,7 +20,7 @@ from lib import gh_budget, gitfiles  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
-from lib import cmd_dispatch, placement  # noqa: E402
+from lib import claims, placement  # noqa: E402
 import board_rest  # noqa: E402
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
@@ -53,7 +53,7 @@ def closed_by_script(comments) -> bool:
 
 def fetch(repo, story, runner):
     """The bodies of the story's comments by the repo's own people, and its body, read through REST. Raises RuntimeError on a failed read."""
-    comments, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), repo, story)  # drops the `api` word own_comments adds
+    comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, story)  # drops the `api` word own_comments adds
     if why:
         raise RuntimeError(" ".join(why.split()))  # one line, as call reports a failure
     return [c["body"] for c in comments], call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"])

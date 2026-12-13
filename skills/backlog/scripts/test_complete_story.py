@@ -528,11 +528,11 @@ class CloseEpics(unittest.TestCase):
             self.calls.clear()
             with unittest.mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}), \
                     unittest.mock.patch.object(maintain, "OC_ROOT", engine), unittest.mock.patch.object(maintain.intake, "OC_ROOT", engine), \
-                    unittest.mock.patch.object(maintain, "_repos", return_value=[mine, fork]), \
+                    unittest.mock.patch.object(maintain.repo_state, "fleet_repos", return_value=[mine, fork]), \
                     unittest.mock.patch.object(maintain.repo_repair, "adopted", return_value=[mine, private]), \
                     unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", REAL_ORIGIN), \
                     unittest.mock.patch.object(cs, "gh_api", self.runner), unittest.mock.patch("sys.stdout", io.StringIO()):
-                self.assertEqual([], maintain.check_epics(None, True))
+                self.assertEqual([], maintain.check_epics(unittest.mock.Mock(), True))
             return [c.split("repos/")[1].split("/issues")[0] for c in self.calls if "issues?state=open" in c]
 
         self.assertEqual(["o/r", "o/private"], daily())

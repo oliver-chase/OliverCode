@@ -131,7 +131,7 @@ def looked(fn, *args, **kwargs):
 
 def fake_health(*rows):
     """A stand-in for cmd_health.health_results that returns the given (level, text) rows in one section."""
-    from lib.storage import Problem
+    from lib.repo_state import Problem
     return lambda **_: [("", [Problem("", text, level=level) for level, text in rows])]
 
 

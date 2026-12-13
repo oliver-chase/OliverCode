@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 try:
@@ -92,6 +93,58 @@ def skipped(name: str, repo_path: Path | str) -> bool:
         _said.add(str(repo_path))
         print(f"  skip {name}: {state} on GitHub")
     return True
+
+
+def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
+    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
+    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
+    if fetch:
+        gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
+    behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
+    if behind.returncode:
+        return 0, "unknown"
+    if gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).stdout.strip() != branch:
+        state = "off main"
+    elif gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=60).stdout.strip():
+        state = "edited"
+    elif gitfiles.run(root, "rev-list", "--count", f"origin/{branch}..HEAD", timeout=60).stdout.strip() != "0":
+        state = "diverged"
+    else:
+        state = "clean"
+    return int(behind.stdout.strip() or 0), state
+
+
+@dataclass
+class Problem:
+    step: str
+    text: str
+    fixable: bool = False
+    fixed: bool = False
+    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem
+    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed
+    level: str = "FAIL"  # health: FAIL, WARN, OK, INFO or EXCEPTION. The text is the cause, with no repo name in it
+    repo: str = ""  # health: the repo the cause is found in
+    path: str = ""  # health: that repo's folder, which `fix` names
+    fix: str = ""  # health: what to run
+
+
+def repos(root: Path) -> list[Path]:
+    """Every repo directly under `root`: not a reserved `_...` folder, holding a `.git` folder."""
+    if not root.is_dir():
+        return []
+    return [p for p in sorted(root.iterdir())
+            if not p.name.startswith("_") and (p / ".git").is_dir()]
+
+
+def fleet_repos(root: Path) -> list[Path]:
+    """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an archived repo."""
+    from lib import hygiene  # late: run as a script, this file has no `lib` package for hygiene to import gitfiles from
+    found = repos(root)
+    if root.is_dir():
+        have = {p.resolve() for p in found}
+        found += [p for p in sorted(root.iterdir()) if p.resolve() not in have
+                  and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
+    return [p for p in found if not skipped(p.name, p)]
 
 
 if __name__ == "__main__":

@@ -287,15 +287,3 @@ def live_claim(slug: str, n: int, story: dict, now: float) -> str:
     reply = subprocess.CompletedProcess([], 0, lines, "")
     status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
     return ("" if status == "free" else status) or read_claim(slug, n, now)
-
-
-def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
-    """(comments, error): story n's comments by the repo's own people, oldest first, from every page over REST (#1627)."""
-    done = runner(["api", f"repos/{slug}/issues/{n}/comments", "--paginate", "--slurp"])
-    if done.returncode != 0:
-        return [], (done.stderr or done.stdout or "gh failed").strip()
-    try:
-        pages = json.loads(done.stdout or "[]")
-    except ValueError:
-        return [], "GitHub sent unreadable comments"
-    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict) and own_people(c)], ""

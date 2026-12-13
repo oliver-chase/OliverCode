@@ -9,7 +9,7 @@ from __future__ import annotations
 import shlex
 from collections import Counter
 
-from lib.storage import Problem
+from lib.repo_state import Problem
 
 Section = tuple[str, list[Problem]]  # a title and the rows its checks returned
 

@@ -148,18 +148,10 @@ def checkouts(base: Path):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (here_path / d).is_symlink()]
 
 
-def repos(cfg: Config) -> list[Path]:
-    """Every repo directly under cfg.root: not a reserved `_...` folder, holding a `.git` folder."""
-    if not cfg.root.is_dir():
-        return []
-    return [p for p in sorted(cfg.root.iterdir())
-            if not p.name.startswith("_") and (p / ".git").is_dir()]
-
-
 def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:
     """(worktree, owning repo) for every linked worktree git knows about, wherever it sits (including /tmp)."""
     found = []
-    for repo in repos(cfg):
+    for repo in repo_state.repos(cfg.root):
         for line in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=30).stdout.splitlines():
             if line.startswith("worktree "):
                 path = Path(line[9:])
@@ -421,11 +413,9 @@ def sweeps(wt: Worktree, swept: set[Path]) -> bool:
     return bool(CLOSED_BRANCH.fullmatch(wt.branch or "")) and wt.common in swept
 
 
-def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
-    """What happens to each worktree `sweeps` leaves and why, then the merged origin branches."""
-    from lib import maintain
-    cfg = cfg or config()
-    swept, lines = maintain.swept_repos(cfg), []
+def clean(swept: set[Path], cfg: Config | None = None, apply: bool = False) -> list[str]:
+    """What happens to each worktree `sweeps` leaves, in the repos outside `swept`, and why, then the merged origin branches."""
+    cfg, lines = cfg or config(), []
     for wt in list(worktrees(cfg)):
         if sweeps(wt, swept):
             continue
@@ -584,7 +574,7 @@ def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]
     deleted on origin. Any other branch is someone's own and is never listed, and a branch a worktree has checked out is never touched."""
     cfg = cfg or config()
     lines = []
-    for repo in repos(cfg):
+    for repo in repo_state.repos(cfg.root):
         if apply and gitfiles.run(repo, "fetch", "--prune", "--quiet", "origin", timeout=30).returncode != 0:
             lines.append(f"FAILED {repo.name}: could not fetch origin, so no remote branch was checked")
             continue

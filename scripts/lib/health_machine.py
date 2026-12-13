@@ -15,7 +15,7 @@ from pathlib import Path
 from lib import launchd, process_table
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, python_version
 from lib.health_report import row
-from lib.storage import Problem
+from lib.repo_state import Problem
 from lib.health_standards import install_linked
 from lib.local_config import OC_ROOT
 

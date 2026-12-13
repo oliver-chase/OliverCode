@@ -11,7 +11,9 @@ import time
 from pathlib import Path
 
 from lib import agent_loop, cmd_owner, failure_log, placement, run_scope, storage
-from lib.storage import Problem, names, remove_temp, sweep, unchanged_since
+from lib import repo_state
+from lib.repo_state import Problem
+from lib.storage import names, remove_temp, sweep, unchanged_since
 
 
 def _gone(paths: list[Path], what: str) -> tuple[list[Path], str]:
@@ -152,11 +154,10 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     if real:
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()
-        from lib.maintain import _repos  # lazy: maintain imports this module
         if fix and (dropped := cmd_owner.compact()):
             text = f"{dropped} owner queue line(s) of closed questions dropped"
             found.append(Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text))
-        found += [*storage.prune(fix, home / "land", cfg.worktrees, _repos(cfg)),
+        found += [*storage.prune(fix, home / "land", cfg.worktrees, repo_state.fleet_repos(cfg.root)),
                   *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last
     return found
 

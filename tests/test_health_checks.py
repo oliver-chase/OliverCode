@@ -24,7 +24,7 @@ from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
 from lib import limits  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import row  # noqa: E402
-from lib.storage import Problem  # noqa: E402
+from lib.repo_state import Problem  # noqa: E402
 
 
 class HealthBase(unittest.TestCase):

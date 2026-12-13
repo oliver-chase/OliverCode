@@ -11,9 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import gitfiles, update_state
+from lib import gitfiles, repo_state
 from lib.local_config import OC_ROOT, private_repos
-from lib import gitfiles
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")  # the tools that change a file
 
@@ -87,41 +86,22 @@ def ahead_refusal(root: Path) -> str:
     head = gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=30).stdout or ""
     if head.strip() != gitfiles.default_branch(root):  # a story branch is ahead by design
         return ""
-    commits = update_state.ahead_commits(root)
+    commits = gitfiles.ahead_commits(root)
     if not commits:
         return ""
-    behind = int(gitfiles.run(root, "rev-list", "--count", f"HEAD..{update_state.upstream(root)}", timeout=30).stdout.strip() or 0)
+    behind = int(gitfiles.run(root, "rev-list", "--count", f"HEAD..{gitfiles.upstream(root)}", timeout=30).stdout.strip() or 0)
     diverged = f" and trails it by {behind}, so a merged fix cannot reach it and the old hooks keep running (#823)" if behind else ""
-    up = update_state.upstream(root)
+    up = gitfiles.upstream(root)
     held = "; ".join(commits)
     return (f"{root.name} holds {len(commits)} commit(s) that {up} lacks{diverged}: {held}. "
-            f"Run `{update_state.ahead_fix(root)}` to move them to a local branch "
+            f"Run `{gitfiles.ahead_fix(root)}` to move them to a local branch "
             f"and leave the checkout level with {up}")
-
-
-def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
-    """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
-    a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
-    if fetch:
-        gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
-    behind = gitfiles.run(root, "rev-list", "--count", f"HEAD..origin/{branch}", timeout=60)
-    if behind.returncode:
-        return 0, "unknown"
-    if gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).stdout.strip() != branch:
-        state = "off main"
-    elif gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=60).stdout.strip():
-        state = "edited"
-    elif gitfiles.run(root, "rev-list", "--count", f"origin/{branch}..HEAD", timeout=60).stdout.strip() != "0":
-        state = "diverged"
-    else:
-        state = "clean"
-    return int(behind.stdout.strip() or 0), state
 
 
 def fast_forward(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str, bool]:
     """Fast-forward the checkout to origin/main when it is clean. Returns (commits behind before, state, whether it moved);
     an edited, diverged or off-main checkout is left alone."""
-    behind, state = main_checkout_lag(root, fetch=fetch, branch=branch)
+    behind, state = repo_state.main_checkout_lag(root, fetch=fetch, branch=branch)
     moved = bool(behind) and state == "clean" and gitfiles.run(root, "merge", "-q", "--ff-only", f"origin/{branch}", timeout=60).returncode == 0
     return behind, state, moved
 
@@ -132,7 +112,7 @@ def stale_refusal(root: Path) -> str:
     if (root / ".git").is_file():  # a story worktree sits off main by design and is never the installed checkout
         return ""
     branch = gitfiles.default_branch(root)  # the install's own branch: staging for an engineBranch owner (#2599)
-    behind, state = main_checkout_lag(root, branch=branch)
+    behind, state = repo_state.main_checkout_lag(root, branch=branch)
     if not behind or state in ("clean", "unknown", "diverged"):
         return ""
     head = f"{root.name} trails origin/{branch} by {behind} commit(s) and is {state}, so it cannot fast-forward and the merged fixes are not live. "

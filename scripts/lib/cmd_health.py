@@ -12,7 +12,7 @@ from lib.health_checks import _check_health_settings as _check_install_settings 
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_report import Section, print_report, row
-from lib.storage import Problem
+from lib.repo_state import Problem
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
     _check_branch_rules, _check_gh_auth, _check_gh_version, _check_oversized_tracked,

@@ -392,9 +392,9 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
 def command_clean(apply: bool) -> int:
     """`olivercode clean [--apply]`: clear closed stories and merged worktrees."""
     from lib import maintain, placement
-    lines = [x for repo in sorted(maintain.swept_repos(placement.config()))
-             for x in placement.sweep(repo, apply)]
-    lines += placement.clean(apply=apply) + rebuild_stale_hooks(apply)
+    swept = maintain.swept_repos(placement.config())
+    lines = [x for repo in sorted(swept) for x in placement.sweep(repo, apply)]
+    lines += placement.clean(swept, apply=apply) + rebuild_stale_hooks(apply)
     print("\n".join(lines) if lines else "No linked worktrees found.")
     return 1 if any(line.startswith("FAILED") for line in lines) else 0
 

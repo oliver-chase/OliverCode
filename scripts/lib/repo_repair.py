@@ -46,9 +46,8 @@ def handles(health_failure: str) -> bool:
 
 def adopted(cfg) -> list[Path]:
     """Each adopted repo under repoRoot or in privateRepos, once. Archived and other-device repos are left out, and so is OliverCode's own checkout."""
-    from lib import maintain
     found, seen = [], set()
-    for path in [*local_config.private_repos().values(), *maintain._repos(cfg)]:
+    for path in [*local_config.private_repos().values(), *repo_state.fleet_repos(cfg.root)]:
         key = path.resolve()
         if key in seen or key == local_config.OC_ROOT.resolve() or not (path / ".git").exists() or not (path / STANDARDS_FILE).is_file():
             continue
@@ -104,9 +103,8 @@ def _incoming_losses(path: Path, target: str) -> list[str]:
 def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
     """Move a clean checkout on its default branch to origin's, or with no fix only say how far behind it is. True when it is held
     because the incoming hooks would drop a check or cannot be compared."""
-    from lib import maintain
     branch = gitfiles.default_branch(path)
-    behind, state = maintain.main_checkout_lag(path, fetch=True, branch=branch)
+    behind, state = repo_state.main_checkout_lag(path, fetch=True, branch=branch)
     if not behind:
         return False
     lag = f"{path.name} is {behind} commit(s) behind origin/{branch}"
@@ -282,8 +280,7 @@ def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list, templ
 
 
 def _problem(text: str, fixable: bool = False, fixed: bool = False):
-    from lib import maintain
-    return maintain.Problem(STEP, text, fixable=fixable, fixed=fixed)
+    return repo_state.Problem(STEP, text, fixable=fixable, fixed=fixed)
 
 
 def check(cfg, fix: bool) -> list:
