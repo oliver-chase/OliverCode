@@ -87,7 +87,7 @@ class CheckRepo(ScratchCheck):
         self.add("scripts/lib/gh_budget.py", 'subprocess.run(["gh", "api", "x"])\n')  # the door itself
         self.add("scripts/lib/new.py", 'done = subprocess.run(["gh", "api", "x"])\n')
         self.add("scripts/lib/queued.py", 'gh_budget.enqueue(["gh", "api", "x"])\n')
-        self.add("scripts/lib/cli.py", 'run(["gh", "--version"])\n')  # in the baseline
+        self.add("skills/audit/scripts/done_check.py", 'run(["gh", "--version"])\n')  # in the baseline
         self.add("core/hooks/gates/new.sh", 'gh api "repos/$repo"\n')
         self.add("core/hooks/gates/through_door.sh", 'olivercode gh-limit run -- gh api "repos/$repo"\n')
         self.add("scripts/first_run_check.sh", 'newuser gh api user\n')  # exempt for good

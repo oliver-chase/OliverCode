@@ -88,8 +88,6 @@ GH_NOT_A_CALL = ("enqueue(", "sends_a_write(", "record_if_write(")
 GH_SHELL = re.compile(r"(?:^|[\s($`|&;])gh\s+(?:api|pr|issue|auth|repo|project|run|release|search|--version)\b")
 # The files that still call gh themselves; each stage that moves a caller to gh_budget.run removes its files.
 DIRECT_GH_BASELINE = {
-    "scripts/hooks/status_hint.py", "scripts/lib/cli.py", "scripts/lib/health_checks.py",
-    "scripts/lib/health_topology.py", "scripts/lib/placement.py", "scripts/lib/repo_state.py", "scripts/lib/report_days.py",
     "skills/audit/scripts/done_check.py", "skills/audit/scripts/findings.py",
     "core/hooks/gates/commit-msg.sh", "core/hooks/gates/owner-identifiers.sh"}
 # It runs gh as a new user in a new HOME to test the real tool, so it stays.

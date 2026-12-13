@@ -35,10 +35,11 @@ def run_update(clone, install=None):
     def fake_run(argv, **kwargs):
         if argv[0] == "git":
             return real_run(argv, **kwargs)
-        ran.append(argv[-1])
+        if argv[0] != "gh":
+            ran.append(argv[-1])
         if install and argv[-1] == "install":
             install(clone)
-        return mock.Mock(returncode=0)
+        return mock.Mock(returncode=0, stdout="", stderr="")
     with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
         code, out = quiet(update_state.command_update, clone)
     return code, out, ran

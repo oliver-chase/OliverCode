@@ -81,10 +81,7 @@ def story_title(item: dict) -> str:
     slug = re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))
     if not slug or gh_budget.refusal("rest"):
         return ""
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{slug[1]}/issues/{item['story']}", "--jq", ".title"], capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
+    done = gh_budget.run(["api", f"repos/{slug[1]}/issues/{item['story']}", "--jq", ".title"], timeout=2)
     return done.stdout.strip() if done.returncode == 0 else ""
 
 

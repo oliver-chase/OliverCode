@@ -108,10 +108,11 @@ def blocked_until(resource: str = "", state: dict | None = None) -> float:
 
 
 def _guard():
-    """The gh_guard module. The drain and the replay job load this module without the hooks on the path."""
-    hooks = str(Path(__file__).resolve().parents[1] / "hooks")
-    if hooks not in sys.path:
-        sys.path.append(hooks)
+    """The gh_guard module. The drain, the replay job and repo_state run as a script load this module without the hooks on the path."""
+    scripts = Path(__file__).resolve().parents[1]
+    for folder in (scripts / "hooks", scripts):  # the hook, and `lib` for a module run as a script from scripts/lib
+        if str(folder) not in sys.path:
+            sys.path.append(str(folder))
     import gh_guard
     return gh_guard
 
@@ -267,10 +268,10 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
 def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None,
         input: str | None = None) -> subprocess.CompletedProcess:
     """The one runner of `gh ARGS`, with `input` on its stdin. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
-    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), and nothing is recorded.
+    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), or while the per-minute call cap is full, and nothing is recorded.
     Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
     if refuse:
-        if why := refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql"):
+        if why := refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql") or reserve_call():
             return subprocess.CompletedProcess(args, 1, "", why)
     elif lane is not None:
         record_if_write(["gh", *args], lane)

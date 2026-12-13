@@ -6,12 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import json
-import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import claims, failure_log, figures, intake, local_config, saved_state, status_rows, usage_sessions
+from lib import claims, failure_log, figures, gh_budget, intake, local_config, saved_state, status_rows, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -21,12 +20,8 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
     if not slugs:
         return None
     q = f"is:issue {' '.join(f'repo:{s}' for s in slugs)} {query}"
-    cmd = ["gh", "api", "-X", "GET", "search/issues", "--jq", ".total_count", "-f", f"q={q}"]
-    out = None
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-    ok = out and out.returncode == 0 and out.stdout.strip().isdigit()
-    return int(out.stdout.strip()) if ok else None
+    out = gh_budget.run(["api", "-X", "GET", "search/issues", "--jq", ".total_count", "-f", f"q={q}"])
+    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
 def repair_issues(slug: str, since: str) -> list[dict] | None:
     """SLUG's issues made on or after the day SINCE, as {number, made, repairs}: repairs are the stories their Repairs line names. None when gh cannot answer."""
     got = claims.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .body // \"\"] | @json",

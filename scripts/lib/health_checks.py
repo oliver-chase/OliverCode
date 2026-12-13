@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from lib import failure_log, gitfiles, placement, run_scope, saved_state
+from lib import failure_log, gh_budget, gitfiles, placement, run_scope, saved_state
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
 from lib.local_config import OC_ROOT, design_file, is_maintainer, setting, temporary
@@ -281,7 +281,6 @@ def _advise_validation_turns() -> list[Problem]:
     stayed under the core count, over half the points left) or was overloaded (the
     load stayed over the core count or under half the points left), and the number
     to set. An unpinned limit has no row."""
-    from lib import gh_budget  # noqa: PLC0415
     day = time.time() - 7 * 86400
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(day))
     rows = [r for r in failure_log.run_log_rows()
@@ -482,10 +481,7 @@ def _check_git_identity() -> list[Problem]:
     git_email = gitfiles.out(OC_ROOT, "config", "user.email").strip()
     if not git_name or not git_email:
         return [row("INFO", "commits will fall back to the operating-system account name; set both git config user.name and user.email")]
-    try:
-        result = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    result = gh_budget.run(["api", "user", "--jq", ".login"], timeout=5)
     login = result.stdout.strip()
     if result.returncode == 0 and git_name.lower() != login.lower():
         return [row("INFO", f"git user.name is '{git_name}' but the signed-in GitHub account is '{login}'; set git config user.name to match")]

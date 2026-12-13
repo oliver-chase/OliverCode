@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from lib import gitfiles, saved_state
+    from lib import gh_budget, gitfiles, saved_state
     from lib.local_config import OC_ROOT, load_local
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
+    import gh_budget  # type: ignore[no-redef]
     import gitfiles  # type: ignore[no-redef]
     import saved_state  # type: ignore[no-redef]
     from local_config import OC_ROOT, load_local  # type: ignore[no-redef]
@@ -37,7 +38,7 @@ WORKTREES = "_worktrees.noindex"
 
 
 def _gh(args: list[str]) -> tuple[int, str]:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=3)
+    done = gh_budget.run(args, timeout=3)
     return done.returncode, done.stdout
 
 
@@ -183,13 +184,9 @@ def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
     """The repo's GitHub visibility as ("public" | "private", reason). Anything unreadable is public, the stricter variant, which runs the PII gate."""
     if not slug:
         return "public", "the repo has no origin remote"
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{slug[0]}/{slug[1]}", "--jq", ".visibility"],
-                              capture_output=True, text=True, timeout=30)
-        if done.returncode == 0 and done.stdout.strip():
-            return ("public" if done.stdout.strip() == "public" else "private"), ""
-    except (OSError, subprocess.SubprocessError):
-        pass
+    done = gh_budget.run(["api", f"repos/{slug[0]}/{slug[1]}", "--jq", ".visibility"])
+    if done.returncode == 0 and done.stdout.strip():
+        return ("public" if done.stdout.strip() == "public" else "private"), ""
     return "public", "gh could not read the repo's visibility"
 
 

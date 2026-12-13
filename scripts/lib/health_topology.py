@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from lib import gitfiles
+from lib import gh_budget, gitfiles
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.health_report import row
 from lib.repo_state import Problem
@@ -22,7 +22,7 @@ GITHUB_FILE_LIMIT = 100 * 1024 * 1024
 
 
 def _gh_auth_status() -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=30)
+    return gh_budget.run(["auth", "status"], lane=None, timeout=30)
 
 
 def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:

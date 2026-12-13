@@ -216,6 +216,14 @@ class TestCallCap(Isolated):
             self.assertEqual(["", ""], [gh_budget.reserve_call(now=now) for _ in range(2)])
             self.assertIn("Try again in 60 seconds", gh_budget.reserve_call(now=now))
 
+    def test_a_refusing_run_past_the_cap_starts_no_gh(self):
+        with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 1), mock.patch.object(gh_budget.subprocess, "run") as ran:
+            gh_budget.reserve_call()
+            done = gh_budget.run(["api", "x"], refuse=True)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("Try again in", done.stderr)
+        ran.assert_not_called()
+
     def test_the_guard_refuses_a_gh_call_past_the_cap(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_CALLS_PER_MINUTE": "1"}):
             first = self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}})

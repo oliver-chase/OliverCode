@@ -477,14 +477,10 @@ def _open_pr(repo: Path, name: str) -> bool:
     """True when an open pull request has this branch as its head, or when GitHub cannot say, so the branch stays. The REST call
     spends no GraphQL points, and a hit per-minute call cap counts as cannot say."""
     slug = repo_state.origin(repo, timeout=30)
-    if not slug or gh_budget.reserve_call():  # reserve_call counts a call, so test slug first; it returns '' when the call may go ahead
+    if not slug:
         return True
     head = quote(f"{slug.split('/')[0]}:{name}")
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{slug}/pulls?state=open&head={head}", "--jq", "length"],
-                              capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return True
+    done = gh_budget.run(["api", f"repos/{slug}/pulls?state=open&head={head}", "--jq", "length"], refuse=True)
     count = done.stdout.strip()
     return done.returncode != 0 or not count.isdigit() or int(count) > 0
 
