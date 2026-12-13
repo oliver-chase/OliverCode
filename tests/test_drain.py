@@ -235,7 +235,7 @@ class DrainCase(Patched):
         io.land = lambda wt, n: io.saved.add(n) or (False, f"{drain_io.REFUSED} rebase-conflict")
         self.run_drain(io)
         self.assertEqual([1, 1], io.started)
-        self.assertEqual(([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
+        self.assertEqual(([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} rebase-conflict")], [1], [1]), (io.comments, io.kept, io.released))  # the stop released its claim, so no second release comment is posted
         self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
@@ -362,7 +362,7 @@ class DrainCase(Patched):
         for name, io, started, blocked, sessions, said in (
                 ("no validation", having(FakeIo([issue(1)], cap=1), no_validation=True), [], [1], 0, ("Fix: add scripts/validate.sh",)),
                 ("a reason a restart cannot fix", FakeIo([issue(1)], cap=1, builds={1: [fatal]}), [1], [1], 1, ("nothing checked the result",)),
-                ("the usage limit", FakeIo([issue(1), issue(2)], cap=1, builds={1: [limit]}), [1], [], 1, ("usage limit", "Drain stopped for the usage limit")),
+                ("the usage limit", FakeIo([issue(1), issue(2)], cap=1, builds={1: [limit]}), [1], [1], 1, ("usage limit", "Drain stopped for the usage limit")),
                 ("a mate landed under a lead", having(FakeIo([issue(1)]), leads={1: ("0123456789ab", "Fix the thing (#976)")}), [], [1], 0, ("Fix the thing (#976)",)),
                 ("a push the repo refused", having(FakeIo([issue(1)], land_ok=False), land=lambda wt, n: (False, "RESULT push-failed")), [1], [1], 1, ("push-failed",))):
             with self.subTest(name):
@@ -412,6 +412,14 @@ class DrainCase(Patched):
         _, out, _ = self.run_drain(io, st)
         self.assertEqual([1], io.started)
         self.assertIn("cap was reached", out.lower())
+
+    def test_ten_different_stories_stopped_with_none_landed_end_the_run_and_a_landing_keeps_it_going(self):
+        fail = [{"done": False, "reason": "claude exited 1"}] * 2
+        for landed, started in ((False, 10), (True, 12)):
+            io = FakeIo([issue(n) for n in range(1, 13)], cap=1, builds={n: [dict(b) for b in fail] for n in range(1, 13) if not (landed and n == 1)})
+            _, out, st = self.run_drain(io)
+            self.assertEqual(started, len(set(io.started)), landed)
+            self.assertEqual(not landed, cmd_headsdown.STOPS_REACHED in out + cmd_drain.run_end_reason(io, st, 0), landed)
 
     def test_a_story_whose_rounds_changed_nothing_waits_for_the_owner_with_the_builders_reply(self):  # #1531
         idle = {"done": False, "stuck": True, "idle": True, "reason": "Stuck: rounds 1 and 2 changed nothing.", "summary": "I cannot meet scenario 2."}
@@ -603,9 +611,9 @@ class DrainCase(Patched):
         built = {"done": False, "stuck": True, "no_commit": True, "reason": "no commit", "summary": report}
         for verdict, refuse, closed, saved, cards, said in (
                 ({"verdict": "pass", "text": "PASS"}, "", [1], set(), None, ""),
-                ({"verdict": "findings", "text": "Scenario B has no run output"}, "", [], {1}, None, "Unproven:\nScenario B has no run output"),
-                ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Backlog"})], "holds a commit"),
-                ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), None, "reader failed")):
+                ({"verdict": "findings", "text": "Scenario B has no run output"}, "", [], {1}, [(1, {"status": "Backlog"})], "Unproven:\nScenario B has no run output"),
+                ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Ready"}), (1, {"status": "Backlog"})], "holds a commit"),
+                ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), [(1, {"status": "Ready"})], "reader failed")):
             with self.subTest(verdict=verdict["verdict"], refuse=refuse):
                 io = FakeIo([issue(1)], builds={1: [dict(built)] * 2})  # a findings verdict gives the builder one more round (#1957)
                 io.verdict, io.refuse_close = verdict, refuse
@@ -1422,7 +1430,7 @@ class StaleCode(DrainStubs):
         io.build = mock.Mock(side_effect=drain_io.CommandGone(GONE_LINE))
         st = state()
         code, _ = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
-        self.assertEqual((0, 1, []), (code, io.build.call_count, st["blocked"]))
+        self.assertEqual((0, 1, [1], []), (code, io.build.call_count, st["blocked"], drain_story.blamed(st)))
         self.assertEqual(([1], [1]), (io.kept, io.released))
         self.notify.assert_called_once()
         self.assertIn("no longer exists", self.notify.call_args.args[0])
@@ -1435,7 +1443,7 @@ class StaleCode(DrainStubs):
         st = state()
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # the pass a queued story earns neither builds nor notifies again
-        self.assertEqual(([1, 2], [], [1, 2]), (sorted(io.started), st["blocked"], sorted(io.kept)))
+        self.assertEqual(([1, 2], [1, 2], [], [1, 2]), (sorted(io.started), sorted(st["blocked"]), drain_story.blamed(st), sorted(io.kept)))
         self.assertEqual([1, 2], sorted(io.released))
         self.notify.assert_called_once()
 
@@ -1713,7 +1721,7 @@ class NotTheStorysFailure(DrainStubs):
         st = state()
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
-        self.assertEqual(([1, 2], [2], [], [1]), (io.started, io.closed, st["blocked"], io.kept))
+        self.assertEqual(([1, 2], [2], [1], [1]), (io.started, io.closed, st["blocked"], io.kept))  # held for the base, and counted with the stops that blame no story
         self.assertEqual([1], [n for n, _ in io.comments])
         self.assertEqual([], told(self.notify))
         self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
@@ -1725,7 +1733,7 @@ class NotTheStorysFailure(DrainStubs):
         io.land = mock.Mock(side_effect=drain_io.BaseFails(BROKEN))
         st = state()
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
-        self.assertEqual(([1], [], [1], [1]), (io.started, st["blocked"], io.kept, io.released))
+        self.assertEqual(([1], [1], [1], [1]), (io.started, st["blocked"], io.kept, io.released))
         self.assertIn(BROKEN, io.comments[0][1])
         self.notify.assert_not_called()
 

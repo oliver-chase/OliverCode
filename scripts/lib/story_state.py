@@ -38,13 +38,6 @@ class Stop(NamedTuple):
     text: str = ""  # the words the story's comment and the stopped row carry
 
 
-def stop_from(text: str, next: str) -> Stop:
-    """A Stop for a callers' free text, until each caller names its reason.
-    shortcut: only the two refusals are told apart and the rest read as end-or-cap, upgrade as each caller names its own reason."""
-    reason = "refused-landing" if text.startswith("Landing refused") else "close-refused" if text.startswith("Close refused") else "end-or-cap"
-    return Stop(reason, next, text)
-
-
 def hold(io, n: int) -> None:
     """The writes of a move to claimed: the local claim, then the claim comment, or the card's move to In Progress while REST is held or the drain is at its write share."""
     now = time.time()
@@ -82,10 +75,11 @@ def release(io, n: int) -> bool:
     return not why
 
 
-def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "") -> bool | None:
+def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None) -> bool | None:
     """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move from a held state to open or
-    closed ends it and returns whether the release comment was posted. A move to stopped writes the stopped row, then the comment NOTE when given,
-    then the card: Backlog while the reader or the owner acts next, else Ready."""
+    closed ends it and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
+    stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
+    (Backlog while the reader or the owner acts next, else Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")
@@ -98,7 +92,15 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
         raise NotImplementedError(f"the move to {to} is written by its caller until its stage moves it here")
     if reason not in REASONS or next not in NEXT:
         raise ValueError(f"a stop names a reason of {REASONS} and a next of {NEXT}, not {reason!r} and {next!r}")
-    io.stopped(n, Stop(reason, next, text))
-    if note:
-        io.comment(n, note)
-    io.set_card(n, {"status": "Backlog" if next in ("reader", "owner") else "Ready"})
+    if n not in io.blocked:
+        io.blocked.append(n)
+    try:
+        io.stopped(n, Stop(reason, next, text))
+        io.comment(n, note or text)
+        if next == "owner" and owner:
+            io.queue_owner(n, owner)
+    finally:
+        io.set_card(n, {"status": "Backlog" if next in ("reader", "owner") else "Ready"})
+        if next != "builder" and n in io.claimed_at:
+            io.release(n)
+    return False

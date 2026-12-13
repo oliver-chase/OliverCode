@@ -64,6 +64,8 @@ ALL_DONE = "Every repo is done."
 TIME_REACHED = "The time was reached."
 CAP_REACHED = "The spending cap was reached."
 STOPPED = "The run was told to stop."
+STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
+STOPS_REACHED = f"{STOP_LIMIT} stories stopped and none landed."
 HELD = "another run holds it"
 NO_PROGRESS = "its last two drains in a row landed nothing"
 ENDING = "the run is ending, so no drain starts"
@@ -450,8 +452,12 @@ def check_end(io, record: dict, counted: set) -> None:
         failure_log.write_private(end_path(), _stamp(io.now()))
         print(f"{CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({figures.PRICE_NOTE}).")
     if not record["why"]:
+        out = sum(repo["stopped"] for repo in record["repos"]) >= STOP_LIMIT and not any(repo["landed"] for repo in record["repos"])
         record["why"] = (CAP_REACHED if record["cap_reached"] else STOPPED if stop_path().exists()
-                         else TIME_REACHED if record["until"] and io.now() >= record["until"] else "")
+                         else TIME_REACHED if record["until"] and io.now() >= record["until"] else STOPS_REACHED if out else "")
+        if record["why"] == STOPS_REACHED:  # each drain ends at once, as at the cap
+            failure_log.write_private(end_path(), _stamp(io.now()))
+            print(STOPS_REACHED)
 
 
 def may_review(io, record: dict, counted: set, pause: str, answered: bool = False) -> bool:

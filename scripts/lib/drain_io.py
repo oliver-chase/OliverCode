@@ -20,7 +20,7 @@ from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_la
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
-from lib.story_state import Stop, Story, move, stop_from
+from lib.story_state import Stop, Story, move
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 from lib import placement
@@ -157,7 +157,7 @@ class Io:
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
-        self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records
+        self.blocked: list[int] = []  # the stories this run stopped, which the drain's state shares
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit
         self.fixes: dict[int, str] = {}  # story number -> the base's failing line it carries, so that failure counts as its own
@@ -811,7 +811,7 @@ class Io:
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
             parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
-            self.stopped(n, stop_from(f"Landing refused: {word}", "reader" if word in parked else "builder"))
+            self.stopped(n, Stop("refused-landing", "reader" if word in parked else "builder", f"Landing refused: {word}"))
             text = ""
             if log := re.search(r"\(log: (.+?)\)", out.stdout):
                 try:  # land prints only the result, so the validation's tail and the gate's refusal are read from its log
@@ -835,7 +835,6 @@ class Io:
     def comment(self, n: int, body: str) -> bool:
         """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it.
         Returns True when it was posted or queued."""
-        self.said[n] = body
         post = ["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"]
         done = self.write(post)
         if done.returncode and (gh_budget.refusal("rest") or gh_budget.is_limit(done.stderr)):
@@ -939,9 +938,9 @@ class Io:
         """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued."""
         batch_project.replay(out=sys.stdout, err=sys.stderr)
 
-    def keep_open(self, n: int, reason: str = "", stop: Stop | None = None) -> None:
-        """After a builder that did not land: reopen the story when something closed it, log its stop and put its card back to Ready. STOP names the reason and who acts next;
-        without it the reason is the last comment, and saved work waits for the reader. An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner."""
+    def keep_open(self, n: int, reason: str, next: str, text: str, owner: dict | None = None, note: str = "") -> bool:
+        """After a builder that did not land: reopen the story when something closed it, then stop it through move for REASON with NEXT acting. An owner-gated story's
+        card goes to Backlog, so it never shows as Ready while it waits on the owner. Returns False, the story's closed value."""
         done = self.gh(["api", f"repos/{self.slug}/issues/{n}"])
         try:
             story = json.loads(done.stdout) if done.returncode == 0 else {}
@@ -949,8 +948,7 @@ class Io:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
-        stop = stop or stop_from(reason or self.said.get(n, ""), "reader" if n in self.saved else "builder")  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
-        move(Story(self, n, "building"), "stopped", "the drain", stop.reason, "owner" if owner_gated(story) else stop.next, stop.text, f"Builder stopped without landing: {reason}" if reason else "")
+        return move(Story(self, n, "building"), "stopped", "the drain", reason, "owner" if owner_gated(story) else next, text, note, owner)
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree

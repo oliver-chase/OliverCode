@@ -21,8 +21,8 @@ from pathlib import Path
 from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_owner, cmd_status, drain_io, figures, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
-from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
-                             limit_stop, past_end, put_back, restart_hold, work_story)
+from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, close_held, finish,
+                             limit_stop, past_end, put_back, restart_hold, stops_out, work_story)
 from lib.drain_story import land_batch
 from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
@@ -130,7 +130,7 @@ def run_end_reason(io, state: dict, code: int) -> str:
            else "The run was interrupted." if code == 130
            else "The run crashed." if sys.exc_info()[0]
            else f"The run stopped: {getattr(io, 'unread', '') or 'the open stories were not read'}." if code
-           else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
+           else f"The run stopped: {stops_out(state)}" if stops_out(state) else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
            else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
            else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
            else "")
@@ -168,7 +168,8 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
     """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
-        attempt(lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n, "open"))
+        why = reasons.get(n, "drain was stopped before the builder landed")
+        attempt(lambda: io.keep_open(n, "end-or-cap", "builder", why, note=f"Builder stopped without landing: {why}"), lambda: io.release(n, "open"))
 
 
 def _stop_signal(mute: bool = False):
@@ -238,6 +239,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     skipped = state["skipped"]  # story number -> the kind of reason the run did not start it
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
+    io.blocked = state["blocked"]  # a stop through move counts its story in the run's state
     hold_waited = False
     hold_end = 0.0  # when the oldest waiting story's batch hold ends
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
@@ -265,7 +267,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if ended and not state.get("end_told"):
             state["end_told"] = True
             say(f"No new story starts. {END_REACHED}")
-        return bool(at_cap(state, say) or ended or state.get("moved") or state.get("gone"))
+        return bool(at_cap(state, say) or stops_out(state, say) or ended or state.get("moved") or state.get("gone"))
 
     def skip_once(n: int, key, why: str, kind: str = "") -> None:
         """Record why the run did not start story `n`, under `kind` for its run-end row, and say the reason once per drain, keyed so a changed cause, such as new blockers, says it again."""
@@ -289,6 +291,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if n in state.setdefault("refused", []) or halted():
             return False
         state["refused"].append(n)
+        if n in state["blocked"]:  # its stop counted, and its retry may land
+            state["blocked"].remove(n)
         state.setdefault("fix", {})[n] = brief
         io.saved.discard(n)
         running[pool.submit(work_story, io, issue, state, enqueue)] = issue
@@ -316,12 +320,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 state.setdefault("waiting", {})[n] = note
             elif status == "blameless":
                 attempt(lambda: put_back(io, state, n, note))
-            else:
-                state["blocked"].append(n)
             if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
-                attempt(lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n))
-            if status != "waits":  # a landed story that waits on the limit keeps its claim until its close
+                attempt(lambda: io.keep_open(n, "refused-landing" if status == "failed" else "crashed", "reader" if n in io.saved else "builder", f"Drain blocked: {why}"))  # saved work waits for a split, and a refused landing for a fix, not a rebuild
+            if status != "waits" and (status not in ("failed", "crashed") or n in io.claimed_at):  # a landed story that waits on the limit keeps its claim until its close, and a stop the reader or owner acts on released it already
                 attempt(lambda: io.release(n, "closed" if status == "closed" else "open"))
 
     def holding() -> bool:
@@ -364,7 +366,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         needs = [i["step"] for i in cmd_owner.open_items()]
         lead = lead or (f"Needs you: {needs[0]}" + (f" and {len(needs) - 1} more." if len(needs) > 1 else "") if needs else "")
         left = open_now - len(running) - len(committed)
-        drain_io.notify(cmd_status.banner(now, began, (len(state["closed"]), len(state["blocked"]), max(0, left)), building, lead))
+        drain_io.notify(cmd_status.banner(now, began, (len(state["closed"]), len(blamed(state)), max(0, left)), building, lead))
 
     drain_io.announcer = announce
 
@@ -385,7 +387,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 closed, used = False, 0
                 n = issue["number"]
                 say(f"Story #{n} crashed: {exc!r}")
-                attempt(lambda: io.comment(n, f"Drain blocked: the worker crashed with {exc!r}."), lambda: io.keep_open(n))  # work_story's finally has released the claim already
+                attempt(lambda: io.keep_open(n, "crashed", "builder", f"Drain blocked: the worker crashed with {exc!r}."))  # work_story's finally has released the claim already
             state["tokens"] += used
             if closed is None:  # committed: its slot is free and the landing queue has the story
                 continue
@@ -396,8 +398,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if closed:
                 state["closed"].append(issue["number"])
                 told_landed(issue["number"])
-            elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base", "waiting")):  # none of these is a failed round
-                state["blocked"].append(issue["number"])
         io.beat([i["number"] for i in running.values()])
 
     try:
@@ -785,7 +785,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
             pace = slowdowns.run_pace(len(state["closed"]), began, slug)
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
-                                landed=len(state["closed"]), stopped=len(state["blocked"]),
+                                landed=len(state["closed"]), stopped=len(blamed(state)),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
@@ -797,7 +797,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                     print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
                 if code != 130 and not sys.exc_info()[0]:  # a stopped or crashed run leaves it to the daily job
                     clear_leftovers(io)
-            landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(state["blocked"]) + len(state.get("base", ()))
+            landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(blamed(state)) + len(state.get("base", ()))
             count = f"{landed} {'story' if landed == 1 else 'stories'} landed.{waiting_line(state)}"
             stops = " ".join(filter(None, (limit_stop(state) if state.get("limited") else "", state.get("capped"))))
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
@@ -806,7 +806,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended += slowdowns.pace_said(pace)
             skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
             if not state.get("handed"):  # the drain on the new code tells the owner when it ends
-                drain_io.notify(cmd_status.banner(time.time(), began, (len(state["closed"]), len(state["blocked"]), len(skipped)), [], f"{ended}{skipped_summary(skipped, repo.name)}"))
+                drain_io.notify(cmd_status.banner(time.time(), began, (len(state["closed"]), len(blamed(state)), len(skipped)), [], f"{ended}{skipped_summary(skipped, repo.name)}"))
         if code == 130:
             run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here
         drain_io.announcer = None

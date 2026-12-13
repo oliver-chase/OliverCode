@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from _support import temp_dir
-from lib import cmd_drain, drain_io
+from lib import cmd_drain, drain_io, story_state
 
 
 OWN = {"author_association": "OWNER"}
@@ -41,6 +41,7 @@ class FakeIo:
         self.refuse_close = ""
         self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, 10
         self.saved = set()  # stories whose card goes to Backlog (#1328, #1531)
+        self.blocked = []  # the stories a stop counted, which drain points at its state's list
         self.stops, self.owner = stops or {}, []  # story number -> the policy stop its builder hit; the owner-queue lines written
         self.closed, self.comments, self.started, self.claims, self.lock = [], [], [], set(), threading.Lock()
         self.active, self.peak_overlap = set(), []
@@ -148,11 +149,12 @@ class FakeIo:
     def fence_failure(self): return getattr(self, "fence", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
-    def keep_open(self, n, reason="", stop=None):
+    def keep_open(self, n, reason, next, text, owner=None, note=""):
         self.kept.append(n)
-        self.kept_reasons.append((n, reason))
-        if stop and stop.next in ("reader", "owner"):  # the real keep_open puts the card in Backlog for these
+        self.kept_reasons.append((n, text))
+        if next in ("reader", "owner"):  # the real keep_open puts the card in Backlog for these
             self.saved.add(n)
+        return story_state.move(story_state.Story(self, n, "building"), "stopped", "the drain", reason, next, text, note, owner)
     def save_work(self, wt, n): return self.saves.get(n, [])
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
     def landed(self, n): return self.already or (n in self.on_main)

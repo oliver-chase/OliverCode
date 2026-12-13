@@ -172,13 +172,19 @@ def landing_line(row: dict, label: str) -> str:
 
 
 CAP_NEXT = "Next: ask the owner before another drain starts."
+STOPS_NEXT = "Next: read the stopped stories' comments and fix what they share, then start the drain again."
+
+
+def cap_next(row: dict) -> str:
+    """The `Next:` line of a run-end row that reached its spending cap, or stopped ten stories with none landed, else ''."""
+    from lib import cmd_headsdown  # it imports this module
+    reason = row.get("reason") or ""
+    return CAP_NEXT if cmd_headsdown.CAP_REACHED in reason else STOPS_NEXT if cmd_headsdown.STOPS_REACHED in reason else ""
 
 
 def cap_text(row: dict) -> str:
-    """' The spending cap was reached. ... Next: ...' for the run-end row of a drain that reached its cap, else ''."""
-    from lib import cmd_headsdown  # it imports this module
-    reason = row.get("reason") or ""
-    return f" {reason} {CAP_NEXT}" if cmd_headsdown.CAP_REACHED in reason else ""
+    """' The spending cap was reached. ... Next: ...' for the run-end row of a drain that reached its cap, or the same with its own next step for ten stopped stories, else ''."""
+    return f" {row['reason']} {step}" if (step := cap_next(row)) else ""
 
 
 def run_end_line(row: dict) -> str:
@@ -247,13 +253,13 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     return rows[start:]
 
 
-def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: bool = False) -> str:
+def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: str = "") -> str:
     """The `Next:` line after a run's end. A run that landed a story and left one to build or retry tells the session to start the drain
     again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
     since it never read the queue. Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
-    never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner."""
+    never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner, and one that stopped ten stories names the step that fixes them. CAPPED is that step's line, or ""."""
     if capped:
-        return CAP_NEXT
+        return capped
     if ended:
         return "Next: start no new run, since this one reached its end time."
     if held:
@@ -286,7 +292,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = {**last, "landed": len(done), "stopped": len(stopped)}
         why = "It logged no run-end row, so no drain finished it."
         limited = held = False
-    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended, bool(cap_text(last)))}"
+    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended, cap_next(last))}"
 
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:

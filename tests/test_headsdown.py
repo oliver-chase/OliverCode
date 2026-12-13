@@ -156,6 +156,8 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("#8 (o/a) landed and stays open: Close refused: no commit.",
                       record["why"])
         self.assertNotIn("#9", record["why"])
+        record = self.run_it(FakeDrains({"a": [(0, 10)]}), repos=self.repos[:1])  # ten stopped and none landed ends the run with its own reason, ahead of the refused stories
+        self.assertEqual((cmd_headsdown.STOPS_REACHED, 10), (record["why"], record["repos"][0]["stopped"]))
 
     def test_the_run_ends_at_its_time_after_the_work_in_progress_with_no_restart(self):
         def late(io):

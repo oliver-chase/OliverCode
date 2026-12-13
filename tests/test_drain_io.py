@@ -445,7 +445,7 @@ class TestRealIo(unittest.TestCase):
                 calls, cfg = [], {"repoOwner": "o"}
                 gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
                 with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged:
-                    self.io.keep_open(9, "claude exited 1")
+                    self.io.keep_open(9, "end-or-cap", "builder", "claude exited 1")
                 logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who)
                 self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
                 self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
@@ -519,7 +519,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual("", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
         with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
-            self.io.keep_open(7, stop=Stop("saved-work", "reader", "Builder stopped without landing, and its work is kept on branch story/7"))
+            self.io.keep_open(7, "saved-work", "reader", "Builder stopped without landing, and its work is kept on branch story/7")
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
     def test_only_a_refusal_no_retry_can_pass_sends_the_card_to_backlog_with_the_gates_text(self):  # #1539
@@ -541,7 +541,7 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual(word == "pushed", landed)
                 self.assertIn(quoted, why)
                 with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
-                    self.io.keep_open(n)
+                    self.io.keep_open(n, "refused-landing", "reader" if n in self.io.saved else "builder", "Drain blocked: x")
                 self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
 
     def test_a_close_that_succeeds_appends_the_landed_row_and_a_refused_close_does_not(self):
@@ -655,7 +655,7 @@ class RunnerWrites(unittest.TestCase):
 
     def keep_open(self):
         with mock.patch.object(drain_io, "backlog_config", lambda repo: {}), mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
-            self.io.keep_open(7)
+            self.io.keep_open(7, "end-or-cap", "builder", "x")
 
     def add_files_area(self):
         with mock.patch.object(drain_io.gitfiles, "tracked_files", return_value=["a.py"]), \
@@ -663,7 +663,7 @@ class RunnerWrites(unittest.TestCase):
             self.assertTrue(self.io.add_files_area({**OWN, "number": 7, "title": "t", "body": "As the owner"}))
 
     def test_a_comment_a_reopen_and_a_body_edit_each_record_one_write_of_the_drains_share(self):
-        for name, act, writes in (("comment", lambda: self.io.comment(7, "x"), 1), ("reopen", self.keep_open, 1), ("body edit and its comment", self.add_files_area, 2)):
+        for name, act, writes in (("comment", lambda: self.io.comment(7, "x"), 1), ("reopen and the stop's comment", self.keep_open, 2), ("body edit and its comment", self.add_files_area, 2)):
             with self.subTest(name):
                 (self.home / "gh-writes.json").unlink(missing_ok=True)
                 del self.sent[:]
@@ -696,8 +696,8 @@ class RunnerWrites(unittest.TestCase):
                 del self.sent[:]
                 self.assertTrue(self.io.comment(7, "x"))
                 self.keep_open()
-                self.assertEqual(2, sum("-X" in args for args in self.sent))
-                self.assertEqual(len(seeded) + 2, len(recorded_writes(self.home)))
+                self.assertEqual(3, sum("-X" in args for args in self.sent))
+                self.assertEqual(len(seeded) + 3, len(recorded_writes(self.home)))
 
     def test_a_queued_comment_records_nothing_until_the_replay_sends_it_in_the_drains_share(self):
         cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})

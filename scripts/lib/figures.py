@@ -31,8 +31,9 @@ STOP_KINDS = (  # (pattern in a stopped row's reason, the reason the heads down 
     (r"drain was stopped", "drain stopped by hand"),
 )
 
-CODE_KINDS = {"close-refused": "close refused", "reader-held": "held by the reader", "idle": "stuck, rounds changed nothing", "usage-limit": "usage limit",
-              "crashed": "builder crashed or timed out"}  # a stopped row's logged code, counted under the same words its pattern gives
+CODE_KINDS = {"reader-held": "held by the reader", "idle": "stuck, rounds changed nothing", "policy-ask": "policy ask", "saved-work": "work saved",
+              "crashed": "builder crashed or timed out", "usage-limit": "usage limit", "not-the-story": "not the story's failure", "close-refused": "close refused",
+              "environment": "environment", "no-validation": "no validation"}  # a stopped row's logged reason; end-or-cap and refused-landing cover several causes, so STOP_KINDS reads their text
 
 
 def epoch(value) -> float:
@@ -127,7 +128,7 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
 
 
 def stop_kind(reason: str, code: str = "") -> str:
-    """The short reason a stopped row is counted under: its logged code's CODE_KINDS entry, else its STOP_KINDS match (older rows have no code), else the first clause of its first line."""
+    """The short reason a stopped row is counted under: its logged code's CODE_KINDS entry, else its STOP_KINDS match (rows from before the code carry none), else the first clause of its first line."""
     if code in CODE_KINDS:
         return CODE_KINDS[code]
     for pattern, kind in STOP_KINDS:
