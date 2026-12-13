@@ -86,3 +86,4 @@ The map and history, the target design and the system size are in `docs/SYSTEM-M
 - Owner data in a shipped file is a finding even when no list of names exists: a person's or business's name, an ID, a color, a motif or a niche written as the default
 - A question about how a job works starts from `docs/SYSTEM-MAP.md` when the target has one, per "The system map" in `references/system.md`
 - Count each voice violation by kind and name the file of every competing writing rule. `python3 $OC/skills/audit/scripts/fleet_check.py` prints each violation it finds and every board difference from `shared/kanban-baseline.json`
+- On an install whose settings name no `engineBranch`, a finding in OliverCode's own code is reported as "run `olivercode update`, and if it stays, report it to the maintainer". File no story and make no fix or rewrite there, even on "audit and fix". The owner's own repos are audited as above.

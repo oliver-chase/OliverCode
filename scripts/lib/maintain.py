@@ -886,6 +886,8 @@ def _hooks_step(problems: list[Problem]) -> str:
 
 
 RESTART_STEP = "maintain restart:"
+OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
+USER_ADVICE = "run `olivercode update`, and if the line stays, report it to the maintainer, since a user's install never edits OliverCode"
 KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
@@ -924,6 +926,9 @@ def _queue_decision(step: str) -> None:
         advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"
     elif "fail the hooks requirement" in step:
         advice = "run each named command, since each is the fix its check names"
+    # shortcut: the repo is matched by its checkout's folder name, when to upgrade: a line that carries the repo's path
+    if name in OWN_CODE_STEPS and step.partition(": ")[2].startswith(f"{OC_ROOT.name}:") and not local_config.setting("engineBranch"):
+        advice = USER_ADVICE
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
         cmd_owner.add("maintain", step, extra={"recommend": advice})
 

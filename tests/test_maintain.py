@@ -163,6 +163,14 @@ class TestPullRequests(Base):
         self.assertEqual(maintain.RECOMMEND["pull requests"], item["recommend"])
         self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
 
+    def test_a_fault_line_in_olivercode_tells_a_user_to_update_and_a_maintainer_or_other_repo_to_edit(self):
+        mine = f"maintain docs: {maintain.OC_ROOT.name}: README.md names a function that is gone"
+        for step, engine, user in [(mine, None, True), (mine, "staging", False), ("maintain docs: other: README.md names a function that is gone", None, False)]:
+            with self.subTest(step=step, engine=engine), mock.patch.object(maintain.local_config, "setting", return_value=engine), \
+                    mock.patch.object(cmd_owner, "items", return_value=[]), mock.patch.object(cmd_owner, "add") as add:
+                maintain._queue_decision(step)
+            self.assertEqual(maintain.USER_ADVICE if user else maintain.RECOMMEND["docs"], add.call_args.kwargs["extra"]["recommend"])
+
     def test_a_fresh_pull_request_is_neither_filed_nor_listed(self):
         rows = [self.pull(12, author="dependabot[bot]", age=6), self.pull(13, age=6)]
         with self.backlog_repo(rows), mock.patch.object(maintain.intake, "file_story") as filed, \
