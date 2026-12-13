@@ -55,8 +55,6 @@ from lib.spend_record import CAP_REACHED, read, read_spend, record_path
 OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
     map(re.escape, re.split(r", | or ", settle_stopped.OWNER_CATEGORIES))))
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
-RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
-MOST_TRIES = 6  # such tries before the run gives the limit up
 HOLDS = 3  # times a repo with buildable stories left is held and drained again before it is called done (#2027)
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
@@ -67,7 +65,6 @@ STOPPED = "The run was told to stop."
 HELD = "another run holds it"
 NO_PROGRESS = "its last two drains in a row landed nothing"
 ENDING = "the run is ending, so no drain starts"
-LIMIT_SPENT = f"The usage limit was still on after {MOST_TRIES} tries."
 LIMIT_LATE = "The usage limit resets after the run's end."
 NO_TIME = "The usage limit named no usable reset, and the next try would not start within the run's time."
 RELEASE_TRIES = 4  # a claim release: the first try and three retries when GitHub refuses it (#2158)
@@ -517,8 +514,8 @@ def note_wait(io, record: dict, repo: dict, cause: str, reset: float | None) -> 
 
 
 def next_try(io, record: dict) -> None:
-    """Set the next try an hour from now, and end the run's starts when that is not within its time."""
-    record["limit"]["next"] = io.now() + RETRY_SECONDS
+    """Set the next try one growing wait from now (a minute, doubling to an hour), and end the run's starts when that is not within its time."""
+    record["limit"]["next"] = io.now() + cmd_drain.wait_seconds(record["limit"].get("tries", 0), io.now())
     if record["until"] and record["limit"]["next"] >= record["until"]:
         record["why"] = record["why"] or NO_TIME
 
@@ -551,10 +548,7 @@ def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> 
         if tried:  # it passed while the try ran
             record["limit"] = None
     elif tried and not landed:
-        if limit["tries"] >= MOST_TRIES:
-            record["why"] = record["why"] or LIMIT_SPENT
-        else:
-            next_try(io, record)
+        next_try(io, record)
     elif not tried and not limit:
         record["limit"] = {"reset": None, "tries": 0, "try": ""}
         next_try(io, record)

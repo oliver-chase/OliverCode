@@ -582,8 +582,8 @@ class DrainCase(Patched):
         naps, rows = [], []
         with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason")))):
             _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
-        self.assertEqual(([1], 2), (io.started, len(naps)))
-        why = "for a builder held by another repo's run, checking every 5 minutes for at most 60 minutes"
+        self.assertEqual(([1], [60, 120]), (io.started, naps))
+        why = "for a builder held by another repo's run, checking again after a longer wait each time, up to an hour"
         self.assertEqual(1, out.count(f"Waiting {why}."))
         self.assertEqual([("waiting", why)], [r for r in rows if r[0] == "waiting"])
 
@@ -594,8 +594,13 @@ class DrainCase(Patched):
         with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
             _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
         self.assertEqual([1], io.started)
-        self.assertGreater(len(naps), cmd_drain.FULL_WAITS)
-        self.assertIn("until the failing base is fixed", out)
+        self.assertEqual([60, 120, 240, 480, 960, 1920, 3600, 3600], naps[:8])
+        self.assertEqual(3600, max(naps))
+        self.assertIn("the base-fix story starts first", out)
+
+    def test_a_wait_grows_to_an_hour_and_never_runs_past_the_end_time(self):
+        self.assertEqual([60, 120, 3600, 3600], [cmd_drain.wait_seconds(n, 0) for n in (0, 1, 6, 40)])
+        self.assertEqual([30, 0], [cmd_drain.wait_seconds(3, 450, 480), cmd_drain.wait_seconds(3, 500, 480)])
 
     def test_an_uncommitted_story_is_built_once_more_with_its_stop_and_then_blocks(self):  # #2426
         built, said = {"done": True}, "no commit on the branch"
@@ -763,7 +768,7 @@ class DrainCase(Patched):
 
     def test_no_story_starts_while_a_landed_one_waits_on_a_write_limit_and_the_report_counts_it(self):  # #2351
         io, wait_for = FakeIo([issue(2)]), {"waiting": {1: (Path("/wt/1"), "", "landed")}}
-        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", return_value=time.time() + 3 * cmd_drain.HOLD_WAIT_MAX):
+        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", return_value=time.time() + 3 * cmd_drain.WAIT_MAX):
             _, _, st = self.run_drain(io, {**state(), **wait_for})
         self.assertEqual([], io.started)
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", return_value=time.mktime((2026, 12, 6, 15, 5, 0, 0, 0, -1))):

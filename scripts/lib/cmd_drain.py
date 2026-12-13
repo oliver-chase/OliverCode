@@ -32,8 +32,7 @@ _FIX = "validate-failed|unplanned-file"
 REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
 
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
-HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
-FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder before a full machine ends the drain
+WAIT_FIRST, WAIT_MAX = 60, 3600  # the first of a repeated wait in seconds, and the longest: a GitHub hold that ends within WAIT_MAX is waited out instead of ending the run
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
 OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
@@ -183,6 +182,12 @@ def releasing(run):
             for n in [n for n in io.claimed_at if n not in state.get("waiting", ())]:
                 attempt(lambda: io.release(n))
     return ended
+
+
+def wait_seconds(n: int, now: float, end: float = 0) -> float:
+    """Seconds of the wait that follows n earlier ones: a minute, doubling to an hour and staying there, and never past `end` (0 for none)."""
+    seconds = min(WAIT_MAX, WAIT_FIRST * 2 ** min(n, 6))
+    return max(0.0, min(seconds, end - now)) if end else seconds
 
 
 @releasing
@@ -389,7 +394,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 break
             until = gh_budget.blocked_until()
-            if until and until - time.time() <= HOLD_WAIT_MAX:  # a hold that ends within the hour is waited out, once
+            if until and until - time.time() <= WAIT_MAX:  # a hold that ends within the hour is waited out, once
                 if running or landing:  # builders and the batch in flight finish first, and their board writes are already queued by the hold
                     step()
                     continue
@@ -524,14 +529,14 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
+                if todo and not started and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
                     if not waits:  # said once, since `waits` never resets
-                        why = ("for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
-                               else f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes")
+                        why = "for a builder held by another repo's run, checking again after a longer wait each time, up to an hour" + (" (the base-fix story starts first)" if base_red else "")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
                         say(f"Waiting {why}.")
+                    past_end(io, state, say)  # reads the end time into `state`
+                    sleep(wait_seconds(waits, io.now(), state.get("end", 0)))
                     waits += 1
-                    sleep(300)
                     pulse("waiting for a builder held by another repo's run")
                     continue
                 break

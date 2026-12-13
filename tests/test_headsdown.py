@@ -77,7 +77,7 @@ class TestHeadsDown(HeadsDownCase):
             cost_row(5.0)
             return False
 
-        self.run_it(Judging(ticks=[limited, lambda io: True]), repos=self.repos[:1], hours=0.1)
+        self.run_it(Judging(ticks=[limited, lambda io: True]), repos=self.repos[:1], hours=0.01)
         self.assertEqual([("a", False)], asked)
         del asked[:]
         self.run_it(Judging({"a": [(0, 1)]}), repos=self.repos[:1])
@@ -430,7 +430,7 @@ def told(io):
     return True
 
 
-HOUR = cmd_headsdown.RETRY_SECONDS
+HOUR = cmd_drain.WAIT_MAX
 
 
 class TestHeadsDownLimit(HeadsDownCase):  # #1681
@@ -454,14 +454,14 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.run_it(io)
         self.assertEqual(["a", "b", "a", "b", "a", "b"], io.started())
 
-    def test_with_no_usable_reset_one_builder_tries_each_hour_until_a_try_lands(self):
+    def test_with_no_usable_reset_one_builder_tries_after_each_longer_wait_until_a_try_lands(self):
         def tries(io):
             self.assertEqual((["a", "b", "a"], ["--parallel", "1", "--foreground"]), (io.started(), io.flags[-1]))
             return True
 
         io = FakeDrains(ticks=[ending(a=LIMITED, b={**LIMITED, "reset": -600}),  # b names a reset earlier than its own start
-                               passes(HOUR - 60), sees(self, "a", "b"), passes(60), tries, sees(self, "a", "b", "a"),
-                               ending(a=LIMITED), passes(HOUR - 60), sees(self, "a", "b", "a"), passes(60), sees(self, "a", "b", "a", "a"),
+                               passes(30), sees(self, "a", "b"), passes(60), tries, sees(self, "a", "b", "a"),
+                               ending(a=LIMITED), passes(60), sees(self, "a", "b", "a"), passes(90), sees(self, "a", "b", "a", "a"),
                                ending(a={**LIMITED, "landed": 1})])
         record = self.run_it(io)
         self.assertEqual(["a", "b", "a", "a", "a", "b", "a", "b"], io.started())
@@ -516,15 +516,19 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.assertEqual(["a", "a", "a", "a"], io.started())
         self.assertEqual(["--foreground"], io.flags[-1])
 
-    def test_the_sixth_try_at_the_limit_ends_the_run_with_the_limit_in_its_record(self):
-        io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), *[passes(HOUR), ending(a=LIMITED)] * 6])
-        record = self.run_it(io)
-        self.assertEqual(["a", "b", *["a"] * cmd_headsdown.MOST_TRIES], io.started())
-        self.assertEqual((cmd_headsdown.LIMIT_SPENT, 6), (record["why"], record["limit"]["tries"]))
-        self.assertEqual(8, len(record["waits"]))
+    def test_each_try_at_the_limit_waits_longer_than_the_last_up_to_an_hour(self):
+        gaps = []
+
+        def gap(io):
+            gaps.append(cmd_headsdown.read()["limit"]["next"] - io.now())
+            return True
+
+        io = FakeDrains(ticks=[ending(a=LIMITED), gap, passes(HOUR), ending(a=LIMITED), gap, passes(HOUR), ending(a=LIMITED), gap, passes(HOUR), told])
+        self.run_it(io, repos=self.repos[:1])
+        self.assertEqual([60, 120, 240], [g + cmd_headsdown.CHECK_SECONDS for g in gaps])  # each look is one check later
 
     def test_no_try_is_waited_for_beyond_the_runs_time(self):
-        io = FakeDrains(ticks=[ending(a=LIMITED)])
+        io = FakeDrains(ticks=[passes(1720), ending(a=LIMITED)])
         record = self.run_it(io, repos=self.repos[:1], hours=0.5)
         self.assertEqual((["a"], cmd_headsdown.NO_TIME), (io.started(), record["why"]))
         self.assertLess(record["ended"], record["until"])
