@@ -234,7 +234,7 @@ class CommitPushed(unittest.TestCase):
     """commit_pushed reads the remote branches that hold a commit."""
 
     def test_a_commit_on_the_engine_branch_counts_as_pushed_only_for_an_engine_checkout(self):
-        """#1330: a story closes on staging; a commit on no remote branch is still refused."""
+        """#1330: a story closes on staging; a commit on no remote branch is still refused. A rewritten commit passes only when its patch landed."""
         with tempfile.TemporaryDirectory() as tmp:
             work, git = remote_and_work(tmp, "main")
             git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
@@ -243,9 +243,22 @@ class CommitPushed(unittest.TestCase):
             git("push", "-q", "origin", "HEAD:staging", cwd=work)
             staged = git("rev-parse", "HEAD", cwd=work)
             git("commit", "-q", "--allow-empty", "-m", "three", cwd=work)
+            git("checkout", "-q", "-b", "side", cwd=work)
+            shas = []
+            for name in ("landed", "unlanded"):
+                (Path(work) / name).write_text(name)
+                git("add", name, cwd=work)
+                git("commit", "-q", "-m", name, cwd=work)
+                shas.append(git("rev-parse", "HEAD", cwd=work))
+            rewritten, unlanded = shas
+            git("checkout", "-q", "--detach", staged, cwd=work)
+            git("cherry-pick", rewritten, cwd=work)
+            git("push", "-q", "origin", "HEAD:staging", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
             loop = la.agent_loop
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=True):
                 self.assertIsNone(la.commit_pushed(staged, work))
+                self.assertIsNone(la.commit_pushed(rewritten, work))
+                self.assertIn("push it first", la.commit_pushed(unlanded, work))
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=False):
                 self.assertIn("push it first", la.commit_pushed(staged, work))
