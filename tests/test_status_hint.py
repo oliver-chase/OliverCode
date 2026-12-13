@@ -310,9 +310,9 @@ class AuditTrigger(unittest.TestCase):
 
     def test_a_second_trigger_for_an_already_open_audit_keeps_its_progress(self):
         self.added("audit")
-        audit.mark("s1", "scope")
+        audit.mark("s1", "map")
         self.added("audit")
-        self.assertEqual(audit.due("s1"), "measures")
+        self.assertEqual(audit.due("s1"), "read")
 
 
 if __name__ == "__main__":

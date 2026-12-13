@@ -183,7 +183,8 @@ class EarlyStopGuard(unittest.TestCase):
         audit.open_audit("sess-1")
         out = self.stop(user("x"), text("Everything is done; here is the summary of the work."))
         self.assertEqual(out.get("decision"), "block")
-        self.assertIn("scope", out.get("reason", ""))
+        self.assertIn("map, read, file, report", out.get("reason", ""))
+        self.assertIn("findings.py LEDGER step", out.get("reason", ""))
         self.assertTrue(audit.is_open("sess-1"))
 
     def test_an_open_audit_still_allows_a_stop_that_asks_the_owner_a_question(self):

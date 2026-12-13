@@ -1,20 +1,13 @@
 #!/usr/bin/env python3
-"""The audit's own driver: the one step order, held once, so no session tracks or skips its own progress.
+"""The audit session's pointer: which of the four steps ran, held once, so no session tracks its own progress.
 
-Usage (the session's own loop; `open_audit`, `missing` and `close` are called directly by
-status_hint.py, early-stop-guard.py and findings.py, so they carry no CLI command):
-    audit.py SESSION next                  # the one step due, or "every step ran"
-    audit.py SESSION done --step STEP      # mark STEP done; refused when STEP is out of order
-
-SESSION's state is one private file, outside every repo. STEPS is the one order every route runs
-(SKILL.md's procedure): scope, measures, read, verify, file, report, map, coverage. On the
-whole-target route, `scope` is also the map step `references/system.md` describes: the purpose, the
-one output the target exists to produce, each journey with its feature or file, and the history
-read from the target's own git log, all recorded before any later step is offered, since `due` and
-`mark` already refuse to move past a step that has not run. `require` is what findings.py calls
-before it files or delivers the report, and `steps_line` is the line the full report prints first:
-each step and its result, in order. A session with no open audit is not gated. Exit 1 on a
-refusal, with the reason. Tests: python3 -m unittest test_audit
+No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `missing` and
+`close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the one order every
+route runs (SKILL.md's procedure): map, read, file, report. `map` is the purpose, journeys, history and measures
+`references/system.md` describes, and `read` includes verification. `report --full` records `report` itself and
+closes the audit. `require` is what findings.py calls before it files or delivers the report, and `steps_line` is
+the line the full report prints first. A session with no open audit is not gated.
+Tests: python3 -m unittest test_audit
 """
 import json
 import re
@@ -24,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 import failure_log  # noqa: E402
 
-STEPS = ("scope", "measures", "read", "verify", "file", "report", "map", "coverage")
+STEPS = ("map", "read", "file", "report")
 
 
 class Refused(Exception):
@@ -71,8 +64,7 @@ def missing(session):
     done = _done(session)
     if done is None:
         return []
-    return [s for s in STEPS if s not in done] or \
-        ['report --full, until it prints "report: complete."']
+    return [s for s in STEPS if s not in done]
 
 
 def mark(session, step):
@@ -95,8 +87,7 @@ def require(session, through):
         return
     left = [s for s in STEPS[:STEPS.index(through) + 1] if s not in done]
     if left:
-        raise Refused(f"step {left[0]!r} has not run. Fix: run audit.py {session} next, "
-                      f"do what it names, then audit.py {session} done --step {left[0]}")
+        raise Refused(f"step {left[0]!r} has not run. Fix: do it, then run findings.py LEDGER step --session {session} --step {left[0]}")
 
 
 def steps_line(session):
@@ -111,27 +102,3 @@ def close(session):
         state["closed"] = True
         _save(session, state)
 
-
-def main(argv):
-    if len(argv) < 3:
-        print(__doc__.strip())
-        return 2
-    session, cmd, rest = argv[1], argv[2], argv[3:]
-    step = rest[rest.index("--step") + 1] if "--step" in rest else ""
-    try:
-        if cmd == "next":
-            print(due(session) or "every step ran")
-        elif cmd == "done":
-            mark(session, step)
-            print(f"{step} done")
-        else:
-            print(__doc__.strip())
-            return 2
-    except Refused as e:
-        print(f"REFUSED: {e}")
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))

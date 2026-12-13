@@ -7,7 +7,7 @@ the closing sentence of the last assistant turn for future-intent language
 ("I'll implement X", "let me build Y") with no tool call and no question to the
 user, and asks the session to continue. It also sends back a turn that hands the owner a step
 no tool call in the session ran and saw refused (HANDOFF_REASON), and a turn that tries to end
-while this session's audit.py audit is still open and has not reported "report: complete."
+while this session's audit is still open and has not reported "report: complete."
 (AUDIT_OPEN_REASON). Each of these allows a turn that ends by asking the owner a question.
 
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
@@ -236,9 +236,9 @@ PROMISE_REASON = (
     "provide."
 )
 AUDIT_OPEN_REASON = (
-    "This session's audit is still open. Missing step(s): {steps}. Run `audit.py SESSION next` "
-    "(skills/audit/scripts/audit.py), do what it names, mark it done, and keep going until it says every "
-    "step ran, then deliver the full report. End the turn only to ask the owner a question."
+    "This session's audit is still open. Missing step(s): {steps}. Do each in order and record it with "
+    "`findings.py LEDGER step --session SESSION --step NAME` (skills/audit/scripts/findings.py), then run "
+    "`findings.py LEDGER report --full` until it prints \"report: complete.\" End the turn only to ask the owner a question."
 )
 HANDOFF_REASON = (
     "The previous response hands the owner a step that no tool call in this session ran and saw refused. Run the "

@@ -3,10 +3,10 @@
 
 Usage:
     findings.py LEDGER start --target T --coordinator S --chunks a,b,c
-    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S]
+    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
+    findings.py LEDGER step --session S --step map|read|file|report   # record a step; report --full records report itself
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
@@ -19,14 +19,16 @@ Usage:
         # the report for every route, from the ledger; closes the audit once no file is unread, then --final deletes the ledger
 
 LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit". Only the
-coordinator named at start runs cross, file, verdicts, stories and report. `report --full` also
-prints the driver's steps line first, held once in `audit.py`, and exits 1 while a file is unread.
+coordinator named at start runs verdict, file, verdicts, stories and report, and a finding is added at any
+point. Filing and the report merge duplicates and rules broken in more than one chunk first. A test cut
+names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence.
+`report --full` also prints the driver's steps line first, held once in `audit.py`, and exits 1 while a file is unread.
 
 For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
 (its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
 `findings.py LEDGER verdicts` and `audit_ledger.py <target> --mark FILE`.
 
-For verification (the `verify` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
+For verification (in the `read` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
 before readers start, `findings.py LEDGER verdicts --from FILE --claims DIR --session S` and
 `findings.py LEDGER report --brief --session S --epic N` for the brief, `findings.py LEDGER file
 --session S --id F3 --issue 812` to file. `audit_ledger.py <target> --reject FILE --claim TEXT`
@@ -74,6 +76,8 @@ CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers"
 AREA_LINES, AREA_REPEAT = 300, 5
 # a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
 CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
+# a test cut's red field: the kept test, FILE::test or FILE::Class::test
+KEPT_TEST = re.compile(r"[\w./-]+\.py::[\w:]+")
 # a where entry's function, when the verifier wrote FILE:LINE::FUNCTION
 FUNC = re.compile(r"::([\w.]+)")
 # a lines-saved figure in a finding's fix or evidence, for the story's Size
@@ -106,7 +110,7 @@ def start(path, target, coordinator, chunks):
     if not chunks:
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
     led = {"target": target, "coordinator": coordinator, "next": 1,
-           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}, "cross": False}
+           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}}
     save(path, led)
     return led
 
@@ -116,12 +120,17 @@ def _owner(led, session):
         raise Refused(f"session {session!r} is not the coordinator {led['coordinator']!r}. Fix: hand this step to the coordinator")
 
 
-def _driven(session):
-    """Refused until audit.py's driver has recorded SESSION's measures step. A session with no open audit is not gated."""
+def _audit(call, *args):
+    """Runs one of audit.py's driver calls, its refusal raised as this module's."""
     try:
-        audit.require(session, "measures")
+        return call(*args)
     except audit.Refused as e:
         raise Refused(str(e)) from e
+
+
+def _driven(session, through):
+    """Refused until audit.py's driver has recorded SESSION's THROUGH step. A session with no open audit is not gated."""
+    _audit(audit.require, session, through)
 
 
 def _find(led, fid):
@@ -134,11 +143,6 @@ def _find(led, fid):
 def _epic_number(epic):
     if not str(epic).isdigit():
         raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
-
-
-def _crossed(led, fix):
-    if not led["cross"]:
-        raise Refused(f"the cross-cutting pass has not run. Fix: {fix}")
 
 
 def _judged(led, fix):
@@ -160,16 +164,18 @@ def add(led, chunk, item):
     lens = item["lens"].strip()
     if lens.lower() not in LENSES:
         raise Refused(f"unknown lens {lens!r}. Fix: use one of {', '.join(LENSES)}")
+    red = (item.get("red") or "").strip()
+    if lens.lower() == "test necessity" and not KEPT_TEST.fullmatch(red):
+        raise Refused("a test cut names its kept test. Fix: pass --red FILE::test, the test that must fail with the guarded code removed")
     where = item["where"] if isinstance(item["where"], list) else [item["where"]]
     fid = f"F{led['next']}"
     led["next"] += 1
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
            "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
-           "claim": (item.get("claim") or "").strip(), "job": (item.get("job") or "").strip(),
+           "claim": (item.get("claim") or "").strip(), "job": (item.get("job") or "").strip(), "red": red,
            "issue": None, "verdict": None}
     led["findings"].append(row)
-    led["cross"] = False  # a finding after cross is crossed with the rest on the next run
     return fid
 
 
@@ -211,21 +217,18 @@ def _absorb(keep, other, led):
     for field in ("defect", "evidence", "fix"):
         keep[field] = _join(keep[field], other[field])
     keep["rule"] = keep["rule"] or other["rule"]
+    keep["red"] = " ".join(dict.fromkeys(f"{keep.get('red', '')} {other.get('red', '')}".split()))  # every kept test still needs its check
     keep["job"] = keep.get("job") or other.get("job", "")
     keep["chunks"] = sorted(set(keep["chunks"]) | set(other["chunks"]))
     keep["where"] = keep["where"] + [w for w in other["where"] if w not in keep["where"]]
     led["merged"][other["id"]] = keep["id"]
 
 
-def cross(led, session):
-    """Merge duplicates across chunks, then join the breaks of one rule in different chunks into one finding.
-    Return (merges, checks): merged ids, and rules seen in one chunk that the coordinator checks in the others."""
+def _merge(led, session):
+    """Merge duplicates across chunks, then join the breaks of one rule in different chunks into one finding. Filing and
+    the report run it first, so a finding added at any point is merged before it is filed or reported."""
     _owner(led, session)
-    active = {c for f in led["findings"] for c in f["chunks"]}
-    open_chunks = [c for c, s in led["chunks"].items() if not s["done"] and c in active]
-    if open_chunks:
-        raise Refused(f"chunks still running: {', '.join(open_chunks)}. Fix: wait until each one runs done")
-    kept, merges = [], []
+    kept = []
     by_key = {}
     for f in led["findings"]:
         if _sealed(f):
@@ -241,24 +244,15 @@ def cross(led, session):
             target = f
         else:
             _absorb(target, f, led)
-            merges.append((f["id"], target["id"]))
         for k in keys + [("where", target["lens"], loc) for loc in map(_location, target["where"]) if loc]:
             by_key.setdefault(k, target)
     led["findings"] = kept
-    checks = []
-    for f in kept:
-        others = [c for c in led["chunks"] if c not in f["chunks"]]
-        if f["rule"] and others:
-            checks.append(f"check rule \"{f['rule']}\" ({f['id']}, found in {', '.join(f['chunks'])}) in {', '.join(others)}")
-    led["cross"] = True
-    return merges, checks
 
 
 def verdict(led, session, fid, reader, status, priority="", blocker="", evidence=""):
     """A reader who did not write the finding tries to refute it. Confirmed takes a priority, unproven names its blocker
     and carries no priority, rejected leaves the board and the report. An unproven verdict leaves a confirmed one."""
     _owner(led, session)
-    _crossed(led, "run cross first, so each merged finding gets one verdict")
     row = _find(led, fid)
     if not reader.strip() or reader in row["chunks"] or reader == row.get("author"):
         raise Refused(f"reader {reader!r} wrote or has not been named for {row['id']}. Fix: a fresh reader who did not write it gives the verdict")
@@ -272,10 +266,10 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
         proof = _join(row["evidence"], evidence)
-        for _, kept in CUT.findall(row["fix"]) if row["lens"] == "test necessity" else []:
-            if kept not in proof or not re.search(r"\bfail", proof, re.I):
-                raise Refused(f"{row['id']} cuts a test with no mutation check. Fix: remove the "
-                              f"guarded line, run {kept} and pass its failure as --evidence")
+        reds = row.get("red", "").split()  # a ledger from before the red field has none
+        if reds and (not all(t in proof for t in reds) or not re.search(r"\bfail", proof, re.I)):
+            raise Refused(f"{row['id']} cuts a test with no mutation check. Fix: remove the "
+                          f"guarded line, run {', '.join(reds)} and pass its failure as --evidence")
         row["priority"], row["evidence"] = priority, proof
     else:
         row["priority"] = None
@@ -285,9 +279,8 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
 
 def file_issue(led, session, fid, issue, reason=""):
     """Records the story that holds a confirmed finding, or the reason it is dropped."""
-    _owner(led, session)
-    _driven(session)
-    _crossed(led, "run cross first, so no duplicate is filed")
+    _driven(session, "read")
+    _merge(led, session)
     row = _find(led, fid)
     fid = row["id"]
     if not _confirmed(row):
@@ -372,11 +365,11 @@ def verdicts(led, session, source, claims):
         chunk = r["id"].split("-")[0]
         led["chunks"].setdefault(chunk, {})["done"] = False  # open for its own lines, closed again below
         item = {"lens": r["lens"], "priority": r["priority"], "where": r["where"],
-                "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]}
+                "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"],
+                "red": (CUT.search(r["fix"]) or [None, "", ""])[2]}
         r["new"] = add(led, chunk, item)
         led["chunks"][chunk]["done"] = True
     if live:
-        cross(led, session)
         for r in live:
             blocker = r["ran"] if r["status"] == "unproven" else ""
             verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=blocker)
@@ -405,10 +398,9 @@ def _finding_row(f):
 
 
 def _ready(led, session):
-    """The checks report and report --full share: the coordinator, the cross pass, a verdict on each finding, an issue on
+    """The checks report and report --full share: the coordinator, the merge, a verdict on each finding, an issue on
     each confirmed finding, or the reason it is dropped."""
-    _owner(led, session)
-    _crossed(led, "run cross first")
+    _merge(led, session)
     _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
     unfiled = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason")]
     if unfiled:
@@ -813,11 +805,10 @@ def stories(path, led, session, epic, design=None, dry_run=False):
     are filed from stage 0's table once it closes, by the usual filing procedure. A finding on one of the row's
     files is then held under the rewrite story or stage 0 and files no patch story of its own, except a P0 there,
     which gets one story saying its patch is temporary."""
-    _owner(led, session)
-    _driven(session)
+    _driven(session, "read")
+    _merge(led, session)
     _epic_number(epic)
     config, repo = _slug(led["target"])
-    _crossed(led, "run verdicts first, which crosses the findings")
     _judged(led, "run verdicts for them")
     design = design or []
     if design and not dry_run:
@@ -903,10 +894,12 @@ def _report_cli(path, led, opts, flags):
         print(brief(led, session, opts.get("epic", "")))
         return 0
     if "--full" in flags:
-        _driven(session)
+        _driven(session, "file")
         t0 = time.perf_counter()
         target = opts.get("target") or led["target"]
         text, unread = report_full(led, session, target)
+        if not unread and audit.is_open(session):
+            audit.mark(session, "report")
         print(audit.steps_line(session))
         print(text)
         _save_record(path, led, target)
@@ -934,14 +927,9 @@ def _ledger_cmd(path, led, cmd, opts, flags):
     elif cmd == "done":
         done(led, opts.get("chunk", ""))
         print(f"chunk {opts.get('chunk')} done")
-    elif cmd == "cross":
-        merges, checks = cross(led, opts.get("session", ""))
-        for old, new in merges:
-            print(f"merged {old} into {new}")
-        for c in checks:
-            print(c)
-        print(f"cross pass: {len(merges)} merged, {len(led['findings'])} findings, "
-              f"{len(checks)} rule check(s)")
+    elif cmd == "step":
+        _audit(audit.mark, opts.get("session", ""), opts.get("step", ""))
+        print(f"{opts['step']} done")
     elif cmd == "verdict":
         fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
                                                        "priority", "blocker", "evidence")))
@@ -980,7 +968,7 @@ def main(argv):
         led = load(path)
         if cmd == "report":
             return _report_cli(path, led, opts, flags)
-        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories"):
+        if cmd not in ("add", "done", "step", "verdict", "file", "verdicts", "stories"):
             print(__doc__.strip())
             return 2
         _ledger_cmd(path, led, cmd, opts, flags)

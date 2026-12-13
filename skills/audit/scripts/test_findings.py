@@ -97,7 +97,8 @@ class Base(unittest.TestCase):
     def cross_all(self):
         for c in self.led["chunks"]:
             findings.done(self.led, c)
-        return findings.cross(self.led, "lead")
+        findings._merge(self.led, "lead")
+        return self.led["merged"]
 
 
 class OneLedger(Base):
@@ -120,40 +121,23 @@ class OneLedger(Base):
 
 
 class OneCoordinator(Base):
-    def test_only_the_coordinator_crosses_files_and_reports(self):
+    def test_only_the_coordinator_files_and_reports(self):
         findings.add(self.led, "skills", item())
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        self.assertRefused(findings.cross, self.led, "chunk-session")
-        findings.cross(self.led, "lead")
         self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
         self.assertRefused(findings.brief, self.led, "chunk-session", "900")
 
-    def test_filing_waits_for_the_cross_pass(self):
+    def test_a_finding_added_after_verdicts_started_is_accepted_and_filing_merges_it(self):
         findings.add(self.led, "skills", item())
-        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
-
-    def test_cross_waits_only_for_a_chunk_already_holding_a_finding(self):
-        path = str(Path(self.tmp.name) / "three.json")
-        led = findings.start(path, "repo", "lead", ["skills", "scripts", "later"])
-        findings.add(led, "skills", item())
-        findings.add(led, "scripts", item(where="b.py:2", defect="other"))
-        findings.done(led, "skills")
-        self.assertRefused(findings.cross, led, "lead")  # scripts holds a finding and is not done
-        findings.done(led, "scripts")
-        findings.cross(led, "lead")  # later holds no finding yet, so an unread batch does not block
-
-    def test_a_chunk_still_reading_adds_after_cross_and_cross_runs_again(self):
-        findings.add(self.led, "skills", item())
-        findings.done(self.led, "skills")
-        findings.cross(self.led, "lead")
-        findings.add(self.led, "scripts", item(where="b.py:2", defect="other"))  # scripts never ran done
-        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)  # cross is open again
-        findings.done(self.led, "scripts")
-        findings.cross(self.led, "lead")
-        self.assertEqual([f["id"] for f in self.led["findings"]], ["F1", "F2"])
+        confirm(self.led, "F1")
+        findings.add(self.led, "scripts", item(where="b.py:2", defect="wrong count"))  # same defect, a later chunk
+        findings.add(self.led, "scripts", item(where="c.py:3", defect="other"))
+        findings.file_issue(self.led, "lead", "F1", 900)
+        self.assertEqual(self.led["merged"], {"F2": "F1"})
+        self.assertEqual([f["id"] for f in self.led["findings"]], ["F1", "F3"])
+        findings.add(self.led, "scripts", item(where="d.py:4", defect="wrong count"))  # after filing: kept apart
+        self.assertEqual([f["id"] for f in self.led["findings"]], ["F1", "F3", "F4"])
 
 
 class CrossPass(Base):
@@ -170,30 +154,35 @@ class CrossPass(Base):
         findings.add(self.led, "scripts", item(where="`olivercode status` prints it", defect="fifth"))
         findings.add(self.led, "scripts", item(where="`olivercode status` prints it", defect="sixth"))
         findings.done(self.led, "scripts")
-        merges, _ = findings.cross(self.led, "lead")
-        self.assertEqual(merges, [])
+        self.assertEqual(self.cross_all(), {})
         self.assertEqual(len(self.led["findings"]), 6)
 
     def test_duplicates_across_chunks_merge_and_keep_the_higher_priority(self):
         findings.add(self.led, "skills", item(priority="P2", defect="Wrong count."))
         findings.add(self.led, "scripts", item(priority="P0", where="z.py:9", defect="wrong count"))
         findings.add(self.led, "scripts", item(where="b.py:2", defect="other"))
-        merges, _ = self.cross_all()
-        self.assertEqual(merges, [("F2", "F1")])
+        self.assertEqual(self.cross_all(), {"F2": "F1"})
         f1 = self.led["findings"][0]
         self.assertEqual((f1["priority"], f1["chunks"], f1["where"]), ("P0", ["scripts", "skills"], ["a.py:1", "z.py:9"]))
         confirm(self.led, "F1")
         self.assertEqual(findings.file_issue(self.led, "lead", "F2", 901), "F1")
         self.assertRefused(findings.add, self.led, "skills", item(defect="late"))
 
-    def test_a_rule_broken_in_two_chunks_becomes_one_finding_and_single_chunk_rules_are_checked(self):
+    def test_a_test_cut_merged_into_another_finding_keeps_its_kept_test_check_and_an_old_row_confirms(self):
+        findings.add(self.led, "skills", item(defect="same"))
+        findings.add(self.led, "scripts", item(lens="test necessity", where="z.py:9", defect="same", red="t.py::test_a"))
+        self.cross_all()
+        self.assertRefused(findings.verdict, self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1", evidence="t.py::test_a failed")
+        del self.led["findings"][0]["red"]
+        findings.verdict(self.led, "lead", "F1", "fresh-reader", "confirmed", "P1")
+
+    def test_a_rule_broken_in_two_chunks_becomes_one_finding(self):
         findings.add(self.led, "skills", item(rule="no contrast framing", defect="contrast in s.md"))
         findings.add(self.led, "scripts", item(rule="No contrast framing", where="c.py:4", defect="contrast in c.py"))
         findings.add(self.led, "skills", item(rule="one home", where="d.md:1", defect="two homes"))
-        merges, checks = self.cross_all()
-        self.assertEqual(merges, [("F2", "F1")])
+        self.assertEqual(self.cross_all(), {"F2": "F1"})
         self.assertEqual(len(self.led["findings"]), 2)
-        self.assertEqual(checks, ['check rule "one home" (F3, found in skills) in scripts'])
 
     def test_two_findings_on_one_line_keep_both_defects_fixes_and_the_higher_priority(self):
         findings.add(self.led, "skills", item(priority="P1", where="a.py:5", defect="drops text", evidence="e1", fix="fix one"))
@@ -277,7 +266,7 @@ class Verdicts(Base):
         self.led["chunks"]["skills"]["done"] = False  # a later wave's line, merged into the same finding
         findings.add(self.led, "skills", item(where="a.py:0", defect="d0", priority="P0"))
         findings.done(self.led, "skills")
-        findings.cross(self.led, "lead")
+        findings._merge(self.led, "lead")
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="no run")
         (row,) = self.led["findings"]
         self.assertEqual(("confirmed", "P1"), (row["verdict"]["status"], row["priority"]))
@@ -287,14 +276,16 @@ class Verdicts(Base):
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
             self.assertRefused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
         kept = "tests/test_a.py::T::test_keep"
-        row = self.led["findings"][0]
-        other = "tests/test_a.py::T::test_other"
-        row.update(lens="test necessity", fix=f"cut tests/test_a.py::T::test_dup, kept {kept}; "
-                                              f"cut tests/test_a.py::T::test_two, kept {other}")
-        confirmed = (self.led, "lead", "F1", "reader", "confirmed", "P2")
+        cut = dict(item(lens="Test necessity", where="tests/test_a.py:9", defect="duplicate test"), red=kept)
+        self.led["chunks"]["skills"]["done"] = False
+        self.assertRefused(findings.add, self.led, "skills", {**cut, "red": ""})
+        self.assertRefused(findings.add, self.led, "skills", {**cut, "red": "test_keep"})
+        findings.add(self.led, "skills", cut)
+        confirmed = (self.led, "lead", "F2", "reader", "confirmed", "P2")
         self.assertRefused(findings.verdict, *confirmed)
-        self.assertRefused(findings.verdict, *confirmed, "", f"{kept} failed")
-        findings.verdict(*confirmed, evidence=f"removed the guarded lines; {kept}, {other} failed")
+        self.assertRefused(findings.verdict, *confirmed, "", "it failed")
+        self.assertRefused(findings.verdict, *confirmed, "", f"{kept} passed")
+        findings.verdict(*confirmed, evidence=f"removed the guarded lines; {kept} failed")
 
 
 def fnd(fid, where, prio="P2"):
@@ -354,7 +345,9 @@ class Pipeline(Base):
         # A later same-lens claim citing d.py:4 merges into the earlier unproven B1-R4 without
         # findings.py's _absorb raising on min(None, "P2") (F185).
         self.assertEqual(code, 0, out)
-        merged = findings.load(self.path)["findings"]
+        led = findings.load(self.path)
+        findings._merge(led, "lead")
+        merged = led["findings"]
         self.assertEqual(len(merged), 3)
         self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
@@ -581,40 +574,41 @@ class Pipeline(Base):
         self.assertEqual(len(posted), 2)
         self.assertTrue(all("Epic: #500\n" in t for t in posted))
 
-    def test_stories_and_report_full_refuse_until_the_driver_records_the_measures(self):
+    def test_stories_and_report_full_refuse_until_the_driver_records_the_steps(self):
         self.judged("skills/a.md:1")
-        for n, f in zip((900,), self.led["findings"]):
-            findings.file_issue(self.led, "lead", f["id"], n)
+        findings.file_issue(self.led, "lead", "F1", 900)
         findings.save(self.path, self.led)
         home = Path(self.tmp.name) / "home"
+        step = lambda name: self.run_cli("step", "--session", "lead", "--step", name)
         with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
             audit.open_audit("lead")
-            audit.mark("lead", "scope")  # measures not run yet
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
-            self.assertEqual(code, 1)
-            self.assertIn("measures", out)
+            self.assertEqual((code, "map" in out), (1, True))
+            self.assertEqual(step("read")[0], 1)  # out of order
+            self.assertEqual(step("map")[0], 0)
             code, out = self.run_cli("report", "--full", "--session", "lead")
-            self.assertEqual(code, 1)
-            self.assertIn("measures", out)
-            for step in ("measures", "read", "verify", "file", "report", "map", "coverage"):
-                audit.mark("lead", step)
+            self.assertEqual((code, "read" in out), (1, True))
+            step("read")
+            code, out = self.run_cli("report", "--full", "--session", "lead")
+            self.assertEqual((code, "file" in out), (1, True))
+            step("file")
             code, out = self.run_cli("report", "--full", "--session", "lead",
                                      run=fake_run([], [{"number": 900, "state": "OPEN", "stateReason": None}]))
             self.assertEqual(code, 0, out)
-            self.assertTrue(out.startswith("steps: scope ok, measures ok"))
+            self.assertTrue(out.startswith("steps: map ok, read ok, file ok, report ok"))
             self.assertFalse(audit.is_open("lead"))
 
-    def test_the_raw_file_command_also_refuses_until_the_driver_records_the_measures(self):
+    def test_the_raw_file_command_also_refuses_until_the_driver_records_read(self):
         self.judged("skills/a.md:1")
         fid = self.led["findings"][0]["id"]
         home = Path(self.tmp.name) / "home"
         with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
             audit.open_audit("lead")
-            audit.mark("lead", "scope")  # measures not run yet
+            audit.mark("lead", "map")  # read not run yet
             code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
             self.assertEqual(code, 1)
-            self.assertIn("measures", out)
-            audit.mark("lead", "measures")
+            self.assertIn("read", out)
+            audit.mark("lead", "read")
             code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
             self.assertEqual(code, 0, out)
 

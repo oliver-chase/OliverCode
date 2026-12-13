@@ -4,9 +4,8 @@ The default route: a repo, a suite or a system read end to end.
 
 ## Before reading
 
-The driver's first step (`audit.py`'s `scope`) is the map and the history below, for the whole-target
-route. No later step is offered until both are recorded, since `due` and `mark` already refuse to move
-past a step that has not run.
+The driver's first step, `map`, includes the map and the history below, for the whole-target
+route. `findings.py`'s `step` refuses to record a later step until it is recorded.
 
 1. **The map.** State the purpose: the one output the target exists to produce (a workbook for a skill
    suite, a command's result or contract for a codebase, the owner's journeys of filing, draining,
@@ -38,7 +37,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 
 ## The reviewer brief
 
-Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py <target> --batches 3000`, run in waves as the procedure's `read` step (`audit.py`'s driver) says until no batch is left.
+Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py <target> --batches 3000`, run in waves as the procedure's `read` step says until no batch is left.
 
 > You are auditing one slice of `<target>`, line by line. Make no edits.
 >
@@ -53,9 +52,9 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 ## After the reviewers return
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
-- Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `python3 $OC/skills/audit/scripts/findings.py cross`, as "A chunked audit" in `SKILL.md` describes
+- Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions has `findings.py` do this when it files, as "A chunked audit" in `SKILL.md` describes
 - Run the cut pass in `cut.md` on the whole target in the same run, and put every cut it confirms in its job's story. Each confirmed cut appears in the report's "Removed and cut" section
-- A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `verify` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
+- A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `read` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
 
 ## The target design
 
