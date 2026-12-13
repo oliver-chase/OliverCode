@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, design_file, local_path, private_repos, setting, voice_file
+from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
@@ -857,7 +857,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     print()
     at[0] = "board"
     # Only a maintainer's install (an engineBranch set) gives the OliverCode checkout a board. A user's repos get theirs through the adoption skill.
-    if not setting("engineBranch"):
+    if not is_maintainer():
         print('Each of your repos gets its board through "set up OliverCode" in Claude Code, or `olivercode backlog-setup DIR --apply` for each repo.')
     elif owner_terminal():
         board_step([("OliverCode", oc_root)])

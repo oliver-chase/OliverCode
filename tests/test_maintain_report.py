@@ -136,7 +136,7 @@ class TestOwnerLines(Base):
         def day(age, days):
             record = self.home / "suite.json"
             record.write_text('{"exit": 0, "commit": "abc", "at": 0}')
-            with mock.patch.object(health_checks, "setting", return_value="main"):
+            with mock.patch.object(health_checks, "is_maintainer", return_value=True):
                 out = looked(health_checks._check_clean_clone_suite, record, now=days * 86400, head="abc")[1]
             suite = maintain.Problem("health", out.split("[FAIL] ")[1].strip())
             with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \

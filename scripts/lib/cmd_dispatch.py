@@ -241,7 +241,7 @@ def origin_slug(repo, slug: str) -> str:
 
 def is_engine(repo) -> bool:
     """True when the runner must refuse `repo`: any OliverCode checkout, unless this machine's settings name an engineBranch (#1278, #1293)."""
-    return not local_config.setting("engineBranch") and agent_loop.is_engine_repo(repo)
+    return not local_config.is_maintainer() and agent_loop.is_engine_repo(repo)
 
 
 ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine changes are the owner's and land on staging."

@@ -587,7 +587,7 @@ def check_outsiders(fix: bool) -> list[Problem]:
 def _backlog_repos(cfg: placement.Config):
     """(repo, board, slug) for each repo whose backlog config names the checkout's origin, once per GitHub repo. A config that cannot be read
     is (repo, the error, None). A user's install leaves its OliverCode checkout out."""
-    maintainer = bool(local_config.setting("engineBranch"))
+    maintainer = local_config.is_maintainer()
     checked: set[str] = set()
     for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
         if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
@@ -791,7 +791,7 @@ def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None
     """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
     names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests. `daily` is given the tested
     commit, the exit code and the test count."""
-    if not fix or not local_config.setting("engineBranch"):
+    if not fix or not local_config.is_maintainer():
         return []
     from lib.health_checks import suite_record_path
     result = run_clean_clone_suite(OC_ROOT)
@@ -927,7 +927,7 @@ def _queue_decision(step: str) -> None:
     elif "fail the hooks requirement" in step:
         advice = "run each named command, since each is the fix its check names"
     # shortcut: the repo is matched by its checkout's folder name, when to upgrade: a line that carries the repo's path
-    if name in OWN_CODE_STEPS and step.partition(": ")[2].startswith(f"{OC_ROOT.name}:") and not local_config.setting("engineBranch"):
+    if name in OWN_CODE_STEPS and step.partition(": ")[2].startswith(f"{OC_ROOT.name}:") and not local_config.is_maintainer():
         advice = USER_ADVICE
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
         cmd_owner.add("maintain", step, extra={"recommend": advice})

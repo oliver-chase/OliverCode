@@ -147,6 +147,11 @@ def setting(key: str):
     return settings().get(key)
 
 
+def is_maintainer() -> bool:
+    """True when this install's settings name an engineBranch: the one test of who may change, test and file faults in OliverCode."""
+    return bool(setting("engineBranch"))
+
+
 STANDING_ACTIONS = ("keep-newest-3-and-7-days",)
 
 

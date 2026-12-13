@@ -758,7 +758,7 @@ def _audit_coverage(wt: Path) -> str:
 
 def _release_refusal(repo: Path) -> str:
     """Why this checkout cannot move main, else "" with origin fetched."""
-    if not local_config.setting("engineBranch") or not agent_loop.is_engine_repo(repo):
+    if not local_config.is_maintainer() or not agent_loop.is_engine_repo(repo):
         return "Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo."
     if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
         return "Refused: git fetch origin failed, so staging and main are unknown."

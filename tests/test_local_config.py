@@ -50,6 +50,12 @@ class LocalConfig(unittest.TestCase):
         self.write({"engineBranch": "staging"})
         self.assertEqual(9, local_config.backlog_config(other)["errorEpic"])
 
+    def test_a_maintainer_is_an_install_whose_settings_name_an_engine_branch(self):
+        for saved, want in (({}, False), ({"engineBranch": None}, False), ({"engineBranch": ""}, False), ({"engineBranch": "staging"}, True)):
+            with self.subTest(saved=saved):
+                self.write(saved)
+                self.assertIs(want, local_config.is_maintainer())
+
     def test_the_builder_limit_follows_cores_and_memory_unless_the_owner_sets_it(self):
         """#1055: half the cores or the memory in GB less 4, whichever is smaller, and never below 1."""
         for cores, mem_gb, want in ((8, 8, 4), (16, 32, 8), (2, 4, 1), (16, 8, 4)):

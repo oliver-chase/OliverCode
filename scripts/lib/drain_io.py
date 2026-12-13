@@ -882,7 +882,7 @@ class Io:
 
     def staged(self) -> bool:
         """True when this repo is OliverCode's own and lands on the owner's engineBranch, where a story closes on staging and main is a label."""
-        return bool(agent_loop.setting("engineBranch")) and agent_loop.is_engine_repo(self.repo)
+        return local_config.is_maintainer() and agent_loop.is_engine_repo(self.repo)
 
     def find_bugs(self) -> None:
         """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code.

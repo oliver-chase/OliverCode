@@ -701,7 +701,7 @@ class StateLimits(unittest.TestCase):
 
 class InstallSettings(HealthBase):
     def run_check(self, branch, engine=None):
-        with mock.patch.object(health, "setting", side_effect={"engineBranch": engine}.get), \
+        with mock.patch.object(health, "is_maintainer", return_value=bool(engine)), \
                 mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
                 mock.patch.object(health, "_canary_landing", return_value=[row("OK", "this computer can land")]), \
                 mock.patch.object(health, "_check_maintainer", side_effect=lambda landing: landing):

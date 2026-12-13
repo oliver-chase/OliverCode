@@ -18,7 +18,7 @@ from pathlib import Path
 from lib import failure_log, gitfiles, placement, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
-from lib.local_config import OC_ROOT, design_file, setting, temporary
+from lib.local_config import OC_ROOT, design_file, is_maintainer, setting, temporary
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
@@ -93,7 +93,8 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> list[Problem]:
     """
     canonical = oc_root / "docs" / "VOICE.md"
     if not canonical.is_file():
-        return [row("FAIL", "docs/VOICE.md is missing. CLAUDE.md imports it through ~/.claude/VOICE.md.")]
+        return [row("FAIL", "docs/VOICE.md is missing. CLAUDE.md imports it through ~/.claude/VOICE.md."
+                            + ("" if is_maintainer() else " Run `olivercode update`, and report it if it stays."))]
     if not skills_dir.is_dir():
         return [row("INFO", "~/.claude/skills/ not present, so no copy was checked.")]
     roots = {link.resolve() for link in skills_dir.iterdir() if link.is_symlink() and link.exists()}
@@ -188,7 +189,7 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
     stale one means the daily job has not run. A machine with no record yet is skipped, since the job has not run there. A record
     for a commit other than this checkout's says nothing about the installed version, so it is named and not counted (#1283).
     A user's install runs no suite, so it is asked for no result (#1596)."""
-    if not setting("engineBranch"):
+    if not is_maintainer():
         return []
     path = record or suite_record_path()
     if not path.is_file():
@@ -218,7 +219,7 @@ def main_checkout_exists(root: Path) -> bool:
 
 def _check_maintainer(landing: list[Problem]) -> list[Problem]:
     """Each check a maintainer needs, OK or with its fix. `landing` is the canary's result, returned with them. A user's install has none."""
-    if not setting("engineBranch"):
+    if not is_maintainer():
         return landing
     here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
     fix = "run `olivercode install --maintainer`"
@@ -237,7 +238,7 @@ def _check_maintainer(landing: list[Problem]) -> list[Problem]:
 def _check_install_settings() -> list[Problem]:
     """One INFO line for a setting that holds a drain back: an install on a branch other than main with no engineBranch. It does not
     fail health, since a branch can be deliberate. A maintainer then gets the canary landing and the Maintainer section."""
-    if not setting("engineBranch"):
+    if not is_maintainer():
         here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
         if here and here not in ("main", "HEAD"):
             return [row("INFO", f"this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")]

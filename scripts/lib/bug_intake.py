@@ -13,7 +13,7 @@ from lib.slowdowns import (
     close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
 from lib.intake import api_json, engine_checkout, epic_of, failed_ci_run, file_story, gh_api, public_text, refused, signature
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, is_maintainer, setting
 
 
 # Bug intake: a failure OliverCode's own code caused becomes one story, once a fresh reader has checked it. The failure log is no source, since its gate blocks are the
@@ -199,7 +199,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
-    maintainer = bool(setting("engineBranch"))
+    maintainer = is_maintainer()
     if not maintainer and engine_checkout(root):
         return 0
     if not has_backlog_config(root):
