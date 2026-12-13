@@ -437,6 +437,9 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
 
     def setUp(self):
         self.session = load_script("scripts/hooks/session_check.py", "session_check_1731")
+        gate = mock.patch.object(self.session.repo_gates, "gate_problem", return_value="")  # the CI clone has no core.hooksPath
+        gate.start()
+        self.addCleanup(gate.stop)
         self.log = temp_dir(self) / "failures.log"
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(self.log)})
         patch.start()

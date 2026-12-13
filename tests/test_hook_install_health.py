@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
 from datetime import date, timedelta
 from unittest import mock
 
@@ -18,6 +19,15 @@ launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
 from lib import gitfiles, health_machine, health_standards, launchd, placement  # noqa: E402
+
+
+def ignore_checkout_hooks(case):
+    """The checkout under test is the CI clone, which has no core.hooksPath, so only scratch repos get their gates read."""
+    gates = health_standards.repo_gates
+    real = gates.gate_problem
+    patch = mock.patch.object(gates, "gate_problem", lambda root: "" if Path(root).resolve() == REPO_ROOT.resolve() else real(root))
+    patch.start()
+    case.addCleanup(patch.stop)
 
 
 class TestHookProblems(unittest.TestCase):
@@ -120,6 +130,7 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
     """An unset core.hooksPath fails health and a note in the session, so policy cannot turn off silently."""
 
     def test_unset_hooks_path_fails_health_and_the_session_names_the_fix(self):
+        ignore_checkout_hooks(self)
         session_check = load_script("scripts/hooks/session_check.py", "session_check_510")
         repo = temp_dir(self, "olivercode-stopped-gates-", resolve=True)
         scratch_repo(repo)
@@ -157,6 +168,7 @@ class TestRepoStandards(unittest.TestCase):
     REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks", "branches")
 
     def setUp(self):
+        ignore_checkout_hooks(self)
         root = temp_dir(self, "olivercode-standards-", resolve=True)
         self.repo = scratch_repo(root / "widgets")
         quiet(launcher.command_bootstrap, REPO_ROOT, self.repo, False)
