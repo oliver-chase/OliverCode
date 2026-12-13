@@ -45,11 +45,11 @@ The rule is in `docs/RULES.md`, "The backlog": every owner request that changes 
 
 ## Work an item
 
-Take items one at a time. Before building, run `git fetch origin main` and list the branches and commits that name the story, since another session may have built it. Read the story in full and check it against the current code, tests and docs, since it may describe a state that has moved. On a conflict, show the owner the differences and wait for a decision. A match goes ahead. When the code has moved, rewrite the story with accurate Gherkin criteria, file prerequisite or follow-on stories through "File a story or epic", and build it in that turn with no owner confirm, unless it is owner-gated, after an independent second reviewer's verdict is recorded as its second review. Write the version a reviewer names for an open P0 or P1 story through the hold below, run `check_story_format.py` without `--new` and `olivercode board fit` on it as in "File a story", comment the reason, release the hold as below, and record the reviewer's verdict as its second review. An open P2 story that is not Ready gets the finding as a comment only, and its builder makes the rewrite, because the code may move first.
+A chat builds no story. It verifies the story or rewrites it, then starts the drain. Take items one at a time. Run `git fetch origin main` and list the branches and commits that name the story, since another session may have built it. Read the story in full and check it against the current code, tests and docs, since it may describe a state that has moved. On a conflict, show the owner the differences and wait for a decision. A match goes ahead to the drain. When the code has moved, rewrite the story with accurate Gherkin criteria and file prerequisite or follow-on stories through "File a story or epic", unless it is owner-gated, after an independent second reviewer's verdict is recorded as its second review. Write the version a reviewer names for an open P0 or P1 story through the hold below, run `check_story_format.py` without `--new` and `olivercode board fit` on it as in "File a story", comment the reason, release the hold as below, and record the reviewer's verdict as its second review. An open P2 story that is not Ready gets the finding as a comment only, and its builder makes the rewrite, because the code may move first. Then, once the story is Ready, start `olivercode drain REPO` in that turn with no owner confirm, which builds it in its own worktree. Follow it with `olivercode watch REPO --until-exit` in the background.
 
 Every rewrite of an open story, a reviewer-named one included, is held while its new text waits: run `log_action.py --config CONFIG --story N --check-claim`; if another run or session claims it, leave the body unchanged and file the change as a story blocked by this one. Otherwise set the card to Backlog and comment that the story waits for its rewrite. Check the claim again before writing the body: if it is now claimed, write no body and file the change as a story blocked by this one. When the new text is written and checked, set the card to Ready, unless the story was in Backlog for another reason before the hold or something else blocks it. If the rewrite is refused or no longer wanted, say why on the story and return the card to the status it had. If the text waits for another story, a review or the write cap, the card stays in Backlog and the comment names what it waits for. A card write queued behind a GitHub hold or the write cap holds nothing until it is sent, and no code enforces this hold, so the claim check before each write still matters.
 
-Run `log_action.py --config CONFIG --story N --check-claim` and skip a story "claimed by" another session. Before editing, set it In Progress and replace `--check-claim` with `--agent SESSION --role claim`.
+Skip a story that `log_action.py --config CONFIG --story N --check-claim` reports "claimed by" another run or session. The runner claims the story it builds.
 
 Read and comment over REST, and spend GraphQL only as `references/project-fields.md` ("Spend GraphQL sparingly") states.
 
@@ -74,9 +74,9 @@ See `references/heads-down.md` for details on heads down mode.
 
 ## Progress question
 
-For "backlog status" or "how's it going" in a repo whose CLAUDE.md names a backlog config, run `olivercode watch` from ROOT, with ROOT from `git rev-parse --show-toplevel`, read its opening lines and stop it. Report what is building, what landed and the next Ready story, and what needs the owner from `olivercode owner list`.
+For "backlog status" or "how's it going" in a repo whose CLAUDE.md names a backlog config, run `cd ROOT && olivercode watch NAME --once` in the foreground, with ROOT from `git rev-parse --show-toplevel` and NAME its folder name. It prints the opening lines and returns. Report what is building, what landed and the next Ready story, and what needs the owner from `olivercode owner list`.
 
-Offer the watch line only when status names a run holding the repo: a `Run:` line, or a story under Building. Name the repo by its folder name, NAME, and write the line as `cd ROOT && olivercode watch NAME --until-exit`, last and on its own line. A session that runs it does so in the background, as the watch guard requires.
+Offer the watch line only when status names a run holding the repo: a `Run:` line, or a story under Building. Write the line as `cd ROOT && olivercode watch NAME --until-exit`, last and on its own line. A session that runs it does so in the background, as the watch guard requires.
 
 When this chat has already given the watch line, repeat it and say the live view needs no further asking. With no run holding the repo, status is the whole answer.
 
@@ -84,7 +84,7 @@ When this chat has already given the watch line, repeat it and say the live view
 
 The sweep is read-only and changes nothing until the owner approves a fix. A stopped read (a reached limit, a failed call, a GraphQL rate limit) means it did not run, so say so and never report clean.
 
-**After the last filing of a batch**, run only the required-fields and duplicate dimensions once: `python3 scripts/check_board_hygiene.py --config CONFIG --dimension fields --dimension duplicates --no-cache`. The full five-dimension sweep runs when the owner asks for it, when a person raises the backlog ("backlog status", "what needs triage", "groom the backlog", "board hygiene").
+**After the last filing of a batch**, run only the required-fields and duplicate dimensions once: `python3 scripts/check_board_hygiene.py --config CONFIG --dimension fields --dimension duplicates --no-cache`. The full five-dimension sweep runs when the owner asks for it, when a person raises the backlog ("what needs triage", "groom the backlog", "board hygiene").
 
 When the owner asks for a sweep, read the config path from the repo's `CLAUDE.md` and check all five dimensions unless the owner names one. Open with this message, word for word, with no other opening line and no closing recap.
 
@@ -98,4 +98,4 @@ Report every finding as one grouped list, or "Nothing due" when clean.
 
 ### Clear the findings
 
-Clear required-fields and drift findings through `batch_project.py`, never a per-item edit loop. For a closed issue shown open, close it and queue Status `Complete`, then re-run `drift`.
+Clear required-fields and drift findings through `batch_project.py`, never a per-item edit loop. A drift finding is one of three kinds: for a closed issue whose card is not at the finished column, queue Status `Complete`; for an open issue whose card is at the finished column, queue its open status; for an open issue with no card, add the card. Then re-run `drift`.

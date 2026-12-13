@@ -17,7 +17,7 @@ Ways to build one, roughly in this order:
 2. A curl or HTTP script against a running dev server
 3. A CLI call with a fixture input, diffing stdout against a known-good snapshot
 4. A headless browser script, a replayed trace, a throwaway harness, a fuzz loop, a `git bisect run` harness or an old-versus-new diff
-5. Last resort, a structured script that drives a human through the clicks: `$OC/skills/diagnosing-bugs/scripts/hitl_loop.sh STEPS_FILE` — run this command in your terminal and report its exit code (1 is red/reproduced, 0 is green/absent).
+5. Last resort, a structured script that drives a human through the clicks: `$OC/skills/diagnosing-bugs/scripts/hitl_loop.sh STEPS_FILE` — the agent opens this command in a terminal, waits for the person to finish, and reads its exit code (1 is red/reproduced, 0 is green/absent, 2 is no verdict). This is the one loop that is not unattended.
 
 Then tighten it: faster (cache setup, narrow the scope), sharper (assert the specific wrong value, so a run that merely finishes cannot pass) and deterministic (pin time, seed RNG, isolate the filesystem, freeze the network). For a non-deterministic bug, raise the reproduction rate by looping the trigger 100 times, adding stress, narrowing timing windows and injecting sleeps. A 50% flake is debuggable and a 1% flake is not.
 
@@ -25,7 +25,7 @@ Then tighten it: faster (cache setup, narrow the scope), sharper (assert the spe
 
 When no loop can be built, stop and say so, list what you tried, and ask for access to an environment that reproduces it, a captured artifact (HAR, log dump, core dump, timestamped recording) or permission to add temporary production instrumentation. Do not hypothesise without a loop.
 
-Phase 1 is done when you can name one command that you have already run, that drives the real code path, asserts the user's exact symptom, gives the same verdict every run, finishes in seconds and runs unattended. If you catch yourself building a theory from the code before that command exists, stop.
+Phase 1 is done when you can name one command that you have already run, that drives the real code path, asserts the user's exact symptom, gives the same verdict every run, finishes in seconds and runs unattended, except the person-driven loop in item 5. If you catch yourself building a theory from the code before that command exists, stop.
 
 ## Phase 2 — Reproduce and minimise
 

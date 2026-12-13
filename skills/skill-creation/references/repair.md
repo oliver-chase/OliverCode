@@ -4,7 +4,7 @@ This procedure brings one existing skill up to the baseline in `SKILL.md` and ma
 
 ## 1. Find the skill
 
-Take the skill folder from the owner. When the owner gives a skill name, look for the folder in the skills folder and confirm the path in one line. A frozen skill is one the owner has said changes only on request. Read and report on it, and edit it only when the owner asks for the repair in the same message.
+Take the skill folder from the owner. When the owner gives a skill name, look for the folder in the skills folder and confirm the path in one line. A frozen skill is one whose frontmatter holds `metadata:` with `frozen: "true"`. Read and report on it, and edit it only when the owner asks for the repair in the same message.
 
 ## 2. Run the scan first
 
@@ -19,11 +19,9 @@ python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 
 ## 3. Read the judgment rules
 
-Read `SKILL.md`, each reference, each script and each config in the folder against these rules, one at a time:
+Read `SKILL.md`, each reference, each script and each config in the folder against every baseline rule in `SKILL.md`, one at a time. A rule the checker ran and printed no row for needs no second look. Judge the rest, including:
 
 - Rule 3: a value asked for twice in one chat, or context that must last between sessions and has no named home, or a home that setup does not create or a run does not read first
-- Rule 12, the setup mode, which the rule in `SKILL.md` sets out
-- Rules 4, 7, 9, 10, 11, 13, 14, 18, 19 and 20
 - Rule 15, the parts the checker does not run: a third-person description, one default in place of a menu, one term per idea, and a checkable end on each step
 - What the scan cannot judge: the list in step 3 of `SKILL.md`
 

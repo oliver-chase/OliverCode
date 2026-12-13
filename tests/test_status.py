@@ -119,6 +119,17 @@ class TestWatchUntilExit(unittest.TestCase):
         self.assertNotIn("nothing is left to build", text)
 
 
+class TestWatchOnce(unittest.TestCase):
+    def test_once_prints_the_opening_lines_and_returns_without_waiting_for_the_drain(self):
+        lines = []
+        with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch("lib.cmd_drain.resolve_repo", return_value=Path("/x/r")), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
+            code = cmd_status.command_watch(["r", "--once"], sleep=lambda _s: self.fail("waited"), out=lines.append, alive=lambda: True)
+        self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
+        self.assertEqual([0, 1], [code, cmd_status.command_watch(["--once"], out=lines.append)])
+
+
 class TestWatchActivity(unittest.TestCase):
     def test_watch_shows_only_the_named_repos_stop_and_landings(self):  # #2477
         log = [queue(["x"], slug="o/a", hhmm="08:00"), queue(["y"], slug="o/b", hhmm="08:00"), stage("story-5", "landed", "09:00", repo="a"),

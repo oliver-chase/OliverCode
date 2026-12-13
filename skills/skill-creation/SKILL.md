@@ -16,11 +16,11 @@ Send this first, in one turn, exactly as written, with no other opening line and
 > The more you tell me, the fewer questions I ask. Rough notes are fine.
 >
 > You can answer in any of these ways:
-> 1. Describe what the skill does in a sentence or two, and what a person would say to trigger it.
-> 2. Share an example input and the output you want, such as a file, message or list.
-> 3. List the skills or notes you use for this job today, so I can check overlap.
+> 1. Describe what the skill does in a sentence or two, and what a person would say to trigger it
+> 2. Share an example input and the output you want, such as a file, message or list
+> 3. List the skills or notes you use for this job today, so I can check overlap
 
-A request to repair, convert or audit an existing skill against the baseline loads `references/repair.md` and skips steps 0 to 2. Otherwise work through the steps below in order.
+A request to repair, convert or audit an existing skill against the baseline loads `references/repair.md` and skips the opening message and steps 0 to 2. Otherwise work through the steps below in order.
 
 ## Baseline: every new skill meets this
 
@@ -37,7 +37,7 @@ A request to repair, convert or audit an existing skill against the baseline loa
 9. **Open with a message that says what to send.** A skill needing input its trigger lacks has a `## Opening message` section that starts "Send this first, in one turn, exactly as written". The message says why the result matters, what the skill does, when the person approves and which answers help
 10. **A script does what a command can do.** A script handles its own errors. It is tested only as the test rule in `$OC/scripts/lib/standard.py` calls for
 11. **One reference per task.** A route row names one file, and a setup file loads only when a one-line `check` says setup is not done
-12. **Self-installing.** A skill with a config file, a dependency, a connector, a schedule or a first-run choice has one setup mode that takes a fresh copy to working with no manual step: it installs dependencies, creates the config from the example file, connects each connector (rule 4), writes the schedule, such as a launchd or cron entry, for any recurring job, and records each first-run choice. It is safe to run twice and prints what works. A skill with none of these gets no setup mode, setup step, opening message or config file
+12. **Self-installing.** A skill with a config file, a dependency, a connector, a schedule or a first-run choice has one setup mode that takes a fresh copy to working with no manual step: it installs dependencies, creates the config from the example file, connects each connector (rule 4), writes the schedule, such as a launchd or cron entry, for any recurring job, and records each first-run choice. It is safe to run twice and prints what works. A skill with none of these gets no setup mode, setup step or config file
 13. **Portable.** Paths use forward slashes and come from the home folder or the skill's own folder, and the skill names any platform it needs. The clean-room copy in step 3 proves it
 14. **One data file per kind.** No file per day, week or run. A reading taken over time rolls up to one row a week once the file passes 1,000 rows and 90 days, and the skill names the file and that point
 15. **Written for the model that reads it.** The description is in the third person. Add only what Claude does not know, give one default in place of a menu, and use one term per idea. `SKILL.md` stays under 500 lines, references sit one level deep, and the name never contains `claude` or `anthropic`. Every numbered step ends on a criterion a second reader can verify: a step that ends "until it looks right" or similar goes back with a request for a checkable end
@@ -49,19 +49,19 @@ A request to repair, convert or audit an existing skill against the baseline loa
 
 ## Portability: every skill, every change
 
-Every skill is portable unless its frontmatter holds `metadata:` with `portable: "false"`, the opt-out line. Creating, repairing, updating and converting a skill each end with `python3 $OC/skills/audit/scripts/portability.py --skills <skill folder>`. Creation and repair must exit 0 on it, a conversion ends clean or lists what is left, and an update names each row it leaves. A failure shows in the chat with the finding and its fix.
+Every skill is portable unless its frontmatter holds `metadata:` with `portable: "false"`, the opt-out line. Creating, repairing, updating and converting a skill each end with `python3 $OC/skills/audit/scripts/portability.py --skills <skill folder>`. Creation must exit 0 on it, a repair, audit or conversion ends clean or lists what is left, and an update names each row it leaves. A failure shows in the chat with the finding and its fix.
 
 An update ("update this skill" with a named change) loads the skill and skips the opening message and steps 0 to 2. It makes the requested change, keeps each baseline rule that change touches, and ends with the scan.
 
 Creation writes the opt-out line only when the owner says the new skill is for this computer alone, and writes it in no other case. A conversion ("make this skill portable") removes that line first.
 
-## 0. Write the target in four lines
-
-Before any file, write four lines and get a yes: what the skill does and the outcome it is judged on, which values and other context it keeps and where each lives, what the folder holds, and each platform limit tested or guessed. Test each guessed limit before building on it.
-
-## 1. Does an existing skill already cover this?
+## 0. Does an existing skill already cover this?
 
 Search skill names and descriptions for the trigger phrase, and run `backlog`'s search for the working name. Extend an existing skill with a reference or mode. A different verb or output justifies a new sibling named like its family.
+
+## 1. Write the target in four lines
+
+Before any file, write four lines and get a yes: what the skill does and the outcome it is judged on, which values and other context it keeps and where each lives, what the folder holds, and each platform limit tested or guessed. Test each guessed limit before building on it.
 
 ## 2. State and connectors
 
@@ -69,4 +69,4 @@ Every kind of context the skill keeps between sessions (values, lists, trackers,
 
 ## 3. Build and close
 
-Create the skill and its `skills/INDEX.md` row (`olivercode install` links it), then run `$OC/skills/audit/scripts/check_skill_structure.py --baseline` and the portability scan in the Portability section on the folder. Then run a clean-room copy: copy the skill alone into an empty skills folder, set `HOME` to a temporary folder, run its setup mode, then its main script. Read the folder for what the scan cannot judge: names, account IDs, personal folders, fixed times, job labels, required variables, a config file with no example, connectors and first-run choices. Fix each one found. Run one real request twice on the default model, once with the skill loaded and once without it, each in a fresh session. The skill ships only if its result beats the run without it on the outcome stated in step 0. Fix each gap a check names and run it again.
+Create the skill in its home (`$OC/docs/RULES.md`, "Skill placement"): a personal or business skill goes to `skillsRoot` in `olivercode.local.json` with no index row, and only an engineering-method or framework skill goes to `$OC/skills/` with its `skills/INDEX.md` row (`olivercode install` links it). Then run `$OC/skills/audit/scripts/check_skill_structure.py --baseline` and the portability scan in the Portability section on the folder. Then run a clean-room copy: copy the skill alone into an empty skills folder, set `HOME` to a temporary folder, run its setup mode, then its main script. Read the folder for what the scan cannot judge: names, account IDs, personal folders, fixed times, job labels, required variables, a config file with no example, connectors and first-run choices. Fix each one found. Run one real request twice on the default model, once with the skill loaded and once without it, each in a fresh session. The skill ships only if its result beats the run without it on the outcome stated in step 1. Fix each gap a check names and run it again.

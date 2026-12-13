@@ -22,7 +22,7 @@ jq -n --argjson n "$number" '{issues: [{number: $n, fields: {status: "Backlog", 
   python3 "$OC/skills/backlog/scripts/batch_project.py" --config "$CONFIG" --input -
 ```
 
-Create every issue first, then send one batch. `batch_project.py` validates config options, coalesces requests, adds missing cards, and updates up to 15 fields per mutation. During a hold it only queues work in `~/.olivercode/gh-project-queue.json`; rerun it after the hold. Do not loop `gh project item-edit`.
+Create every issue first, then send one batch. `batch_project.py` validates config options, coalesces requests, adds missing cards, and updates up to 15 fields per mutation. During a hold it only queues work in `~/.olivercode/gh-project-queue.json`, and the gh-replay job sends the queued writes once the hold ends, with no rerun. Do not loop `gh project item-edit`.
 
 ## Search before creating
 

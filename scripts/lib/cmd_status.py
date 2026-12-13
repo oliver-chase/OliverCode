@@ -353,13 +353,14 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     """`watch [REPO]` opens with what is building, the last three landings and the next Ready story. Then it prints one
     line per stage row added to the run log from now on, each stamped in the owner's zone, and ends with the run-end row or when no drain holds the repo's
     run lock for three checks in a row. A queue row is not printed. It reads the log and the claims only: no model and no GitHub call.
-    `watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background."""
+    `watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background.
+    `watch REPO --once` prints the opening lines and returns, which is the form a session runs in the foreground to answer a progress question."""
     from lib import cmd_drain
-    until_exit = "--until-exit" in argv
-    argv = [a for a in argv if a != "--until-exit"]
+    until_exit, once = "--until-exit" in argv, "--once" in argv
+    argv = [a for a in argv if a not in ("--until-exit", "--once")]
     repo = cmd_drain.resolve_repo(argv[0]) if argv else None
-    if (argv and not repo) or len(argv) > 1 or (until_exit and not repo):
-        out("Usage: olivercode watch [REPO] | olivercode watch REPO --until-exit")
+    if (argv and not repo) or len(argv) > 1 or ((until_exit or once) and not repo) or (until_exit and once):
+        out("Usage: olivercode watch [REPO] | olivercode watch REPO --until-exit | olivercode watch REPO --once")
         return 1
     slug = cmd_drain.slug_of(repo) if repo else ""
     alive = alive or (lambda: bool(run_lock.active(slug, time.time())) if slug else runner_alive())
@@ -371,6 +372,8 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     held = claims(stamp, slug)
     for line in activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug):
         out(line)
+    if once:
+        return 0
     seen, idle, prev = len(log), 0, None
     while idle < 3:
         grow_log(log, state)

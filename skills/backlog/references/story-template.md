@@ -48,13 +48,17 @@ Priority: P1. Size: S. Work type: Story.
 
 Existing coverage checked: a search of the repo for `backup alert` finds none. The nightly backup job exits non-zero on failure and nothing reads that status. The second opinion agreed.
 
-Fit: extends scripts/nightly_backup.sh with one alert script. For the owner who uses it, a failed backup sends a message the same day. For the maintainer, the change adds one script to the existing nightly job and no new schedule. Nothing runs only for the maintainer. A failure reaches the owner by that message, and a missing message means the owner checks the backup log. It is core and loads no tokens.
+Fit: adds scripts/backup_alert.py, because no existing file fits: no script reads a job's exit status, and the nightly job's schedule line calls it. For the owner who uses it, a failed backup sends a message the same day. For the maintainer, the change adds one script and no new schedule. Nothing runs only for the maintainer. A failure reaches the owner by that message, and a missing message means the owner checks the backup log. It is core and loads no tokens.
 
 Repeatable: yes, any other scheduled job that exits non-zero can call the same alert script.
 
 Left out: a retry of the alert after a failed send, because one same-day message is what the owner asked for.
 
-Files area: scripts/nightly_backup.sh, scripts/backup_alert.py
+Change: new scripts/backup_alert.py::main, send the owner a message that names the failed step when the job's exit status is not zero
+Tests: new tests/test_backup_alert.py, because a failure that sends no message hides a lost backup
+Creates: scripts/backup_alert.py, tests/test_backup_alert.py
+
+Files area: scripts/backup_alert.py, tests/test_backup_alert.py
 ````
 
 ## Worked example: an epic
