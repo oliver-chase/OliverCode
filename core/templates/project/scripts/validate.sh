@@ -44,6 +44,8 @@ elif [[ -f Cargo.toml ]]; then
   need cargo; run_check cargo test
 elif grep -qs '^test:' Makefile; then
   need make; run_check make test
+else
+  echo "=== validate: no test runner was found, so no tests ran ==="
 fi
 
 # Add this repo's own extra checks here, for example: ruff, tsc.

@@ -97,6 +97,11 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("add a row to its Documentation table", done.stdout)
         self.assertIn("docs check: fix the lines above", done.stdout)
 
+    def test_validate_says_no_tests_ran_when_the_repo_has_no_test_runner(self):
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("no test runner was found, so no tests ran", done.stdout)
+
     def test_the_shipped_docs_check_passes_a_repo_with_no_readme(self):
         self.assertFalse((self.repo / "README.md").exists())
         done = self.validate()
@@ -121,6 +126,7 @@ class BootstrapOutput(unittest.TestCase):
     def test_the_backlog_config_is_the_placeholder_and_the_skill_rejects_it(self):
         shipped = (self.repo / "docs" / "backlog-config.json").read_text()
         self.assertEqual((REPO_ROOT / "shared" / "backlog-config.example.json").read_text(), shipped)
+        self.assertTrue(json.loads(shipped)["ownerHeld"])
         done = subprocess.run([sys.executable, str(BACKLOG_CHECK), "--config",
                                str(self.repo / "docs" / "backlog-config.json"), "--verify-config"],
                               env=self.env, capture_output=True, text=True)

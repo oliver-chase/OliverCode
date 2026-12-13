@@ -23,4 +23,4 @@ what moves through it.
 
 ## Enforcement
 
-1. `bash scripts/validate.sh`, which also runs `npm run validate` when the repo has one
+1. `bash scripts/validate.sh`, which also runs `npm run validate` when the repo has one. The structure-contract script checks script paths only; it does not check docs or tests
