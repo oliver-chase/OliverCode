@@ -868,24 +868,15 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
         done = REAL_RUN(["git", "-C", str(self.wt), "commit", "--allow-empty", "-m", "x (#1)"], capture_output=True, text=True)
         return git(self.wt, "config", "--get", "core.hooksPath").stdout.strip(), done.stderr.strip()
 
-    def test_the_folder_the_repo_names_runs_on_a_commit(self):
-        self.hooks("hooks")
-        git(self.repo, "config", "core.hooksPath", "hooks")
-        self.assertEqual(("hooks", "ran hooks"), self.prepared())
-
-    def test_an_absolute_path_inside_the_repo_becomes_the_worktrees_own_folder(self):
-        self.hooks("hooks")
-        git(self.repo, "config", "core.hooksPath", str(self.repo / "hooks"))
-        self.assertEqual(("hooks", "ran hooks"), self.prepared())
-
-    def test_a_repo_that_names_none_uses_githooks(self):
-        self.hooks(".githooks")
-        self.assertEqual((".githooks", "ran .githooks"), self.prepared())
-
-    def test_a_folder_the_branch_does_not_hold_leaves_githooks_running(self):
-        self.hooks(".githooks")
-        git(self.repo, "config", "core.hooksPath", "elsewhere")
-        self.assertEqual((".githooks", "ran .githooks"), self.prepared())
+    def test_the_hooks_folder_a_repo_names_or_defaults_to_runs_on_a_commit(self):
+        for name, folder, setting in (("the folder the repo names", "hooks", "hooks"), ("an absolute path inside the repo", "hooks", "ABS"),
+                                      ("a repo that names none", ".githooks", None), ("a folder the branch does not hold", ".githooks", "elsewhere")):
+            with self.subTest(name):
+                self.setUp()
+                self.hooks(folder)
+                if setting:
+                    git(self.repo, "config", "core.hooksPath", str(self.repo / "hooks") if setting == "ABS" else setting)
+                self.assertEqual((folder, f"ran {folder}"), self.prepared())
 
     def test_a_kept_worktree_follows_the_hooks_that_moved(self):
         self.hooks(".githooks")
@@ -905,23 +896,22 @@ OR_TRUE_LINE = "make " + "|" + "| true"
 class TestLandStaysInStory(Base):
     """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
 
-    def test_a_commit_that_adds_a_file_no_creates_line_names_is_refused(self):  # #2444
-        self.body = "Files area: b.txt\nCreates: b.txt"
-        (self.wt / "tests").mkdir()
-        (self.wt / "tests" / "test_other.py").write_text("import unittest\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Test b (#9)")
-        self.assertIn("RESULT unplanned-file", self.blocked())
-        self.assertIn("adds tests/test_other.py, which no Creates line names", (self.root / "home" / "land" / "land-main-9.log").read_text())
-
-    def test_a_commit_that_adds_a_skip_to_a_test_is_refused_and_names_the_line(self):
-        self.body = "Files area: b.txt, tests/"
-        git(self.wt, "config", "diff.noprefix", "true")  # a git setting must not hide the skip (#1853)
-        (self.wt / "tests").mkdir()
-        (self.wt / "tests" / "test_b.py").write_text("import unittest\n" + SKIP_LINE + "\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip b (#9)")
-        out = self.blocked()
-        self.assertIn("RESULT weakened-test", out)
-        self.assertIn("tests/test_b.py:2 adds a skip", (self.root / "home" / "land" / "land-main-9.log").read_text())
+    def test_a_commit_that_adds_an_unnamed_file_or_a_skip_or_has_no_readable_story_is_refused_and_named(self):  # #2444, #1853: a git setting must not hide the skip
+        for name, body, test_file, result, logged in (
+                ("a file no Creates line names", "Files area: b.txt\nCreates: b.txt", "import unittest\n", "unplanned-file",
+                 "adds tests/test_other.py, which no Creates line names"),
+                ("a skip added to a test", "Files area: b.txt, tests/", "import unittest\n" + SKIP_LINE + "\n", "weakened-test", "tests/test_other.py:2 adds a skip"),
+                ("a story that cannot be read", None, None, "scope-unchecked", "")):
+            with self.subTest(name):
+                self.setUp()
+                self.body = body
+                git(self.wt, "config", "diff.noprefix", "true")
+                if test_file:
+                    (self.wt / "tests").mkdir()
+                    (self.wt / "tests" / "test_other.py").write_text(test_file)
+                    git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Test b (#9)")
+                self.assertIn(f"RESULT {result}", self.blocked())
+                self.assertIn(logged, (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_each_way_of_silencing_a_test_is_refused_and_names_the_line(self):
         forms = {"a unittest skip": "@unittest.s~kip('later')", "a raised skip": "raise unittest.Skip~Test('later')", "an expected failure": "@unittest.expected~Failure",
@@ -931,11 +921,6 @@ class TestLandStaysInStory(Base):
             with self.subTest(name):
                 diff = f"diff --git a/tests/test_b.py b/tests/test_b.py\n--- a/tests/test_b.py\n+++ b/tests/test_b.py\n@@ -1,0 +2,1 @@\n+{line.replace('~', '')}\n"
                 self.assertEqual(["tests/test_b.py:2 adds a skip"], [r[:29] for r in land_gate.weakened(land_gate._changed_lines(diff))])
-
-    def test_a_story_that_cannot_be_read_is_refused_rather_than_checked_against_nothing(self):
-        self.body = None
-        out = self.blocked()
-        self.assertIn("RESULT scope-unchecked", out)
 
 
 class TestUnplannedFile(Base):
@@ -1407,12 +1392,10 @@ class TestSharedSkip(CommitCheck):
 class TestStoryReads(Base):
     """The repo slug, read from origin or the backlog config, runs for real here."""
 
-    def test_the_slug_comes_from_the_origin_remote(self):
+    def test_the_slug_comes_from_the_origin_remote_or_falls_back_to_the_backlog_config(self):
         git(self.main, "remote", "set-url", "origin", "https://github.com/acme/widgets.git")
         self.assertEqual("acme/widgets", REAL_STORY_SLUG(self.wt))
-
-    def test_the_slug_falls_back_to_the_backlog_config_when_origin_names_no_repo(self):
-        git(self.main, "remote", "remove", "origin")
+        git(self.main, "remote", "remove", "origin")  # origin names no repo
         (self.main / "docs").mkdir(exist_ok=True)
         (self.main / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "acme", "repoName": "gadgets"}))
         self.assertEqual("acme/gadgets", REAL_STORY_SLUG(self.wt))
@@ -1436,18 +1419,13 @@ class TestLandDecisions(Plain):
             p.communicate()
         self.assertEqual(1, results.count("won"), results)
 
-    def test_the_body_is_read_over_rest_with_a_null_body_read_as_empty(self):
-        with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), \
-                mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="Files area: a.txt\n")) as run:
-            self.assertEqual("Files area: a.txt\n", REAL_STORY_BODY(self.wt, "9"))
-        args = run.call_args.args[0]
-        self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9", "--jq", '.body // ""'], args)
-
-    def test_a_failed_rest_read_or_a_missing_slug_returns_none(self):
-        for slug, code in (("acme/widgets", 1), ("", 0)):
-            with self.subTest(slug=slug), mock.patch.object(cmd_land, "_story_slug", return_value=slug), \
-                    mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=code, stdout="")):
-                self.assertIsNone(REAL_STORY_BODY(self.wt, "9"))
+    def test_the_body_is_read_over_rest_and_a_failed_read_or_a_missing_slug_returns_none(self):
+        for slug, code, text in (("acme/widgets", 0, "Files area: a.txt\n"), ("acme/widgets", 1, ""), ("", 0, "")):
+            with self.subTest(slug=slug, code=code), mock.patch.object(cmd_land, "_story_slug", return_value=slug), \
+                    mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=code, stdout=text)) as run:
+                self.assertEqual(text or None, REAL_STORY_BODY(self.wt, "9"))
+                if text:
+                    self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9", "--jq", '.body // ""'], run.call_args.args[0])
 
     def test_the_comment_posts_to_the_story_over_rest(self):
         with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), mock.patch("log_action.write_refusal", return_value=""), \
@@ -1531,33 +1509,22 @@ class TestWeakenedTests(unittest.TestCase):
     def diff(self, path, hunk, *lines):
         return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n" + "".join(f"{line}\n" for line in lines)
 
-    def test_a_skip_added_to_a_test_names_its_line(self):
-        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE))
-        self.assertEqual(["tests/test_a.py:7 adds a skip"], land_gate.weakened(rows))
-
-    def test_or_true_added_to_a_validation_script_is_refused_but_not_added_to_product_code(self):
-        flagged = land_gate._changed_lines(self.diff("scripts/validate.sh", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
-        self.assertEqual(["scripts/validate.sh:2 adds " + "|" + "| true to a test command"], land_gate.weakened(flagged))
-        product = land_gate._changed_lines(self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
-        self.assertEqual([], land_gate.weakened(product))
-
-    def test_an_added_test_file_outside_tests_allow_is_refused_and_the_allowed_file_passes(self):  # #2946
-        rows = land_gate._changed_lines(self.diff("tests/test_new.py", "@@ -0,0 +1,1 @@", "+    pass"))
+    def test_each_diff_is_refused_or_passed_by_what_it_adds(self):  # #2946 tests.allow, #2929 removals
+        new_test = self.diff("tests/test_new.py", "@@ -0,0 +1,1 @@", "+    pass")
         added = frozenset({"tests/test_new.py"})
-        self.assertEqual([f"tests/test_new.py {land_gate.NOT_ALLOWED}"], land_gate.weakened(rows, added=added, allowed=set()))
-        self.assertEqual([], land_gate.weakened(rows, added=added, allowed={"tests/test_new.py"}))
-        self.assertEqual([], land_gate.weakened(rows, added=added))  # no tests.allow setting: unchanged
-
-    def test_a_removed_assertion_or_a_whole_deleted_test_file_is_never_refused(self):  # #2929
-        cases = {
-            "assertions removed from a test that stays": self.diff(
-                "tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"),
-            "a test file deleted whole": "diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
-                                          "-        self.assertEqual(1, f())\n",
-        }
-        for name, diff in cases.items():
+        deleted = "diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-        self.assertEqual(1, f())\n"
+        for name, diff, kwargs, expected in (
+                ("a skip added to a test names its line", self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE), {}, ["tests/test_a.py:7 adds a skip"]),
+                ("or true added to a validation script", self.diff("scripts/validate.sh", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE), {},
+                 ["scripts/validate.sh:2 adds " + "|" + "| true to a test command"]),
+                ("or true added to product code", self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE), {}, []),
+                ("a test file outside tests.allow", new_test, {"added": added, "allowed": set()}, [f"tests/test_new.py {land_gate.NOT_ALLOWED}"]),
+                ("a test file inside tests.allow", new_test, {"added": added, "allowed": {"tests/test_new.py"}}, []),
+                ("no tests.allow setting", new_test, {"added": added}, []),
+                ("assertions removed from a test that stays", self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"), {}, []),
+                ("a test file deleted whole", deleted, {}, [])):
             with self.subTest(name):
-                self.assertEqual([], land_gate.weakened(land_gate._changed_lines(diff)))
+                self.assertEqual(expected, land_gate.weakened(land_gate._changed_lines(diff), **kwargs))
 
 
 class PromoteBase(Base):
@@ -1737,21 +1704,16 @@ class TestPromote(PromoteBase):
                 self.assertNotIn("#8", out)
                 self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
-    def test_failed_validation_changes_nothing(self):
+    def test_a_failed_validation_or_one_over_the_limit_promotes_nothing_and_says_why(self):
         main, staging = self.sha("origin/main"), self.sha("origin/staging")
-        self.results = [False]
-        code, out = self.promote()
-        git(self.main, "fetch", "-q", "origin")
-        self.assertEqual(1, code)
-        self.assertIn("gate 'tests' failed", out)
-        self.assertEqual((main, staging, []), (self.sha("origin/main"), self.sha("origin/staging"), self.labels))
-
-    def test_a_validation_over_the_limit_promotes_nothing_and_prints_the_time_and_limit(self):
-        main, stg = self.sha("origin/main"), self.sha("origin/staging")
-        code, out = self.promote(seconds=300.5)
-        self.assertEqual(1, code)
-        self.assertIn("took 301 seconds, over the 300-second limit", out)
-        self.assertEqual(([stg], main, []), (self.runs, self.sha("origin/main"), self.labels))
+        for result, seconds, said in ((False, 10, "gate 'tests' failed"), (True, 300.5, "took 301 seconds, over the 300-second limit")):
+            with self.subTest(said=said):
+                self.results, self.runs[:] = [result], []
+                code, out = self.promote(seconds)
+                git(self.main, "fetch", "-q", "origin")
+                self.assertEqual(1, code)
+                self.assertIn(said, out)
+                self.assertEqual(([staging], main, staging, []), (self.runs, self.sha("origin/main"), self.sha("origin/staging"), self.labels))
 
     def test_promote_reports_audit_coverage(self):  # #2089
         main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
