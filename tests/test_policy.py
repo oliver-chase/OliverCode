@@ -142,8 +142,9 @@ class TestEvaluate(unittest.TestCase):
         self.assertEqual("code", policy.repo_kind(policy.DEFAULT))
         self.assertEqual("code", policy.repo_kind(None))
 
-    def test_a_shell_flag_cluster_or_eval_does_not_hide_a_force_push(self):
-        for command in ('bash -lc "git push --force"', 'zsh -ic "git push -f"', 'sh -ec "git push --force"', 'eval "git push --force"'):
+    def test_a_shell_flag_cluster_eval_xargs_or_an_odd_quote_does_not_hide_a_force_push(self):
+        for command in ('bash -lc "git push --force"', 'zsh -ic "git push -f"', 'sh -ec "git push --force"', 'eval "git push --force"',
+                        "echo main | xargs -n 1 git push --force", 'git push --force; echo "x'):
             self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "bash -l script.sh"))
 
@@ -183,7 +184,7 @@ class TestEvaluate(unittest.TestCase):
         echo_only = {"commands": {"allow": ["echo"]}}
         for command in ("echo hi 2>&1", "echo hi >&2", "echo hi 2>&-"):
             self.assertIsNone(policy.evaluate_bash(echo_only, command), command)
-        self.assertEqual(["out.txt"], policy._write_targets("ls", next(policy._segments("ls &> out.txt"))[1:]))
+        self.assertEqual(["out.txt"], policy._write_targets("ls", next(policy.segments("ls &> out.txt"))[1:]))
         script = "python3 - <<'EOF'\nif x >= 2:\n    pass\nEOF\n"
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, script, root=Path("/repo")))
         self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, "cat <<EOF\nhi\nEOF\ngit push --force").kind)
@@ -298,10 +299,10 @@ class TestEvaluate(unittest.TestCase):
     def test_bash_cannot_write_a_denied_path_but_may_write_others(self):
         root = Path("/repo")
         for command in ("echo x > .githooks/pre-commit", "echo x >> .env", "tee config/.env", "cp a.txt .secrets/key",
-                        "sed -i s/a/b/ .githooks/pre-commit", "dd if=a of=.env", "rm .env", "echo x>.env"):
+                        "sed -i s/a/b/ .githooks/pre-commit", "dd if=a of=.env", "rm .env", "echo x>.env", "tee <in .env", "tee < in .env"):
             d = policy.evaluate_bash(policy.DEFAULT, command, "", root)
             self.assertEqual("deny", d and d.kind, command)
-        for command in ("echo x > notes.txt", "cat .env", "grep a .githooks/pre-commit", "cp .env /tmp/backup"):
+        for command in ("echo x > notes.txt", "cat .env", "grep a .githooks/pre-commit", "cp .env /tmp/backup", "xargs touch < a.txt"):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command, "", root), command)
 
     def test_a_path_outside_paths_allow_is_refused(self):

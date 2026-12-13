@@ -24,6 +24,7 @@ from lib import failure_log, gitfiles
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
 # OPERANDS the positional arguments (a duration) that sit between the wrapper and its command.
+XARGS_VALUE_FLAGS = {"-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-s"}
 VALUE_OPTIONS = {"env": {"-u", "-C", "-S"}, "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(),
                  "sudo": {"-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t", "-U"}, "time": {"-f", "-o"},
                  "nice": {"-n"}, "timeout": {"-s", "-k"}, "gtimeout": {"-s", "-k"}}
@@ -183,10 +184,9 @@ def read_line(command: str, bodies: bool = False) -> str:
     return _drop_fd(_uncomment(command if bodies else _cut_heredocs(command)))
 
 
-def _segments(command: str):
+def segments(command: str):
+    """The simple commands of the line as `lex` reads it, for a hook that walks the nested forms itself."""
     return lex(read_line(command))
-
-segments = _segments  # the public name for the hooks outside this module that split a command
 
 
 def _c_script(rest: list[str]) -> str | None:
@@ -195,16 +195,21 @@ def _c_script(rest: list[str]) -> str | None:
     return rest[idx + 1] if idx is not None and idx + 1 < len(rest) else None
 
 
-def lex(command: str, punctuation: str = OPERATOR_CHARS):
-    """The simple commands in `command`, each as its list of words. A quoted separator stays in its word."""
+def _tokens(command: str, punctuation: str):
+    """The words and operators of `command`, one token each. A quoted separator stays in its word."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=punctuation)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
-    words: list[str] = []
     # A newline lexes as one token with the punctuation beside it, such as `\n>`, so it is split off again.
-    tokens = (part for t in lexer for part in (re.findall(r"\n|[^\n]+", t) if t and set(t) <= set(punctuation) else [t]))
-    for token in tokens:
+    for token in lexer:
+        yield from re.findall(r"\n|[^\n]+", token) if token and set(token) <= set(punctuation) else [token]
+
+
+def lex(command: str, punctuation: str = OPERATOR_CHARS):
+    """The simple commands in `command`, each as its list of words."""
+    words: list[str] = []
+    for token in _tokens(command, punctuation):
         if token and set(token) <= set(OPERATOR_CHARS):
             if words:
                 yield words
@@ -215,35 +220,72 @@ def lex(command: str, punctuation: str = OPERATOR_CHARS):
         yield words
 
 
+def _read(command: str, punctuation: str) -> list[list[str]]:
+    """`lex` of the line, or of each part between operators when an odd quote breaks the whole, so one unreadable part
+    hides no other."""
+    try:
+        return list(lex(command, punctuation))
+    except ValueError:
+        found: list[list[str]] = []
+        for part in re.split(r"&&|\|\||[;|\n`()]", command):
+            try:
+                found += lex(part, punctuation)
+            except ValueError:
+                continue
+        return found
+
+
 def _body(heredoc: re.Match) -> str:
     return heredoc.group(0).partition("\n")[2].rsplit("\n", 1)[0]
 
 
-def write_segments(command: str, depth: int = 0):
-    """The simple commands a write guard reads, each redirect operator its own word. A heredoc body no shell runs is
-    read too, with its newlines inside the words, since a `>` there may write through a pipe or a substitution. Its
-    first words are data after `:` and run nothing."""
-    found = list(lex(read_line(command), REDIRECT_CHARS))
+def _script(words: list[str]) -> str | None:
+    """The command line that `eval` or a shell's `-c` runs from the string it is given."""
+    name, args = _head(words)
+    return " ".join(args) if name == "eval" else _c_script(args) if name in SHELLS else None
+
+
+def _past_xargs(args: list[str]) -> list[str]:
+    """The command `xargs` runs, past its own options."""
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] in XARGS_VALUE_FLAGS else 1:]
+    return args
+
+
+def _follow(words: list[str], depth: int, spell: bool, redirects: bool):
+    yield words
+    name, args = _head(words)
+    if name == "xargs" and _past_xargs(args):
+        yield from _follow(_past_xargs(args), depth, spell, redirects)
+    script = _script(words)
+    if script is not None and depth < 2:  # `eval` and `bash -c` run their string as a command line
+        yield from commands(script, depth + 1, spell, redirects)
+
+
+def commands(command: str, depth: int = 0, spell: bool = False, redirects: bool = False):
+    """The words of each simple command in `command`, a command inside `eval`, `bash -c` or `xargs` right after the one
+    that runs it, then each heredoc body a shell reads. A part an odd quote breaks is read apart from the rest. `spell`
+    reads backticks as spell_backticks does, at every depth. With `redirects`, `<` and `>` stand as their own words, a
+    line that starts with its redirect gets `:` as its command so the target is not read as the command's name, and a
+    heredoc body no shell runs is read too, as data after `:`, with its newlines inside the words, since a `>` there
+    may write through a pipe or a substitution."""
+    punctuation = REDIRECT_CHARS if redirects else OPERATOR_CHARS
+    for words in _read(read_line(spell_backticks(_cut_heredocs(command)) if spell else command), punctuation):
+        rest = unwrap(words)[1]
+        yield from _follow([":", *rest] if redirects and rest and REDIRECT.match(rest[0]) else words, depth, spell, redirects)
     run = list(shell_heredoc_bodies(command))
     for match in HEREDOC.finditer(_drop_heredoc_comments(command)):
         body = _body(match)
-        try:  # an odd quote in one body must not hide the writes of the line and the other bodies
-            if body in run and depth < 2:
-                found += write_segments(body, depth + 1)
-            else:
-                data = lex(_uncomment(body), REDIRECT_CHARS.rstrip("\n"))
-                found += [words if i else [":", *words] for i, words in enumerate(data)]
-        except ValueError:
-            continue
-    for words in found:
-        rest = unwrap(words)[1]
-        # A line that starts with its redirect gets `:` as its command, so the target is not read as the command's name.
-        words = [":", *rest] if rest and REDIRECT.match(rest[0]) else words
-        yield words
-        name, args = _head(words)
-        script = " ".join(args) if name == "eval" else _c_script(args) if name in SHELLS else None
-        if script is not None and depth < 2:  # `eval` and `bash -c` run their string as a command line
-            yield from write_segments(script, depth + 1)
+        if body in run and depth < 2:
+            yield from commands(body, depth + 1, spell, redirects)
+        elif redirects:
+            data = _read(_uncomment(body), punctuation.rstrip("\n"))
+            yield from ([":", *words] if i == 0 else words for i, words in enumerate(data))
+
+
+def write_segments(command: str):
+    """The commands a write guard reads: `commands` with its redirects."""
+    return commands(command, redirects=True)
 
 
 def _head(words: list[str]) -> tuple[str, list[str]]:
@@ -264,48 +306,28 @@ def shell_heredoc_bodies(command: str):
     for match in HEREDOC.finditer(command):
         line = command[command.rfind("\n", 0, match.start()) + 1 : match.start()]
         try:
-            feeding = list(_segments(line))
+            feeding = list(segments(line))
         except ValueError:
             continue
         if feeding and _head(feeding[-1])[0] in SHELLS:
             yield _body(match)
 
 
-def commands_with_env(command: str, depth: int = 0, spell: bool = False):
-    """(words stepped past, environment assignments, command name, words after it) for each simple command, nested shell
-    bodies included. The name is empty for a bare assignment or a closer. `spell` reads backticks as spell_backticks
-    does, at every depth."""
-    try:
-        # heredoc data is cut before backticks pair up, so an apostrophe in it opens no quote over the lines after it
-        segments = list(_segments(spell_backticks(_cut_heredocs(command)) if spell else command))
-    except ValueError:
-        return
-    # A heredoc is data, except when a shell reads it as its script, so that body is judged like a command.
-    if depth < 2:
-        for body in shell_heredoc_bodies(command):
-            yield from commands_with_env(body, depth + 1, spell)
-    for words in segments:
+def commands_with_env(command: str, spell: bool = False):
+    """(words stepped past, environment assignments, command name, words after it) for each command in `commands`. The
+    name is empty for a bare assignment or a closer."""
+    for words in commands(command, spell=spell):
         env, unwrapped = unwrap(words)
         name, rest = _head(words)
         yield words[:len(words) - len(unwrapped)], env, name, rest
-        if depth >= 2:
-            continue
-        if name == "eval":
-            yield from commands_with_env(" ".join(rest), depth + 1, spell)
-        elif name in SHELLS:
-            script = _c_script(rest)
-            if script is not None:
-                yield from commands_with_env(script, depth + 1, spell)
 
 
 def _view(command: str) -> str:
     """The command line as its parsed words, operators kept. A quoted word that holds a space or an operator has them
     replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure
     of the line, while an option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
-    lexer = shlex.shlex(_drop_fd(_cut_heredocs(command)), posix=True, punctuation_chars=OPERATOR_CHARS)
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     out = []
-    for token in lexer:
+    for token in _tokens(_drop_fd(_cut_heredocs(command)), OPERATOR_CHARS):
         operator = bool(token) and set(token) <= set(OPERATOR_CHARS)
         out.append(token if operator else re.sub(rf"[\s{re.escape(OPERATOR_CHARS)}]", "\x00", token))
     return " ".join(out)
@@ -313,23 +335,17 @@ def _view(command: str) -> str:
 
 def _pattern_views(command: str, depth: int = 0) -> list[str]:
     """The line a deny pattern is matched against, then the command string of each `bash -c` and `eval` in it. A line
-    that does not parse is matched as written."""
+    that does not parse is matched as written, and its parts are still read apart."""
     try:
         views = [_view(command)]
-        if depth < 2:
-            for words in _segments(command):
-                name, rest = _head(words)
-                if name == "eval":
-                    views += _pattern_views(" ".join(rest), depth + 1)
-                elif name in SHELLS:
-                    script = _c_script(rest)
-                    if script is not None:
-                        views += _pattern_views(script, depth + 1)
-            for body in shell_heredoc_bodies(command):
-                views += _pattern_views(body, depth + 1)
-        return views
     except ValueError:
-        return [command]
+        views = [command]
+    if depth < 2:
+        scripts = [_script(words) for words in commands(command, 2)] + list(shell_heredoc_bodies(command))
+        for script in scripts:
+            if script is not None:
+                views += _pattern_views(script, depth + 1)
+    return views
 
 
 def _glob(pattern: str) -> re.Pattern:
@@ -412,7 +428,8 @@ def _write_targets(name: str, rest: list[str]) -> list[str]:
     """Paths a simple command writes: redirect targets, tee/touch/rm/mv targets, the destination of cp, install
     and ln, `sed -i` files and `dd of=`."""
     targets = redirect_targets(rest) + [w[3:] for w in rest if name == "dd" and w.startswith("of=")]
-    words = [w for w in rest if not w.startswith("-") and not REDIRECT.match(w) and not w.startswith(">")]
+    reading = {i + 1 for i, w in enumerate(rest) if w == "<"}  # the file after a lone `<` is read, not written
+    words = [w for i, w in enumerate(rest) if i not in reading and not w.startswith(("-", ">", "<")) and not REDIRECT.match(w)]
     if name in WRITERS_ALL or (name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in rest)):
         targets += words
     elif name in WRITERS_LAST and words:
