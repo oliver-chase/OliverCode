@@ -698,6 +698,22 @@ class StateLimits(unittest.TestCase):
         path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
         self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
 
+    def test_a_log_over_its_own_cap_and_an_unreadable_owner_file_are_named_and_nothing_moves(self):
+        home = temp_dir(self)
+        (home / "logs").mkdir()
+        (home / "logs" / "drain.log").write_text("x" * 101)
+        (home / "run-log.jsonl").write_text("x" * 101)  # 32 times the cap, so within its own
+        (home / "fleet").mkdir()
+        (home / "fleet" / "repo-profiles.json").write_text("not json")
+        wanted = {"stateEntries": None, "stateBytes": None, "stateLogBytes": 100}
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            state = health._check_state_folder(home, wanted)[0]
+            owner = health._check_owner_files()[0]
+        self.assertIn("over its own cap: logs/drain.log", state.text)
+        self.assertNotIn("run-log", state.text)
+        self.assertIn("repo-profiles.json cannot be read", owner.text)
+        self.assertEqual("not json", (home / "fleet" / "repo-profiles.json").read_text())
+
 
 class InstallSettings(HealthBase):
     def run_check(self, branch, engine=None):

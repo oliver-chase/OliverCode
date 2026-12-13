@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from lib import backlog_setup as _backlog_setup
-from lib import gitfiles, placement, process_table, repo_gates
+from lib import failure_log, gitfiles, placement, process_table, repo_gates, saved_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
@@ -84,7 +84,7 @@ def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
     The registry is the first of these that exists, in the order that release read them.
 
     The fleet folder, ~/.olivercode/fleet, is named with its archive command when it has a GitHub origin (#1804)."""
-    fleet = Path("~/.olivercode/fleet").expanduser()
+    fleet = failure_log.home_path() / "fleet"
     origin = _repo_state.origin(fleet) if (fleet / ".git").exists() else None
     if origin:
         print(f"  {fleet} is a fleet repo from an earlier release. To archive it on GitHub, run: gh repo archive {origin}")
@@ -99,7 +99,10 @@ def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
     found = False
     try:
         moved = load_local().get("repoPaths") or {}
-        for name, profile in json.loads(registry.read_text(encoding="utf-8"))["profiles"].items():
+        data = saved_state.read(registry)
+        if not data:
+            json.loads(registry.read_text(encoding="utf-8"))  # a file that is not an object raises its own error, as before
+        for name, profile in data["profiles"].items():
             path = oc_root.parent / Path(moved.get(name) or profile.get("path") or name).expanduser()
             if name.lower() != "olivercode" and (path / ".git").exists() and path.resolve() not in reached:
                 print(f"  [NOT SYNCED] {name}: the hooks in {path} are no longer synced")

@@ -101,7 +101,7 @@ def _managed_links(oc_root: Path) -> dict[str, Path]:
 
 def override_dir() -> Path:
     """This device's skill overrides, `~/.olivercode/skills`, outside every checkout."""
-    return failure_log.home() / "skills"
+    return saved_state.path("skills/")
 
 
 def wanted_skills(oc_root: Path) -> dict[str, Path]:

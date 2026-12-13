@@ -9,6 +9,7 @@ its `v`. A `v` above the one the row knows is read and never written. A file tha
 from __future__ import annotations
 
 import json
+import os
 import time
 from fnmatch import fnmatch
 from pathlib import Path
@@ -27,10 +28,11 @@ class Row(NamedTuple):
     cap: str
     age: int | None = None  # seconds a folder entry stays unchanged before a sweep may remove it
     loses: bool = False  # losing it loses work, so no sweep removes it by age alone
+    times: int = 0  # the file's size cap in multiples of stateLogBytes, 0 for a file with no size cap
 
 
-def _rows(form: str, writer: str, cap: str, *names: str, days: int | None = None, loses: bool = False) -> dict[str, Row]:
-    return {name: Row(form, writer, 1 if form in ("object", "rows") else 0, cap, days and days * 86400, loses) for name in names}
+def _rows(form: str, writer: str, cap: str, *names: str, days: int | None = None, loses: bool = False, times: int = 0) -> dict[str, Row]:
+    return {name: Row(form, writer, 1 if form in ("object", "rows") else 0, cap, days and days * 86400, loses, times) for name in names}
 
 
 FILES: dict[str, Row] = {
@@ -45,10 +47,10 @@ FILES: dict[str, Row] = {
     **_rows("text", "gh_budget", "one report", "gh-queue-report.txt"),
     **_rows("object", "board_mirror", "stale files removed by board_mirror", "board-*.json"),
     **_rows("object", "repo_state", "none", "repo-state.json"),
-    **_rows("rows", "failure_log.append_run_log", "failure_log.log_cap(True), then failure_log.roll", "run-log.jsonl", "run-log.jsonl.1"),
-    **_rows("text", "cmd_drain, cmd_headsdown, drain_io", "stateLogBytes, then failure_log.roll to backups", "logs/*.log"),
+    **_rows("rows", "failure_log.append_run_log", "failure_log.log_cap(True), then failure_log.roll", "run-log.jsonl", "run-log.jsonl.1", times=32),
+    **_rows("text", "cmd_drain, cmd_headsdown, drain_io", "stateLogBytes, then failure_log.roll to backups", "logs/*.log", times=1),
     **_rows("text", "failure_log.record, failure-log.sh", "KEEP_LINES, cut lines go to backups", "failures.log", "health-notes.log"),
-    **_rows("text", "maintain, launchd jobs", "stateLogBytes", "maintenance.log", "maintain.out", "gh-replay.out"),
+    **_rows("text", "maintain, launchd jobs", "stateLogBytes", "maintenance.log", "maintain.out", "gh-replay.out", times=1),
     **_rows("rows", "validated", "200 lines, 7 days", "validated.jsonl"),
     **_rows("text", "validated", "none", "launcher"),
     **_rows("folder", "smoke_runner", "one file per repo", "validate-slots/*"),
@@ -122,7 +124,7 @@ def read(path: Path) -> dict:
         data = None
     if isinstance(data, dict):
         return data
-    if text.strip() and row(path):
+    if text.strip() and (found := row(path)) and found.form != "owner":  # an owner file is the owner's: health names it, nothing moves it
         try:
             set_aside(path)
         except OSError:
@@ -143,3 +145,38 @@ def append(path: Path, line: dict) -> None:
     """Append one JSON line carrying its version, creating the file at mode 600."""
     path.parent.mkdir(parents=True, exist_ok=True)
     failure_log.append_private(path, json.dumps({**line, "v": _version(path)}) + "\n")
+
+
+def size_cap(path: Path, limits: dict) -> int | None:
+    """The bytes `path` may hold before it is cut: its row's multiple of stateLogBytes, stateLogBytes for any other log, None when that limit is off."""
+    cap = limits["stateLogBytes"]
+    found = row(path)
+    return cap * found.times if cap and found and found.times else cap
+
+
+def unreadable() -> list[Path]:
+    """The owner files that cannot be read: a repo-profiles.json that is not a JSON object, and an entry of the skills folder that is not a readable folder."""
+    home = failure_log.home_path()
+    found = []
+    profiles = home / "fleet" / "repo-profiles.json"
+    if profiles.is_file():
+        try:
+            if not isinstance(json.loads(profiles.read_text(encoding="utf-8")), dict):
+                found.append(profiles)
+        except (OSError, ValueError):
+            found.append(profiles)
+    for entry in sorted((home / "skills").iterdir()) if (home / "skills").is_dir() else []:
+        if not entry.name.startswith(".") and not (entry.is_dir() and os.access(entry, os.R_OK | os.X_OK)):
+            found.append(entry)
+    return found
+
+
+def over_cap(home: Path, limits: dict) -> list[str]:
+    """The names under HOME, a log or the run log, that hold more bytes than their own cap."""
+    over = []
+    for pattern in (key for key, r in FILES.items() if r.times and r.form != "folder"):
+        for found in sorted(home.glob(pattern)):
+            cap = size_cap(found, limits)
+            if cap and found.is_file() and found.stat().st_size > cap:
+                over.append(found.relative_to(home).as_posix())
+    return over

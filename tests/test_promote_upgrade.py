@@ -80,7 +80,7 @@ class TestPromoteUpgrade(test_land.PromoteBase):
 class SandboxHome(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self, resolve=True)
-        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home)}))
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.home / ".olivercode")}))
 
 
 class TestOldUpdateFinishes(SandboxHome):

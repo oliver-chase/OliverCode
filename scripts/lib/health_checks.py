@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from lib import failure_log, gitfiles, placement, run_scope
+from lib import failure_log, gitfiles, placement, run_scope, saved_state
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
 from lib.local_config import OC_ROOT, design_file, is_maintainer, setting, temporary
@@ -413,10 +413,19 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
         over.append(f"{entries} entries against a limit of {limits['stateEntries']}")
     if limits["stateBytes"] is not None and size > limits["stateBytes"]:
         over.append(f"{size / MIB:.1f} MB against a limit of {limits['stateBytes'] / MIB:.1f} MB")
+    big = saved_state.over_cap(home, limits)
+    if big:
+        over.append(f"over its own cap: {', '.join(big)}")
     if over:
         return [row("FAIL", f"{text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
                             + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))]
     return [row("OK", f"{text}, within the limit in docs/LIMITS.json")]
+
+
+def _check_owner_files() -> list[Problem]:
+    """The files the owner writes in the home: a repo-profiles.json or a skill the code cannot read is named, and nothing moves or repairs it."""
+    bad = saved_state.unreadable()
+    return [row("FAIL", f"{path} cannot be read. It is yours, so fix or remove it; nothing repairs it") for path in bad] or [row("OK", "the owner files in the home can be read")]
 
 
 def _check_temporary_changes() -> list[Problem]:

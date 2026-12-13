@@ -116,7 +116,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     from lib.limits import state_limits
     real = home is None
     home = home or failure_log.home()
-    cap = (state_limits() if limits is None else limits)["stateLogBytes"]
+    limits = state_limits() if limits is None else limits
     found = []
     locks = [p for p in sorted(home.glob("*.lock")) if _free_lock(p, remove=fix)]
     if locks:
@@ -142,13 +142,14 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix and not left, removed=removed))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
     quiet = [p for p in logs if time.time() - _size_mtime(p)[1] >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
-    big = [p for p in quiet if cap and _size_mtime(p)[0] > cap and p not in dead]
+    caps = {p: saved_state.size_cap(p, limits) for p in quiet}  # each log's own cap, from its FILES row
+    big = [p for p in quiet if caps[p] and _size_mtime(p)[0] > caps[p] and p not in dead]
     if big:
         if fix:
             for path in big:
-                cut_log(path, cap)
-        cut = [p for p in big if _size_mtime(p)[0] <= cap]
-        found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {names(big)}", fixable=True, fixed=fix and cut == big,
+                cut_log(path, caps[path])
+        cut = [p for p in big if _size_mtime(p)[0] <= caps[p]]
+        found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {limits['stateLogBytes']} bytes: {names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {names(cut)}" if cut else ""))
     found += _summarize_backups(fix, home)
     if real:

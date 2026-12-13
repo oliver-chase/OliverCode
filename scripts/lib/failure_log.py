@@ -188,7 +188,7 @@ def log_cap(run_log: bool = False) -> int:
     """Bytes a log grows to before it rolls: stateLogBytes in docs/LIMITS.json. The run log keeps 32 times more raw rows, since what it replaces is saved by day before maintain trims it."""
     from lib import limits  # local: limits imports this module
     cap = limits.state_limits()["stateLogBytes"]
-    return cap * 32 if run_log else cap
+    return cap * _saved_state().FILES["run-log.jsonl"].times if run_log else cap
 
 
 def roll(path: Path, keep: bool = False) -> None:
