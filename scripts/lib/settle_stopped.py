@@ -219,6 +219,9 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
         return "partial work is saved on its branch"
     return ""
 
+def policy_asked(rows: list[dict]) -> bool:
+    return any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
+
 def has_security_label(issue: dict) -> bool:
     return any(str(l.get("name", "") if isinstance(l, dict) else l).lower() == "security" for l in issue.get("labels") or [])
 
@@ -258,7 +261,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         return "no verdict", False
     if why := unsafe(reply["text"], repo):
         return f"not posted, since {why}", False
-    policy = not answer and any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
+    policy = not answer and policy_asked(rows)
     rewrite = found["verdict"] == "rewrite"
     check = check_rewrite(repo, io, story, found, never_lifted(io.slug, n, policy, comments), second) if rewrite else {}
     issues = read_open(io)  # the reviews took minutes, so the body, the claim, the labels and the card are read again before writing
@@ -368,6 +371,9 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
     io.set_card(n, {"status": "Backlog"})  # a drain builds a Ready story again from the start, which the split replaces
+    if (old := issue["status"]) != "Backlog":
+        record_change(repo, n, "Status", old, "Backlog")
+    record_change(repo, n, "Split into", "nothing", nums)
     io.comment(n, f"{SPLIT}: the builder finished {done} of {total} items, and its work is kept on story/{n}, which no drain lands by itself.\n\n"
                   f"The builder's report:\n{report}\n\n{stalled}The {total - done} items left are filed as {nums}, at most {SPLIT_BATCH} items each. "
                   "This story stays in Backlog.")  # shortcut: a part filed before a refused one is not undone, so a later stop may file it twice
@@ -461,9 +467,10 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             seen[key] = at
             continue
         if not question and (plan := split_plan(issues[n], rows)) and not left_alone(io, issues[n], set(issues)):  # the finished items stay, the rest is split (#2042)
-            judgements[key], seen[key] = {"outcome": "split", "posted": True}, at
-            say(f"Split #{n} in {io.slug}: {split_stopped(io, repo, issues[n], rows, plan)}.")
-            continue
+            if not barred(issues[n], never_lifted(io.slug, n, policy_asked(rows), [])):  # saved work is what a split expects, so no comments are passed
+                judgements[key], seen[key] = {"outcome": "split", "posted": True}, at
+                say(f"Split #{n} in {io.slug}: {split_stopped(io, repo, issues[n], rows, plan)}.")
+                continue
         allowed = functools.partial(may_review, True) if question else may_review
         if limited or left_alone(io, issues[n], set(issues)) or not allowed():
             continue

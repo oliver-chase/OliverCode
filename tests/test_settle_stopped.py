@@ -342,6 +342,27 @@ class TestSplit(SettleStoppedCase):
         self.assertIn("#101, #102, #103", comment)
         self.assertIn((1, {"status": "Backlog"}), io.cards)
         self.assertEqual(["story-2", "story-3"], [a[0] for a in self.asked])  # a stop with none done, or with nothing left, is judged as before
+        self.assertEqual([("Split into", "nothing", "#101, #102, #103")],
+                         [(c["field"], c["old"], c["new"]) for c in self.repo["changes"] if c["story"] == 1])
+
+    def test_a_held_story_or_a_report_with_a_secret_or_private_name_files_nothing(self):
+        scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
+        body = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n", scenarios)
+        report = "Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done{}"
+        cases = {"a security label": ({"labels": ("security",)}, report.format(".")),
+                 "a policy ask": ({}, f"{drain_story.POLICY}: it asked.\n{report.format('.')}"),
+                 "a password": ({}, report.format(", password: hunter2")),
+                 "a private name": ({}, report.format(f", see {settle_stopped.repo_name_guard.others('o/r')[0]}"))}
+        for name, (extra, reason) in cases.items():
+            with self.subTest(name):
+                io = SettleIo([_drain_case.issue(1, body, status="Backlog", **extra)])
+                self.repo.pop("judgements", None)
+                self.repo.pop("seen", None)
+                self.stop(1, reason=reason)
+                with mock.patch.object(settle_stopped.intake, "file_story", return_value=101) as filed:
+                    self.settle(io)
+                filed.assert_not_called()
+                self.assertEqual([], [c for c in io.comments if c[1].startswith(settle_stopped.SPLIT)])
 
     def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
         scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
