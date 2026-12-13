@@ -69,11 +69,10 @@ class CheckRepo(ScratchCheck):
     def test_a_removal_call_outside_placement_fails_beyond_its_baseline_and_a_stale_baseline_fails_too(self):
         self.add("scripts/lib/placement.py", 'gitfiles.run(r, "worktree", "remove", p)\n')
         self.add("scripts/lib/other.py", 'gitfiles.run(r, "branch", "-D", b)\ngitfiles.run(r, "push", "origin", "--delete", b)\n')
-        self.add("scripts/lib/storage.py", "x = 1\n")  # its baseline lists one call it no longer has
-        self.add("scripts/lib/gitfiles.py", 'run(repo, "worktree", "remove", "--force", p)\n')  # the baseline's temp_worktree row
-        self.assertEqual(["scripts/lib/other.py:1 removes without placement.remove_checkout or remove_branch",
-                          "scripts/lib/other.py:2 removes without placement.remove_checkout or remove_branch",
-                          "scripts/lib/storage.py has 0 removal call(s) and its baseline lists 1; lower REMOVAL_BASELINE"],
+        self.add("scripts/lib/gitfiles.py", "x = 1\n")  # its baseline lists one call it no longer has
+        self.assertEqual(["scripts/lib/gitfiles.py has 0 removal call(s) and its baseline lists 1; lower REMOVAL_BASELINE",
+                          "scripts/lib/other.py:1 removes without placement.remove_checkout or remove_branch",
+                          "scripts/lib/other.py:2 removes without placement.remove_checkout or remove_branch"],
                          quality_checks.removals(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
 
     def test_a_home_path_with_no_saved_state_row_fails_and_a_stale_baseline_entry_fails_too(self):

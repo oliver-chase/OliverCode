@@ -237,7 +237,7 @@ def _branches_gap(repo: Path) -> Gap | None:
         return Gap("branches", "origin cannot be reached, so the branch check is skipped",
                    f"git -C {shlex.quote(str(repo))} ls-remote --symref origin", (), warn=True)
     default = next((line.split()[1].removeprefix("refs/heads/") for line in listing.stdout.splitlines() if line.startswith("ref: ")), "main")
-    others, safe = [], []
+    others = []
     for line in listing.stdout.splitlines():
         sha, _, ref = line.partition("\t")
         name = ref.removeprefix("refs/heads/")
@@ -249,16 +249,13 @@ def _branches_gap(repo: Path) -> Gap | None:
             state = f"not safe to delete: it has commits not on {default}"
         elif placement.prunable_remote(repo, name):
             state = f"safe to delete: its changes are on {default}"
-            safe.append(name)
         else:
             state = f"not safe to delete: its changes are on {default}, and clean keeps it"
         others.append(f"{name} ({state})")
     if not others:
         return None
     return Gap("branches", f"origin has branches besides {default}: " + "; ".join(others),
-               "Run olivercode clean --apply"
-               + (f", then git push origin --delete only {' '.join(safe)}" if safe else "")
-               + "; ask the owner about any branch not marked safe, because it may hold unlanded commits", ())
+               "Run olivercode clean --apply; ask the owner about any branch not marked safe, because it may hold unlanded commits", ())
 
 
 def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:

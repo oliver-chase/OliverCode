@@ -28,7 +28,7 @@ from lib import repo_state as _repo_state
 def spent_worktree_lines() -> list[str]:
     """One line per worktree that is clean with its commits on main, with the command that removes it (#712)."""
     ours = maintain.swept_repos(placement.config())
-    return [f"spent worktree {w.path} is clean and its commits are on main. Remove it with `git -C {w.common} worktree remove {w.path}`; the daily job removes it"
+    return [f"spent worktree {w.path} is clean and its commits are on main. Remove it with `olivercode clean --apply`; the daily job removes it"
             for w in placement.worktrees() if w.merged and not w.dirty | placement.sweeps(w, ours)]
 
 

@@ -117,7 +117,7 @@ class Prune(Case):
         self.prune()
         self.assertFalse(log.exists())
 
-    def test_a_clean_base_worktree_on_an_origin_commit_is_removed_by_git_without_force(self):
+    def test_a_clean_base_worktree_on_an_origin_commit_is_removed_through_the_one_rule(self):
         tree = self.base()
         self.file(tree / "cache" / "built", "ignored and not local")
         self.later(4)
@@ -127,7 +127,7 @@ class Prune(Case):
         self.assertFalse(tree.exists())
         self.assertNotIn(tree.name, self.listed())
         removals = [c.args for c in ran.call_args_list if c.args[1:3] == ("worktree", "remove")]
-        self.assertEqual([(self.repo, "worktree", "remove", str(tree))], removals)
+        self.assertEqual([(self.repo, "worktree", "remove", "--force", str(tree))], removals)
 
     def test_a_base_worktree_younger_than_3_days_stays(self):
         tree = self.base()

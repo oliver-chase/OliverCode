@@ -799,7 +799,7 @@ class SpentWorktrees(unittest.TestCase):
         with mock.patch.object(placement, "worktrees", return_value=[spent]):
             lines = cmd_health.spent_worktree_lines()
         self.assertEqual(1, len(lines))
-        self.assertIn(f"git -C {main} worktree remove {wt}", lines[0])
+        self.assertIn("`olivercode clean --apply`", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
 

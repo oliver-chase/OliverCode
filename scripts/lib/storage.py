@@ -181,9 +181,7 @@ def _old_base_worktree(path: Path) -> bool:
 
 
 def _remove_worktree(path: Path) -> None:
-    owner = placement.main_checkout(path)
-    if owner:
-        gitfiles.run(owner, "worktree", "remove", str(path), timeout=120)  # no --force, so git keeps one that changed since it was judged
+    placement.remove_checkout(path)  # saves a change made since it was judged, and keeps it when it cannot
 
 
 def _remove_land_log(path: Path) -> None:
