@@ -182,6 +182,18 @@ def _strip_managed(hooks: dict, oc_root: Path = OC_ROOT) -> dict:
     return out
 
 
+PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS"  # the env list Claude Code loads mods from, split by the path separator
+MOD = "core/mods/status-band"  # the strip above the message box
+
+
+def _with_mod(env: dict, root: Path, on: bool) -> dict:
+    """ENV with this checkout's mod folder in the PLUGIN_DIRS list (ON) or out of it, and every other entry kept. The mod folder of any
+    checkout leaves the list, so a moved checkout leaves no old path. An emptied list is dropped."""
+    dirs = [d for d in str(env.get(PLUGIN_DIRS) or "").split(os.pathsep) if d and Path(d).parts[-3:] != Path(MOD).parts] + [str(root / MOD)] * on
+    out = {k: v for k, v in env.items() if k != PLUGIN_DIRS}
+    return {**out, PLUGIN_DIRS: os.pathsep.join(dirs)} if dirs else out
+
+
 def _write(settings_path: Path, settings: dict) -> None:
     # Write through a symlinked settings.json to its target, so the link survives, and
     # keep the file's mode, so a private 0600 file stays private.
@@ -220,6 +232,10 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
         allow.extend(a for a in ALLOW if a not in allow)
     if auto_memory and keeps_memory(hooks_dir.parent.parent):
         out.setdefault(AUTO_MEMORY, False)  # a value the owner set stays
+    env = out.get("env", {})
+    if not isinstance(env, dict):
+        raise ValueError('"env" is not an object')
+    out["env"] = _with_mod(env, hooks_dir.parent.parent, True)
     return out
 
 
@@ -313,6 +329,11 @@ def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False, 
                     del am[key]
         if not am:
             del out["autoMode"]
+    if isinstance(out.get("env"), dict) and PLUGIN_DIRS in out["env"]:
+        env = _with_mod(out["env"], oc_root, False)
+        out["env"] = env
+        if not env:
+            del out["env"]
     if "hooks" not in out:
         return out
     stripped = _strip_managed(out["hooks"], oc_root)

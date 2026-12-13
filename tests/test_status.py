@@ -136,7 +136,8 @@ class TestWhere(unittest.TestCase):
         self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
         self.assertEqual(["Needs you: #4 Pick a name", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
         _, [raw] = self.where(["r", "--json"], problem="Problem: hooks: stale")
-        self.assertEqual({"lines", "needs", "spend", "problem"}, set(json.loads(raw)))
+        self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "age"}, set(json.loads(raw)))
+        self.assertEqual((0, 0, None), tuple(json.loads(raw)[k] for k in ("building", "landed", "age")))
         self.assertEqual(["#4 Pick a name"], json.loads(raw)["needs"])
 
     def test_an_unknown_repo_and_a_watch_without_until_exit_print_usage(self):

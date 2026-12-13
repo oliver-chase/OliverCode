@@ -1,0 +1,6 @@
+{
+  "name": "status-band",
+  "version": "0.1.0",
+  "description": "A strip above the message box: the stories building, landed today, today's spend, what waits on the owner and the age of the data, read from `olivercode where --json`.",
+  "types": "./types/index.d.ts"
+}

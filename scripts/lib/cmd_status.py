@@ -304,7 +304,8 @@ def problem_line() -> str:
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
     and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
-    it prints {"lines", "needs", "spend", "problem"} for other surfaces to read."""
+    it prints {"lines", "needs", "spend", "problem", "building", "landed", "age"} for other surfaces to read: the stories building, the stories landed today
+    and the seconds since the newest log row (null with no log)."""
     from lib import cmd_drain
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
@@ -323,7 +324,9 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     spend = figures.spend_words(figures.row_tokens(today), figures.row_cost(today)) or "none recorded"
     problem = problem_line()
     if as_json:
-        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem}))
+        age = int(stamp - max(figures.epoch(r.get("at")) for r in log)) if log else None
+        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": len(held) * bool(alive()),
+                        "landed": sum(r.get("stage") == "landed" for r in today), "age": age}))
         return 0
     for line in [*lines, "Needs you: " + ("; ".join(needs[:3]) + (f" (and {len(needs) - 3} more; see `olivercode owner list`)" if len(needs) > 3 else "") if needs else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
         out(line)

@@ -137,6 +137,15 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(self.path.read_text()), self.OWNER)
 
+    def test_the_mod_joins_the_owners_plugin_dirs_and_uninstall_takes_out_only_it(self):
+        mod, theirs = "/oc/" + claude_settings.MOD, "/theirs"
+        self.path.write_text(json.dumps({"env": {claude_settings.PLUGIN_DIRS: theirs}}))
+        claude_settings.install(self.path, Path("/oc/scripts/hooks"))
+        claude_settings.install(self.path, Path("/oc/scripts/hooks"))
+        self.assertEqual(os.pathsep.join([theirs, mod]), json.loads(self.path.read_text())["env"][claude_settings.PLUGIN_DIRS])
+        claude_settings.remove(self.path, allow=claude_settings.ALLOW)
+        self.assertEqual({"env": {claude_settings.PLUGIN_DIRS: theirs}}, json.loads(self.path.read_text()))
+
     def test_repeated_backups_keep_one_copy_of_the_latest_settings(self):
         for model in ("a", "b", "c"):
             self.path.write_text(json.dumps({"model": model}))

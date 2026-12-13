@@ -243,6 +243,7 @@ class AutoCompactWindow(unittest.TestCase):
                 self.assertEqual([f"  [KEPT] auto-compaction is already set ({named}), so install leaves it"],
                                  [line for line in out.splitlines() if "auto-compaction" in line])
                 after = self.settings_now()
+                after.get("env", {}).pop(claude_settings.PLUGIN_DIRS, None)  # install's own mod entry, kept beside the owner's
                 self.assertEqual(chosen, {k: after[k] for k in chosen})
                 self.assertEqual({}, health_chat.auto_compact_record())
         self.settings.unlink()  # the last case's choice must not count for the environment checks below
