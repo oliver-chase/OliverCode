@@ -39,7 +39,7 @@ RECHECK = 240  # seconds between picks while stories build or land, so a newly R
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
 OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
-HEARTBEAT = 1800  # seconds without a notification before the drain says it is still running
+HEARTBEAT = 600  # seconds without a notification before a live run says where it stands
 NO_AREA = "it names no Files area"
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
@@ -310,6 +310,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
             if status == "closed":
                 state["closed"].append(n)
+                told_landed(n)
             elif status == "waits":
                 state.setdefault("waiting", {})[n] = note
             elif status == "blameless":
@@ -347,9 +348,20 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         for fut in [f for f in done if f in landing]:
             settle(fut)
         io.beat([i["number"] for i in running.values()])
-        if running and time.monotonic() - drain_io.last_notice >= HEARTBEAT:
-            on = ", ".join(f"#{i['number']}" for i in running.values())
-            drain_io.notify(f"Still running: working on {on}, {len(state['closed'])} stories landed so far, {open_now} open.")
+        pulse()
+
+    def told_landed(n: int) -> None:
+        drain_io.notify(f"#{n} landed. {len(state['closed'])} stories landed so far.")
+
+    def pulse(waiting_on: str = "") -> None:
+        """After HEARTBEAT quiet seconds, tell the owner what a live run is doing: building which stories, or what it waits on."""
+        if time.monotonic() - drain_io.last_notice < HEARTBEAT:
+            return
+        if running:
+            doing = "building " + ", ".join(f"#{i['number']}" for i in running.values())
+        else:
+            doing = waiting_on or "validating and landing " + ", ".join(f"#{n}" for n in committed)
+        drain_io.notify(f"Still working: {doing}, {len(state['closed'])} stories landed so far, {open_now} open.")
 
     def reap(finished) -> None:
         for fut in finished:
@@ -370,6 +382,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 attempt(lambda: io.release(issue["number"]))
             if closed:
                 state["closed"].append(issue["number"])
+                told_landed(issue["number"])
             elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base", "waiting")):  # none of these is a failed round
                 state["blocked"].append(issue["number"])
         io.beat([i["number"] for i in running.values()])
@@ -402,7 +415,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 drain_io.notify(f"Paused for GitHub's limit. Back at about {time.strftime('%-I:%M', time.localtime(until))}.")
                 agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=f"GitHub's rate-limit hold lasts until about {reset}")
                 say(f"Waiting for GitHub's rate-limit reset at about {reset}.{waiting_line(state)}")
-                sleep(max(0.0, until - time.time()) + 1)
+                for _ in range(-(-int(max(0.0, until - time.time()) + 1) // HEARTBEAT)):  # woken each HEARTBEAT to say what it waits on
+                    sleep(min(HEARTBEAT, max(0.0, until - time.time()) + 1))
+                    pulse(f"waiting for GitHub's limit until about {reset}")
                 gh_budget.replay()  # the writes queued during the hold go first
                 continue
             hold_waited = False
@@ -521,6 +536,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         say(f"Waiting {why}.")
                     waits += 1
                     sleep(300)
+                    pulse("waiting for a builder held by another repo's run")
                     continue
                 break
             step()

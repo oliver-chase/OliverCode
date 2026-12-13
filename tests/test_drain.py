@@ -33,6 +33,11 @@ def having(io, **attrs):
     return io
 
 
+def told(notify) -> list[str]:
+    """Every text sent through the patched `notify` except a story's landed notice."""
+    return [c.args[0] for c in notify.call_args_list if " landed. " not in c.args[0]]
+
+
 class DrainCase(Patched):
     def run_drain(self, io, st=None):
         st = st or state()
@@ -57,24 +62,25 @@ class DrainCase(Patched):
                 self.removed.assert_called_once_with(Path("/wt/2"))  # landing removes the worktree (#2092)
                 self.assertEqual(line, st["red"])  # story 1 still waits, so the run-end row says why (#1490)
                 self.assertEqual(1, out.count(line))
-                self.notify.assert_called_once()
-                self.assertIn(line, self.notify.call_args.args[0])
-                self.assertIn("wait until staging passes", self.notify.call_args.args[0])
+                self.assertEqual(1, len(told(self.notify)))
+                self.assertIn(line, told(self.notify)[0])
+                self.assertIn("wait until staging passes", told(self.notify)[0])
+                self.assertEqual(f"#2 landed. 1 stories landed so far.", self.notify.call_args.args[0])
         with self.subTest("heartbeat"):  # each loop pass's wait sets the fake clock, and the build runs until the script is spent
             self.notify.reset_mock()
             sent, now, go, real_wait = [], [0], threading.Event(), cmd_drain.wait
-            times = iter([1000, 1800, 2400, 3600, 4200])  # quiet, heartbeat, another notice, quiet since it, heartbeat
+            times = iter([500, 600, 1000, 1500, 1600])  # quiet, heartbeat, another notice, quiet since it, heartbeat
 
             def wait(fs, timeout, return_when):
                 if (t := next(times, None)) is None:
                     go.set()
                 else:
                     now[0] = t
-                    if t == 2400:
+                    if t == 1000:
                         drain_io.notify("Paused for GitHub's limit.")
                 done = real_wait(fs, None if go.is_set() else 0, return_when)  # the build waits on `go`, so a pass only polls it until the script is spent
                 if done[0]:
-                    now[0] = 10**6  # the build finished: a long quiet, and still no heartbeat
+                    now[0] = 10**6  # the build finished: a long quiet, so the heartbeat names the landing
                 return done
 
             def real_notify(text):
@@ -89,8 +95,8 @@ class DrainCase(Patched):
             with mock.patch.object(cmd_drain.time, "monotonic", lambda: now[0]), mock.patch.object(cmd_drain, "wait", wait):
                 self.run_drain(io)
             self.notify.side_effect = None
-            still = "Still running: working on #1, 0 stories landed so far, 1 open."
-            self.assertEqual([(1800, still), (2400, "Paused for GitHub's limit."), (4200, still)], sent)
+            still = "Still working: building #1, 0 stories landed so far, 1 open."
+            self.assertEqual([(600, still), (1000, "Paused for GitHub's limit."), (1600, still), (10**6, "Still working: validating and landing #1, 0 stories landed so far, 1 open."), (10**6, "#1 landed. 1 stories landed so far.")], sent)
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")
@@ -211,7 +217,7 @@ class DrainCase(Patched):
                 self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # one retry, and the second failure blocks
                 self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
                 self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
-                self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
+                self.assertEqual([], told(self.notify))  # a story the drain retries sends nothing (#1950)
 
     def test_a_rebase_conflict_is_rebuilt_once_then_comments_its_refusal(self):  # #1539, #2448
         io = FakeIo([issue(1)])
@@ -1685,7 +1691,7 @@ class NotTheStorysFailure(DrainStubs):
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
         self.assertEqual(([1, 2], [2], [], [1]), (io.started, io.closed, st["blocked"], io.kept))
         self.assertEqual([1], [n for n, _ in io.comments])
-        self.notify.assert_not_called()
+        self.assertEqual([], told(self.notify))
         self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
         self.assertIn("base branch fails validation with the same failing line", io.comments[0][1])
         self.assertIn(BROKEN, io.comments[0][1])
