@@ -35,6 +35,7 @@ from pathlib import Path
 
 from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard, spend_record
 from lib.open_issues import owner_gated, priority
+from lib.story_state import Story, move
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
@@ -303,8 +304,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         lines += ["", waits]
     elif found["verdict"] == "retry":
         lines += ["", f"The card stays where it is, since {lifted or 'the reply names no change since the stop'}."]
-    if io.comment(n, "\n".join(lines)) is False:
-        return "not posted, since GitHub refused the comment", False
+    line = None
     if ask:
         category = "permission" if policy else check.get("category") or found["category"]
         if rewrite and not policy:
@@ -313,22 +313,26 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             question = found.get("question") or "Will you allow what the policy asked about, or change the story?"
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
-        drain_io.queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}",
-              recommend=found["recommended"], waits=", ".join(f"#{i}" for i in [n, *held]))
-    if applied:
-        if not write_body(io, n, f"{found['body']}\n"):
+        line = {"kind": "settle", "n": n, "step": f"Story #{n} waits on your answer ({category}): {question}{also}",
+                "recommend": found["recommended"], "waits": ", ".join(f"#{i}" for i in [n, *held])}
+    card = "Ready" if retry or applied or blocker else ""
+    body = f"{found['body']}\n" if applied else edit[0] if blocker else ""
+    to = "open" if card else "owner-waits" if ask else "settled"
+    refused = move(Story(io, n, "owner-waits" if answer else "stopped"), to, "the settle pass", note="\n".join(lines), line=line, body=body, card=card)
+    if refused == "comment":
+        return "not posted, since GitHub refused the comment", False
+    if refused:  # the body or the Blocked by line was refused, so the card stays where it is
+        if applied:
             io.comment(n, f"{drain_io.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
             return "not rewritten, since GitHub refused the new body", True
+        io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
+        return "not blocked, since GitHub refused the body", True
+    if applied:
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
     if blocker:
-        if not write_body(io, n, edit[0]):
-            io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
-            return "not blocked, since GitHub refused the body", True
         record_change(repo, n, "Blocked by", edit[1], edit[2])
-    if retry or applied or blocker:
-        io.set_card(n, {"status": "Ready"})
-        if (old := issues[n]["status"]) != "Ready":
-            record_change(repo, n, "Status", old, "Ready")
+    if card and (old := issues[n]["status"]) != card:
+        record_change(repo, n, "Status", old, card)
     return "rewrite" if applied else "retry" if retry else "waits" if blocker else "owner" if ask else "leave", True
 
 def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | None:
@@ -370,7 +374,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     io.send_cards()
     nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
-    io.set_card(n, {"status": "Backlog"})  # a drain builds a Ready story again from the start, which the split replaces
+    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog")  # a drain builds a Ready story again from the start, which the split replaces
     if (old := issue["status"]) != "Backlog":
         record_change(repo, n, "Status", old, "Backlog")
     record_change(repo, n, "Split into", "nothing", nums)
@@ -452,7 +456,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             continue
         if n in faults:  # stories that stopped on one fault get one owner line and no reader (#2930)
             fault, ns = faults[n]
-            drain_io.queue(io, "settle-fault", ns[0], f"Stories {', '.join(f'#{x}' for x in ns)} stopped on one fault, {fault}. It is in the environment and not in the stories, so a reader cannot fix it.")
+            move(Story(io, n, "stopped"), "owner-waits", "the settle pass", line={"kind": "settle-fault", "n": ns[0], "step": f"Stories {', '.join(f'#{x}' for x in ns)} stopped on one fault, {fault}. It is in the environment and not in the stories, so a reader cannot fix it."})
             judgements[key], seen[key] = {"outcome": "fault", "posted": True}, at
             say(f"#{n} in {io.slug} stopped on {fault}, as {len(ns) - 1} other(s) did, so no reader judges it.")
             continue
@@ -460,7 +464,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if unread:
             continue
         if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(drain_io.JUDGED) for c in comments)):
-            drain_io.queue(io, "settle-again", n, f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours.")
+            move(Story(io, n, "stopped"), "owner-waits", "the settle pass", line={"kind": "settle-again", "n": n, "step": f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours."})
             seen[key] = at
             continue
         if not question and key in judgements:
@@ -522,9 +526,6 @@ def judge_answer(item: dict, say=print) -> None:
             why = f"{type(exc).__name__}: {exc}"
     if str(n) not in repo.get("judgements", {}):
         say(f"#{n} was not judged: {repo.get('refused') or why}. The answer stays on owner step #{item['id']}.")
-
-def write_body(io, n: int, body: str) -> bool:
-    return not io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode
 
 def landed_subjects(repo: dict, since: float) -> list[str] | None:
     """The subjects of the commits origin's default branch gained since `since', newest first, or None when git cannot say."""

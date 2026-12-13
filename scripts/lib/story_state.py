@@ -22,6 +22,8 @@ MOVES = frozenset({
     ("building", "stopped"), ("checking", "stopped"), ("landing", "stopped"), ("close-waits", "stopped"), ("open", "stopped"),
     ("stopped", "building"), ("stopped", "settled"), ("stopped", "open"), ("stopped", "owner-waits"),
     ("settled", "owner-waits"), ("owner-waits", "settled"), ("owner-waits", "open"),
+    ("open", "open"),  # the groom's card and Blocked by edit on a story no one holds
+    ("owner-waits", "owner-waits"),  # a judged answer that asks the owner again
 } | {(state, "closed") for state in STATES if state != "closed"})
 HELD = ("claimed", "building", "checking", "landing", "close-waits")  # a story's claim lasts through these and ends on a move out of them
 
@@ -84,16 +86,40 @@ def close(io, n: int, held: tuple) -> tuple[bool, str]:
     return closed, reason
 
 
-def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None, held: tuple = ()) -> bool | str | None:
+def write_body(io, n: int, body: str) -> bool:
+    return not io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={body}"]).returncode
+
+
+def settle_write(story: Story, note: str, line: dict | None, body: str, card: str) -> str:
+    """The writes of a settle move, in order, so a refusal stops the rest: the comment NOTE, the owner's queue LINE, the body, then the card.
+    Returns '' once all are written, else 'comment' or 'body' for the write GitHub refused."""
+    io, n, _ = story
+    if note and io.comment(n, note) is False:
+        return "comment"
+    if line:
+        from lib import drain_io  # it imports this module
+        drain_io.queue(io, **line)
+    if body and not write_body(io, n, body):
+        return "body"
+    if card:
+        io.set_card(n, {"status": card})
+    return ""
+
+
+def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None, held: tuple = (),
+         card: str = "", body: str = "", line: dict | None = None) -> bool | str | None:
     """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move to landing writes the queued row.
     A move to close-waits files HELD, (worktree, why, stage), in io.waiting for the limit's end and keeps the claim. A move to closed with HELD writes the close and returns
     the gate's refusal, or "" once it closed. A move from a held state to open or closed ends the claim and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
     stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
-    (always to Backlog, since only a reader, the owner or the run puts a story back on Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value."""
+    (always to Backlog, since only a reader, the owner or the run puts a story back on Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value.
+    A move to open, settled or owner-waits from a stopped, settled, owner-waits or open story is the settle pass's, written by `settle_write`: it comments NOTE, queues LINE, writes BODY and sets CARD, and returns the refusal or ''."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")
         raise ValueError(f"story #{n} cannot move from {was} to {to}")
+    if to in ("open", "settled", "owner-waits") and was in ("open", "stopped", "settled", "owner-waits"):
+        return settle_write(story, note, line, body, card)
     if to == "claimed":
         return hold(io, n)
     if to == "landing":

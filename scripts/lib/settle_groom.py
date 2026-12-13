@@ -1,6 +1,6 @@
 """The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once when a run starts and files only stages, with no reviewer:
 the stages of each closed stage 0 whose table names them (#3079), and stage 0 of each of the repo's own open stories sized L or XL with exact files, an
-epic and no `Unsplittable:` line (#2966). It reads each story and its claim again before a write, and changes no priority, blocker or story state.
+epic and no `Unsplittable:` line (#2966). It reads each story and its claim again before a write, and changes no priority. A card or Blocked by change is a move on an open story (story_state.move).
 """
 
 from __future__ import annotations
@@ -9,7 +9,8 @@ import re
 
 from lib import board_api, claims, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
-from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
+from lib.settle_stopped import card_check, read_open, record_change, unsafe
+from lib.story_state import Story, move
 
 from check_story_format import STAGE_SIZES, check_body, home_for, UNSPLITTABLE_LINE  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
@@ -96,9 +97,8 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
     new_body, old, new = intake.blocker_edit(body, io.slug, add=number)
     if not new_body:
         return f"#{number} is filed as #{n}'s stage 0, but #{n} has no Blocked by line to add it to."
-    if not write_body(io, n, new_body):
+    if move(Story(io, n, "open"), "open", "the backlog groom", body=new_body, card="Backlog") == "body":
         return f"GitHub refused #{n}'s body, so it is not blocked by its new stage 0 #{number}."
-    io.set_card(n, {"status": "Backlog"})
     record_change(repo, n, "Blocked by", old, new)
     if (old_status := issue.get("status")) != "Backlog":
         record_change(repo, n, "Status", old_status, "Backlog")

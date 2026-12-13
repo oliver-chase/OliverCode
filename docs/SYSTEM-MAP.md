@@ -159,10 +159,12 @@ Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `set
 | close-waits | closed | the drain, at the limit's end | `close_held` |
 | building, checking, landing, close-waits, open | stopped | the drain | `_stop`, `struggling_stop`, `policy_stopped`, `put_back`, `Io.keep_open`, `settle` |
 | stopped | building | the drain, once | `retry`, `state["again"]` |
-| stopped | settled | the settle pass | `settle_stopped.settle`, `act` |
-| stopped | open | `act`, `split_stopped` or a restart | `Io.set_card`, `settle_groom` |
-| stopped, settled | owner-waits | the drain or the settle pass | `Io.queue_owner`, `drain_io.queue`, `act` |
+| stopped | settled | the settle pass | `story_state.move` via `settle_stopped.act` |
+| stopped | open | `act`, `split_stopped` or a restart | `story_state.move` via `act`, `split_stopped` |
+| stopped, settled | owner-waits | the drain or the settle pass | `Io.queue_owner`, `story_state.move` via `act` and `settle` |
 | owner-waits | settled | the owner's answer | `owner_queue.close`, `settle_stopped.judge_answer` |
+| open | open | the backlog groom | `story_state.move` via `settle_groom.groom_stage` |
+| owner-waits | owner-waits | a judged answer that asks the owner again | `story_state.move` via `settle_stopped.act` |
 | owner-waits | open | the owner, or maintenance once it is not reported | `owner_queue.close_key`, `maintain` |
 | any open state | closed | the owner, by hand | the issue |
 
