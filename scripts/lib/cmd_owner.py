@@ -15,6 +15,7 @@ Daily maintenance closes its own lines once it no longer reports them.
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timedelta
 
 from lib.cli import flags as _flags
@@ -115,7 +116,8 @@ def command_owner(argv: list[str]) -> int:
                 check = item.get("check") or "the page in the tab or the service's API"
                 print(f"Resume: check the result in {check}, then carry on with the work that waited on it: {item.get('after')}.")
             if answer:
-                from lib import settle_stopped  # it imports this module
+                from lib import cmd_headsdown, settle_stopped  # they import this module
+                cmd_headsdown.active(time.time())  # a run that died is ended before its answers are judged
                 settle_stopped.judge_answer({**item, "answer": answer})
         return 0
     if sub == "summary" and not rest:

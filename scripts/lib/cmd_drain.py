@@ -18,17 +18,15 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
-from lib import gh_budget, intake, limits, run_lock, run_scope, storage
-from lib.drain_io import REFUSED, START_GAP, Io
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
+from lib import gh_budget, intake, limits, run_lock, run_scope, spend_record, storage
+from lib.drain_io import NO_AREA, REFUSED, START_GAP, Io, resolve_repo, skip_reason
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
                              limit_stop, past_end, put_back, restart_hold, stops_out, work_story)
 from lib.drain_story import land_batch
 from lib.open_issues import owner_gated, priority, rank
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
-from lib import placement
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 from lib.story_state import Stop, Story, move
-from lib.placement import config as placement_config
 
 _FIX = "validate-failed|unplanned-file"
 REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
@@ -37,11 +35,9 @@ MOST = 1_000_000  # the largest number an option takes, so no end time overflows
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
 FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder before a full machine ends the drain
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
-EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
 OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
 HEARTBEAT = 600  # seconds without a notification before a live run says where it stands
-NO_AREA = "it names no Files area"
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
@@ -52,26 +48,6 @@ SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first o
 def text_mark(issue: dict) -> str:
     """A digest of the story's title and body, which differs once either is edited."""
     return hashlib.sha256(f"{issue.get('title')}\n{issue.get('body')}".encode()).hexdigest()
-
-
-def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
-    """(kind, why) drain does not start an open story now, or ("", "") when it may. Only a Ready story of the repo's own people with a board Size and a
-    Files area is built."""
-    if not claims.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
-        return "other", claims.OUTSIDER
-    if owner_gated(issue):
-        return "other", "it is owner-gated"
-    needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
-    if not issue.get("size"):
-        needs.append("a Size (it has none)")
-    if needs:  # every missing card field in one line, so one round of edits is enough
-        return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
-    area = intake.files_area(issue.get("body") or "")
-    if not area:
-        return "other", NO_AREA
-    if wide := intake.folders(area, repo):
-        return "other", f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
-    return "", ""
 
 
 def clear_leftovers(io, say=print) -> None:
@@ -95,11 +71,6 @@ def ensure_room(io, state: dict, say=print) -> str:
         clear_leftovers(io, say)
         free = io.free_space()
     return storage.readable(free) if free is not None and free < storage.DISK_FLOOR else ""
-
-
-def is_epic(issue: dict) -> bool:
-    names = [str(l.get("name", "") if isinstance(l, dict) else l).lower() for l in issue.get("labels") or []]
-    return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
 
 
 def new_state() -> dict:
@@ -453,7 +424,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             issues = [i for i in issues if i["number"] not in state["closed"]]
             titles = {i["number"]: i["title"] for i in issues}
             open_now = len(issues)
-            for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
+            for n in io.newly_gated([i for i in issues if not intake.is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
                 drain_io.announce(f"Needs you: {titles[n]}")  # the title is the thing to do
             for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
@@ -462,7 +433,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             skip = set(state["closed"]) | set(state["stops"]) | set(state.get("base", ())) | set(state.get("waiting", ())) | {i["number"] for i in running.values()} | set(committed)
             skip |= set(run_lock.finisher(io.slug).get("stories", ()))  # an earlier drain still holds these
             todo, still_open = [], {i["number"] for i in issues}
-            for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
+            for issue in sorted((i for i in issues if i["number"] not in skip and not intake.is_epic(i)), key=rank):
                 kind, why = skip_reason(issue, io.repo)
                 if why == NO_AREA and issue["number"] not in filled:  # a Ready story gets its Files area once per drain, just before it builds
                     filled.add(issue["number"])
@@ -498,7 +469,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     base_red = io.base_failure(fresh=counts[1] > checked[1])
                     checked = counts
                     try:
-                        filed = base_red and io.fix_story(base_red, [i for i in issues if not is_epic(i)])
+                        filed = base_red and io.fix_story(base_red, [i for i in issues if not intake.is_epic(i)])
                     except Exception as exc:  # noqa: BLE001 -- a filing that breaks never ends the drain
                         say(f"No fix story was filed for the failing base: {type(exc).__name__}: {exc}.")
                         filed = None
@@ -592,15 +563,6 @@ def settle_stuck(io, state: dict, say) -> None:
     repo = {"name": io.repo.name, "path": str(io.repo), "slug": io.slug}
     repo["seen"] = {str(n): rows[-1].get("at") for n, rows in settle_stopped.stopped_stories(repo, since).items() if n not in state["stuck"]}
     settle_stopped.settle({"start": since, "repos": [repo]}, repo, io, lambda *_: not (past_end(io, state) or at_cap(state)), say=say)
-
-
-def resolve_repo(name: str) -> Path | None:
-    """A path, or a repo folder under repoRoot, its worktree folders or beside OliverCode, with a readable backlog config."""
-    cfg = placement_config()
-    for path in (Path(name).expanduser(), cfg.root / name, *(f / name for f in placement.worktree_folders(cfg)), OC_ROOT.parent / name):
-        if has_backlog_config(path):
-            return path.resolve()
-    return None
 
 
 def attempt(*effects) -> None:
@@ -758,7 +720,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
                           "cap": options.get("cap", SPEND_CAP)}
         state["counted"] = set()
-        cmd_headsdown.read_spend(state["spend"], state["counted"])
+        spend_record.read_spend(state["spend"], state["counted"])
         state["spend"]["spent"] = max(state["spend"]["spent"], carried.get("spent", 0.0))  # a row the run log rolled away stays counted
     try:
         if not (taken := take_run(io, slug, f"drain {repo.name}")):

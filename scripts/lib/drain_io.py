@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, board_api, bug_intake, brief, claims, cmd_land, failure_log, figures,
-                 gh_budget, gitfiles, intake, land_gate, local_config, maintain_state, owner_queue,
+from lib import (agent_loop, board_api, bug_intake, brief, claims, failure_log, figures,
+                 gh_budget, gitfiles, intake, land_gate, land_steps, limits, local_config, maintain_state, owner_queue,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move
 from lib.validate_gates import PROGRESS
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
 from lib.placement import config as placement_config
 
@@ -131,6 +131,38 @@ def failing_line(tail: str) -> str:
             line = "smoke tests FAILED: " + ", ".join(sorted({name.split("#")[0] for name in smoke[1].split(", ")}))
         lines.append(line)
     return ([line for line in lines if "FAIL" in line or "BLOCKED" in line] or lines or ["validation failed"])[-1]
+
+
+NO_AREA = "it names no Files area"
+
+
+def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
+    """(kind, why) drain does not start an open story now, or ("", "") when it may. Only a Ready story of the repo's own people with a board Size and a
+    Files area is built."""
+    if not claims.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
+        return "other", claims.OUTSIDER
+    if owner_gated(issue):
+        return "other", "it is owner-gated"
+    needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
+    if not issue.get("size"):
+        needs.append("a Size (it has none)")
+    if needs:  # every missing card field in one line, so one round of edits is enough
+        return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
+    area = intake.files_area(issue.get("body") or "")
+    if not area:
+        return "other", NO_AREA
+    if wide := intake.folders(area, repo):
+        return "other", f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
+    return "", ""
+
+
+def resolve_repo(name: str) -> Path | None:
+    """A path, or a repo folder under repoRoot, its worktree folders or beside OliverCode, with a readable backlog config."""
+    cfg = placement_config()
+    for path in (Path(name).expanduser(), cfg.root / name, *(f / name for f in placement.worktree_folders(cfg)), OC_ROOT.parent / name):
+        if has_backlog_config(path):
+            return path.resolve()
+    return None
 
 
 class Io:
@@ -251,7 +283,7 @@ class Io:
         with gitfiles.temp_worktree(self.repo, f"origin/{self.branch()}", wt) as made:
             if not made:
                 return ""
-            cmd_land.prepare_worktree(wt, self.repo)
+            land_steps.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
                 return ""
             if not fresh and self.base_passes(wt):
@@ -525,14 +557,14 @@ class Io:
         """(passed, output) of rerunning, on a fresh worktree of origin's default branch, the
         tests/test_*.py files story n's landed commit changed. (True, "") when it changed none."""
         if not (tests := [p for p in gitfiles.out(self.repo, "diff-tree", "--no-commit-id",
-                "--name-only", "-r", self.landing_sha(n)).split() if cmd_land.TEST_FILE.search(p)]):
+                "--name-only", "-r", self.landing_sha(n)).split() if limits.TEST_FILE.search(p)]):
             return True, ""
         (folder := placement_config().worktrees).mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-closed-", dir=folder))
         with gitfiles.temp_worktree(self.repo, f"origin/{self.branch()}", wt) as made:
             if not made:
                 return False, "the worktree for origin's default branch could not be made"
-            cmd_land.prepare_worktree(wt, self.repo)
+            land_steps.prepare_worktree(wt, self.repo)
             code, tail = validate_twice(wt, tests=tests)
             return code == 0, tail
 
@@ -564,7 +596,7 @@ class Io:
         """Create story/N's worktree from origin's default branch, or reuse the one a restart finds."""
         path = self.story_path(n)
         self.fetch(n)  # a base older than origin repeats landed work
-        problems, self.resumed[n] = cmd_land.resume_worktree(self.repo, path, str(n), f"origin/{self.branch()}")
+        problems, self.resumed[n] = land_steps.resume_worktree(self.repo, path, str(n), f"origin/{self.branch()}")
         if problems:
             raise RuntimeError("; ".join(problems))
         if self.resumed[n] and (finding := self.held_finding(n)):
@@ -666,8 +698,8 @@ class Io:
         def check(cwd):
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
-                return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
-            code, tail = validate_twice(cwd, n, cmd_land.validate_tests(cwd, base))  # the landing runs the full suite once
+                return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, land_steps.MERGE_NOTE.format(base=base, n=n)])
+            code, tail = validate_twice(cwd, n, land_steps.validate_tests(cwd, base))  # the landing runs the full suite once
             if code:
                 self.blame(tail, n)
             return code == 0, tail
@@ -675,18 +707,18 @@ class Io:
         def gate(cwd):  # the landing's checks, in its order, against the merge base, since the rebase may not have run. Returns "word\n\nrefusal" or ""
             if not (since := gitfiles.out(cwd, "merge-base", f"origin/{self.branch()}", "HEAD").strip()):
                 return ""  # the landing still checks
-            body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
+            body = land_steps.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             body = issue.get("body") or "" if body is None else body
             area = intake.files_area(body)
             def grew():  # no commit adds and removes nothing, which the landing reads as no shrink
-                text = gitfiles.out(worktree, "rev-list", f"{since}..HEAD").strip() and cmd_land.grew(worktree, self.branch(), issue["title"], body)
+                text = gitfiles.out(worktree, "rev-list", f"{since}..HEAD").strip() and land_steps.grew(worktree, self.branch(), issue["title"], body)
                 counts = re.search(r"add (\d+) .* remove (\d+)", text or "")
                 return text and f"{text} The build is {int(counts[1]) - int(counts[2])} lines over: remove that many more than you add."
 
             for word, refusal in (
                     ("grew", grew),
                     ("weakened-test", lambda: land_gate.weakening(worktree, since)),
-                    ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body))):
+                    ("unplanned-file", lambda: area and land_steps.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
             return ""
@@ -719,7 +751,7 @@ class Io:
             return []
         head = gitfiles.out(worktree, "rev-parse", "HEAD").strip()
         # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does
-        if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not cmd_land.squash(worktree, str(n), sys.stdout):
+        if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not land_steps.squash(worktree, str(n), sys.stdout):
             return []
         if not gitfiles.rebase(worktree, base).returncode:
             return []
@@ -752,7 +784,7 @@ class Io:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
         to it, unless `saved` counts that work too."""
         subjects = gitfiles.out(worktree, "log", "--format=%s", f"origin/{self.branch()}..HEAD").splitlines()
-        return 0 if not saved and subjects and subjects[0].startswith(cmd_land.PARTIAL) else len(subjects)
+        return 0 if not saved and subjects and subjects[0].startswith(land_steps.PARTIAL) else len(subjects)
 
     def pending(self, n: int) -> bool:
         """True when story/N's worktree already holds commits that origin's default branch lacks, so an older commit naming the story is not its finish."""
@@ -804,7 +836,7 @@ class Io:
     def land(self, worktree: Path, n: int) -> tuple[bool, str]:
         agent_loop.log_stage(f"story-{n}", self.repo.name, "landing")
         out = subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "land", str(worktree), str(n)], capture_output=True, text=True, env=drain_env())
-        if pending := next((line for line in out.stdout.splitlines() if line.startswith(cmd_land.PENDING)), ""):  # land queued the owner line
+        if pending := next((line for line in out.stdout.splitlines() if line.startswith(land_steps.PENDING)), ""):  # land queued the owner line
             print(pending, flush=True)
             announce(f"Landed: {story_words(n)}. A step after landing is still pending.")
         if out.returncode == 0:
@@ -831,7 +863,7 @@ class Io:
 
     def stack(self, items: list[tuple[Path, int]]) -> bool:
         """Validate several committed stories once as a stack, so each one's land reuses the pass."""
-        return cmd_land.stack([(wt, str(n)) for wt, n in items])
+        return land_steps.stack([(wt, str(n)) for wt, n in items])
 
     def comment(self, n: int, body: str) -> bool:
         """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it.
@@ -857,7 +889,7 @@ class Io:
                 next(fields)
                 path = next(fields)
             if added != "-":  # git gives a binary file no line count
-                kind = "test" if cmd_land.TEST_FILE.search(path) else "other"
+                kind = "test" if limits.TEST_FILE.search(path) else "other"
                 counts[f"{kind}_added"] += int(added)
                 counts[f"{kind}_removed"] += int(removed)
         return counts
@@ -962,7 +994,7 @@ class Io:
                     next(entries, None)  # a rename or copy is followed by its old path, which is not a file changed
         if not files:
             return []
-        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"])
+        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{land_steps.PARTIAL} (#{n})"])
         for step in steps:
             if gitfiles.run(worktree, *step).returncode != 0:
                 return []

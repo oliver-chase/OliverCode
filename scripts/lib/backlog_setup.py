@@ -23,7 +23,7 @@ from pathlib import Path
 from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, board_mirror, claims, gh_budget, repo_gates, repo_state  # noqa: E402
+from lib import board_api, board_mirror, claims, gh_budget, intake, repo_gates, repo_state  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
@@ -204,7 +204,6 @@ def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_
     when the account can push. A failure is one line and never a SetupError, so the other steps and the exit status stay as without it."""
     if own_error_epic(target, config) is not None:
         return None
-    from lib import cmd_drain  # noqa: PLC0415 -- cmd_drain imports this module, so the drain's helpers load here
     try:
         repo = _rest(api, [f"repos/{slug}"])
         issues = [i for page in _rest(api, ["--paginate", "--slurp", f"repos/{slug}/issues?state=all&per_page=100"]) for i in page
@@ -213,7 +212,7 @@ def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_
         if same:
             changes.append(f"write {rel_cfg} with errorEpic #{min(same)}, the existing '{ERROR_EPIC_TITLE}' issue")
             return min(same)
-        hand = sorted(i["number"] for i in issues if i.get("state") == "open" and claims.own_people(i) and cmd_drain.is_epic(i)
+        hand = sorted(i["number"] for i in issues if i.get("state") == "open" and claims.own_people(i) and intake.is_epic(i)
                       and ERROR_WORDS.search(i.get("title") or ""))
         if hand:
             names = ", ".join(f"#{n}" for n in hand)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from lib import board_api, claims, cmd_drain, drain_io, gh_budget, intake, outsiders
+from lib import board_api, claims, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
 
@@ -21,7 +21,7 @@ def groomable(io, issue: dict, snapshot: str | None) -> str:
     """Why a groom may not write to the story now, or ''. `snapshot` is its body when the run read the board, which the groom checks again before each write."""
     if why := card_check(io, issue):
         return why
-    if cmd_drain.is_epic(issue):
+    if intake.is_epic(issue):
         return "it is an epic"
     if snapshot is None or (issue.get("body") or "") != snapshot:
         return "it changed since it was read"
@@ -216,7 +216,7 @@ def groom(repo: dict, io, say=print) -> None:
     groom_plans(io, repo, say)
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     changes = len(repo.get("changes", []))
-    for n in sorted(n for n, issue in issues.items() if not cmd_drain.is_epic(issue) and claims.own_people(issue)):
+    for n in sorted(n for n, issue in issues.items() if not intake.is_epic(issue) and claims.own_people(issue)):
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
             break

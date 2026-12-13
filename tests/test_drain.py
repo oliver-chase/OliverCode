@@ -542,10 +542,10 @@ class DrainCase(Patched):
         repo = temp_dir(self)
         (repo / "scripts" / "lib").mkdir(parents=True)
         wide = issue(1, body="Files area: scripts/lib, tests")
-        self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo)[1])
-        self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2), repo))
+        self.assertIn("names the folder scripts/lib", drain_io.skip_reason(wide, repo)[1])
+        self.assertEqual(("", ""), drain_io.skip_reason(issue(2), repo))
         for size in ("XS", "S", "M", "L", "XL"):
-            self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
+            self.assertEqual(("", ""), drain_io.skip_reason(issue(2, f"Size: {size}", size=size)))
 
     def test_the_text_size_sets_the_card_and_a_mismatch_is_logged_once(self):
         """The card says XL and the text says L, so the card follows the text."""
@@ -846,11 +846,11 @@ class DrainCase(Patched):
             made[key] = root / rel
             (made[key] / "docs").mkdir(parents=True)
             (made[key] / "docs" / "backlog-config.json").write_text("{}")
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(cmd_drain, "OC_ROOT", root / "olivercode"):
-            self.assertEqual(made["top"].resolve(), cmd_drain.resolve_repo("oc-staging"))
+        with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(drain_io, "OC_ROOT", root / "olivercode"):
+            self.assertEqual(made["top"].resolve(), drain_io.resolve_repo("oc-staging"))
             (made["top"] / "docs" / "backlog-config.json").unlink()
-            self.assertEqual(made["tree"].resolve(), cmd_drain.resolve_repo("oc-staging"))
-            self.assertIsNone(cmd_drain.resolve_repo("missing-repo"))
+            self.assertEqual(made["tree"].resolve(), drain_io.resolve_repo("oc-staging"))
+            self.assertIsNone(drain_io.resolve_repo("missing-repo"))
 
     def test_a_drain_of_the_engine_repository_refuses_and_a_scratch_copy_does_not(self):
         """#1278, #1293: any OliverCode checkout is refused unless this machine's settings name an engineBranch."""

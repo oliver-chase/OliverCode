@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, board_api, claims, cmd_drain, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard
+from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard, spend_record
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -494,7 +494,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
 
 def buildable(io, issue: dict, still_open: set[int]) -> bool:
     """True when a drain may start the story now: it passes the drain's own checks, no open story blocks it and no one holds it (#1788)."""
-    return not cmd_drain.skip_reason(issue, io.repo)[1] and not io.blockers(issue, still_open) and not io.claimed(issue)
+    return not drain_io.skip_reason(issue, io.repo)[1] and not io.blockers(issue, still_open) and not io.claimed(issue)
 
 def judge_answer(item: dict, say=print) -> None:
     """Give the story of an answered question one more judgement (#1659). The run in progress does it between its drains, and when no run will, this call
@@ -502,10 +502,9 @@ def judge_answer(item: dict, say=print) -> None:
     key = QUESTION_KEY.fullmatch(str(item.get("key")))
     if not key:
         return
-    from lib import cmd_headsdown  # it imports this module
     slug, n = key[1], int(key[2])
-    with failure_log.locked(cmd_headsdown.record_path()):  # the run closes itself to answers under this lock (`close_answers`)
-        run = cmd_headsdown.active(time.time())
+    with failure_log.locked(spend_record.record_path()):  # the run closes itself to answers under this lock (`close_answers`)
+        run = spend_record.active(time.time())
     if any(r["slug"] == slug for r in run.get("repos", [])):
         if run["cap_reached"]:
             say(f"#{n} was not judged: the heads down run's spending cap is reached. The answer stays on owner step #{item['id']}.")
@@ -513,12 +512,12 @@ def judge_answer(item: dict, say=print) -> None:
         if not run.get("answers_closed"):
             say(f"The heads down run judges #{n} once more between its drains.")
             return
-    path = next((r["path"] for r in cmd_headsdown.read().get("repos", []) if r["slug"] == slug), None) or cmd_drain.resolve_repo(slug.rsplit("/", 1)[-1])
+    path = next((r["path"] for r in spend_record.read().get("repos", []) if r["slug"] == slug), None) or drain_io.resolve_repo(slug.rsplit("/", 1)[-1])
     repo = {"name": Path(path).name, "path": str(path), "slug": slug} if path else {}
     why = "its repo was not found" if not repo else "it is closed, held, claimed, unreadable or out of spend, or GitHub is held"
     if repo:
         try:
-            settle({"start": 0, "repos": [repo]}, repo, cmd_drain.Io(Path(path), slug, "headsdown"), lambda *_: True, say=say, only=item)
+            settle({"start": 0, "repos": [repo]}, repo, drain_io.Io(Path(path), slug, "headsdown"), lambda *_: True, say=say, only=item)
         except Exception as exc:  # noqa: BLE001 -- the answer is already recorded, so the fault is only said
             why = f"{type(exc).__name__}: {exc}"
     if str(n) not in repo.get("judgements", {}):

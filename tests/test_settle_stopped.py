@@ -643,8 +643,8 @@ class TestOneMoreJudgement(SettleStoppedCase):
         judge = functools.partial(settle_stopped.judge_answer, say=said.append)
         real = functools.partial(settle_stopped.settle, review=self.review)
         with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
-                mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
-                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+                mock.patch.object(settle_stopped.drain_io, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.drain_io, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
             self.assertEqual(0, answer(question)[0])
         self.assertEqual(["story-1"], [a[0] for a in self.asked])
         self.assertIn("The owner answered: Yes, allow it.", self.asked[0][2])
@@ -657,8 +657,8 @@ class TestOneMoreJudgement(SettleStoppedCase):
         io_ = SettleIo([_drain_case.issue(1, status="Backlog")])
         io_.write_refusal = lambda: "this account cannot push to o/r"
         said = []
-        with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
-                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+        with mock.patch.object(settle_stopped.drain_io, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.drain_io, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
             settle_stopped.judge_answer({"id": 3, "key": "settle:o/r#1", "step": "Q", "answer": "Yes."}, say=said.append)
         self.assertEqual(["#1 was not judged: this account cannot push to o/r. The answer stays on owner step #3."], said)
         self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))

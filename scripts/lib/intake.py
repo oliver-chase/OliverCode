@@ -23,6 +23,12 @@ DEFECT = re.compile(r"\b(bug|broken|fails?|failing|crash|regress\w*|wrong)\b", r
 SIZES = ((500, "XS"), (1000, "S"), (2000, "M"), (4000, "L"))
 SIZE_LINE = open_issues.SIZE_LINE  # the Size a body states, one pattern for intake, drain and the board read
 FIELDS_LINE = open_issues.FIELDS_LINE  # a story's own fields line, shared with the drain's epic check
+EPIC = re.compile(FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
+
+
+def is_epic(issue: dict) -> bool:
+    names = [str(l.get("name", "") if isinstance(l, dict) else l).lower() for l in issue.get("labels") or []]
+    return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
 
 
 def priority_of(story):

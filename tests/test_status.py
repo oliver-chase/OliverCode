@@ -15,7 +15,7 @@ from unittest import mock
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, figures, report_days  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, figures, report_days  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -88,7 +88,7 @@ class TestWatchUntilExit(unittest.TestCase):
             log.extend(batches[len(steps)] if len(steps) < len(batches) else [])
 
         with mock.patch.object(cmd_status, "run_log", side_effect=lambda: list(log)), mock.patch.object(cmd_status.run_lock, "active", return_value={}), \
-                mock.patch.object(cmd_status, "runner_alive", return_value=False), mock.patch("lib.cmd_drain.resolve_repo", return_value=Path("/x/r")), \
+                mock.patch.object(cmd_status, "runner_alive", return_value=False), mock.patch("lib.drain_io.resolve_repo", return_value=Path("/x/r")), \
                 mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             code = cmd_status.command_watch(["r", "--until-exit"], sleep=sleep, out=lines.append, alive=(lambda: True) if alive else None)
         self.assertEqual(0, code)
@@ -126,7 +126,7 @@ class TestWhere(unittest.TestCase):
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
                 mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
-                mock.patch("lib.cmd_drain.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
+                mock.patch("lib.drain_io.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
         return code, lines
 
@@ -263,7 +263,7 @@ class TestRunReport(unittest.TestCase):  # #1662
                   {"number": 2, "body": "", "labels": [{"name": "owner-action"}], "author_association": "OWNER"},
                   {"number": 3, "body": "Blocked by: #2", "labels": [], "author_association": "OWNER", "status": "Ready", "size": "S"}]
         repo = {"slug": "o/a", "path": "/x/a"}
-        with mock.patch.object(cmd_drain.Io, "list_open", return_value=issues), mock.patch.object(cmd_drain, "skip_reason", side_effect=[("other", "it is owner-gated"), ("", "")]):
+        with mock.patch.object(cmd_drain.Io, "list_open", return_value=issues), mock.patch.object(drain_io, "skip_reason", side_effect=[("other", "it is owner-gated"), ("", "")]):
             found, why = cmd_status.board_open(repo)
         self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
         with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):

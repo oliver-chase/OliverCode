@@ -18,10 +18,10 @@ from _support import REPO_ROOT, access, git, git_env, load_script, quiet, record
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
-from lib import land_gate, placement, run_scope  # noqa: E402
+from lib import land_gate, land_steps, placement, run_scope  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
-REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
+REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = land_steps.story_body, cmd_land._story_comment, land_steps.story_slug  # the Base class patches these, so keep the real ones (#1073)
 
 REAL_RUN = subprocess.run
 
@@ -59,7 +59,7 @@ class Plain(unittest.TestCase):
         self.main, self.wt = self.root / "main", self.root / "wt"
         p = mock.patch.object(cmd_land, "OC_ROOT", self.main); p.start(); self.addCleanup(p.stop)
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
-        p = mock.patch.object(cmd_land, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(land_steps, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
         self.title = ""
         p = mock.patch.object(cmd_land, "story_title", side_effect=lambda wt, story: self.title); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land, "_story_comment"); self.comment = p.start(); self.addCleanup(p.stop)
@@ -169,7 +169,7 @@ class TestLandStack(Base):
 
     def stacked(self, items, passed=True):
         with mock.patch.object(cmd_land.agent_loop, "validate", return_value=(passed, "tail")) as ran, mock.patch.object(cmd_land.validated, "record") as record:
-            result = quiet(cmd_land.stack, items)
+            result = quiet(land_steps.stack, items)
         return result, ran, record
 
     def test_two_stories_validate_once_and_record_the_tree_the_storys_own_land_pushes(self):
@@ -208,7 +208,7 @@ class TestLand(Base):
         return repo
 
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
-        self.assertFalse(cmd_land.link_venv(self.main, self.wt))
+        self.assertFalse(land_steps.link_venv(self.main, self.wt))
         self.assertFalse((self.wt / ".venv").exists())
 
     def test_a_landing_pushes_fast_forwards_a_clean_main_checkout_and_removes_the_worktree(self):
@@ -466,7 +466,7 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
             with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
                     mock.patch.object(agent_loop, "default_branch", return_value="staging"), mock.patch("lib.gitfiles.default_branch", return_value="staging"), \
                     mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
-                    mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(cmd_land, "prepare_worktree", return_value=[]), \
+                    mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(land_steps, "prepare_worktree", return_value=[]), \
                     mock.patch.object(placement, "held_reason", return_value=held):
                 return quiet(cmd_repo.command_clean, True)
         before = git(self.wt, "rev-parse", "HEAD").stdout
@@ -486,7 +486,7 @@ class TestWorktreeAddOutsideARepo(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(outside)
         self.addCleanup(os.chdir, cwd)
-        with mock.patch.object(cmd_land, "add_worktree") as add:
+        with mock.patch.object(land_steps, "add_worktree") as add:
             code, out = quiet(cmd_repo.command_worktree, ["add", "9"])
         self.assertEqual((1, "not in a git repo" in out), (code, True), out)
         add.assert_not_called()
@@ -504,7 +504,7 @@ class TestResumeWorktree(unittest.TestCase):
 
     def partial(self):
         """The story's worktree with one commit of its own on its branch."""
-        cmd_land.add_worktree(self.repo, self.wt, "5")
+        land_steps.add_worktree(self.repo, self.wt, "5")
         (self.wt / "done.txt").write_text("partial\n")
         git(self.wt, "add", "done.txt")
         git(self.wt, "commit", "-q", "-m", "Partial (#5)")
@@ -514,7 +514,7 @@ class TestResumeWorktree(unittest.TestCase):
         (self.wt / "wip.txt").write_text("unsaved\n")
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "main moves")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        problems, note = land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
         self.assertIn("git status", note)
         self.assertIn("git log", note)
@@ -531,7 +531,7 @@ class TestResumeWorktree(unittest.TestCase):
         for reset in (["branch", "-D", "story/5"], ["branch", "-f", "story/5", "origin/main"]):
             git(self.repo, *reset)  # gone, then back at the base with nothing of its own
             with self.subTest(reset=reset[1]):
-                problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+                problems, note = land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
                 head = git(self.wt, "rev-parse", "HEAD").stdout.strip()
                 self.assertEqual(([], saved), (problems, head))
                 self.assertIn("git status", note)
@@ -541,18 +541,18 @@ class TestResumeWorktree(unittest.TestCase):
         self.partial()
         git(self.repo, "update-ref", "refs/remotes/origin/story/5", "origin/main")
         mine = git(self.wt, "rev-parse", "HEAD").stdout
-        cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual(mine, git(self.wt, "rev-parse", "HEAD").stdout)
 
     def test_a_stash_that_does_not_reapply_moves_to_a_story_branch_the_land_log_names(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
+        land_steps.add_worktree(self.repo, self.wt, "5")
         (self.wt / "done.txt").write_text("unsaved\n")
         git(self.wt, "add", "done.txt")
         (self.repo / "done.txt").write_text("theirs\n")
         git(self.repo, "add", "done.txt")
         git(self.repo, "commit", "-q", "-m", "Theirs")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        _, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        _, note = land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
         (kept,) = git(self.repo, "branch", "--list", "stash/story-5-*",
                       "--format=%(refname:short)").stdout.split()
         self.assertIn(kept, note)
@@ -563,7 +563,7 @@ class TestResumeWorktree(unittest.TestCase):
         self.assertIn(kept, log.getvalue())
 
     def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
+        land_steps.add_worktree(self.repo, self.wt, "5")
         (self.wt / "f.txt").write_text("mine\n")
         git(self.wt, "add", "f.txt")
         git(self.wt, "commit", "-q", "-m", "Mine (#5)")
@@ -572,7 +572,7 @@ class TestResumeWorktree(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "Theirs")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         before = git(self.wt, "rev-parse", "HEAD").stdout
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        problems, note = land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
         self.assertIn("conflicts with origin/main", note)
         self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
@@ -599,7 +599,7 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
         """Prepare the worktree, then return its core.hooksPath and what a commit there printed."""
         if add:
             git(self.repo, "worktree", "add", "-q", "-b", "story/1", str(self.wt))
-        self.assertEqual([], cmd_land.prepare_worktree(self.wt))
+        self.assertEqual([], land_steps.prepare_worktree(self.wt))
         done = REAL_RUN(["git", "-C", str(self.wt), "commit", "--allow-empty", "-m", "x (#1)"], capture_output=True, text=True)
         return git(self.wt, "config", "--get", "core.hooksPath").stdout.strip(), done.stderr.strip()
 
@@ -675,7 +675,7 @@ class TestAfterLandingStep(Base):
     def test_a_queue_that_cannot_be_written_fails_nothing_and_says_the_step_is_pending(self):
         with mock.patch.object(owner_queue, "add", side_effect=OSError("disk full")):
             out = self.step(self.BODY)
-        self.assertIn(cmd_land.PENDING, out)
+        self.assertIn(land_steps.PENDING, out)
         self.assertIn("no owner line was written: disk full", out)
 
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
@@ -842,9 +842,9 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         super().setUp()
         self.comment.side_effect = REAL_STORY_COMMENT
         self.body = "Files area: a.txt\nCreates: b.txt"  # b.txt is outside it, so the landing has a comment to post
-        slug = "/".join(cmd_land.backlog_setup.origin_owner_name(self.main)).lower()
+        slug = "/".join(land_steps.backlog_setup.origin_owner_name(self.main)).lower()
         self.read = f"repos/{slug}"
-        p = mock.patch.object(cmd_land, "_gh"); self.sent = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(land_steps, "gh"); self.sent = p.start(); self.addCleanup(p.stop)
 
     def land_with(self, push):
         with mock.patch.object(cmd_land.board_api, "gh_api", side_effect=lambda args: access(args, push)) as gh:
@@ -867,7 +867,7 @@ class TestLandingWritesAreCounted(Base):
         super().setUp()
         self.home = temp_dir(self)
         for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""}),
-                  mock.patch.object(cmd_land, "_story_slug", return_value="o/r"), mock.patch.object(cmd_land, "_main_checkout", return_value=None),
+                  mock.patch.object(land_steps, "story_slug", return_value="o/r"), mock.patch.object(land_steps, "main_checkout", return_value=None),
                   mock.patch("log_action.write_refusal", return_value="")):
             p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=""))
@@ -929,7 +929,7 @@ class PromoteBase(Base):
                   mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=True),
                   mock.patch.object(cmd_land.agent_loop, "validate", side_effect=validate),
                   mock.patch.object(cmd_land.run_lock, "active", return_value={}),
-                  mock.patch.object(cmd_land, "_story_slug", return_value="o/r"),
+                  mock.patch.object(land_steps, "story_slug", return_value="o/r"),
                   mock.patch.object(cmd_land.open_issues, "fetch", side_effect=lambda slug: self.open),
                   mock.patch.object(cmd_land, "_unread", side_effect=lambda wt: self.unread),
                   mock.patch.object(cmd_land, "_rehearse_upgrade", side_effect=lambda *a: self.rehearsal(*a)),

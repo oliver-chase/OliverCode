@@ -312,7 +312,7 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
     """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch:
     rebase it onto that branch, then build its hooks again. A merged worktree is retired by `clean`
     itself, and a dirty one or one a builder holds is kept. A rebase that conflicts is aborted and named."""
-    from lib import agent_loop, cmd_land, health_standards, placement
+    from lib import agent_loop, health_standards, land_steps, placement
     lines = []
     for wt in placement.worktrees():
         base = f"origin/{agent_loop.default_branch(wt.path)}"
@@ -328,7 +328,7 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
         if gitfiles.rebase(wt.path, base).returncode:
             lines.append(f"FAILED {wt.path}: the rebase onto {base} conflicts, so rebase it by hand")
             continue
-        problems = cmd_land.prepare_worktree(wt.path)
+        problems = land_steps.prepare_worktree(wt.path)
         lines.append(f"FAILED {wt.path}: {problems[0]}" if problems else f"REBUILT {wt.path} (rebased onto {base}, hooks built)")
     return lines
 
@@ -345,18 +345,18 @@ def command_clean(apply: bool) -> int:
 
 def command_worktree(argv: list[str]) -> int:
     """`olivercode worktree add N` makes story N's worktree ready to commit, `fix [PATH]` repairs one made by hand."""
-    from lib import cmd_land, placement
+    from lib import land_steps, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
-        repo = cmd_land._main_checkout(Path.cwd())
+        repo = land_steps.main_checkout(Path.cwd())
         if repo is None:
             print("Error: this folder is not in a git repo, so no worktree is made.")
             return 1
         wt = placement.config().worktrees / f"{repo.name}-{argv[1]}"
-        problems = cmd_land.add_worktree(repo, wt, argv[1])
+        problems = land_steps.add_worktree(repo, wt, argv[1])
     elif argv[:1] == ["fix"] and len(argv) <= 2:
         wt = Path(argv[1] if len(argv) > 1 else ".").expanduser().resolve()
-        problems = cmd_land.prepare_worktree(wt) if placement.is_worktree(wt) else [f"{wt} is not a linked worktree"]
+        problems = land_steps.prepare_worktree(wt) if placement.is_worktree(wt) else [f"{wt} is not a linked worktree"]
     else:
         print(usage)
         return 1

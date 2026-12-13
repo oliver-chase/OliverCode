@@ -172,7 +172,7 @@ state = cmd_drain.new_state
 
 class Patched(unittest.TestCase):
     def setUp(self):
-        self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
+        self.removed = self.enterContext(mock.patch.object(drain_io.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
         self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #2579: a real reading under pressure runs `top` on every drain pass
 

@@ -346,7 +346,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
     states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
     refused read or write: one line names it, and a later check tries again. Before its first close it asks write_refusal, unless the
     caller already did and passes `allowed`."""
-    from lib.cmd_drain import is_epic  # local imports: only this check needs the drain's modules
+    from lib.intake import is_epic  # local imports: only this check needs them
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr
     failures = (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError)

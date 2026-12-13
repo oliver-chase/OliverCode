@@ -32,7 +32,6 @@ the run comments why on it and closes the item, so no question waits on the owne
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -44,11 +43,13 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_status,
+from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_status, drain_io,
                  failure_log, figures, gh_budget, intake, local_config, maintain, owner_queue, run_lock, saved_state,
-                 settle_groom, settle_stopped)
+                 settle_groom, settle_stopped, spend_record)
 from lib import cmd_repo
+from lib.drain_story import STOP_LIMIT, STOPS_REACHED
 from lib.local_config import OC_ROOT
+from lib.spend_record import CAP_REACHED, read, read_spend, record_path
 
 # a settle question names its owner category in brackets
 OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
@@ -62,10 +63,7 @@ LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
 TIME_REACHED = "The time was reached."
-CAP_REACHED = "The spending cap was reached."
 STOPPED = "The run was told to stop."
-STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
-STOPS_REACHED = f"{STOP_LIMIT} stories stopped and none landed."
 HELD = "another run holds it"
 NO_PROGRESS = "its last two drains in a row landed nothing"
 ENDING = "the run is ending, so no drain starts"
@@ -103,10 +101,6 @@ def code_changed(seen: dict) -> bool:
     return changed
 
 
-def record_path() -> Path:
-    return saved_state.path("headsdown/run.json")
-
-
 def end_path() -> Path:
     """The one end-time file every drain of the run reads."""
     return saved_state.path("headsdown/end")
@@ -114,11 +108,6 @@ def end_path() -> Path:
 
 def stop_path() -> Path:
     return saved_state.path("headsdown/stop")
-
-
-def read() -> dict:
-    """The newest run's record, or {} when none can be read."""
-    return saved_state.read(record_path())
 
 
 def write(record: dict) -> None:
@@ -165,9 +154,9 @@ def reap(now: float, io=None) -> dict:
 
 
 def active(now: float) -> dict:
-    """The record of the run in progress, or {}. A run whose process is gone or silent, as after a computer restart, is not in progress."""
-    record = reap(now)
-    return {} if not record or record.get("ended") or run_lock.dead_reason(record, now) else record
+    """The record of the run in progress, or {}. A run whose process is gone or silent, as after a computer restart, is not in progress. A run that died is ended first."""
+    reap(now)
+    return spend_record.active(now)
 
 
 def _stamp(at: float) -> str:
@@ -197,7 +186,7 @@ class Io:
         """The repos of a run by slug, or None after a refusal is printed."""
         scope: dict[str, dict] = {}
         for name in repos:
-            repo = cmd_drain.resolve_repo(name)
+            repo = drain_io.resolve_repo(name)
             if repo is None or cmd_dispatch.is_engine(repo):
                 print(f"Refused: {name} is not a repo with docs/backlog-config.json."
                       if repo is None else cmd_dispatch.ENGINE_REFUSAL)
@@ -249,7 +238,7 @@ class Io:
             print(f"{repo['slug']} keeps its Backlog: its stories were not read, since {why}.")
             return []
         numbers = [s["number"] for s in stories
-                   if s.get("status") == "Backlog" and not cmd_drain.is_epic(s)
+                   if s.get("status") == "Backlog" and not intake.is_epic(s)
                    and not cmd_drain.owner_gated(s) and not s.get("blocked_by")]
         if not numbers:
             return []
@@ -401,45 +390,6 @@ def cap_change(amount: float, io=None) -> int:
     return 0
 
 
-_rows_cache: dict = {}
-
-
-def _rows() -> list[dict]:
-    """agent_loop.run_log_rows(), parsed again only when the live log has changed."""
-    path = failure_log.home() / "run-log.jsonl"
-    try:
-        stat = path.stat()
-    except OSError:
-        return agent_loop.run_log_rows()
-    key = (path, stat.st_mtime_ns, stat.st_size)
-    if _rows_cache.get("key") != key:
-        _rows_cache.update(key=key, rows=agent_loop.run_log_rows())
-    return _rows_cache["rows"]
-
-
-def _run_rows(record: dict):
-    """(key, row) for each builder and reader row written since the start, for a repo in scope or naming none."""
-    scope = {"", *(repo["slug"] for repo in record["repos"])}
-    for row in _rows():
-        if ("round" not in row or row.get("slug", "") not in scope
-                or figures.epoch(row.get("at")) < int(record["start"])):
-            continue
-        yield json.dumps(row, sort_keys=True), row
-
-
-def read_spend(record: dict, counted: set) -> None:
-    """Add to the record's total each builder and reader row written since the start, for a repo in scope or naming none, that `counted` does not hold yet.
-    The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
-    for key, row in _run_rows(record):
-        if key in counted:
-            continue
-        counted.add(key)
-        if row.get("cost_usd") is None:
-            record["partial"] = True
-        else:
-            record["spent"] += float(row["cost_usd"])
-
-
 def check_end(io, record: dict, counted: set) -> None:
     """Read the spend, then note why the run is ending once the cap, a stop or the time is met. The first of them stays the reason, and `cap_reached` records
     the cap whenever it is reached. At the cap each drain's end time is set to now. Each look
@@ -489,7 +439,7 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
 
 
 def end_rows(repo: dict) -> list[dict]:
-    return [row for row in _rows()
+    return [row for row in spend_record.rows()
             if row.get("stage") == "run-end" and row.get("slug") == repo["slug"]]
 
 
@@ -497,7 +447,7 @@ def drain_running(io, repo: dict, process, before: list[dict]) -> bool:
     """True while the drain the run started works the repo: its process lives, or it restarted itself on new code and the new drain has not ended."""
     if process.poll() is None:
         return True
-    rows = [row for row in _rows() if row.get("repo") == repo["name"] and row.get("stage")
+    rows = [row for row in spend_record.rows() if row.get("repo") == repo["name"] and row.get("stage")
             and row.get("slug", repo["slug"]) == repo["slug"]]
     last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i]["stage"] == "run-end" and rows[i] not in before), None)
     if last is None or not cmd_status._restarting(rows[:last + 1]):
@@ -553,7 +503,7 @@ def repo_outcome(repo: dict, why: str, state: str = "done", final: bool = False)
 
 
 def landed_rows(repo: dict) -> list[dict]:
-    return [row for row in _rows() if row.get("stage") == "landed" and intake.runner(row) == "drain"
+    return [row for row in spend_record.rows() if row.get("stage") == "landed" and intake.runner(row) == "drain"
             and row.get("repo") == repo["name"] and row.get("slug", repo["slug"]) == repo["slug"]]
 
 
@@ -696,7 +646,7 @@ def run(io=None) -> int:
     with failure_log.locked(record_path()):  # `start` holds this lock until the record names this process
         record = read()
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
-    counted = {key for key, _ in _run_rows(record)}  # the spend of the rows since the start is in the record already, so a restarted run counts nothing twice
+    counted = {key for key, _ in spend_record.run_rows(record)}  # the spend of the rows since the start is in the record already, so a restarted run counts nothing twice
     offered: set[int] = set(record.pop("offered", []))  # the answered questions a look between drains has passed to `settle`, kept over a restart
     seen = loaded_code()  # the engine's code this process runs on, to see a change on disk (#3110)
     if not record.get("restarts"):  # a restarted run was groomed and promoted before its restart

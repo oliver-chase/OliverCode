@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, brief, drain_io, gh_budget, local_config, placement, run_scope, standard
+from lib import agent_loop, brief, drain_io, figures, gh_budget, local_config, placement, run_scope, spend_record, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
 
@@ -24,6 +24,8 @@ WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
+STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
+STOPS_REACHED = f"{STOP_LIMIT} stories stopped and none landed."
 SPEND_LOCK = threading.Lock()  # builder threads and the drain's loop each read the spend, and no row may count twice
 
 
@@ -47,12 +49,11 @@ def at_cap(state: dict, say=print) -> str:
     it. A heads down run's drain holds no spend record, so only the run's cap applies to it."""
     if not (record := state.get("spend")):
         return ""
-    from lib import cmd_headsdown, figures  # cmd_headsdown imports cmd_drain, which imports this module
     with SPEND_LOCK:
-        cmd_headsdown.read_spend(record, state["counted"])
+        spend_record.read_spend(record, state["counted"])
         if record["cap"] and record["spent"] >= record["cap"]:
             first = "capped" not in state
-            state["capped"] = f"{cmd_headsdown.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({figures.PRICE_NOTE})."
+            state["capped"] = f"{spend_record.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({figures.PRICE_NOTE})."
             if first:
                 say(f"No new story starts. {state['capped']}")
     return state.get("capped", "")
@@ -71,13 +72,12 @@ def limited(state: dict) -> list[int]:
 
 def stops_out(state: dict, say=print) -> str:
     """The sentence that says STOP_LIMIT different stories stopped and none landed, else "". The first call that finds it so says it."""
-    from lib import cmd_headsdown  # it imports cmd_drain, which imports this module
-    if state["closed"] or len([n for n in blamed(state) if n not in state.get("carried", ())]) < cmd_headsdown.STOP_LIMIT:  # a story an earlier drain of the run carried is not this one's
+    if state["closed"] or len([n for n in blamed(state) if n not in state.get("carried", ())]) < STOP_LIMIT:  # a story an earlier drain of the run carried is not this one's
         return ""
     if not state.get("stops_told"):
         state["stops_told"] = True
-        say(f"No new story starts. {cmd_headsdown.STOPS_REACHED}")
-    return cmd_headsdown.STOPS_REACHED
+        say(f"No new story starts. {STOPS_REACHED}")
+    return STOPS_REACHED
 
 
 def limit_stop(state: dict) -> str:

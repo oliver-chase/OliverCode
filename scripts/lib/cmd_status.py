@@ -315,8 +315,8 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
 def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> int:
     """`watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background to learn that a run ended.
     The progress read is `where`."""
-    from lib import cmd_drain
-    repo = cmd_drain.resolve_repo(argv[0]) if len(argv) == 2 and argv[1] == "--until-exit" else None
+    from lib import cmd_drain, drain_io
+    repo = drain_io.resolve_repo(argv[0]) if len(argv) == 2 and argv[1] == "--until-exit" else None
     if not repo:
         out("Usage: olivercode watch REPO --until-exit")
         return 1
@@ -342,10 +342,10 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
     it prints {"lines", "needs", "spend", "problem", "building", "landed", "age"} for other surfaces to read: the stories building, the stories landed today
     and the seconds since the newest log row (null with no log)."""
-    from lib import cmd_drain
+    from lib import cmd_drain, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
-    repo = cmd_drain.resolve_repo(argv[0]) if argv else None
+    repo = drain_io.resolve_repo(argv[0]) if argv else None
     if (argv and not repo) or len(argv) > 1:
         out("Usage: olivercode where [REPO] [--json]")
         return 1
@@ -486,7 +486,7 @@ def _sentence(text: str) -> str:
 def board_open(repo: dict) -> tuple[list[dict] | None, str]:
     """(the open stories of one repo of a run, read from its board now, ''), or (None, why they were not read). Each story carries `blocked_by`, the open
     stories that block it, and `held`, why a drain would not start it now, or ''. Epics are left out."""
-    from lib import cmd_drain
+    from lib import cmd_drain, drain_io
     io = cmd_drain.Io(Path(repo["path"]), repo["slug"])
     io.reread = True  # the shared board copy can be older than the run's last landing
     issues = io.list_open()
@@ -495,10 +495,10 @@ def board_open(repo: dict) -> tuple[list[dict] | None, str]:
     numbers = {i["number"] for i in issues}
     found = []
     for issue in issues:
-        if cmd_drain.is_epic(issue):
+        if intake.is_epic(issue):
             continue
         blocked = io.blockers(issue, numbers)
-        held = cmd_drain.skip_reason(issue, io.repo)[1] or (f"it is blocked by open {', '.join(f'#{n}' for n in blocked)}" if blocked else "")
+        held = drain_io.skip_reason(issue, io.repo)[1] or (f"it is blocked by open {', '.join(f'#{n}' for n in blocked)}" if blocked else "")
         found.append({**issue, "blocked_by": blocked, "held": held})
     return found, ""
 

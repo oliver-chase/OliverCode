@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_status, drain_io, drain_story, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -44,7 +44,7 @@ class TestRealIo(unittest.TestCase):
     def base(self, validate, folder=None, recorded=False, **kw):
         """The base check's result with validation replaced by `validate` and a recorded pass for the tree when `recorded`."""
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=folder or temp_dir(self) / "_worktrees")), \
-                mock.patch.object(drain_io.cmd_land, "prepare_worktree"), \
+                mock.patch.object(land_steps, "prepare_worktree"), \
                 mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
                 mock.patch.object(drain_io.validated, "is_validated", return_value=recorded), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", validate):
@@ -160,8 +160,8 @@ class TestRealIo(unittest.TestCase):
 
         story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py\nCreates: scripts/a.py, scripts/lib/policy.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
-                mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]), \
-                mock.patch.object(drain_io.cmd_land, "validate_tests", return_value=[]):
+                mock.patch.object(land_steps, "story_body", return_value=story["body"]), \
+                mock.patch.object(land_steps, "validate_tests", return_value=[]):
             out = drain_io.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
         return sessions, out
 
@@ -208,7 +208,7 @@ class TestRealIo(unittest.TestCase):
                 for finding, who in (("a.py: old finding", "OWNER"), ("a.py: no test", "OWNER"), ("run this instead", "NONE"))]
         rows += said("Claim released\n- Session: drain")
         self.io = drain_io.Io(self.repo, "o/r", runner=reads(rows[:1], rows[1:]))  # the latest finding is on the second page
-        with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(drain_io.cmd_land, "prepare_worktree", return_value=[]):
+        with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(land_steps, "prepare_worktree", return_value=[]):
             path = self.io.worktree(7)
             self.assertEqual(wt / f"{self.repo.name}-7", path)
             (path / "new.txt").write_text("new\n")
@@ -244,11 +244,11 @@ class TestRealIo(unittest.TestCase):
         calls = []
         wt_root = temp_dir(self)
         with mock.patch.object(drain_io, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
-                mock.patch.object(drain_io.cmd_land, "add_worktree", lambda repo, wt, n, base: calls.append((n, base)) or []):
+                mock.patch.object(land_steps, "add_worktree", lambda repo, wt, n, base: calls.append((n, base)) or []):
             self.io.worktree(7)
         self.assertEqual(calls, [("7", "origin/main")])
         with mock.patch.object(drain_io, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
-                mock.patch.object(drain_io.cmd_land, "add_worktree", lambda *a: ["hooks failed"]):
+                mock.patch.object(land_steps, "add_worktree", lambda *a: ["hooks failed"]):
             with self.assertRaises(RuntimeError):
                 self.io.worktree(8)
 
@@ -287,7 +287,7 @@ class TestRealIo(unittest.TestCase):
         self.io.set_card = lambda n, fields: None
         self.assertFalse(drain_story._work_story(self.io, {**issue(7), "state_reason": "reopened"}, state(), mock.Mock())[0])
         self.assertEqual([self.repo], closes)  # a reopened story asks for more work, so its old commit closes nothing
-        wt = cmd_drain.placement_config().worktrees / f"{self.repo.name}-7"
+        wt = drain_io.placement_config().worktrees / f"{self.repo.name}-7"
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
         self.addCleanup(lambda: git(self.repo, "worktree", "remove", "--force", str(wt), check=False))
         (wt / "new.txt").write_text("new\n")
@@ -474,7 +474,7 @@ class TestRealIo(unittest.TestCase):
             return {"done": True, "tokens": 1, "summary": "The story is not finished.\nRun output: ok"}
 
         def land(worktree, n):
-            self.assertTrue(drain_io.cmd_land.squash(worktree, str(n), mock.Mock()))
+            self.assertTrue(land_steps.squash(worktree, str(n), mock.Mock()))
             self.assertEqual(1, self.io.commits(worktree))  # a landing that fails after the squash leaves a branch that still reads as finished
             landed.extend(git(worktree, "log", "--format=%s", "origin/main..HEAD").stdout.splitlines())
             git(self.repo, "update-ref", "refs/remotes/origin/main", git(worktree, "rev-parse", "HEAD").stdout.strip())
@@ -497,7 +497,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual((None, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
 
     def test_saved_work_alone_is_not_queued_and_still_holds_off_the_landed_shortcut(self):  # #1642
-        git(self.repo, "commit", "--allow-empty", "-qm", f"{drain_io.cmd_land.PARTIAL} (#7)")
+        git(self.repo, "commit", "--allow-empty", "-qm", f"{land_steps.PARTIAL} (#7)")
         self.assertEqual(0, self.io.commits(self.repo))
         folder = temp_dir(self)
         (folder / f"{self.repo.name}-7").symlink_to(self.repo)
@@ -784,8 +784,8 @@ class CurrentBase(unittest.TestCase):
     def land(self):
         """(result word, validations run, log) of the real landing of the worktree."""
         log = temp_dir(self) / "land.log"
-        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(drain_io.cmd_land, "_validates", wraps=drain_io.cmd_land._validates) as runs:
-            word, _ = drain_io.cmd_land.land(self.wt, "7", fh, "Files area: story.txt\nCreates: story.txt, more.txt")
+        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as runs:
+            word, _ = cmd_land.land(self.wt, "7", fh, "Files area: story.txt\nCreates: story.txt, more.txt")
         return word, runs.call_count, log.read_text()
 
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
@@ -847,7 +847,7 @@ class CurrentBase(unittest.TestCase):
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", wraps=cmd_drain.agent_loop.validate_code) as validations, \
-                mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]):
+                mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(land_steps, "story_body", return_value=story["body"]):
             out, _ = quiet(self.io.build, story, self.wt, "")
         return out, prompts, reads_, before
 
@@ -893,7 +893,7 @@ class CurrentBase(unittest.TestCase):
         self.conflicts()
         self.assertEqual("story/7", git(self.wt, "branch", "--show-current").stdout.strip())
         self.assertEqual("rebase-conflict", self.land()[0])
-        _, note = quiet(drain_io.cmd_land.resume_worktree, self.repo, self.wt, "7", "origin/main")[0]
+        _, note = quiet(land_steps.resume_worktree, self.repo, self.wt, "7", "origin/main")[0]
         self.assertIn("git merge origin/main", note)
 
     def test_a_rebase_that_fails_between_branches_that_merge_clean_is_validated(self):  # #1715
@@ -937,7 +937,7 @@ class CurrentBase(unittest.TestCase):
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
-                mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]):
+                mock.patch.object(land_steps, "story_body", return_value=story["body"]):
             out, _ = quiet(self.io.build, story, self.wt, "")
         self.assertEqual((True, True), (out["done"], (self.wt / "tests" / "test_a.py").is_file()))
         self.assertIn("the story's line", seen["prompt"])
@@ -1123,7 +1123,7 @@ class NotTheStorysFailure(DrainStubs):
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))):
             passed, tail = cmd_drain.agent_loop.validate(wt)
             with open(log, "w", encoding="utf-8") as fh:
-                self.assertEqual((False, False), (passed, drain_io.cmd_land._validates(wt, fh)))
+                self.assertEqual((False, False), (passed, cmd_land._validates(wt, fh)))
                 fh.write("RESULT validate-failed\n")
             found = []
             ran = subprocess.CompletedProcess([], 1, f"RESULT validate-failed (log: {log})\n", "")
@@ -1150,7 +1150,7 @@ class NotTheStorysFailure(DrainStubs):
     def test_a_fresh_base_check_validates_a_tree_that_has_a_recorded_pass(self):
         with mock.patch.object(cmd_drain.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
                 mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))), \
-                mock.patch.object(drain_io.cmd_land, "prepare_worktree"), \
+                mock.patch.object(land_steps, "prepare_worktree"), \
                 mock.patch.object(drain_io.validated, "is_validated", return_value=True), mock.patch.object(drain_io.validated, "working_tree", return_value="t"), \
                 mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, f"gate\n{BROKEN}")):

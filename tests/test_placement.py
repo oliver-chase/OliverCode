@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, maintain, placement, placement_gate, policy, repo_gates  # noqa: E402
+from lib import cmd_land, land_steps, maintain, placement, placement_gate, policy, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
@@ -46,19 +46,19 @@ class TestWorktreeHooks(unittest.TestCase):
         (found,) = placement.findings(self.cfg)
         self.assertEqual(("worktree-hooks", wt), (found.kind, found.path))
         self.assertIn(f'olivercode worktree fix "{wt}"', found.fix)
-        self.assertEqual([], cmd_land.prepare_worktree(wt))
+        self.assertEqual([], land_steps.prepare_worktree(wt))
         self.assertEqual("", repo_gates.gate_problem(wt))
         self.assertEqual([], placement.findings(self.cfg))
 
     def test_the_sanctioned_command_makes_a_worktree_that_is_ready_to_commit(self):
         wt = self.cfg.worktrees / "app-2"
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.assertEqual([], cmd_land.add_worktree(self.repo, wt, "2"))
+        self.assertEqual([], land_steps.add_worktree(self.repo, wt, "2"))
         self.assertEqual(".githooks", git(wt, "config", "--get", "core.hooksPath").stdout.strip())
         self.assertEqual("", repo_gates.gate_problem(wt))
 
     def test_a_worktree_that_cannot_be_made_names_why(self):
-        (problem,) = cmd_land.add_worktree(self.repo, self.cfg.worktrees / "app-3", "3", "origin/nothing")
+        (problem,) = land_steps.add_worktree(self.repo, self.cfg.worktrees / "app-3", "3", "origin/nothing")
         self.assertIn("was not created", problem)
 
 
