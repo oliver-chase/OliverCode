@@ -44,3 +44,68 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Audit | Reads a target, verifies findings, files jobs and checks done | skills/audit | skills/audit/scripts/test_audit.py, skills/audit/scripts/test_audit_ledger.py, skills/audit/scripts/test_change_check.py, skills/audit/scripts/test_check_report.py, skills/audit/scripts/test_check_skill_structure.py, skills/audit/scripts/test_cut_measure.py, skills/audit/scripts/test_done_check.py, skills/audit/scripts/test_findings.py, skills/audit/scripts/test_fleet.py, skills/audit/scripts/test_fleet_check.py, skills/audit/scripts/test_load_guard.py, skills/audit/scripts/test_overlap.py, skills/audit/scripts/test_portability.py, skills/audit/scripts/test_sweep.py |
 | Bug diagnosis | Walks a hard bug through a loop before code changes | skills/diagnosing-bugs, docs/RULES.md, scripts/lib/drain_story.py | skills/diagnosing-bugs/scripts/test_hitl_loop.py, tests/test_drain_story.py |
 | Test isolation | Keeps tests off the owner's real settings, accounts and tools | tests/_support.py | tests/test_harness_isolation.py, tests/test_support_guard.py |
+
+## Upward imports
+
+Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 58 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
+
+| Stage | Entry | Function | Change |
+|---|---|---|---|
+| 1 Safety parts: guards that import the builder | health_standards → agent_loop | install_base, file_gaps | Move `default_branch` and `validation_command` to gitfiles.py |
+| 1 Safety parts: guards that import the builder | main_checkout → agent_loop | top of file (3 uses) | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
+| 1 Safety parts: guards that import the builder | placement → agent_loop | _default_ref | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
+| 1 Safety parts: guards that import the builder | policy → agent_loop | _default_branch | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
+| 1 Safety parts: guards that import the builder | repo_repair → agent_loop | top of file | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
+| 1 Safety parts: guards that import the builder | validated → agent_loop | _merge_base | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
+| 1 Safety parts: guards that import the builder | run_scope → agent_loop | remove | Move `append_run_log` to failure_log.py, then move run_scope to the basics layer |
+| 1 Safety parts: guards that import the builder | health_checks → agent_loop | _advise_validation_turns | Move `LIMITS`, `pin_of`, `is_fixed`, `ceiling` and `limit_note` to limits.py and `run_log_rows` to failure_log.py |
+| 2 Safety parts: guards that import daily upkeep, update state or dispatch | placement → maintain | clean | Move `swept_repos` to repo_state.py |
+| 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → maintain | stale_refusal | Move `main_checkout_lag` to repo_state.py |
+| 2 Safety parts: guards that import daily upkeep, update state or dispatch | repo_repair → maintain | adopted, _fast_forward, _problem | Move `_repos`, `main_checkout_lag` and `Problem` to repo_state.py |
+| 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → update_state | top of file | Move `ahead_commits`, `upstream` and `ahead_fix` to gitfiles.py |
+| 2 Safety parts: guards that import daily upkeep, update state or dispatch | validated → cmd_dispatch | only_drain_landings | Move `own_comments` to a new claims.py in the work layer |
+| 3 Other guards | health_checks → intake | _check_error_epic | Move `epic_of` to board_api.py |
+| 3 Other guards | health_standards → backlog_setup | _github_gaps, _check_standards | Move `kanban` and `origin_owner_name` to board_api.py |
+| 3 Other guards | health_standards → cmd_fleet | _check_standards | Move `_repos_under_root` to repo_state.py |
+| 3 Other guards | health_standards → cmd_land | _check_release_age | Move `RELEASE_BRANCH` to gitfiles.py |
+| 3 Other guards | health_standards → cmd_repo | top of file, _check_standards | Move `wanted` and `repo_visibility` to repo_state.py |
+| 3 Other guards | health_standards → launcher | top of file | Move `launcher_problem` to local_config.py |
+| 3 Other guards | repo_repair → cmd_fleet | _hooks, check | Move `repair_hooks`, `hook_plan` and `RUNNER` to repo_gates.py |
+| 3 Other guards | repo_repair → intake | top of file | Move `epic_of`, `BACKLOG_CONFIG`, `LOCAL_BACKLOG_CONFIG`, `file_story` and `gh_api` to board_api.py |
+| 3 Other guards | health_machine → cmd_install | job_lines | Move `install_jobs` and `real_home` to launchd.py |
+| 4 Basics | fleet_name_check → placement | top of file | Move `main_checkout`, `config` and `checkouts` to repo_state.py |
+| 4 Basics | schedules → placement | check | Move `config` to repo_state.py |
+| 4 Basics | model → run_scope | top of file | Move `make_folder` and `run` with run_scope to the basics layer in stage 1; this row then goes |
+| 4 Basics | update_state → cmd_fleet | top of file | Move `FROM_UPDATE_ENV` to local_config.py |
+| 5 Owner queue | gh_budget → cmd_owner | _to_owner | Move the queue (`add`, `items`, `close`, `close_key`, `open_items`, `mark_gone`, `compact`, `holds_secret`) to a new owner_queue.py in the basics layer; cmd_owner keeps the command |
+| 5 Owner queue | agent_loop → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
+| 5 Owner queue | bug_intake → cmd_owner | top of file | Import `add` from owner_queue.py |
+| 5 Owner queue | bug_speed → cmd_owner | top of file | Import `open_items`, `close` and `add` from owner_queue.py |
+| 5 Owner queue | drain_io → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
+| 5 Owner queue | maintain → cmd_owner | close_resolved, _owner_step, sync_restart, _queue_decision, _close_gone | Import `items`, `close`, `add`, `holds_secret`, `mark_gone` and `_FIX` from owner_queue.py |
+| 5 Owner queue | maintain_state → cmd_owner | top of file | Import `compact` from owner_queue.py |
+| 5 Owner queue | settle_stopped → cmd_owner | top of file | Import `items`, `holds_secret`, `open_items`, `close` and `add` from owner_queue.py |
+| 6 Status helpers | agent_loop → cmd_status | _window_row, run_loop | Move `PRICE_NOTE` and `stop_kind` to a new status_rows.py in the basics layer; cmd_status keeps the display |
+| 6 Status helpers | bug_intake → cmd_status | bugs | Import `safe` from status_rows.py |
+| 6 Status helpers | bug_speed → cmd_status | slowdowns, slowdown_task | Import `kept_rows`, `epoch`, `CLEAN_STOPS`, `text` and `safe` from status_rows.py |
+| 6 Status helpers | drain_story → cmd_status | at_cap | Import `PRICE_NOTE` from status_rows.py |
+| 6 Status helpers | intake → cmd_status | public_text | Import `safe` from status_rows.py |
+| 6 Status helpers | report_days → cmd_status | top of file | Import the row helpers it uses from status_rows.py |
+| 6 Status helpers | settle_stopped → cmd_status | top of file | Import `epoch` and `board_open` from status_rows.py |
+| 6 Status helpers | slowdowns → cmd_status | top of file | Import `minute`, `epoch`, `tag_repos`, `usage_stories`, `STAGES` and `token_words` from status_rows.py |
+| 7 Dispatch helpers | backlog_setup → cmd_dispatch | error_epic_step | Move `own_people`, `own_comments`, `comment_section`, `OUTSIDER`, `CHECK_SECTION`, `gh` and the claim functions to claims.py (stage 2); import `own_people` there |
+| 7 Dispatch helpers | drain_io → cmd_dispatch | top of file | Import `gh`, the claim functions and `own_comments` from claims.py; move `file_excerpts`, `headless_brief` and `EXCERPT_CHARS` to a new brief.py in the work layer |
+| 7 Dispatch helpers | drain_story → cmd_dispatch | top of file | Import `EXCERPT_CHARS` from brief.py |
+| 7 Dispatch helpers | intake → cmd_dispatch | fit, file_story | Import `map_rows`, `modules` from brief.py and `batch_project` from board_api.py |
+| 7 Dispatch helpers | report_days → cmd_dispatch | top of file | Import `gh` from claims.py |
+| 7 Dispatch helpers | settle_groom → cmd_dispatch | top of file | Import `own_people` from claims.py |
+| 7 Dispatch helpers | settle_stopped → cmd_dispatch | top of file | Import `own_people`, `OUTSIDER`, `CHECK_SECTION` and `comment_section` from claims.py |
+| 8 Drain, heads down and land helpers | backlog_setup → cmd_drain | error_epic_step | Move `is_epic` to intake.py |
+| 8 Drain, heads down and land helpers | settle_groom → cmd_drain | top of file | Import `is_epic` from intake.py |
+| 8 Drain, heads down and land helpers | settle_stopped → cmd_drain | top of file | Move `skip_reason`, `resolve_repo` and `Io` to drain_io.py and import them there |
+| 8 Drain, heads down and land helpers | drain_story → cmd_headsdown | at_cap | Move `read_spend` and `CAP_REACHED` to a new spend_record.py in the work layer |
+| 8 Drain, heads down and land helpers | settle_stopped → cmd_headsdown | judge_answer | Import `record_path`, `active` and `read` from spend_record.py |
+| 8 Drain, heads down and land helpers | drain_io → cmd_land | top of file | Move `prepare_worktree`, `resume_worktree`, `squash`, `validate_tests`, `story_body`, `grew`, `unplanned`, `stack` and the note constants to a new land_steps.py in the work layer |
+| 9 Command modules used by upkeep | maintain → cmd_health | check_health | Call `command_health` through the command table in cli.py, or move the health run to health_report.py |
+| 9 Command modules used by upkeep | maintain → cmd_install | check_links, check_retired_jobs | Import `RULE_LINKS`, `REMOVED_JOBS` and `command_install` from launchd.py (moved in stage 3) |
+| 9 Command modules used by upkeep | maintain_state → cmd_install | check_state | Import `REMOVED_JOBS` from launchd.py |
