@@ -104,14 +104,14 @@ ADOPT="$H/.claude/skills/olivercode-adoption/SKILL.md"
   && ok "adoption skill resolves in a fresh clone, before any setup" s1 || bad "adoption skill resolves in a fresh clone, before any setup" s1
 [ -e "$ADOPT" ] && ok "adoption skill linked into ~/.claude/skills" s1 || bad "adoption skill linked into ~/.claude/skills" s1
 register "$WS/OliverCode" app-a app-b
-oc sync-hooks 2>&1 | grep -q "app-a: private-variant hook synced" && ok "sync-hooks reaches the private repos" s1 || bad "sync-hooks reaches the private repos" s1
+oc sync-hooks 2>&1 | grep -q "app-a: hook synced (PII free), hooksPath set" && ok "sync-hooks reaches the listed repos" s1 || bad "sync-hooks reaches the listed repos" s1
 probe_blocked "$WS/app-a" && ok "secret blocked in app-a (Gate 1 line seen)" s1 || bad "secret blocked in app-a" s1
 probe_blocked "$WS/app-b" && ok "secret blocked in app-b (Gate 1 line seen)" s1 || bad "secret blocked in app-b" s1
 out1="$(oc health 2>&1)"
 echo "$out1" | grep -q "Repo standards" && ! echo "$out1" | grep -q ": hooks:" \
   && ok "health finds no hooks gap after sync-hooks" s1 || bad "health finds no hooks gap after sync-hooks" s1
 git -C "$WS/app-b" config --unset core.hooksPath
-oc health 2>&1 | grep -q "\[FAIL\] app-b: hooks:" && ok "health names the private repo whose hooks stopped" s1 || bad "health names the private repo whose hooks stopped" s1
+oc health 2>&1 | grep -q "\[FAIL\] app-b: hooks:" && ok "health names the listed repo whose hooks stopped" s1 || bad "health names the listed repo whose hooks stopped" s1
 
 # ------------------------------------------------- S2 existing ~/.claude preserved
 say "--- S2: existing ~/.claude (real rules + vendor skill + foreign symlink) ---"
@@ -229,7 +229,7 @@ git -C "$WS/OliverCode" diff --quiet || bad "precondition: update clone has no c
   && git add README.md && git -c user.email=rehearsal -c user.name=rehearsal commit -q -m upstream --no-verify )
 oc_in "$WS/OliverCode" update >/dev/null 2>&1
 grep -q "upstream change" "$WS/OliverCode/README.md" && ok "update pulled upstream commit" s10 || bad "update pulled upstream commit" s10
-[ -x "$WS/app/.githooks/pre-commit" ] && ok "update re-synced the private repos' hooks" s10 || bad "update re-synced the private repos' hooks" s10
+[ -x "$WS/app/.githooks/pre-commit" ] && ok "update re-synced the listed repos' hooks" s10 || bad "update re-synced the listed repos' hooks" s10
 
 # ------------------------------------------------- S11 probe in a no-commit repo
 say "--- S11: the probe script works in a repo with no commits ---"
