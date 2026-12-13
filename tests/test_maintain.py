@@ -1465,6 +1465,8 @@ class TestTempSweep(Base):
         self.clock = mock.patch.object(maintain_state, "time", mock.Mock(time=lambda: self.later))
         started(self, self.clock)
         self.held = started(self, mock.patch.object(run_scope, "held", return_value=set()))
+        for step in ("prune", "clear_tool_caches", "sizes"):
+            started(self, mock.patch.object(maintain_state.storage, step, return_value=[]))  # the real daily run would clear this computer's caches
 
     def folder(self, name, parent=None):
         path = (parent or self.tmp) / name

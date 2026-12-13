@@ -97,6 +97,8 @@ import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 from lib import cmd_drain
 
+cmd_drain.restart_hold = lambda io, state, say: ""  # no restart of this computer holds the builder
+
 MODE, REPO = os.environ.get("CANARY_MODE", ""), sys.argv[2]
 TEST = "import unittest\\nfrom a import VALUE\\n\\n\\nclass A(unittest.TestCase):\\n{skip}    def test_value(self):\\n        self.assertEqual(VALUE, 1)\\n"
 

@@ -585,6 +585,8 @@ class Spotlight(HealthBase):
                     mock.patch.object(health, "SPOTLIGHT_WAIT", 0), \
                     mock.patch.object(placement, "config",
                                       return_value=mock.Mock(worktrees=self.root)), \
+                    mock.patch.object(run_scope, "BASE", str(self.root)), \
+                    mock.patch.object(run_scope, "user_temp", return_value=str(self.root)), \
                     mock.patch.object(subprocess, "run", found_run):
                 out = quiet(health._check_temp_folder)[1]
                 self.assertEqual(
@@ -712,7 +714,7 @@ class UndeclaredKind(HealthBase):
 
 class BudgetLine(ScratchHome):
     def health(self, within, text):
-        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # live machine readings
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
         with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
                 mock.patch.object(context_budget, "report", return_value=(within, text)), \
                 mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0, 0)) for name in still}):

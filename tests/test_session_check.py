@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, HomeCase, RepoCase, git, load_script, scratch_repo, temp_dir
+from _support import REPO_ROOT, HomeCase, RepoCase, git, load_script, scratch_repo, started, temp_dir
 
 session = load_script("scripts/hooks/session_check.py")
 from lib import cmd_install, local_config, maintain, placement  # noqa: E402
@@ -143,6 +143,7 @@ class TestInstallNotice(unittest.TestCase):
 class TestSessionCheck(RepoCase):
     def setUp(self):
         super().setUp()
+        started(self, mock.patch.object(session, "start_fetch"))  # session.notes reads the real checkout's update state
         self.claude = self.tmp / "claude"
         self.claude.mkdir()
 

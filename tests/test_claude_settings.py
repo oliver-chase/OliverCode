@@ -234,7 +234,8 @@ class TestSettingsRemove(unittest.TestCase):
         (root / "scripts" / "hooks" / "gh_watch.py").write_text("")
         self.assertEqual(claude_settings.dead(path), cmds[:1])
         self.assertEqual(claude_settings.dead(root / "absent.json"), [])
-        with mock.patch.object(Path, "home", staticmethod(lambda: root)), mock.patch.dict(os.environ, {"HOME": str(root)}):
+        with mock.patch.object(Path, "home", staticmethod(lambda: root)), mock.patch.dict(os.environ, {"HOME": str(root)}), \
+                mock.patch.multiple(cmd_health, _check_sleep=mock.Mock(return_value=(0, 0, 0, 0)), _check_gh_version=mock.Mock(return_value=(0, 0, 0, 0))):  # this computer's power settings and gh install
             out = quiet(cmd_health.command_health)[1]
         self.assertFalse((root / ".claude" / "CLAUDE.md").exists())
         self.assertRegex(out, r"\[FAIL\].*do not exist.*session_check\.py")

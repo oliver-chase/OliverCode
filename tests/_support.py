@@ -49,8 +49,6 @@ os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(TEST_LOCAL_CONFIG)
 os.environ.update(ISOLATION)
 # repo_state asks GitHub whether a repo is archived; no test reaches the network, so a test that wants an answer injects one.
 os.environ["OLIVERCODE_ARCHIVED"] = "off"
-os.environ["OLIVERCODE_NO_BACKGROUND"] = "1"
-os.environ["OLIVERCODE_NO_STARTUP_CHECK"] = "1"  # manager check skips the start-up checklist (#726); its own tests unset this
 
 # No test reaches the real gh, claude or osascript (#1271). A guard directory comes first on PATH, and each guard
 # names the call on stderr and exits 97. A test that needs one puts its own fake ahead of this directory.
@@ -236,7 +234,7 @@ def run_hook(script, payload, env=None, raw=False):
 
 
 def run_install(claude, owner=False, **extra_patches):
-    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board and inherit steps patched out and no input to read.
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, inherit and checkout-gates steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -252,6 +250,7 @@ def run_install(claude, owner=False, **extra_patches):
                 stack.enter_context(mock.patch.object(target, name, value))
             else:
                 stack.enter_context(mock.patch.object(target, name, return_value=value))
+        stack.enter_context(mock.patch.object(cmd_install._repo_gates, "has_gates", return_value=False))  # the gates step would write this checkout's git config
         stack.enter_context(mock.patch("builtins.input", side_effect=AssertionError("install read input")))
         stack.enter_context(mock.patch("sys.stdin", io.StringIO("")))
         return quiet(cmd_install.command_install, REPO_ROOT)
