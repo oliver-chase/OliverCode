@@ -15,7 +15,7 @@ from _support import REPO_ROOT, HomeCase
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
-from lib import cmd_dispatch, cmd_owner, gh_budget
+from lib import claims, cmd_owner, gh_budget
 import log_action  # noqa: E402
 
 
@@ -45,10 +45,10 @@ class SharedState(StateCase):
         self.assertEqual(sorted(ids), list(range(1, 9)))
 
     def test_two_local_claims_both_stay(self):
-        together(*[lambda i=i: cmd_dispatch.write_claim("o/r", i, 1000.0, f"agent-{i}")
+        together(*[lambda i=i: claims.write("o/r", i, 1000.0, f"agent-{i}")
                    for i in range(8)])
-        claims = json.loads((self.home / "dispatch-claims.json").read_text())
-        self.assertEqual((8, 1), (len(claims) - 1, claims["v"]))
+        held = json.loads((self.home / "dispatch-claims.json").read_text())
+        self.assertEqual((8, 1), (len(held) - 1, held["v"]))
 
     def test_an_unreadable_claims_file_is_set_aside_not_read_as_no_claims(self):
         (self.home / "dispatch-claims.json").write_text('{"o/r#1": {"agent": "a"')
@@ -82,7 +82,7 @@ class QueueAndTimings(StateCase):
         from lib import cmd_drain
         posted = []
         io = cmd_drain.Io(self.home, "o/r", "agent-x", runner=lambda a: subprocess.CompletedProcess(a, 0, "", ""))
-        with mock.patch.object(cmd_dispatch.log_action, "post_comment", lambda *a: posted.append(a)), mock.patch.object(gh_budget, "refusal", return_value=""), \
+        with mock.patch.object(log_action, "post_comment", lambda *a: posted.append(a)), mock.patch.object(gh_budget, "refusal", return_value=""), \
                 mock.patch.object(gh_budget, "reserve_write", return_value=""):
             io.claimed_at[5] = 1000.0
             io.refresh_claims(now=1000.0 + 60)
@@ -90,7 +90,7 @@ class QueueAndTimings(StateCase):
             io.refresh_claims(now=1000.0 + 3600)
             self.assertEqual(1, len(posted))
             self.assertEqual(1000.0 + 3600, io.claimed_at[5])
-        self.assertIn("agent-x", cmd_dispatch.read_claim("o/r", 5, 1000.0 + 3700))
+        self.assertIn("agent-x", claims.read("o/r", 5, 1000.0 + 3700))
 
 
 class ClaimAuthors(StateCase):
@@ -113,7 +113,7 @@ class ClaimAuthors(StateCase):
         rows = [row for page in pages for row in page]
         with mock.patch.object(cmd_drain.time, "time", return_value=self.NOW):
             drained = cmd_drain.Io(self.home, "o/r", "agent-x", runner=runner).claimed({"number": 5, "comments": len(rows)})
-        return cmd_dispatch.live_claim("o/r", 5, {"comments": rows}, self.NOW), drained
+        return claims.live("o/r", 5, {"comments": rows}, self.NOW), drained
 
     def test_an_own_people_claim_is_held_by_its_session(self):
         for who in log_action.OWN_PEOPLE:

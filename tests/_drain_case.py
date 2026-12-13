@@ -143,7 +143,7 @@ class FakeIo:
         self.closed.append(n)
         self.moved.append(n)
         return True, ""
-    def release(self, n): self.claimed_at.pop(n, None); self.released.append(n)
+    def release(self, n, to="open"): self.claimed_at.pop(n, None); self.released.append(n)
     def checkout_blocker(self): return getattr(self, "blocker", "")
     def fence_failure(self): return getattr(self, "fence", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True

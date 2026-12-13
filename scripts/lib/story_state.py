@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timezone
 from typing import NamedTuple
 
-from lib import agent_loop
+from lib import agent_loop, claims, gh_budget
+
+import log_action  # noqa: E402  claims puts the backlog skill's scripts on the path
 
 STATES = ("open", "claimed", "building", "checking", "landing", "close-waits", "closed", "stopped", "settled", "owner-waits")
 REASONS = ("refused-landing", "reader-held", "idle", "policy-ask", "saved-work", "crashed", "usage-limit", "end-or-cap", "not-the-story",
@@ -19,6 +23,7 @@ MOVES = frozenset({
     ("stopped", "building"), ("stopped", "settled"), ("stopped", "open"), ("stopped", "owner-waits"),
     ("settled", "owner-waits"), ("owner-waits", "settled"), ("owner-waits", "open"),
 } | {(state, "closed") for state in STATES if state != "closed"})
+HELD = ("claimed", "building", "checking", "landing", "close-waits")  # a story's claim lasts through these and ends on a move out of them
 
 
 class Story(NamedTuple):
@@ -40,13 +45,55 @@ def stop_from(text: str, next: str) -> Stop:
     return Stop(reason, next, text)
 
 
-def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "") -> None:
-    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to stopped writes the stopped row, then the comment NOTE when given,
+def hold(io, n: int) -> None:
+    """The writes of a move to claimed: the local claim, then the claim comment, or the card's move to In Progress while REST is held or the drain is at its write share."""
+    now = time.time()
+    with io.claim_lock:
+        claims.write(io.slug, n, now, io.agent)
+        io.claimed_at[n] = io.claim_start[n] = now
+    if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
+        io.set_card(n, {"status": "In Progress"})
+        return
+    try:
+        log_action.post_comment(io.slug, n, io.claim_body(now), io.api)
+    except RuntimeError as exc:
+        print(f"#{n}'s claim comment could not be posted: {exc}", flush=True)
+
+
+def release(io, n: int) -> bool:
+    """The writes of a move out of a held state: the release comment, then the local claim dropped. When the comment cannot be posted,
+    the local claim stays marked owed, one line says why, and the next run that takes the repo posts it. True when it was posted."""
+    with io.claim_lock:
+        io.claimed_at.pop(n, None)
+    why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
+    if not why:
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            log_action.post_comment(io.slug, n, f"Claim released\n- Session: {io.agent}\n- Reason: builder finished\n- Time: {stamp}", io.api)
+        except RuntimeError as exc:
+            why = str(exc)
+    with io.claim_lock:
+        if why:
+            claims.write(io.slug, n, time.time(), io.agent, owed=True)
+        else:
+            claims.clear(io.slug, n)
+    if why:
+        print(f"#{n} keeps its claim until a later run posts Claim released: {' '.join(why.split())}", flush=True)
+    return not why
+
+
+def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "") -> bool | None:
+    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move from a held state to open or
+    closed ends it and returns whether the release comment was posted. A move to stopped writes the stopped row, then the comment NOTE when given,
     then the card: Backlog while the reader or the owner acts next, else Ready."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")
         raise ValueError(f"story #{n} cannot move from {was} to {to}")
+    if to == "claimed":
+        return hold(io, n)
+    if to in ("open", "closed") and was in HELD:
+        return release(io, n)
     if to != "stopped":
         raise NotImplementedError(f"the move to {to} is written by its caller until its stage moves it here")
     if reason not in REASONS or next not in NEXT:

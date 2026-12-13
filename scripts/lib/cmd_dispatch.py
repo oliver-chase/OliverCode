@@ -1,17 +1,15 @@
-"""The code a drain shares: the builder brief, the story's own comments, claims and the repo checks."""
+"""The code a drain shares: the builder brief, the story's own comments and the repo checks."""
 
 from __future__ import annotations
 
 import ast
-import datetime
-import json
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local_config, saved_state
+from lib import agent_loop, backlog_setup, intake, local_config
 from lib import repo_checks
 from lib.local_config import OC_ROOT
 
@@ -245,45 +243,3 @@ def is_engine(repo) -> bool:
 
 
 ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine changes are the owner's and land on staging."
-
-
-def read_claim(slug: str, n: int, now: float) -> str:
-    """'held by NAME' for a claim under CLAIM_HOURS old, else ''."""
-    key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
-    with failure_log.locked(gh_budget.claims_path()):
-        claims = gh_budget.read_claims()
-    mine = claims.get(key) or {}
-    return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
-
-
-def write_claim(slug: str, n: int, now: float, agent: str, owed: bool = False) -> None:
-    """Record a claim for that agent. `owed` marks that release comment is still pending."""
-    path = gh_budget.claims_path()
-    key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
-    with failure_log.locked(path):
-        claims = gh_budget.read_claims()
-        mine = claims.get(key)
-        claims = {k: v for k, v in claims.items() if now - float(v.get("at", 0)) < limit}
-        claims[key] = {"agent": agent, "at": now}
-        if owed:
-            claims[key] = {**(mine or claims[key]), "release": True}
-        saved_state.write(path, claims)
-
-
-def clear_claim(slug: str, n: int) -> None:
-    """Drop a local claim."""
-    path = gh_budget.claims_path()
-    key = f"{slug}#{n}"
-    with failure_log.locked(path):
-        claims = gh_budget.read_claims()
-        claims.pop(key, None)
-        saved_state.write(path, claims)
-
-
-def live_claim(slug: str, n: int, story: dict, now: float) -> str:
-    """'claimed by NAME ...' for a claim another session holds, else ''. A claim expires after CLAIM_HOURS.
-    The story's comments go through the same rule `log_action --check-claim` applies."""
-    lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
-    reply = subprocess.CompletedProcess([], 0, lines, "")
-    status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
-    return ("" if status == "free" else status) or read_claim(slug, n, now)

@@ -20,7 +20,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Model and review routing | Picks the model and review depth by size, priority and files | scripts/lib/agent_loop.py, scripts/lib/cmd_dispatch.py, scripts/lib/intake.py | tests/test_agent_loop.py, tests/test_dispatch.py |
 | Builder brief | Builds the builder's instructions from the story, comments and excerpts | scripts/lib/cmd_dispatch.py | tests/test_dispatch.py |
 | Drain and heads down | Picks, batches, restarts and closes stories unattended | scripts/lib/cmd_drain.py, scripts/lib/cmd_headsdown.py, scripts/lib/drain_story.py, scripts/lib/drain_io.py, scripts/lib/run_lock.py, scripts/lib/settle_stopped.py, scripts/lib/settle_groom.py, scripts/lib/cmd_status.py | tests/test_drain.py, tests/test_drain_io.py, tests/test_drain_story.py, tests/test_headsdown.py, tests/test_settle_stopped.py, tests/test_run_lock.py |
-| Claims | Holds a story for one session | scripts/lib/cmd_dispatch.py, scripts/lib/cmd_drain.py, skills/backlog/scripts/log_action.py, scripts/lib/drain_io.py | tests/test_claims.py, tests/test_dispatch.py |
+| Claims | Holds a story for one session | scripts/lib/claims.py, scripts/lib/story_state.py, scripts/lib/cmd_drain.py, skills/backlog/scripts/log_action.py, scripts/lib/drain_io.py | tests/test_claims.py, tests/test_dispatch.py |
 | Landing and promote | Squashes, validates, pushes and releases a change | scripts/lib/cmd_land.py, scripts/lib/drain_io.py, scripts/lib/land_gate.py | tests/test_land.py |
 | Worktrees and placement | Opens story and throwaway worktrees in their folders and cleans them up | scripts/lib/cmd_land.py, scripts/lib/drain_io.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_repo.py, scripts/lib/placement.py, scripts/lib/placement_gate.py, scripts/lib/gitfiles.py, scripts/lib/storage.py | tests/test_land.py, tests/test_placement.py, tests/test_remote_branches.py |
 | Validation | Runs the repo's checks in parallel, picks local tests and limits turns | scripts/validate.sh, scripts/lib/validate_gates.py, scripts/lib/smoke_runner.py, scripts/run-tests.sh, scripts/lib/validated.py, scripts/lib/repo_checks.py, scripts/lib/layer_check.py, scripts/lib/quality_checks.py, scripts/lib/agent_loop.py | tests/test_validate_gates.py, tests/test_validate_checks.py, tests/test_layer_check.py, tests/test_run_tests_snapshot.py, tests/test_smoke_gate_runs_skill_tests.py |
@@ -190,7 +190,7 @@ A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits
 | 1 The module | story_state (new) | `STATES`, `MOVES`, `move`, `Stop` | The names, the move list above and the stopped fields; `move` refuses an unlisted move and writes its places in one order | tests/test_drain_story.py |
 | 1 The module | drain_io | `Io.stopped`, `Io.keep_open` | `stopped` takes a `Stop` and logs `reason` and `next`; `keep_open` picks Backlog or Ready from `next` | tests/test_drain_io.py |
 | 1 The module | figures | `stop_kind`, `STOP_KINDS` | Read the logged `reason` first; the pattern stays for old rows | tests/test_status.py |
-| 2 Claims | cmd_dispatch | `read_claim`, `write_claim`, `clear_claim`, `live_claim` | Become the `claimed` reads and writes of `move`; they move to claims.py with the upward stage 2 | tests/test_claims.py |
+| 2 Claims | claims | `read`, `write`, `clear`, `live` | Become the `claimed` reads and writes of `move`; they move to claims.py with the upward stage 2 | tests/test_claims.py |
 | 2 Claims | drain_io | `Io.claim`, `Io.release`, `Io.refresh_claims`, `Io.claimed` | `open → claimed` and the exits to `open` go through `move`; a release that cannot post keeps `owed` | tests/test_drain_io.py |
 | 2 Claims | cmd_drain | `take_run`, `local_claims`, `releasing`, `stop_builders` | Release through `move`; a halt moves each building story to `open` or `stopped` | tests/test_drain.py |
 | 3 Building and checking | drain_story | `_work_story`, `work_story` | Each early return names its move and `Stop`; the `finally` release is the `claimed → open` move | tests/test_drain_story.py |
@@ -227,7 +227,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `owner-queue.jsonl` | rows | `cmd_owner._append` (plain open) | `cmd_owner`, `cmd_status`, `status_hint`, `drain_io`, `settle_stopped`, `cmd_land`, `agent_loop` | none | Yes: a decision the owner has not answered |
 | `gh-queue.jsonl` | rows | `gh_budget` (plain `a+` open), `cmd_ghreplay` | `gh_budget`, `cmd_ghreplay` | none | Yes: a GitHub write not yet sent |
 | `gh-project-queue.json` | object | `batch_project` (copies a bad file to `.bad`) | `batch_project` | none | Yes: card changes not yet sent |
-| `dispatch-claims.json` | object | `cmd_dispatch.write_claim`, `clear_claim`, `drain_io` | `gh_budget.read_claims`, `cmd_dispatch`, `drain_io` | entries past `CLAIM_HOURS` | No: a story may be taken twice until the issue comment is read |
+| `dispatch-claims.json` | object | `claims.write`, `claims.clear`, `drain_io` | `gh_budget.read_claims`, `claims.read`, `drain_io` | entries past `CLAIM_HOURS` | No: a story may be taken twice until the issue comment is read |
 | `drain-owner-told.json` | object | `drain_io` | `drain_io` | none | No: the owner is told twice |
 | `gh-limit.json`, `gh-calls.json`, `gh-writes.json`, `gh-points.json` | object | `gh_budget` | `gh_budget` | a window of 60 or 3600 seconds | No: the budget restarts |
 | `gh-pending.json`, `gh-cost.jsonl` | object, rows | `gh_cost` | `gh_cost`, `cmd_status` | 24 hours | No |
@@ -275,7 +275,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 2 Files that hold work | cmd_owner | `_append`, `_lines` | `append` with `v` and mode 600; a line it cannot read stays in the file | tests/test_owner_queue.py |
 | 2 Files that hold work | gh_budget, cmd_ghreplay | the `QUEUE` append and rewrite | `append` with `v`; the rewrite after a replay keeps unread lines | tests/test_gh_budget.py |
 | 2 Files that hold work | batch_project | the `gh-project-queue.json` read | Call `set_aside` in place of its own `.bad` copy | skills/backlog/scripts/test_batch_project.py |
-| 2 Files that hold work | cmd_dispatch, gh_budget, drain_io | `write_claim`, `clear_claim`, `read_claims`, `drain-owner-told.json` | `read` and `write`; an unreadable claims file is set aside, not read as no claims | tests/test_claims.py |
+| 2 Files that hold work | claims, gh_budget, drain_io | `claims.write`, `claims.clear`, `read_claims`, `drain-owner-told.json` | `read` and `write`; an unreadable claims file is set aside, not read as no claims | tests/test_claims.py |
 | 2 Files that hold work | bug_intake | the `bug-seen.json` read and write | `read` and `write` | tests/test_drain_io.py |
 | 3 GitHub state | gh_budget | `_reserve`, the `gh-limit.json` and `gh-points.json` reads and writes | `read` and `write`; a window file is rebuilt when it is old and set aside when it is not parsed | tests/test_gh_budget.py |
 | 3 GitHub state | gh_cost | the `gh-pending.json` and `gh-cost.jsonl` reads and writes | `read`, `write`, `append` | tests/test_gh_budget.py |

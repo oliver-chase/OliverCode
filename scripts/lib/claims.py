@@ -1,10 +1,13 @@
-"""A story's own comments, read by a drain, a landing and a push check: only the repo's own people count."""
+"""A story's own comments, read by a drain, a landing and a push check: only the repo's own people count. And the local claim file a session holds a story by."""
 
 from __future__ import annotations
 
+import datetime
 import json
+import subprocess
 import sys
 
+from lib import failure_log, gh_budget, saved_state
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -21,3 +24,45 @@ def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
     except ValueError:
         return [], "GitHub sent unreadable comments"
     return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict) and log_action.own_people(c)], ""
+
+
+def read(slug: str, n: int, now: float) -> str:
+    """'held by NAME' for a claim under CLAIM_HOURS old, else ''."""
+    key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
+    with failure_log.locked(gh_budget.claims_path()):
+        held = gh_budget.read_claims()
+    mine = held.get(key) or {}
+    return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
+
+
+def _update(change) -> None:
+    """Replace the claims file with CHANGE of what it holds, read and written under its lock."""
+    path = gh_budget.claims_path()
+    with failure_log.locked(path):
+        saved_state.write(path, change(gh_budget.read_claims()))
+
+
+def write(slug: str, n: int, now: float, agent: str, owed: bool = False) -> None:
+    """Record a claim for that agent. `owed` marks that release comment is still pending."""
+    key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
+
+    def add(held: dict) -> dict:
+        mine = held.get(key)
+        held = {k: v for k, v in held.items() if now - float(v.get("at", 0)) < limit}
+        held[key] = {**(mine or {"agent": agent, "at": now}), "release": True} if owed else {"agent": agent, "at": now}
+        return held
+    _update(add)
+
+
+def clear(slug: str, n: int) -> None:
+    """Drop a local claim."""
+    _update(lambda held: {k: v for k, v in held.items() if k != f"{slug}#{n}"})
+
+
+def live(slug: str, n: int, story: dict, now: float) -> str:
+    """'claimed by NAME ...' for a claim another session holds, else ''. A claim expires after CLAIM_HOURS.
+    The story's comments go through the same rule `log_action --check-claim` applies."""
+    lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
+    reply = subprocess.CompletedProcess([], 0, lines, "")
+    status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
+    return ("" if status == "free" else status) or read(slug, n, now)

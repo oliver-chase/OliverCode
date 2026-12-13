@@ -168,7 +168,7 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
     """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
-        attempt(lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n))
+        attempt(lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n, "open"))
 
 
 def _stop_signal(mute: bool = False):
@@ -321,7 +321,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
                 attempt(lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n))
             if status != "waits":  # a landed story that waits on the limit keeps its claim until its close
-                attempt(lambda: io.release(n))
+                attempt(lambda: io.release(n, "closed" if status == "closed" else "open"))
 
     def holding() -> bool:
         """True while a builder that has not committed still runs and the oldest waiting story is under BATCH_HOLD old."""
@@ -555,7 +555,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if status == "closed":
                     state["closed"].append(issue["number"])
                     unfinished.pop(issue["number"], None)
-                    attempt(lambda: io.release(issue["number"]))
+                    attempt(lambda: io.release(issue["number"], "closed"))
         stop_builders(io, unfinished, reasons)
         say(f"Drain stopped: {len(unfinished)} building stories released to Ready. Their builders are not waited for.")
         raise
@@ -601,9 +601,8 @@ def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
     behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
     only ages out."""
-    claims = gh_budget.read_claims()
     prefix = f"{slug}#"
-    return sorted(int(key[len(prefix):]) for key, mine in claims.items()
+    return sorted(int(key[len(prefix):]) for key, mine in gh_budget.read_claims().items()
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 

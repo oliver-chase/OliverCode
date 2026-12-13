@@ -411,7 +411,7 @@ class Io:
         """Who holds a live claim on the story, as 'claimed by NAME at TIME' or 'held by NAME', else ''."""
         n, now = issue["number"], time.time()
         rows = self.own_comments(n)[0] if issue.get("comments") else []  # every page; a failed read leaves only the local claim
-        return cmd_dispatch.live_claim(self.slug, n, {"comments": rows}, now)
+        return claims.live(self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
         """The most builders this run may ever hold, which sizes its pool: --parallel N, else the
@@ -963,52 +963,24 @@ class Io:
             with self.claim_lock:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue
-                cmd_dispatch.write_claim(self.slug, n, now, self.agent)
+                claims.write(self.slug, n, now, self.agent)
             if now - posted < log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
             self.claimed_at[n] = now
 
-    def release(self, n: int) -> bool:
-        """Post the release comment and drop the local claim, so no outcome leaves the story held. When the comment cannot be posted,
-        the local claim stays, one line says why, and the next run that takes the repo posts it. Returns True when it was posted."""
-        with self.claim_lock:
-            self.claimed_at.pop(n, None)
-        why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
-        if not why:
-            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            try:
-                log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
-                                                     self.api)
-            except RuntimeError as exc:
-                why = str(exc)
-        with self.claim_lock:
-            if why:
-                cmd_dispatch.write_claim(self.slug, n, time.time(), self.agent, owed=True)
-            else:
-                cmd_dispatch.clear_claim(self.slug, n)
-        if why:
-            print(f"#{n} keeps its claim until a later run posts Claim released: {' '.join(why.split())}", flush=True)
-        return not why
+    def release(self, n: int, to: str = "open") -> bool:
+        """End the claim on a story that went back to `to`, `open` or `closed`, so no outcome leaves the story held. Returns True when the release comment was posted."""
+        return move(Story(self, n, "landing" if to == "closed" else "building"), to, self.agent)
 
     def claim(self, n: int, size: str = "") -> None:
-        """Write the claim, locally and as a comment, before the builder starts. While REST is held or the drain is at its write share, no comment is posted and the card's move to In Progress is queued."""
-        now = time.time()
-        with self.claim_lock:
-            cmd_dispatch.write_claim(self.slug, n, now, self.agent)
-            self.claimed_at[n] = self.claim_start[n] = now
+        """Move the story to claimed before the builder starts."""
         if size:
             agent_loop.STORY_SIZE[f"story-{n}"] = size
         agent_loop.STORY_SLUG[f"story-{n}"] = self.slug
         agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent
         agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed")
-        if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
-            self.set_card(n, {"status": "In Progress"})
-            return
-        try:
-            log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
-        except RuntimeError as exc:
-            print(f"#{n}'s claim comment could not be posted: {exc}", flush=True)
+        move(Story(self, n, "open"), "claimed", self.agent)
 
 
 def queue(io, kind: str, n: int, step: str, **extra) -> None:

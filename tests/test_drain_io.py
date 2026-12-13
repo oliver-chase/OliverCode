@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain_state, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain_state, run_lock, storage  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -229,7 +229,7 @@ class TestRealIo(unittest.TestCase):
         self.io = drain_io.Io(self.repo, "o/r", "dispatch", lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", ""))
         self.io.claim(7)
         self.assertIn("Claim\n- Session: dispatch", " ".join(posted[0]))
-        result = cmd_drain.cmd_dispatch.read_claim("o/r", 7, cmd_drain.time.time())
+        result = claims.read("o/r", 7, cmd_drain.time.time())
         self.assertEqual("held by dispatch", result)
         cfg = {"repoOwner": "o"}
         with mock.patch.object(cmd_drain.gh_budget, "refusal", return_value="held"), queued_stories(cfg) as queued:
@@ -593,7 +593,7 @@ class TestRealIo(unittest.TestCase):
                 refused = cmd_drain.cmd_dispatch.gh(call)
                 self.assertEqual((1, True), (refused.returncode, "GraphQL" in refused.stderr))
             self.assertEqual(before, len(sent))
-        self.assertEqual("", cmd_drain.cmd_dispatch.read_claim("o/r", 7, time.time()))
+        self.assertEqual("", claims.read("o/r", 7, time.time()))
 
     def test_a_release_that_cannot_be_posted_keeps_the_claim_until_a_run_that_can_write(self):  # #1603
         budget = cmd_drain.gh_budget
@@ -606,7 +606,7 @@ class TestRealIo(unittest.TestCase):
                 ("its share", mock.patch.object(budget, "reserve_write", return_value="The drain is at its share"), ok, "drain"),
                 ("HTTP 502: bad gateway", mock.patch.object(budget, "refusal", return_value=""), failed, "a-session-id")), start=7):
             with self.subTest(cause):
-                cmd_drain.cmd_dispatch.write_claim("o/r", n, time.time(), agent)
+                claims.write("o/r", n, time.time(), agent)
                 del posted[:]
                 with patch:
                     sent, said = quiet(drain_io.Io(self.repo, "o/r", agent, runner).release, n)
@@ -614,13 +614,13 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual(1, len(said.splitlines()), said)
                 self.assertIn(f"#{n} keeps its claim", said)
                 self.assertIn(cause, said)
-                result = cmd_drain.cmd_dispatch.read_claim("o/r", n, time.time())
+                result = claims.read("o/r", n, time.time())
                 self.assertEqual(f"held by {agent}", result)
                 out = []
                 self.assertTrue(cmd_drain.take_run(drain_io.Io(self.repo, "o/r", runner=ok), "o/r", "drain r", say=out.append))
                 self.assertIn("body=Claim released\n- Session: drain", " ".join(posted[0]))
                 self.assertIn(f"Released the claims no run holds: #{n}.", out[-1])
-                self.assertEqual("", cmd_drain.cmd_dispatch.read_claim("o/r", n, time.time()))
+                self.assertEqual("", claims.read("o/r", n, time.time()))
                 run_lock.release("o/r", os.getpid())
 
     def test_a_judgement_comment_that_quotes_refusal_words_is_no_landed_lead(self):
