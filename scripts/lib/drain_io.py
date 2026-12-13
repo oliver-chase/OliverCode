@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, failure_log, figures,
+from lib import (agent_loop, board_api, bug_intake, brief, claims, cmd_land, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state, owner_queue,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
@@ -26,7 +26,7 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 from lib import placement
 from lib.placement import config as placement_config
 
-import batch_project  # noqa: E402  cmd_dispatch puts the backlog skill's scripts on the path
+import batch_project  # noqa: E402  claims puts the backlog skill's scripts on the path
 import log_action  # noqa: E402
 
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
@@ -165,7 +165,7 @@ class Io:
 
     def gh(self, args: list[str]):
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
-        return (self.runner or cmd_dispatch.gh)(args)
+        return (self.runner or claims.gh)(args)
 
     def api(self, args: list[str]):
         """`gh api` with `args`, the callable the log_action and intake helpers take."""
@@ -652,8 +652,8 @@ class Io:
             reason = f"no builder started, since the story's comments could not be read: {unread}"
             print(f"#{n}: {reason}", flush=True)
             return {"done": False, "fatal": True, "reason": reason}
-        extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree), cmd_dispatch.comment_section(comments)) if part)
-        brief = cmd_dispatch.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))), repo=worktree)  # a restart keeps the resume note and its finding
+        extras = "".join(part + "\n" for part in (brief.file_excerpts(issue.get("body") or "", worktree), claims.comment_section(comments)) if part)
+        task = brief.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))), repo=worktree)  # a restart keeps the resume note and its finding
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
         rewrite = intake.is_rewrite(issue.get("body"))  # the body only, so a comment in the brief starts no rewrite
@@ -691,7 +691,7 @@ class Io:
                     return f"{word}\n\n{text}"
             return ""
 
-        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
+        out = agent_loop.run_loop(task, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
                                   post=lambda text: self.comment(n, text),
                                   warn=lambda: announce(f"Running long: {story_words(n)} has timed out twice. It stops at the next timeout."))
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
@@ -910,7 +910,7 @@ class Io:
         named = re.compile(rf"RESULT {re.escape(word)}\b")  # the form this story's body and title carry, so an open story that only uses the word does not count
         if not word or not others or (issues := fetch_open(self.slug)) is None or any(
                 named.search(f"{i.get('title')} {i.get('body')}")
-                for i in issues if cmd_dispatch.own_people(i)):
+                for i in issues if claims.own_people(i)):
             return
         told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"
         epic = backlog_config(self.repo).get("errorEpic")

@@ -561,8 +561,8 @@ class DrainCase(Patched):
         _, out, st = self.run_drain(io)
         self.assertEqual(([3], []), (io.started, getattr(io, "asked", [])))
         for n in (1, 2):
-            self.assertIn(f"Skipped #{n}: {cmd_drain.cmd_dispatch.OUTSIDER}.", out)
-            self.assertEqual(cmd_drain.cmd_dispatch.OUTSIDER, st["why"][n])
+            self.assertIn(f"Skipped #{n}: {claims.OUTSIDER}.", out)
+            self.assertEqual(claims.OUTSIDER, st["why"][n])
 
     def test_a_full_machine_waits_for_a_free_builder(self):
         """#1055: no free builder means wait, then start. #1821: the first wait says so, once."""
@@ -1101,7 +1101,7 @@ class StoppedRun(Patched):
         self.assertEqual([], io.released)
         reader = drain_io.Io(Path("/x"), "o/r")
         self.assertTrue(reader.claimed({"number": 7}))
-        with mock.patch.object(cmd_drain.time, "time", return_value=now + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600 + 1):
+        with mock.patch.object(cmd_drain.time, "time", return_value=now + claims.log_action.CLAIM_HOURS * 3600 + 1):
             self.assertFalse(reader.claimed({"number": 7}))
 
 class EndTime(DrainStubs):

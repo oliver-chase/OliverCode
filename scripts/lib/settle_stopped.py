@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, board_api, cmd_dispatch, cmd_drain, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard
+from lib import agent_loop, board_api, claims, cmd_drain, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -135,8 +135,8 @@ def card_check(io, issue: dict) -> str:
     """Why the story's card, its author or its owner gate bars it from a reviewer and from a write now, or ''."""
     if issue.get("status") not in ("Backlog", "Ready"):
         return "its card is in neither Backlog nor Ready"
-    if not cmd_dispatch.own_people(issue):
-        return cmd_dispatch.OUTSIDER
+    if not claims.own_people(issue):
+        return claims.OUTSIDER
     if owner_gated(issue):
         return "it is owner-gated"
     return ""
@@ -179,7 +179,7 @@ def frozen(body: str) -> dict[str, list[str]]:
     parts |= {name: [value for key, value in values if key == name] for name in ("Priority", "Size", "Work type")}
     parts["Priority"].append(priority({"body": body}))  # the drain also reads a Priority line with no colon
     parts["the Check before landing section"] = [re.split(r"^[^\w\n]*(?:Fit|Files area):", section, flags=re.M)[0].strip()
-                                                 for section in cmd_dispatch.CHECK_SECTION.findall(body)]
+                                                 for section in claims.CHECK_SECTION.findall(body)]
     return parts
 
 def loosened(issue: dict, new: str, root) -> str:
@@ -386,7 +386,7 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
     session, limited = f"story-{n}", False
     task = (f"Story #{n}: {issue.get('title', '')}\n"
             f"Repos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
-            f"{issue.get('body') or ''}\n\n{cmd_dispatch.comment_section(comments)}")
+            f"{issue.get('body') or ''}\n\n{claims.comment_section(comments)}")
     said = [f"- {r.get('at')}: {r.get('reason') or 'no reason recorded'}" for r in rows]
     if question:
         said += [f"- The owner was then asked: {question['step']}",
@@ -559,7 +559,7 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
         issues, why = opened(repo)
         if issues is None:
             return unknown(f"The open stories of {repo['slug']} could not be read: {why}")
-        stories += [f"- {repo['slug']} #{i['number']}: {i.get('title', '')}\n{i.get('body') or ''}" for i in issues if cmd_dispatch.own_people(i)]
+        stories += [f"- {repo['slug']} #{i['number']}: {i.get('title', '')}\n{i.get('body') or ''}" for i in issues if claims.own_people(i)]
     first, checkout = Path(repos[0]["path"]), Path(tempfile.mkdtemp(prefix="headsdown-goal-"))
     # shortcut: the checkout is the first repo's, so a goal across several repos reads the others through their commits and stories only, upgrade when a goal needs their code
     with gitfiles.temp_worktree(first, f"origin/{agent_loop.default_branch(first)}", checkout, timeout=120) as made:

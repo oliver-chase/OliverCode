@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, drain_io, gh_budget, local_config, placement, run_scope, standard
+from lib import agent_loop, brief, drain_io, gh_budget, local_config, placement, run_scope, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
 
@@ -262,7 +262,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             return io.keep_open(n, "environment", "none", f"Drain blocked: the audit batches could not be listed: {exc}"), 0
         findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
         if any(texts) or unread or n not in findings:
-            note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]
+            note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:brief.EXCERPT_CHARS]
             note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
             if unread:
                 io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")

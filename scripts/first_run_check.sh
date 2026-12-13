@@ -34,14 +34,15 @@ import datetime, subprocess, sys
 from pathlib import Path
 root, found = Path(sys.argv[1]), sys.argv[2:]
 sys.path.insert(0, str(root / "scripts"))
-from lib import board_api, intake, cmd_dispatch
+from lib import board_api, intake
+import batch_project
 from lib.local_config import backlog_config
 found_epic = board_api.epic_of(root, root, asked={})
 dest = found_epic[:2] if found_epic and found_epic[2] in ("open", "closed") else None
 if not dest:
     sys.exit("No gap was filed: a line above says why nothing is written there, or this checkout's backlog config names no errorEpic that can be read.")
 slug, epic = dest
-batch, cfg = cmd_dispatch.batch_project, backlog_config(root)
+batch, cfg = batch_project, backlog_config(root)
 gh = lambda args: subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
 stories, failed = intake.open_stories(slug), False
 for area, text in zip(found[::2], found[1::2]):

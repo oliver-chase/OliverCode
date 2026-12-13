@@ -15,7 +15,8 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, board_api, bug_intake, cmd_dispatch, failure_log, intake, owner_queue, slowdowns  # noqa: E402
+from lib import backlog_setup, board_api, bug_intake, failure_log, intake, owner_queue, slowdowns  # noqa: E402
+import batch_project  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -478,7 +479,7 @@ class TestBugIntake(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout=json.dumps({"number": 51}), stderr="")
             return self.gh(args)
         _intake_patches(self, [])
-        with mock.patch.object(cmd_dispatch.batch_project, "with_queue"), self.assertRaises(subprocess.TimeoutExpired):
+        with mock.patch.object(batch_project, "with_queue"), self.assertRaises(subprocess.TimeoutExpired):
             bug_intake.bugs(Path("."), gh=gh, read=lambda *a, **k: {"verdict": "none", "text": ""}, say=lambda *_: None)
         saved = json.loads(bug_intake.seen_path().read_text())["seen"]
         self.assertEqual(51, saved[sig[0]]["story"])
@@ -570,7 +571,7 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
     def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
         self.assertEqual("open", board_api.epic_state("o/r", 5))
         self.assertEqual([], recorded_writes(self.home))
-        with mock.patch.object(board_api, "backlog_config", return_value={}), mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
+        with mock.patch.object(board_api, "backlog_config", return_value={}), mock.patch("batch_project.with_queue"):
             self.assertEqual(7, board_api.file_story("o/r", Path("."), "t", "b", board_api.gh_api))
         self.assertEqual(1, len(recorded_writes(self.home)))
         board_api.gh_api(["-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"])
@@ -634,7 +635,7 @@ class TestOwnRepoOnly(unittest.TestCase):
 
         read = mock.Mock()
         with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(bug_intake, "ci_candidate", return_value=None), \
-                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err, mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
+                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err, mock.patch("batch_project.with_queue"):
             filed = bug_intake.bugs(self.root, gh=gh, read=read, say=lambda *_: None)
         read.assert_not_called()
         return filed, err.getvalue(), [c for c in self.calls if "POST" in c or "PATCH" in c]
@@ -731,7 +732,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
             return {"verdict": verdict, "text": answer}
 
         _intake_patches(self, None if opened is None else list(opened), self.cfg)
-        with mock.patch.object(cmd_dispatch.batch_project, "with_queue", side_effect=lambda change: self.queued.extend(change([])[1])):
+        with mock.patch.object(batch_project, "with_queue", side_effect=lambda change: self.queued.extend(change([])[1])):
             return bug_intake.bugs(self.root, gh=self.gh, read=read, say=say)
 
     def seen(self) -> dict:

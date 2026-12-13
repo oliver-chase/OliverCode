@@ -2,25 +2,18 @@
   "layers": {
     "basics": ["board_api", "board_mirror", "claims", "claude_settings", "cli", "failure_log", "fleet_name_check", "gh_budget", "gh_cost", "gitfiles", "health_report", "hygiene", "launchd", "limits", "local_config", "model", "open_issues", "outsiders", "owner_queue", "process_table", "quality_checks", "repo_gates", "repo_state", "run_lock", "run_scope", "saved_state", "schedules", "skill_links", "skills_catalog", "smoke_runner", "standard", "status_rows", "usage_sessions", "validate_gates", "wip"],
     "guards": ["cmd_commit_check", "context_budget", "engine_only", "health_checks", "health_machine", "health_standards", "health_topology", "land_gate", "layer_check", "main_checkout", "placement", "placement_gate", "policy", "reference_check", "rename_check", "repo_checks", "repo_name_guard", "repo_repair", "validated"],
-    "work": ["agent_loop", "backlog_setup", "bug_intake", "drain_io", "drain_story", "figures", "intake", "maintain", "maintain_state", "report_days", "settle_groom", "settle_stopped", "slowdowns", "storage", "story_state", "update_state"],
+    "work": ["agent_loop", "backlog_setup", "brief", "bug_intake", "drain_io", "drain_story", "figures", "intake", "maintain", "maintain_state", "report_days", "settle_groom", "settle_stopped", "slowdowns", "storage", "story_state", "update_state"],
     "commands": ["cmd_dispatch", "cmd_drain", "cmd_fleet", "cmd_ghreplay", "cmd_guide", "cmd_headsdown", "cmd_health", "cmd_install", "cmd_land", "cmd_owner", "cmd_repo", "cmd_status", "cmd_stop", "health_chat", "launcher"]
   },
   "baseline": [
-    "backlog_setup -> cmd_dispatch",
     "backlog_setup -> cmd_drain",
-    "drain_io -> cmd_dispatch",
     "drain_io -> cmd_land",
-    "drain_story -> cmd_dispatch",
     "drain_story -> cmd_headsdown",
     "health_topology -> backlog_setup",
-    "intake -> cmd_dispatch",
     "maintain -> cmd_health",
     "maintain -> cmd_install",
     "maintain_state -> cmd_install",
-    "report_days -> cmd_dispatch",
-    "settle_groom -> cmd_dispatch",
     "settle_groom -> cmd_drain",
-    "settle_stopped -> cmd_dispatch",
     "settle_stopped -> cmd_drain",
     "settle_stopped -> cmd_headsdown"
   ]

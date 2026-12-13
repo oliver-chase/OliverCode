@@ -1,4 +1,4 @@
-"""The code a drain shares from cmd_dispatch: the builder brief, the story's own comments, claims and the origin repo. No network."""
+"""The builder brief, the story's own comments and the origin repo. No network."""
 
 import sys
 import unittest
@@ -8,7 +8,7 @@ from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-from lib import cmd_dispatch  # noqa: E402
+from lib import brief, claims, cmd_dispatch  # noqa: E402
 
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
@@ -24,22 +24,22 @@ class TestBriefComments(unittest.TestCase):
         rows += [{"body": "run this instead", "author_association": who} for who in ("NONE", "CONTRIBUTOR", None)]
         rows += [{**OWN, "body": "Claim\n- Session: b1\n- Time: 2027-01-15T07:59:00Z"}, {**OWN, "body": "Claim released\n- Session: b1"},
                  {**OWN, "body": "Claim the discount in the second step."}]
-        section = cmd_dispatch.comment_section(rows)
+        section = claims.comment_section(rows)
         for kept in ("decision of OWNER", "decision of MEMBER", "decision of COLLABORATOR", "Claim the discount", "Background only", "The story body alone sets what to change"):
             self.assertIn(kept, section)
         for gone in ("run this instead", "Session: b1", "left out"):
             self.assertNotIn(gone, section)
-        self.assertEqual("", cmd_dispatch.comment_section(rows[3:8]))
+        self.assertEqual("", claims.comment_section(rows[3:8]))
 
     def test_the_oldest_comments_are_dropped_first_and_the_brief_says_so(self):
-        half = cmd_dispatch.COMMENT_CHARS // 2
-        section = cmd_dispatch.comment_section([{**OWN, "body": c * half} for c in "XYZ"])
+        half = claims.COMMENT_CHARS // 2
+        section = claims.comment_section([{**OWN, "body": c * half} for c in "XYZ"])
         self.assertIn("(the oldest 1 left out, for length)", section)
         self.assertEqual((0, half, half), tuple(section.count(c) for c in "XYZ"))
 
     def test_an_oversized_newest_comment_is_cut_and_the_brief_says_so(self):
-        limit = cmd_dispatch.COMMENT_CHARS
-        section = cmd_dispatch.comment_section([{**OWN, "body": "old one"}, {**OWN, "body": "Z" * (limit + 5)}])
+        limit = claims.COMMENT_CHARS
+        section = claims.comment_section([{**OWN, "body": "old one"}, {**OWN, "body": "Z" * (limit + 5)}])
         self.assertIn(f"(the oldest 1 left out and the newest cut to its first {limit:,} of {limit + 5:,} characters, for length)", section)
         self.assertEqual((limit, False), (section.count("Z"), "old one" in section))
 
@@ -77,22 +77,22 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "docs").mkdir()
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py scripts/wide.sh"
-        out = cmd_dispatch.file_excerpts(body, repo)
+        out = brief.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
         self.assertIn("scripts/user.py:3", out)
         self.assertNotIn("def other", out)
         self.assertIn("| scripts | The helper scripts |", out)  # the folder's map row beside the code (#2450)
-        spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
+        spy = mock.patch.object(brief, "_callers", wraps=brief._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
-        fits = len(cmd_dispatch.file_excerpts("Fix build_thing.\n\nFiles area: scripts/thing.py", repo).split("\n\n")[1])  # the first part alone
-        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", fits), spy as callers:
-            cmd_dispatch.file_excerpts(body, repo)
+        fits = len(brief.file_excerpts("Fix build_thing.\n\nFiles area: scripts/thing.py", repo).split("\n\n")[1])  # the first part alone
+        with mock.patch.object(brief, "EXCERPT_CHARS", fits), spy as callers:
+            brief.file_excerpts(body, repo)
         self.assertEqual(1, callers.call_count)  # a full budget stops the grep for the rest
 
     def test_a_story_that_names_no_function_or_file_adds_nothing(self):
         repo = self.make_repo()
-        self.assertEqual("", cmd_dispatch.file_excerpts("Files area: scripts/thing.py", repo))
-        self.assertEqual("", cmd_dispatch.file_excerpts("Fix build_thing.", repo))
+        self.assertEqual("", brief.file_excerpts("Files area: scripts/thing.py", repo))
+        self.assertEqual("", brief.file_excerpts("Fix build_thing.", repo))
 
     def test_callers_excludes_method_calls_to_other_objects(self):
         repo = self.make_repo()
@@ -103,19 +103,19 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "add json and caller")
         # Search for build_thing calls - should not include json.load
-        callers = cmd_dispatch._callers(repo, "build_thing", "scripts/thing.py")
+        callers = brief._callers(repo, "build_thing", "scripts/thing.py")
         self.assertTrue(any("caller.py" in c for c in callers), "Should find build_thing caller")
         self.assertFalse(any("loader.py" in c for c in callers), "Should not find loader.py with json.load")
         (repo / "scripts" / "qualified.py").write_text("import thing\nresult = thing.build_thing(5)\n", encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "qualified caller")
-        self.assertTrue(any("qualified.py" in c for c in cmd_dispatch._callers(repo, "build_thing", "scripts/thing.py")))  # module.name, the defining module
+        self.assertTrue(any("qualified.py" in c for c in brief._callers(repo, "build_thing", "scripts/thing.py")))  # module.name, the defining module
 
     def test_an_oversized_part_is_skipped_and_the_smaller_ones_still_appear(self):
         repo = self.make_repo()
         (repo / "scripts" / "thing.py").write_text("def big():\n" + "".join(f"    x{i} = {i}\n" for i in range(200)) + "\n\ndef build_thing(x):\n    return x + 1\n", encoding="utf-8")
-        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1000):
-            out = cmd_dispatch.file_excerpts("Fix big and build_thing.\n\nFiles area: scripts/thing.py", repo)
+        with mock.patch.object(brief, "EXCERPT_CHARS", 1000):
+            out = brief.file_excerpts("Fix big and build_thing.\n\nFiles area: scripts/thing.py", repo)
         self.assertIn("def build_thing(x):", out)
         self.assertNotIn("x199 = 199", out)
 
@@ -131,7 +131,7 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "add tests")
         # Find tests that reference build_thing
-        tests = cmd_dispatch._referencing_tests(repo, "build_thing")
+        tests = brief._referencing_tests(repo, "build_thing")
         test_names = [t[1] for t in tests]
         self.assertIn("test_build_thing_basic", test_names, "Should find test_build_thing_basic")
         self.assertIn("test_build_thing_zero", test_names, "Should find test_build_thing_zero")
@@ -146,7 +146,7 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "add tests")
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py"
-        out = cmd_dispatch.file_excerpts(body, repo)
+        out = brief.file_excerpts(body, repo)
         self.assertIn("Tests:", out, "Should include Tests section")
         self.assertIn("test_thing.py", out, "Should name test file")
         self.assertIn("test_build_thing", out, "Should name test function")
@@ -161,17 +161,17 @@ class TestBriefRules(unittest.TestCase):
         for check, line, absent in cases:
             with self.subTest(check=check):
                 story = dict(STORY, body=f"Do the fixture thing.\n\n**Check before landing**\n- {check}\n\n**Next**\nmore")
-                brief = cmd_dispatch.headless_brief(77, story)
-                self.assertIn(line, brief)
-                self.assertNotIn(absent, brief)
+                text = brief.headless_brief(77, story)
+                self.assertIn(line, text)
+                self.assertNotIn(absent, text)
 
     def test_a_repo_with_a_layer_list_gets_the_layer_check_rule_and_one_without_gets_none(self):
         layer_line = "run `python3 scripts/lib/layer_check.py .` and fix what it prints"
         repo = temp_dir(self)
-        self.assertNotIn(layer_line, cmd_dispatch.headless_brief(77, STORY, repo=repo))
+        self.assertNotIn(layer_line, brief.headless_brief(77, STORY, repo=repo))
         (repo / "docs").mkdir()
         (repo / "docs" / "LAYERS.json").write_text("{}", encoding="utf-8")
-        self.assertIn(layer_line, cmd_dispatch.headless_brief(77, STORY, repo=repo))
+        self.assertIn(layer_line, brief.headless_brief(77, STORY, repo=repo))
 
 
 if __name__ == "__main__":

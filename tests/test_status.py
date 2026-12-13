@@ -280,7 +280,7 @@ class TestRework(unittest.TestCase):  # #3028
     def answered(self, *bodies):
         """What repair_issues reads from GitHub for issues made after the story, one per BODIES."""
         lines = [json.dumps([100 + n, self.LATER, body]) for n, body in enumerate(bodies)]
-        with mock.patch.object(report_days.cmd_dispatch, "gh", return_value=mock.Mock(returncode=0, stdout="\n".join(lines))):
+        with mock.patch.object(report_days.claims, "gh", return_value=mock.Mock(returncode=0, stdout="\n".join(lines))):
             return report_days.repair_issues("o/r", "2027-01-01")
 
     def test_a_later_story_whose_repairs_line_names_a_story_counts_it_as_repaired(self):

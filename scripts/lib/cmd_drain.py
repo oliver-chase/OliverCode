@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
@@ -57,8 +57,8 @@ def text_mark(issue: dict) -> str:
 def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
     """(kind, why) drain does not start an open story now, or ("", "") when it may. Only a Ready story of the repo's own people with a board Size and a
     Files area is built."""
-    if not cmd_dispatch.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
-        return "other", cmd_dispatch.OUTSIDER
+    if not claims.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
+        return "other", claims.OUTSIDER
     if owner_gated(issue):
         return "other", "it is owner-gated"
     needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]

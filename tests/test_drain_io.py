@@ -25,7 +25,7 @@ def queued_stories(cfg=None):
     """Patch the backlog config to `cfg` and collect the board moves the drain queues."""
     queued = []
     with mock.patch.object(drain_io, "backlog_config", lambda repo: cfg or {}), \
-            mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+            mock.patch.object(drain_io.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
         yield queued
 
 
@@ -446,7 +446,7 @@ class TestRealIo(unittest.TestCase):
             with self.subTest(name):
                 calls, cfg = [], {"repoOwner": "o"}
                 gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
-                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged:
+                with mock.patch.object(drain_io.claims, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged:
                     self.io.keep_open(9, "end-or-cap", "builder", "claude exited 1")
                 logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who)
                 self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
@@ -520,7 +520,7 @@ class TestRealIo(unittest.TestCase):
         self.assertIn("Partial work from a stopped builder (#7)", git(self.repo, "log", "-1", "--format=%s").stdout)
         self.assertEqual("", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
+        with mock.patch.object(drain_io.claims, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
             self.io.keep_open(7, "saved-work", "reader", "Builder stopped without landing, and its work is kept on branch story/7")
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
@@ -542,7 +542,7 @@ class TestRealIo(unittest.TestCase):
                     landed, why = self.io.land(Path(f"/wt/{n}"), n)
                 self.assertEqual(word == "pushed", landed)
                 self.assertIn(quoted, why)
-                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
+                with mock.patch.object(drain_io.claims, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
                     self.io.keep_open(n, "refused-landing", "reader" if n in self.io.saved else "builder", "Drain blocked: x")
                 self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
 
@@ -585,7 +585,7 @@ class TestRealIo(unittest.TestCase):
         self.io.build = lambda *a: {"done": False, "fatal": True, "reason": "x", "tokens": 1}
         self.io.pending, self.io.landed = lambda n: False, lambda n: False
         with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(drain_io, "notify"), mock.patch.object(drain_io, "backlog_config", lambda repo: {}), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
+                mock.patch.object(drain_io.batch_project, "with_queue", lambda fn: None):
             self.io.claim(7)
             del sent[:]
             self.assertEqual((False, 1), drain_story.work_story(self.io, issue(7), state(), mock.Mock()))
@@ -594,7 +594,7 @@ class TestRealIo(unittest.TestCase):
             self.assertTrue(any(b.startswith("body=Claim released") for b in bodies), bodies)
             before = len(sent)
             for call in (["api", "graphql", "-f", "query={viewer{login}}"], ["project", "item-list", "1"]):
-                refused = cmd_drain.cmd_dispatch.gh(call)
+                refused = drain_io.claims.gh(call)
                 self.assertEqual((1, True), (refused.returncode, "GraphQL" in refused.stderr))
             self.assertEqual(before, len(sent))
         self.assertEqual("", claims.read("o/r", 7, time.time()))
@@ -656,7 +656,7 @@ class RunnerWrites(unittest.TestCase):
         return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
 
     def keep_open(self):
-        with mock.patch.object(drain_io, "backlog_config", lambda repo: {}), mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
+        with mock.patch.object(drain_io, "backlog_config", lambda repo: {}), mock.patch.object(drain_io.batch_project, "with_queue", lambda fn: None):
             self.io.keep_open(7, "end-or-cap", "builder", "x")
 
     def add_files_area(self):
@@ -677,7 +677,7 @@ class RunnerWrites(unittest.TestCase):
         with queued_stories():
             self.io.claim(7)
         self.assertEqual(1, len(recorded_writes(self.home)))
-        self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
+        self.io.refresh_claims(now=time.time() + drain_io.log_action.CLAIM_HOURS * 3600)
         self.assertEqual(2, len(recorded_writes(self.home)))
         io = self.io
 
@@ -705,7 +705,7 @@ class RunnerWrites(unittest.TestCase):
     def test_a_queued_comment_records_nothing_until_the_replay_sends_it_in_the_drains_share(self):
         cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
         io = drain_io.Io(self.repo, "o/r")  # the real gh, which refuses a held call without sending it
-        with mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
+        with mock.patch.object(drain_io.subprocess, "run") as run:
             self.assertTrue(io.comment(7, "x"))
         run.assert_not_called()
         self.assertEqual([], recorded_writes(self.home))
@@ -719,7 +719,7 @@ class RunnerWrites(unittest.TestCase):
         def intake_run(repo, gh):
             gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
 
-        with mock.patch.object(bug_intake, "bugs", intake_run), mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
+        with mock.patch.object(bug_intake, "bugs", intake_run), mock.patch.object(drain_io.subprocess, "run") as run:
             self.io.find_bugs()
         self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
 
@@ -1005,7 +1005,7 @@ class NotTheStorysFailure(DrainStubs):
 
         self.io.runner = gh
         queued = []
-        with mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), \
+        with mock.patch.object(drain_io.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), \
                 mock.patch.object(self.io, "send_cards"), mock.patch("log_action.backlog_setup.origin_owner_name", return_value=("o", "r")):
             number, out = quiet(self.io.fix_story, line, list(issues))
         return number, out, posted, [i["fields"] for job in queued for i in job["issues"]]

@@ -247,8 +247,8 @@ def fit(body, title, stories, root):
     if numbers := related_to(body, stories):
         line = "Related: " + ", ".join(f"#{n}" for n in numbers) + " (Files area overlaps)"
         body = RELATED.sub(line, body) if RELATED.search(body) else body.rstrip("\n") + "\n" + line + "\n"
-    from lib import cmd_dispatch  # local import: cmd_dispatch loads the modules that import this one
-    seen = [f"{title}: SYSTEM-MAP {r}" for r in cmd_dispatch.map_rows(body, root)] + [f"{title}: module {m}" for m in cmd_dispatch.modules(creates(body), root)]
+    from lib import brief  # local import: brief imports this module
+    seen = [f"{title}: SYSTEM-MAP {r}" for r in brief.map_rows(body, root)] + [f"{title}: module {m}" for m in brief.modules(creates(body), root)]
     branch, ref, note = landing(root)
     on_ref = tracked(root, ref) if ref else None
     if on_ref is None:

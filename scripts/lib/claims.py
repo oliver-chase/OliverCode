@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import subprocess
 import sys
 
@@ -12,6 +13,20 @@ from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import log_action  # noqa: E402
+
+CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
+OUTSIDER = "its author is not an owner, member or collaborator of the repo"
+COMMENT_CHARS = 6000  # the most comment text a brief carries, apart from the code (#1627)
+
+
+def own_people(row):
+    """One author rule for what a build reads and what holds a claim (#1629); log_action loads backlog_setup, which loads this module, so it is looked up at call time."""
+    return log_action.own_people(row)
+
+
+def gh(args: list[str]):
+    """Run `gh` through log_action.gh, refused first while the shared GitHub hold is on for what the call spends (#1603)."""
+    return log_action.gh(args, refuse=True)
 
 
 def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
@@ -23,7 +38,24 @@ def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
         pages = json.loads(done.stdout or "[]")
     except ValueError:
         return [], "GitHub sent unreadable comments"
-    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict) and log_action.own_people(c)], ""
+    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict) and own_people(c)], ""
+
+
+def comment_section(comments: list[dict]) -> str:
+    """The comments of the repo's own people for a builder's brief, oldest first and without claim and release comments, or '' when there are none.
+    Past COMMENT_CHARS the oldest are dropped first, a newest one that is over it alone is cut, and the heading says what was left out (#1627)."""
+    bodies = [body for c in comments if own_people(c) and (body := (c.get("body") or "").strip()) and not body.startswith(("Claim\n- Session:", "Claim released\n"))]
+    if not bodies:
+        return ""
+    kept = list(bodies)
+    while len(kept) > 1 and sum(map(len, kept)) > COMMENT_CHARS:
+        kept.pop(0)
+    left = [f"the oldest {len(bodies) - len(kept)} left out"] if len(kept) < len(bodies) else []
+    if len(kept[-1]) > COMMENT_CHARS:  # only a newest comment that is alone can still be over
+        left.append(f"the newest cut to its first {COMMENT_CHARS:,} of {len(kept[-1]):,} characters")
+        kept = [kept[-1][:COMMENT_CHARS]]
+    note = f" ({' and '.join(left)}, for length)" if left else ""
+    return f"Background only, from comments on this story by the repo's own people, oldest first{note}. The story body alone sets what to change:\n\n" + "\n\n---\n\n".join(kept) + "\n"
 
 
 def read(slug: str, n: int, now: float) -> str:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from lib import board_api, cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, outsiders
+from lib import board_api, claims, cmd_drain, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
 
@@ -175,7 +175,7 @@ def groom_plans(io, repo: dict, say) -> None:
     for issue in rows:
         found = STAGE_ZERO.match(issue.get("title") or "")
         s = issue["number"]
-        if not found or issue.get("state") != "closed" or issue.get("state_reason") == "not_planned" or not cmd_dispatch.own_people(issue):
+        if not found or issue.get("state") != "closed" or issue.get("state_reason") == "not_planned" or not claims.own_people(issue):
             continue
         parent = int(found.group(1))  # groom_stage's own write names the stage 0 in the parent's Blocked by line, which is no filed stage
         if any(r["number"] not in (s, parent) and re.search(rf"#{s}(?!\d)", r.get("body") or "") for r in rows):
@@ -216,7 +216,7 @@ def groom(repo: dict, io, say=print) -> None:
     groom_plans(io, repo, say)
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     changes = len(repo.get("changes", []))
-    for n in sorted(n for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)):
+    for n in sorted(n for n, issue in issues.items() if not cmd_drain.is_epic(issue) and claims.own_people(issue)):
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
             break

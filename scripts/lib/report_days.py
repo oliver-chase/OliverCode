@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import cmd_dispatch, failure_log, figures, intake, local_config, saved_state, status_rows, usage_sessions
+from lib import claims, failure_log, figures, intake, local_config, saved_state, status_rows, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -29,7 +29,7 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
     return int(out.stdout.strip()) if ok else None
 def repair_issues(slug: str, since: str) -> list[dict] | None:
     """SLUG's issues made on or after the day SINCE, as {number, made, repairs}: repairs are the stories their Repairs line names. None when gh cannot answer."""
-    got = cmd_dispatch.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .body // \"\"] | @json",
+    got = claims.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .body // \"\"] | @json",
                            "-f", f"q=is:issue repo:{slug} created:>={since}", "-f", "per_page=100"])
     if got.returncode != 0:
         return None
