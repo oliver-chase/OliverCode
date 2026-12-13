@@ -145,10 +145,18 @@ def commit_paths(repo, message, *paths):
     git(repo, "commit", "-q", "--no-verify", "-m", message)
 
 
-def scratch_repo(path, *, bare=False, branch=None, identity=True):
+def write_files(root, files):
+    """Write each path of FILES under ROOT with its text, making the folders."""
+    for rel, body in files.items():
+        (Path(root) / rel).parent.mkdir(parents=True, exist_ok=True)
+        (Path(root) / rel).write_text(body)
+
+
+def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
     """Make a git repo at `path` that no machine setting can change, and return the path.
 
-    identity=True sets a local author, so a test can commit without a global user.
+    identity=True sets a local author, so a test can commit without a global user. `files` maps a path to its text and is
+    written and committed at once.
     """
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
@@ -164,6 +172,9 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True):
     if identity and not bare:
         git(path, "config", "user.email", "test@example.invalid")
         git(path, "config", "user.name", "Test")
+    if files:
+        write_files(path, files)
+        commit_paths(path, "t")
     return path
 
 

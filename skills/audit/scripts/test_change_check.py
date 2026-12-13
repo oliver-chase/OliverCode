@@ -1,15 +1,18 @@
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import scratch_repo, temp_dir
 
 import change_check
-from test_sweep import commit, git_repo
 
 
 class ChangeCheckTest(unittest.TestCase):
     def test_second_copies_repeats_long_comments_and_dangling_calls_are_named(self):
         line = "total = sum(values) / len(values)  # mean\n"
-        root = git_repo({"m.py": line, "a.py": "def mean(v):\n    pass\ndef _hid():\n    pass\ndef __init__():\n    pass\n",
+        root = scratch_repo(temp_dir(self), files={"m.py": line, "a.py": "def mean(v):\n    pass\ndef _hid():\n    pass\ndef __init__():\n    pass\n",
                          "b.py": "def old():\n    pass\nold()\n"})
-        commit(root)
         (root / "b.py").write_text("def mean(v):\n    pass\nold()\n")
         (root / "c.py").write_text("def _hid():\n    pass\ndef __init__():\n    pass\n")
         (root / "n.py").write_text("# one\n# two\n# three\n" + line)

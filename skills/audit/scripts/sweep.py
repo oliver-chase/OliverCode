@@ -23,8 +23,7 @@ Kinds:
     example-drift  a key of a tracked *example*.json whose value differs from a DEFAULTS dict in the code
     absent-text  an assertNotIn literal that no tracked file outside tests holds
     untested-refusal  a Refused, SystemExit or sys.exit message literal that no test contains
-    debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, or a long
-                 function docs/LIMITS.json records with its reason
+    debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code
 The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
@@ -48,7 +47,6 @@ DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
 READS = {"docs/repo-structure-contract.md"}
-LIMITS_FILE = "docs/LIMITS.json"
 MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
@@ -411,18 +409,20 @@ def layout_rows(text, files, trees):
                for rel, t in trees.items() if not is_test(rel)}
     rows = []
     for rel, tree in trees.items():
-        stem, nodes = Path(rel).stem, list(ast.walk(tree))
+        stem, nodes, lines = Path(rel).stem, list(ast.walk(tree)), text[rel].splitlines()
         for n in nodes:
             mods = [n.module or ""] if isinstance(n, ast.ImportFrom) else [a.name for a in n.names] if isinstance(n, ast.Import) else []
+            if hasattr(n, "lineno") and "noqa" in lines[n.lineno - 1]:
+                continue
             rows += [("misplaced-test", f"{rel}:{n.lineno}", f"imports test file {m.split('.')[-1]}") for m in mods if m.split(".")[-1] in tests - {stem}]
         if stem.startswith("test_") and stem[5:] in defined:
             for cls in (c for c in tree.body if isinstance(c, ast.ClassDef) and any(getattr(b, "attr", getattr(b, "id", "")) == "TestCase" for b in c.bases)):
                 read = {x.id for x in ast.walk(cls) if isinstance(x, ast.Name)} | {x.attr for x in ast.walk(cls) if isinstance(x, ast.Attribute)}
                 if not read & (defined[stem[5:]] | {stem[5:]}):
                     rows.append(("misplaced-test", f"{rel}:{cls.lineno}", f"{cls.name} calls nothing from {stem[5:]}.py"))
-        read = {x.id for x in nodes if isinstance(x, ast.Name)}
+        read = {x.id for x in nodes if isinstance(x, ast.Name)} | ({"setUpModule", "tearDownModule", "load_tests"} if is_test(rel) else set())
         bound = [(n.lineno, a.asname or a.name.split(".")[0]) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
-                 and getattr(n, "module", "") != "__future__" for a in n.names if a.name != "*"]
+                 and getattr(n, "module", "") != "__future__" and "noqa" not in lines[n.lineno - 1] for a in n.names if a.name != "*"]
         rows += [("unused-import", f"{rel}:{line}", name) for line, name in bound if name not in read and not rel.endswith("__init__.py")]
     return rows
 
@@ -431,7 +431,7 @@ def sweep(repo):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
-    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
+    trees = {rel: t for rel in files if (rel.endswith(".py") or text[rel].startswith("#!/usr/bin/env python")) and (t := _tree(text[rel])) is not None}
     rows = []
     for rel in files:
         if Path(rel).suffix == ".py" and not is_test(rel):
@@ -462,9 +462,6 @@ def sweep(repo):
                     rows.append(("orphan", rel, "nothing outside its own tests names it"))
         if Path(rel).suffix in CODE and not is_test(rel):
             rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
-        if rel == "docs/LIMITS.json":
-            rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, because {row['because']}")
-                        for name, row in json.loads(text[rel]).get("longFunctions", {}).items())
     return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
             stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
             call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text))

@@ -246,6 +246,13 @@ class Verdicts(Base):
         self.crossed()
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
 
+    def test_report_refuses_a_confirmed_finding_with_no_story_and_no_reason_until_one_is_given(self):
+        self.crossed()
+        confirm(self.led, "F1", "P1")
+        self.assertRefused(findings._ready, self.led, "lead")
+        findings.file_issue(self.led, "lead", "F1", 0, "a rewrite answers it")
+        findings._ready(self.led, "lead")
+
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
         self.crossed()

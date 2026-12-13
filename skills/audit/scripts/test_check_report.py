@@ -6,6 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import scratch_repo, temp_dir
+
 import audit
 import check_report
 
@@ -196,9 +199,8 @@ class ReportCheckTest(unittest.TestCase):
                 self.assertFalse(audit.is_open("s1"))
 
     def test_pending_files_fail_the_whole_repo_report_unless_a_stopped_audit_defers_them_without_a_full_coverage_claim(self):
-        from test_audit_ledger import repo
         import audit_ledger
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
+        root = scratch_repo(temp_dir(self), files={"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, ["a.py"])
         self.assertTrue(any("1 files (1 lines)" in p for p in check_report.unread(root)))
         self.assertEqual(check_report.unread(root, "Deferred: b.py, out of budget"), [])

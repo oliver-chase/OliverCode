@@ -1,31 +1,13 @@
-import atexit
 import io
-import os
-import shutil
-import json
-import subprocess
-import tempfile
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import scratch_repo, temp_dir
+
 import sweep
-
-
-def commit(root):
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "t"], check=True, env=env)
-
-
-def git_repo(files):
-    root = Path(tempfile.mkdtemp())
-    atexit.register(shutil.rmtree, root, True)
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    for rel, body in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(body)
-    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
-    return root
 
 
 ROWS_FILES = {
@@ -54,7 +36,7 @@ ROWS_FILES = {
 
 class SweepRowsTest(unittest.TestCase):
     def test_each_kind_flags_its_shape_and_spares_the_clean_one(self):
-        found = {(k, w, d) for k, w, d in sweep.sweep(git_repo(ROWS_FILES))}
+        found = {(k, w, d) for k, w, d in sweep.sweep(scratch_repo(temp_dir(self), files=ROWS_FILES))}
         expected = [
             ("repeat-call", "scripts/lib/work.py:7",
              "twice repeats gitfiles.run(repo, 'rev-parse', 'HEAD')"),
@@ -140,22 +122,21 @@ class SweepTest(unittest.TestCase):
             ({"tests/test_a.py": "import unittest\nfrom test_b import helper\n\n\nclass A(unittest.TestCase):\n    def test_a(self):\n        helper()\n",
               "tests/test_b.py": "def helper():\n    pass\n"},
              ("misplaced-test",), "", {"tests/test_a.py:2"}),
-            ({"scripts/lib/u.py": "import os\nimport sys\nfrom a import b as c\nprint(sys.argv, c)\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
+            ({"scripts/lib/u.py": "import os\nimport sys\nfrom a import b as c\nimport re  # noqa: F401\nprint(sys.argv, c)\n",
+              "tests/test_u.py": "from h import setUpModule, tearDownModule\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
+            ({"scripts/lib/m.py": "def run(a, b=1):\n    pass\n", "scripts/lib/n.py": "from m import run\nrun(1)\n",
+              "scripts/olivercode": "#!/usr/bin/env python3\nfrom lib.m import run\nrun(1, b=2)\n"}, ("unpassed-param",), "", set()),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):
-                flagged = {r[1] for r in sweep.sweep(git_repo(files)) if r[0] in kinds and only in r[1]}
+                flagged = {r[1] for r in sweep.sweep(scratch_repo(temp_dir(self), files=files)) if r[0] in kinds and only in r[1]}
                 self.assertEqual(expected, flagged)
 
     def test_a_shortcut_comment_is_debt_and_never_a_candidate(self):
-        root = git_repo({"scripts/lib/a.py": "# shortcut: 500 rows, move to sqlite\ndef f():\n    pass\n",
-                         "tests/test_a.py": "# shortcut: fixture only\n",
-                         "docs/LIMITS.json": json.dumps(
-                             {"longFunctions": {"f": {"lines": 90, "because": "one pass"}}})})
+        root = scratch_repo(temp_dir(self), files={"scripts/lib/a.py": "# shortcut: 500 rows, move to sqlite\ndef f():\n    pass\n",
+                                                   "tests/test_a.py": "# shortcut: fixture only\n"})
         rows = sweep.sweep(root)
-        long = "long function f, about 90 lines, because one pass"
-        self.assertEqual([("debt", "docs/LIMITS.json", long),
-                          ("debt", "scripts/lib/a.py:1", "500 rows, move to sqlite")],
+        self.assertEqual([("debt", "scripts/lib/a.py:1", "500 rows, move to sqlite")],
                          sorted(r for r in rows if r[0] == "debt"))
         self.assertEqual([], [r for r in rows if r[0] != "debt" and r[1] == "scripts/lib/a.py:1"])
         out = io.StringIO()

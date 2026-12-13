@@ -1,12 +1,15 @@
 import contextlib
 import io
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from _support import commit_paths, scratch_repo, temp_dir
+
 import cut_measure
-from test_sweep import commit, git_repo
 
 
 class CutMeasureTest(unittest.TestCase):
@@ -18,17 +21,14 @@ class CutMeasureTest(unittest.TestCase):
                 "    def test_text(self):\n        self.assertEqual('a', 'a')\n"
                 "    def test_landed(self):\n        self.landed()\n        self.assertIn('a', 'b')\n"
                 "    def test_loads(self):\n        mod = load_script('x.py')\n        self.assertTrue(mod)\n")
-        root = git_repo({"tests/test_a.py": body, "m.py": "x = 1\n"})
-        commit(root)
+        root = scratch_repo(temp_dir(self), files={"tests/test_a.py": body, "m.py": "x = 1\n"})
         for i in range(9):
             (root / "m.py").write_text(f"x = {i + 2}\n")
-            subprocess.run(["git", "-C", str(root), "add", "m.py"], check=True)
-            commit(root)
+            commit_paths(root, "t")
         (root / "tests/test_gone.py").write_text("def test_x():\n    pass\n\ndef test_y():\n    pass\n")
-        subprocess.run(["git", "-C", str(root), "add", "tests/test_gone.py"], check=True)
-        commit(root)
+        commit_paths(root, "t")
         subprocess.run(["git", "-C", str(root), "rm", "-q", "tests/test_gone.py"], check=True)
-        commit(root)
+        commit_paths(root, "t")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             cut_measure.main(["cut_measure.py", str(root)])
@@ -44,7 +44,7 @@ class CutMeasureTest(unittest.TestCase):
         self.assertEqual([("t.py", "test_a:1", "test_b:6", 100, 0, 3)], list(cut_measure.similar_rows("t.py", "def test_a():\n    assertEqual(1, f('a'))\n    assertTrue(g(2))\n    close()\n\ndef test_b():\n    assertEqual(3, f('bb'))\n    assertTrue(g(4))\n    close()\n\ndef test_c():\n    assertEqual(5, f('c'))\n    other()\n")))
 
     def test_a_trace_marks_each_function_ran_not_run_or_kept(self):
-        root = git_repo({
+        root = scratch_repo(temp_dir(self), files={
             "scripts/olivercode": "import sys\nsys.path.insert(0, __file__.rsplit('/', 1)[0])\nfrom lib import a\na.used()\n",
             "scripts/lib/a.py": "def used():\n    pass\n\n\ndef unused():\n    pass\n\n\ndef do_install():\n    pass\n",
             "scripts/hooks/h.py": "def hook():\n    pass\n"})
@@ -57,7 +57,7 @@ class CutMeasureTest(unittest.TestCase):
                          rows)
 
     def test_module_rows_sum_test_lines_per_module_and_sort_by_ratio(self):
-        root = git_repo({"a.py": "x\n"}).resolve()
+        root = scratch_repo(temp_dir(self, resolve=True), files={"a.py": "x\n"})
         maps = {"t1.py": f"test\tx\ta\nmodule\t{root}/a.py\t4\t10\nmodule\t{root}/b.py\t9\t3\n",
                 "t2.py": f"module\t{root}/a.py\t6\t10\n"}
         with mock.patch.object(cut_measure.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, maps[Path(cmd[-1]).name])):
