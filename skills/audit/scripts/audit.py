@@ -2,7 +2,7 @@
 """The audit's own driver: the one step order, held once, so no session tracks or skips its own progress.
 
 Usage (the session's own loop; `open_audit`, `missing` and `close` are called directly by
-status_hint.py, early-stop-guard.py and check_report.py, so they carry no CLI command):
+status_hint.py, early-stop-guard.py and findings.py, so they carry no CLI command):
     audit.py SESSION next                  # the one step due, or "every step ran"
     audit.py SESSION done --step STEP      # mark STEP done; refused when STEP is out of order
 
@@ -72,7 +72,7 @@ def missing(session):
     if done is None:
         return []
     return [s for s in STEPS if s not in done] or \
-        ['report --full, then check_report.py, until it prints "report: complete."']
+        ['report --full, until it prints "report: complete."']
 
 
 def mark(session, step):

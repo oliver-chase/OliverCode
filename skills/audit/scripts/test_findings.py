@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import audit
-import check_report
+import audit_ledger
 import findings
 
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
@@ -586,11 +586,6 @@ class Pipeline(Base):
         for n, f in zip((900,), self.led["findings"]):
             findings.file_issue(self.led, "lead", f["id"], n)
         findings.save(self.path, self.led)
-        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = "Unknown: nothing; every file was read."
-        prose["cuts"] = "Cuts: none. Ceiling: 0 lines, 12% of the repo."
-        prose_file = Path(self.tmp.name) / "prose.json"
-        prose_file.write_text(json.dumps(prose))
         home = Path(self.tmp.name) / "home"
         with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
             audit.open_audit("lead")
@@ -598,15 +593,16 @@ class Pipeline(Base):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
             self.assertEqual(code, 1)
             self.assertIn("measures", out)
-            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+            code, out = self.run_cli("report", "--full", "--session", "lead")
             self.assertEqual(code, 1)
             self.assertIn("measures", out)
             for step in ("measures", "read", "verify", "file", "report", "map", "coverage"):
                 audit.mark("lead", step)
-            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file),
+            code, out = self.run_cli("report", "--full", "--session", "lead",
                                      run=fake_run([], [{"number": 900, "state": "OPEN", "stateReason": None}]))
             self.assertEqual(code, 0, out)
             self.assertTrue(out.startswith("steps: scope ok, measures ok"))
+            self.assertFalse(audit.is_open("lead"))
 
     def test_the_raw_file_command_also_refuses_until_the_driver_records_the_measures(self):
         self.judged("skills/a.md:1")
@@ -622,57 +618,42 @@ class Pipeline(Base):
             code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
             self.assertEqual(code, 0, out)
 
-    def test_report_needs_every_prose_key_passes_its_check_saves_a_record_and_final_drops_the_ledger(self):
+    def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         self.led["findings"][0]["defect"] = "a | b\nc"
-        for n, f in zip((900, 901), self.led["findings"]):
-            findings.file_issue(self.led, "lead", f["id"], n)
+        findings.file_issue(self.led, "lead", "F1", 900)
+        findings.file_issue(self.led, "lead", "F2", 0, "a rewrite answers it")
         findings.save(self.path, self.led)
-        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = "Unknown: nothing; every file was read."
-        prose["cuts"] = "Cuts: none. Ceiling: 0 lines, 12% of the repo."
-        prose_file = Path(self.tmp.name) / "prose.json"
-        full = ("report", "--full", "--session", "lead", "--prose", str(prose_file))
-        prose_file.write_text(json.dumps({k: v for k, v in prose.items() if k not in ("goal", "accuracy")}))
-        code, out = self.run_cli(*full)
-        self.assertEqual(code, 1)
-        self.assertIn("goal", out)
-        self.assertIn("accuracy", out)
-        prose_file.write_text(json.dumps(prose))
-        issues = [{"number": 900, "state": "OPEN", "stateReason": None},
-                  {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
-        calls = []
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
         (self.target / "x.md").write_text("1\n2\n")
         (self.target / "y.py").write_text("1\n2\n3\n")
-        code, out = self.run_cli(*full, run=fake_run(calls, issues, lambda args, line: (0, "x.md\ny.py\n", "")
-                                                      if args == ["git", "ls-files"] else None))
-        self.assertEqual(code, 0, out)
-        listing = next(c for c in calls if c[:2] == ["gh", "issue"])
-        self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
-        self.assertEqual([sum(s in " ".join(c) for c in calls) for s in ("sweep.py", "cut_measure.py")], [1, 1])
-        self.assertIn("| a \\| b c |", out)
-        self.assertIn("| Over-engineering and unused parts | Checked, nothing found by", out)
-        self.assertEqual(check_report.check(out), [])
+        big = lambda args, line: (0, "test\ttests/test_big.py\t400\t9\t90\t0\t0\t3\n", "") if "cut_measure.py" in line else None
+        full = ("report", "--full", "--session", "lead")
+        with mock.patch.object(audit_ledger, "pending", return_value=["x.md", "y.py"]):
+            code, out = self.run_cli(*full, run=fake_run([], issues, big))
+            self.assertEqual(code, 1, out)
+            self.assertIn("| #900 | P1 | XS | Open | skills/a.md:1 | a \\| b c |", out)
+            self.assertIn("Dropped: a rewrite answers it", out)
+            self.assertIn("2 files (5 lines) not read, so the audit stays open: x.md, y.py", out)
+            self.assertIn("- tests/test_big.py: 400 lines, 90 repeated", out)
+            self.assertNotIn("report: complete.", out)
+            self.assertTrue(Path(self.path).exists())
+            crashed = lambda args, line: (1, "", "Traceback") if "cut_measure.py" in line else None
+            self.assertEqual(1, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
+        code, out = self.run_cli(*full, run=fake_run([], issues, big))
+        self.assertIn("report: complete.", out)
         [record] = (Path(self.path).parent / "runs").glob("*-record.json")
-        record = json.loads(record.read_text(encoding="utf-8"))
-        self.assertEqual(record["line_count"], 5)  # the two tracked files' lines, not the finding count
-        self.assertLessEqual({"date", "commit", "counts"}, record.keys())
-
-        def flagged(args, line):
-            if "sweep.py" in line:
-                return 0, "orphan  a.py:1  unused\n", ""
-            if "cut_measure.py" in line:
-                return 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", ""
-        crashed = lambda args, line: (1, "", "Traceback") if "sweep.py" in line else None
-        self.assertNotEqual(0, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
-        code, out = self.run_cli(*full, run=fake_run([], issues, flagged))
-        self.assertEqual(code, 0, out)
-        self.assertIn("| Leftovers | Checked, nothing found in batch", out)
-        self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
-        self.assertTrue(Path(self.path).exists(), "ledger should persist after report --full")
-        code, out = self.run_cli(*full, "--final")
-        self.assertEqual(code, 0, out)
+        self.assertLessEqual({"date", "commit", "counts"}, json.loads(record.read_text(encoding="utf-8")).keys())
+        self.assertEqual(self.run_cli(*full, "--final", run=fake_run([], issues))[0], 0)
         self.assertFalse(Path(self.path).exists(), "ledger should be deleted after report --full --final")
+
+    def test_a_report_with_no_finding_says_what_was_checked(self):
+        self.cross_all()
+        findings.save(self.path, self.led)
+        code, out = self.run_cli("report", "--full", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Checked, nothing found across the 14 lenses", out)
+        self.assertIn("skills, scripts", out)
 
 
 if __name__ == "__main__":

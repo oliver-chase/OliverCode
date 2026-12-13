@@ -15,12 +15,12 @@ Usage:
     findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
         # file each confirmed finding as a story; --design is a JSON list of rows with the keys
         # label (keep|merge|delete), what, files, evidence, loses, replaces and an optional title; a keep row needs only label
-    findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
-        # the report, delete ledger if --final
+    findings.py LEDGER report --full --session S [--target TARGET] [--final]
+        # the report for every route, from the ledger; closes the audit once no file is unread, then --final deletes the ledger
 
 LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit". Only the
 coordinator named at start runs cross, file, verdicts, stories and report. `report --full` also
-prints the driver's steps line first, held once in `audit.py`.
+prints the driver's steps line first, held once in `audit.py`, and exits 1 while a file is unread.
 
 For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
 (its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
@@ -45,26 +45,40 @@ from pathlib import Path
 
 import audit
 import audit_ledger
-from _fleet import BACKLOG_SKILL, LISTED
-from check_report import LENSES
+from _fleet import BACKLOG_SKILL
 
 ROOT = Path(__file__).resolve().parents[3]
 SCALE = ("P0", "P1", "P2")
 SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
-PROSE = ("what it is", "map and history", "goal", "size today", "target design", "cuts", "outcomes",
-         "read and unknown", "engine parts")
+LENSES = {
+    "autonomy and user flow": r"autonomy|user flow",
+    "self-containment": r"self-contain",
+    "accuracy": r"accura",
+    "one home per concept": r"one home",
+    "over-engineering and unused parts": r"over-engineer|unused",
+    "cost in use": r"cost in use|cost to",
+    "voice": r"voice",
+    "design": r"design",
+    "documentation coverage": r"documentation|doc coverage",
+    "functionality gaps": r"gap",
+    "portability and sharing": r"portab|sharing|shareable",
+    "test necessity": r"test necessity",
+    "leftovers": r"leftover|old version",
+    "script candidates": r"script candidate",
+}
+# the lenses whose confirmed findings are cuts
+CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
+# shortcut: a flagged test area is a file of 300+ lines where a fifth of the lines repeat; tune once audits show the cut
+AREA_LINES, AREA_REPEAT = 300, 5
 # a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
 CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
 # a where entry's function, when the verifier wrote FILE:LINE::FUNCTION
 FUNC = re.compile(r"::([\w.]+)")
 # a lines-saved figure in a finding's fix or evidence, for the story's Size
 LINES_SAVED = re.compile(r"(\d+)\s*lines?\b", re.I)
-TABLE_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |",
-              "|---|---|---|---|---|---|---|---|"]
-# shortcut: no script for leftovers, so it needs a reader batch; upgrade if legacy becomes a gate
-SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "test necessity": "cut_measure.py"}
+FINDING_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
 # a file name with a known extension, as a finding's fix writes it
 FILE_NAME = re.compile(r"[a-zA-Z_][\w\-./]*\.(?:py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|"
                        r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)")
@@ -390,35 +404,6 @@ def _finding_row(f):
     return _line(lens, f["priority"], f["id"], where, f["defect"], f["evidence"], f["fix"], issue)
 
 
-def _flagged(script, out):
-    """The rows of a script's output that name a finding: every sweep row but its LISTED kinds (never candidates),
-    and of cut_measure only the test rows with a repeated, text-only or doc-reading count, since its other rows measure
-    commits."""
-    lines = out.splitlines()
-    if script == "cut_measure.py":
-        return [l for l in lines if l.startswith("test\t") and any(int(n) for n in l.split("\t")[4:7])]
-    return [l for l in lines if l.split()[0].rstrip(":") not in LISTED]
-
-
-def _clean_rows(target, chunks):
-    """A Checked row for each lens: the batches that read it, or for a script lens its run's count of flagged rows. Each
-    script runs once. A script lens with a flagged row gets no clean row, so the owner judges that row and the report
-    refuses until then."""
-    rows, counts = {}, {}
-    batches = ", ".join(f"batch {i}" for i in range(1, len(chunks) + 1))
-    for lens in LENSES:
-        script = SCRIPT_RUNS.get(lens)
-        if script and script not in counts:
-            done = run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target])
-            if done.returncode:
-                raise Refused(f"{script} failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
-            counts[script] = len(_flagged(script, done.stdout))
-        if not script or not counts[script]:
-            how = f"by {script}, 0 rows" if script else f"in {batches}"
-            rows[lens] = _line(lens.capitalize(), f"Checked, nothing found {how}", "", "", "", "", "", "")
-    return rows
-
-
 def _ready(led, session):
     """The checks report and report --full share: the coordinator, the cross pass, a verdict on each finding, an issue on
     each confirmed finding, or the reason it is dropped."""
@@ -462,72 +447,88 @@ def _size_pri(found):
     return min(f["priority"] for f in found), "XS" if len(found) == 1 else "S" if len(found) <= 3 else "M"
 
 
-def _lens_sections(led, prose, by_issue, unfiled, target):
-    """The Findings section: for each lens its prose, then its table."""
-    lines, clean = [], _clean_rows(target, led["chunks"])
-    for lens in LENSES:
-        rows = list(TABLE_HEAD)
-        for issue, fs in sorted(by_issue.items()):
-            mine = [f for f in fs if f["lens"] == lens]
-            if mine:
-                rows.append(_line(lens.capitalize(), min(f["priority"] for f in mine),
-                                  ", ".join(f["id"] for f in mine),
-                                  ", ".join(dict.fromkeys(w for f in mine for w in f["where"])),
-                                  *("; ".join(f[k] for f in mine) for k in ("defect", "evidence", "fix")), f"#{issue}"))
-        rows += [_finding_row(f) for f in unfiled if f["lens"] == lens]
-        if len(rows) == len(TABLE_HEAD) and lens in clean:
-            rows.append(clean[lens])
-        lines += ["", prose[lens], "", *rows]
-    return "\n".join(lines).strip()
+def _held(f):
+    """The story that holds a finding, or why none does."""
+    return f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}" if f.get("reason") else ""
 
 
-def _board_and_coverage(by_issue, unfiled, state):
-    """The Added to the board and Coverage tables."""
-    board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
-    coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
+def _stories(by_issue, state):
+    """The stories table: each issue with its findings' file, evidence and fix, and its live status."""
+    rows = ["| Story | Priority | Size | Status | Where | Defect | Evidence | Fix |", "|---|---|---|---|---|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
         pri, size = _size_pri(fs)
-        status = state.get(issue, "Not found")
-        board.append(f"| #{issue} | {_cell(fs[0]['defect'])[:160]} | {pri} | {size} | {status} |")
-        coverage.append(f"| #{issue} | {_cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {status} |")
-    for f in unfiled:
-        claim = _cell(f.get("claim") or f["id"])
-        if _confirmed(f):
-            coverage.append(f"| {claim} | Dropped: {_cell(f['reason'])} | not filed |")
-        else:
-            coverage.append(f"| {claim} | Unproven: {_cell(f['verdict']['blocker'])} | unproven, not filed |")
-    return "\n".join(board), "\n".join(coverage)
+        rows.append(_line(f"#{issue}", pri, size, state.get(issue, "Not found"),
+                          ", ".join(dict.fromkeys(w for f in fs for w in f["where"])),
+                          *("; ".join(f[k] for f in fs) for k in ("defect", "evidence", "fix"))))
+    return rows
 
 
-def report_full(led, session, prose, target):
-    """The whole report. The Findings, Added to the board and Coverage tables come from the ledger and each issue's live
-    state; every other section is the owner's prose, word for word, and each lens opens with its sentence before its
-    table."""
-    _owner(led, session)
-    missing = [k for k in (*PROSE, *LENSES) if not str(prose.get(k) or "").strip()]
-    if missing:
-        raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
+def _removed_and_cut(led):
+    """The design's delete and merge rows with their stories, then each confirmed cut finding with its story or reason."""
+    rows = ["| Item | Evidence | Effect | Story |", "|---|---|---|---|"]
+    stories = {**led.get("stage_epics", {}), **led.get("rewrites", {})}
+    for i, row in enumerate(led.get("design", [])):
+        if row["label"] != "keep":
+            rows.append(_line(f"{row['label'].capitalize()} {row['what']}", row["evidence"],
+                              f"Loses: {row['loses']} Replaced by: {row['replaces']}",
+                              f"#{stories[str(i)]}" if str(i) in stories else "not filed"))
+    for f in led["findings"]:
+        if _confirmed(f) and f["lens"] in CUT_LENSES:
+            rows.append(_line(f"Cut {f['defect']}", f["evidence"], f["fix"], _held(f)))
+    return rows
+
+
+def _large_tests(target):
+    """Test files the size measure flags, as `path: lines, repeated`: cut_measure.py's rows of AREA_LINES or more lines
+    where a fifth repeat."""
+    done = run([sys.executable, str(ROOT / "skills/audit/scripts/cut_measure.py"), target])
+    if done.returncode:
+        raise Refused(f"cut_measure.py failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
+    rows = (l.split("\t") for l in done.stdout.splitlines() if l.startswith("test\t"))
+    return [f"{r[1]}: {r[2]} lines, {r[4]} repeated" for r in rows
+            if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
+
+
+def _unread_files(target):
+    """The files no reader marked and their line total; none for a target that is no folder."""
+    paths = audit_ledger.pending(target) if Path(target).is_dir() else []
+    return paths, sum(audit_ledger.line_count(target, p) for p in paths)
+
+
+def report_full(led, session, target):
+    """The report of every route, written from the ledger and each issue's live state: the summary, the stories, the
+    findings dropped or unproven, what is removed or cut, the files nobody read and the large test areas. Returns the
+    text and the unread files, whose presence keeps the audit open."""
     _ready(led, session)
-    _, repo = _slug(target)
-    issues = json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all",
-                            "--limit", "10000", "--json", "number,state,stateReason"))
-    state = {x["number"]: "Open" if x["state"] != "CLOSED"
-             else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
     by_issue = collections.defaultdict(list)
     for f in led["findings"]:
         if f["issue"]:
             by_issue[f["issue"]].append(f)
-    unfiled = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]
-    findings_text = _lens_sections(led, prose, by_issue, unfiled, target)
-    board, coverage = _board_and_coverage(by_issue, unfiled, state)
-    sections = [("What it is", prose["what it is"]), ("Map and history", prose["map and history"]),
-                ("Goal", prose["goal"]), ("Size today", prose["size today"]), ("Findings", findings_text),
-                ("Target design", prose["target design"]),
-                ("Cuts and simplifications", prose["cuts"]), ("Outcomes", prose["outcomes"]),
-                ("Added to the board", board),
-                ("Read and unknown", prose["read and unknown"]), ("Coverage", coverage),
-                ("Engine parts to cut or merge", prose["engine parts"])]
-    return "\n\n".join(f"## {i}. {title}\n\n{text}" for i, (title, text) in enumerate(sections, 1))
+    state = {}
+    if by_issue:
+        repo = _slug(target)[1]
+        issues = json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all",
+                                "--limit", "10000", "--json", "number,state,stateReason"))
+        state = {x["number"]: "Open" if x["state"] != "CLOSED"
+                 else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
+    open_rows = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]
+    unread, lines = _unread_files(target)
+    large = _large_tests(target)
+    removed = _removed_and_cut(led)
+    kept = sum(f["verdict"]["status"] != "rejected" for f in led["findings"])
+    sections = [
+        ("Summary", f"{kept} findings of {len(led['findings'])} checked in {', '.join(led['chunks'])} of {target}: "
+                    f"{len(by_issue)} stories, {len(open_rows)} dropped or unproven, {len(unread)} files unread."
+                    + ("" if kept else f" Checked, nothing found across the {len(LENSES)} lenses.")
+                    + (" Map: docs/SYSTEM-MAP.md." if (Path(target) / "docs/SYSTEM-MAP.md").exists() else "")),
+        ("Stories", "\n".join(_stories(by_issue, state)) if by_issue else "None filed."),
+        ("Dropped and unproven", "\n".join([*FINDING_HEAD, *map(_finding_row, open_rows)]) if open_rows else "None."),
+        ("Removed and cut", "\n".join(removed) if len(removed) > 2 else "None."),
+        ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
+                   "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
+                   if unread else "None, every file was read."),
+        ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
+    return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread
 
 
 def _save_record(path, led, target):
@@ -819,6 +820,8 @@ def stories(path, led, session, epic, design=None, dry_run=False):
     _crossed(led, "run verdicts first, which crosses the findings")
     _judged(led, "run verdicts for them")
     design = design or []
+    if design and not dry_run:
+        led["design"] = design  # the report lists its removals
     for i, row in enumerate(design):
         need = ("label",) if row.get("label") == "keep" else DESIGN_KEYS
         if lack := [k for k in need if not row.get(k)]:
@@ -901,22 +904,21 @@ def _report_cli(path, led, opts, flags):
         return 0
     if "--full" in flags:
         _driven(session)
-        prose_path = opts.get("prose", "")
-        if not Path(prose_path).exists():
-            keys = ", ".join((*PROSE, *LENSES))
-            raise Refused(f"no prose file {prose_path!r}. Fix: write the prose as JSON"
-                          f" with the keys {keys}")
-        prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
         t0 = time.perf_counter()
         target = opts.get("target") or led["target"]
+        text, unread = report_full(led, session, target)
         print(audit.steps_line(session))
-        print(report_full(led, session, prose, target))
+        print(text)
         _save_record(path, led, target)
         issues = {f["issue"] for f in led["findings"] if f["issue"]}
-        if "--final" in flags:
-            Path(path).unlink()
         print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
               f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
+        if unread:
+            return 1
+        audit.close(session)
+        print("report: complete.")
+        if "--final" in flags:
+            Path(path).unlink()
         return 0
     raise Refused("report needs --brief or --full. Fix: pass one of them")
 

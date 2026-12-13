@@ -11,7 +11,7 @@ Write the map before judging any code. Read the repo and record:
 - **Sinks.** Every place input lands: queries, shell and process calls, file paths, templates and HTML, deserializers, outbound requests, logs, permission and identity decisions
 - **Trust edges.** Each place data or authority moves from a lower-trust principal to a higher one
 
-The map is the first thing in the report's "What it is" section, as a table of principal, holds, entry points and sinks.
+The map is a table of principal, holds, entry points and sinks, written to `docs/SYSTEM-MAP.md`.
 
 ## 2. Load attack classes
 
@@ -49,4 +49,4 @@ A candidate that fails the gate is a hardening note. A missing header, an absent
 
 ## 5. Report
 
-Use the standard report headings, except the map and history and target design sections, which the whole-target route alone needs. The findings table carries the principal, boundary, `file:line`, the observed effect and the smallest fix. Pipe the report to `python3 $OC/skills/audit/scripts/check_report.py - --route security`, fix each line it prints, and run it again. Run each reproduction in a scratch copy and never against production or a real credential. File each finding by the standard procedure.
+Record each finding in the ledger with the principal, boundary, `file:line`, the observed effect and the smallest fix, then run `python3 $OC/skills/audit/scripts/findings.py LEDGER report --full --session S --target T`, fix each refusal it prints, and run it again. Run each reproduction in a scratch copy and never against production or a real credential. File each finding by the standard procedure.

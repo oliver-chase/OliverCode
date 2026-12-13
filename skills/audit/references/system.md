@@ -54,8 +54,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `python3 $OC/skills/audit/scripts/findings.py cross`, as "A chunked audit" in `SKILL.md` describes
-- Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
-- Run the cut pass in `cut.md` on the whole target in the same run, and put every cut it confirms in its job's story. Its rows fill the Cuts and simplifications section, which ends with the measured ceiling
+- Run the cut pass in `cut.md` on the whole target in the same run, and put every cut it confirms in its job's story. Each confirmed cut appears in the report's "Removed and cut" section
 - A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `verify` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
 
 ## The target design
@@ -73,13 +72,10 @@ another's job, with exactly one label:
 - **Merge into NAME.** Another module does its job; NAME is the module it joins
 - **Delete.** No journey reaches it
 
-`check_report.py` fails a module left with none of these, or with more than one. The report's "Target
-design" section opens with a **Removed** block, before the module table, naming each delete or merge in
-plain words: what it is, the evidence that shows it unused or duplicated, who or what loses it, and what
-replaces it. `check_report.py` fails a delete or merge with no Removed entry, and fails the Removed block
-when it does not open the section. Each merge candidate also gets a row in "Cuts and simplifications" with
-the lines it saves; `check_report.py` fails one missing there. State the order to migrate in, so a keep
-never waits on a delete.
+Give each module exactly one of these as a `--design` row (`findings.py stories --design`). A delete or
+merge row names, in plain words, what it is, the evidence that shows it unused or duplicated, who or what
+loses it, and what replaces it; `stories` refuses a row without them, and the report's "Removed and cut"
+section lists each one with its story. State the order to migrate in, so a keep never waits on a delete.
 
 A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
 the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
