@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from lib import agent_loop, failure_log, owner_queue, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, launchd, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
@@ -123,8 +123,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         left, removed = _gone(locks, "lock file(s)")
         found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {names(locks)}", fixable=True,
                              fixed=fix and not left, removed=removed))
-    from lib.cmd_install import REMOVED_JOBS
-    dead = [home / name for name in sorted({label[len(PREFIX):] + s for label in REMOVED_JOBS for s in OUTPUT_SUFFIXES}) if (home / name).is_file()]  # what a removed job wrote
+    dead = [home / name for name in sorted({label[len(PREFIX):] + s for label in launchd.REMOVED_JOBS for s in OUTPUT_SUFFIXES}) if (home / name).is_file()]  # what a removed job wrote
     unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
     old = [p for p in (home / "marks").glob("*") if time.time() - p.stat().st_mtime > MARK_DAYS * 86400]  # status_hint's markers, one per chat and handed-back item
     kinds = [  # (paths, problem text, removed text, whether a folder is removed as a tree)

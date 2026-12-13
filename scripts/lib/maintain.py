@@ -56,12 +56,11 @@ def dataless_files(repo: Path) -> list[Path]:
     return [Path(line) for line in ran.stdout.splitlines() if line]
 
 
-def check_links(fix: bool, install=None) -> list[Problem]:
-    """A dangling CLAUDE.md, VOICE.md or skill link loads no rules. `install` re-points them."""
-    from lib.cmd_install import RULE_LINKS
+def check_links(fix: bool, install) -> list[Problem]:
+    """A dangling CLAUDE.md, VOICE.md or skill link loads no rules. `install` re-points them: the launcher passes `command_install`."""
     from lib.skill_links import broken_links, link_state
     skills = claude_dir() / "skills"
-    links = {claude_dir() / n: OC_ROOT / rel for n, rel in RULE_LINKS.items()}
+    links = {claude_dir() / n: OC_ROOT / rel for n, rel in launchd.RULE_LINKS.items()}
     links |= {skills / n: OC_ROOT / "skills" / n for n in (broken_links(skills) if skills.is_dir() else [])}
     dangling = lambda: [p for p, want in links.items() if link_state(p, want) == "broken"]  # noqa: E731
     broken = dangling()
@@ -69,9 +68,6 @@ def check_links(fix: bool, install=None) -> list[Problem]:
         return []
     problem = Problem("links", f"{len(broken)} dangling link(s) in ~/.claude: " + ", ".join(p.name for p in broken[:5]), fixable=True)
     if fix:
-        if install is None:
-            from lib.cmd_install import command_install
-            install = lambda: command_install(OC_ROOT)  # noqa: E731
         with contextlib.redirect_stdout(io.StringIO()):
             install()
         problem.fixed = not dangling()
@@ -388,10 +384,9 @@ def check_update(start: str) -> list[Problem]:
     return [problem]
 
 
-def check_health(daily: dict | None = None, cfg: placement.Config | None = None) -> list[Problem]:
+def check_health(health_results, daily: dict | None = None, cfg: placement.Config | None = None) -> list[Problem]:
     """Anything `olivercode health` fails on that the steps above did not repair, and its temp
-    folder warning. `daily` gets each failure and warning. `cfg` files those a commit fixes."""
-    from lib.cmd_health import health_results
+    folder warning. `health_results` is the launcher's cmd_health.health_results. `daily` gets each failure and warning. `cfg` files those a commit fixes."""
     from lib.health_checks import TEMP_LINE
     from lib.health_report import lines as cause_lines
     building = _building()
@@ -499,10 +494,9 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
 
 def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
     """A launchd job whose command no longer exists fails every run, and removing its plist loses nothing."""
-    from lib.cmd_install import REMOVED_JOBS
     agents = agents or launchd.agents_dir()
     found = []
-    for label in REMOVED_JOBS:
+    for label in launchd.REMOVED_JOBS:
         plist = agents / f"{label}.plist"
         if not plist.exists():
             continue
@@ -808,14 +802,15 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
         return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False, unread=True)]
 
 
-def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
+def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, install=None, health_results=None) -> list[Problem]:
     """Every maintain step. `cfg` and `health=False` are test seams: a given config checks only its repoRoot and skips the machine steps,
-    memory and restart, and health=False skips the health step. `command_maintain` passes neither."""
+    memory and restart, and health=False skips the health step. `command_maintain` passes neither. `install` and `health_results` are
+    the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
     with placement.one_reading():  # the tidy, the hooks step and health read the worktree list once between them
-        return _run(fix, cfg, health)
+        return _run(fix, cfg, health, install, health_results)
 
 
-def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]:
+def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_results) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
@@ -823,7 +818,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     start = ""
     if fix and fleet is None:
         start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
-    always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
+    always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
@@ -837,7 +832,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
         sync_restart(health_machine.restart_text([p.text for p in problems if p.step == "memory"]))
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
-        problems += [p for p in check_health(daily, cfg if fix else None) if p.text not in seen]
+        problems += [p for p in check_health(health_results, daily, cfg if fix else None) if p.text not in seen]
         if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
     if start:  # last, so the steps above ran on one version of the code
@@ -987,7 +982,7 @@ def schedule(on: bool) -> int:
                             "`olivercode maintain --fix` runs daily at 06:30. Remove it with `olivercode maintain --unschedule`.")
 
 
-def command_maintain(argv: list[str]) -> int:
+def command_maintain(argv: list[str], install, health_results) -> int:
     if argv == ["--schedule"]:
         return schedule(True)
     if argv == ["--unschedule"]:
@@ -996,4 +991,4 @@ def command_maintain(argv: list[str]) -> int:
         print("Usage: olivercode maintain [--fix | --schedule | --unschedule]")
         return 1
     fix = argv == ["--fix"]
-    return report(run(fix), fix)
+    return report(run(fix, install=install, health_results=health_results), fix)

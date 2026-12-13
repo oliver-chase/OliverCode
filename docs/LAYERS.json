@@ -6,9 +6,6 @@
     "commands": ["cmd_dispatch", "cmd_drain", "cmd_fleet", "cmd_ghreplay", "cmd_guide", "cmd_headsdown", "cmd_health", "cmd_install", "cmd_land", "cmd_owner", "cmd_repo", "cmd_status", "cmd_stop", "health_chat", "launcher"]
   },
   "baseline": [
-    "health_topology -> backlog_setup",
-    "maintain -> cmd_health",
-    "maintain -> cmd_install",
-    "maintain_state -> cmd_install"
+    "health_topology -> backlog_setup"
   ]
 }

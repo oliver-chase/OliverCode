@@ -122,7 +122,7 @@ class TestRemovedJobs(CheckoutHomeCase):
         self.assertIn("The daily maintenance job is off, because you removed it. `olivercode maintain --schedule` turns it back on", out)
 
     def test_the_schedule_command_turns_a_removed_job_back_on_and_later_installs_keep_it_on(self):
-        self.assertEqual(0, quiet(maintain.command_maintain, ["--schedule"])[0])
+        self.assertEqual(0, quiet(maintain.command_maintain, ["--schedule"], None, None)[0])
         self.assertFalse(launchd.is_removed(maintain.LABEL))
         self.assertIn(maintain.LABEL, self.loaded_labels())
         self.run.reset_mock()

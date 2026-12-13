@@ -88,12 +88,9 @@ def closing_lines() -> str:
 Walk through the rest of setup: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it."""
 
 
-RULE_LINKS = {"CLAUDE.md": Path("CLAUDE.md"), "VOICE.md": Path("docs") / "VOICE.md", "DESIGN.md": Path("docs") / "DESIGN.md"}
-
-
 def _managed_links(oc_root: Path) -> dict[str, Path]:
     """Each link install makes, as its path under ~/.claude -> its source relative to the checkout."""
-    links = dict(RULE_LINKS)
+    links = dict(launchd.RULE_LINKS)
     for skill in skill_dirs(oc_root / "skills"):
         links[f"skills/{skill.name}"] = Path("skills") / skill.name
     return links
@@ -268,9 +265,6 @@ def _schedule_jobs() -> bool:
     return ok
 
 
-REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
-
-
 def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:
     """The labels of com.olivercode.* plists in folder whose command runs this checkout's scripts/olivercode."""
     launchers = {str(oc_root / "scripts" / "olivercode"), str(oc_root.resolve() / "scripts" / "olivercode")}
@@ -311,7 +305,7 @@ def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
         return []
     folder = launchd.agents_dir()
     defined = [job.label for job in launchd.install_jobs()]
-    labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
+    labels = ([] if stale_only else defined) + list(launchd.REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
     # a label another live checkout loaded stays, since the label is the same in every checkout
     return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)
                               and not _runs_other_checkout(folder / f"{label}.plist", oc_root)])
@@ -743,7 +737,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             failed.append("config")
     print(f"  [INFO] {role_line()}")
     _check_install_settings()
-    expected = {k: oc_root / rel for k, rel in RULE_LINKS.items()}
+    expected = {k: oc_root / rel for k, rel in launchd.RULE_LINKS.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
     written = {k: os.readlink(claude_dir / k) for k, src in expected.items()
                if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()}
@@ -918,7 +912,7 @@ def command_uninstall(oc_root: Path) -> int:
             return True
         return False
 
-    for name, rel in RULE_LINKS.items():
+    for name, rel in launchd.RULE_LINKS.items():
         path, note = claude_dir / name, ""
         if path.is_symlink() and (_points_into(path, (root / rel).resolve()) or _points_into(path, voice_file(root).resolve())
                                   or _points_into(path, design_file(root).resolve()) or name in moved_links):
@@ -977,7 +971,7 @@ def command_uninstall(oc_root: Path) -> int:
     for line in hook_lines:
         print(line)
 
-    leftovers = [b for name in RULE_LINKS for b in _backups(claude_dir / name)]
+    leftovers = [b for name in launchd.RULE_LINKS for b in _backups(claude_dir / name)]
     leftovers += _backups(_launcher.launcher_path())
     if skills_dir.is_dir():
         leftovers += sorted(b for b in skills_dir.iterdir() if BACKUP_SUFFIX in b.name)

@@ -130,6 +130,12 @@ def looked(fn, *args, **kwargs):
     return tuple(count.values()), text
 
 
+def health_results(**kwargs):
+    """What the launcher passes maintain: cmd_health.health_results, looked up per call so a test can patch it."""
+    from lib import cmd_health
+    return cmd_health.health_results(**kwargs)
+
+
 def fake_health(*rows):
     """A stand-in for cmd_health.health_results that returns the given (level, text) rows in one section."""
     from lib.repo_state import Problem

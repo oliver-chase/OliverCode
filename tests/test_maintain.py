@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, fake_health, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
+from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
 from lib import board_api, cmd_fleet, cmd_health, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -121,7 +121,7 @@ class TestMemory(Base):
                 if building:
                     maintain.run_lock.acquire("o/app", "heads down", time.time())
                 with mock.patch.multiple(cmd_health, **others):
-                    _, out = quiet(maintain.check_health)
+                    _, out = quiet(maintain.check_health, health_results)
                 self.assertEqual(not building, others["_check_install_settings"].called)
                 self.assertEqual(building, "run builds in o/app" in out)
 
@@ -741,7 +741,7 @@ class TestDailyRow(unittest.TestCase):
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
     def test_one_row_holds_the_commit_each_health_failure_and_warning_and_the_suite_result(self):
-        maintain.run(True)
+        maintain.run(True, health_results=health_results)
         [row] = self.rows()
         self.assertEqual(("daily", "abc123", 1, 40), (row["check"], row["commit"], row["suite_exit"], row["tests"]))
         self.assertEqual(["a link is broken", "the suite failed"], row["health_failures"])
@@ -749,10 +749,10 @@ class TestDailyRow(unittest.TestCase):
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
     def test_a_check_only_run_writes_no_row_and_a_users_run_writes_one_with_no_suite_field(self):
-        maintain.run(False)
+        maintain.run(False, health_results=health_results)
         self.assertEqual([], self.rows())
         self.settings.write_text("{}")
-        maintain.run(True)
+        maintain.run(True, health_results=health_results)
         [row] = self.rows()
         self.assertEqual(("daily", ["a link is broken", "the suite failed"], ["gh is signed out"]),
                          (row["check"], row["health_failures"], row["health_warnings"]))
@@ -835,7 +835,7 @@ class TestRepoRepair(RepoRepairCase):
                     settings.write_text(json.dumps({"dailyRepoChanges": on}))
                     git(self.mine, "worktree", "add", "-q", "--detach", str(gone))
                     shutil.rmtree(gone)
-                    code, out = quiet(maintain.command_maintain, ["--fix"])
+                    code, out = quiet(maintain.command_maintain, ["--fix"], None, health_results)
                     report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
                     self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
                     self.assertEqual((on, on), (self.head(self.mine) != before, self.file.called))
@@ -1027,7 +1027,7 @@ class TestSetupRepair(RepoRepairCase):
 
         found = fake_health(*(("FAIL", line) for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
         with mock.patch("lib.cmd_health.health_results", found):
-            _, out = quiet(maintain.report, maintain.check_health(), True)
+            _, out = quiet(maintain.report, maintain.check_health(health_results), True)
         for line in lines:
             self.assertIn(f"[REPORTED] repair: {line}", out)
         self.assertEqual(1, len([item for item in owner_queue.items() if item["status"] == "open"]))
@@ -1036,7 +1036,7 @@ class TestSetupRepair(RepoRepairCase):
     def test_a_multi_line_health_row_files_and_reports_only_its_first_line(self):
         daily = {}
         with mock.patch("lib.cmd_health.health_results", fake_health(("FAIL", "Over budget: 9. Largest files:\n  a.md 5\nTrim them"), ("WARN", "stale:\n   x"))):
-            problems = maintain.check_health(daily)
+            problems = maintain.check_health(health_results, daily)
         self.assertEqual(["Over budget: 9. Largest files:"], [p.text for p in problems])
         self.assertEqual((["Over budget: 9. Largest files:"], ["stale:"]), (daily["health_failures"], daily["health_warnings"]))
 
@@ -1458,7 +1458,7 @@ class TestRunFolders(Base):
             return [("", [maintain.Problem("", "gh is signed out", level="WARN"), *health_checks._check_temp_folder(str(self.tmp))])]
 
         with mock.patch.object(run_scope, "TEMP_ENTRIES", 0), mock.patch("lib.cmd_health.health_results", health):
-            problems = maintain.check_health()
+            problems = maintain.check_health(health_results)
         code, out = quiet(maintain.report, problems, True)
         self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))
         self.assertIn("[REPORTED] temp", (self.home / "maintenance.log").read_text())

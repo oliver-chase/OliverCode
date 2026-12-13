@@ -46,7 +46,7 @@ from lib.limits import command_limits  # noqa: E402
 from lib.cmd_owner import command_owner  # noqa: E402
 from lib.maintain import command_maintain  # noqa: E402
 from lib.validated import command as command_validated  # noqa: E402
-from lib.cmd_health import command_health  # noqa: E402
+from lib.cmd_health import command_health, health_results  # noqa: E402
 from lib.cmd_stop import command_resume, command_stop  # noqa: E402
 from lib.cmd_status import command_watch, command_where  # noqa: E402
 from lib.report_days import command_report  # noqa: E402
@@ -180,7 +180,7 @@ def main() -> int:
         _reject_extra(cmd, kept)
         return command_sync_hooks(OC_ROOT, commit, story, repo)
     if cmd == "maintain":
-        return command_maintain(argv)
+        return command_maintain(argv, lambda: command_install(OC_ROOT), health_results)
     if cmd == "wip":
         return command_wip(argv)
     if cmd == "guide":

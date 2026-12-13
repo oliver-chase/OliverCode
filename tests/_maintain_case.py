@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest import mock
 
-from _support import git, quiet, scratch_repo, temp_dir
+from _support import git, health_results, quiet, scratch_repo, temp_dir
 from lib import health_machine, maintain, owner_queue, placement, repo_repair
 
 
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
             for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_machine, "memory_pressure", None),
                                         (maintain.agent_loop, "append_run_log", None)):
                 patches.enter_context(mock.patch.object(target, name, return_value=value))
-            problems = quiet(maintain.run, fix, cfg, with_health)[0]
+            problems = quiet(maintain.run, fix, cfg, with_health, None, health_results)[0]
             quiet(maintain.report, problems, fix)
 
     def lines(self, status="open"):

@@ -46,7 +46,7 @@ class Note(str):
 def notes(cwd: Path, claude_dir: Path) -> list[str]:
     out = []
     try:
-        from lib.cmd_install import RULE_LINKS
+        from lib.launchd import RULE_LINKS
         from lib.local_config import OC_ROOT
         from lib.skill_links import link_state
         for name, rel in RULE_LINKS.items():
