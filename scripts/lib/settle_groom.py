@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, failure_log, gh_budget, intake, local_config, repo_name_guard
+from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, failure_log, gh_budget, intake, local_config, outsiders, repo_name_guard
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import (card_check, frozen, has_security_label, read_open, record_change,
                                 unsafe, write_body)
@@ -323,6 +323,93 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
                         f"this one closes.")
     return f"Filed #{number} as stage 0 of #{n}, which now waits on it in Backlog."
 
+STAGE_ZERO = re.compile(r"^Stage 0 of #(\d+): (.*)", re.S)
+PLAN_COLUMNS = {"stage": ("stage",), "file": ("file", "module", "entry"), "function": ("function",), "change": ("change",), "test": ("test",)}
+
+
+def plan_stages(body: str) -> dict[int, list[dict]]:
+    """The stages of a closed stage 0's table: its rows by the number each row's Stage cell starts with, each row a dict of
+    file, function, change and test. {} when the body holds no table with Stage, File and Change columns, or a row is short."""
+    rows, cols = [], None
+    for line in body.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
+        if not cells or set("".join(cells)) <= set("-: "):
+            continue
+        heads = {key: next((i for i, c in enumerate(cells) if c.lower() in names), None) for key, names in PLAN_COLUMNS.items()}
+        if heads["stage"] is not None and heads["change"] is not None and heads["file"] is not None:
+            cols = heads
+        elif cols and len(cells) > max(i for i in cols.values() if i is not None):
+            rows.append({key: cells[i] if i is not None else "" for key, i in cols.items()})
+    stages: dict[int, list[dict]] = {}
+    for row in rows:
+        number = re.match(r"\d+", row["stage"])
+        if not number or not row["file"] or not row["change"]:
+            return {}
+        stages.setdefault(int(number.group()), []).append(row)
+    return stages
+
+
+def plan_body(plan: dict, k: int, rows: list[dict], waits: int) -> str:
+    """Stage k's story, from its table rows: each row's Change cell verbatim, blocked by the stage before it."""
+    files = list(dict.fromkeys(r["file"] for r in rows))
+    tests = list(dict.fromkeys(t for r in rows for t in re.split(r"[ ,]+", r["test"]) if t.endswith(".py")))
+    joined = ", ".join(files)
+    changes = "".join(f"Change: edit {r['file']}{'::' + r['function'] if r['function'] else ''}, {r['change']}\n" for r in rows)
+    test_line = f"Tests: change {', '.join(tests)}, as its row names" if tests else "Tests: none, because its table rows name no test"
+    return (f"**As the owner**, I want stage {k} of #{plan['n']} built, so that the plan of stage 0 #{plan['stage0']} is carried out.\n\n"
+            f"```gherkin\nFeature: {plan['title'][:70]}\n  Scenario: Stage {k} is built\n"
+            f"    Given stage 0 #{plan['stage0']} tabled stage {k}\n    When the builder makes the changes its rows name\n"
+            f"    Then each row's change is in place\n```\n\n"
+            f"Epic: #{plan['epic']}\nBlocked by: {'#' + str(waits) + '.' if waits else 'none.'}\nPriority: {plan['pri']}. Size: M. Work type: Story.\n\n"
+            f"Existing coverage checked: stage 0 #{plan['stage0']} tabled the code, tests and docs of this stage. Second opinion skipped: "
+            f"stage 0's table is the reading.\n\n"
+            f"Fit: extends {joined}, as stage 0 #{plan['stage0']} tabled. Nothing runs only for the maintainer.\n\n"
+            f"Repeatable: no: one stage of one plan.\n\n"
+            f"Left out: the other stages of the plan, filed as their own stories.\n\n"
+            f"{changes}{test_line}\nFiles area: {', '.join(dict.fromkeys(files + tests))}\n")
+
+
+def groom_plans(io, repo: dict, say) -> None:
+    """File the stages of each closed stage 0 whose table has stages and which no later story names, once each, in Backlog under the
+    stage 0's epic, each blocked by the stage before it (#3079). A table it cannot read, or a stage whose body fails its format check,
+    files none and queues one owner line naming the plan. Nothing is made Ready: starting the spend is the owner's.
+    shortcut: one read of every issue each groom, upgrade to a `since` read when a repo's history grows large."""
+    rows = outsiders.rest_rows(f"repos/{io.slug}/issues?state=all&per_page=100")
+    if rows is None or io.write_refusal():
+        return
+    rows = [r for r in rows if "pull_request" not in r]
+    for issue in rows:
+        found = STAGE_ZERO.match(issue.get("title") or "")
+        s = issue["number"]
+        if not found or issue.get("state") != "closed" or issue.get("state_reason") == "not_planned" or not cmd_dispatch.own_people(issue):
+            continue
+        parent = int(found.group(1))  # groom_stage's own write names the stage 0 in the parent's Blocked by line, which is no filed stage
+        if any(r["number"] not in (s, parent) and re.search(rf"#{s}(?!\d)", r.get("body") or "") for r in rows):
+            continue
+        body = issue.get("body") or ""
+        epic = EPIC_NUMBER.search(body)
+        stages = plan_stages(body)
+        plan = {"n": int(found.group(1)), "stage0": s, "title": found.group(2), "epic": epic and epic.group(1), "pri": priority(issue) or "P2"}
+        waits, filed = 0, []
+        problem = "" if epic and stages else "its table gives no stages, or no Epic line is on it"
+        bodies = {k: plan_body(plan, k, stages[k], 0) for k in sorted(stages)} if not problem else {}
+        for k, text in bodies.items():
+            if bad := check_body(text, line_numbers=True, root=io.repo, files=True, fit=True, new=True):
+                problem = f"stage {k} fails its format check: {'; '.join(part for part, _ in bad)}"
+        if problem:
+            say(ask(io, repo, s, f"Stage 0 #{s} of #{plan['n']} is closed but {problem}, so no stage is filed.",
+                    f"Read #{s}'s table and file its stages by hand."))
+            continue
+        for k in sorted(stages):
+            number = intake.file_story(io.slug, io.repo, f"Stage {k} of #{plan['n']}: {plan['title']}"[:80], plan_body(plan, k, stages[k], waits),
+                                       gh=lambda args: io.write(["api", *args]), status="Backlog")
+            if number is None:
+                say(f"Stage {k} of #{plan['n']} was not filed: GitHub refused it" + (f", and #{', #'.join(map(str, filed))} stand." if filed else "."))
+                break
+            filed.append(number)
+            waits = number
+            say(f"Filed #{number} as stage {k} of #{plan['n']}, from stage 0 #{s}, in Backlog.")
+
 
 def skip(state: dict, slug: str, why: str, say) -> None:
     """Keep why the backlog was not groomed, for the run report, and say it."""
@@ -338,6 +425,7 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     which the growth groom counts as the run's one."""
     if gh_budget.refusal() or (issues := read_open(io)) is None:
         return False
+    groom_plans(io, repo, say)
     # the stories the reviewer reads now, gated the same way `pending` once was: a restart reads the last groom back from disk, and a groom less
     # than a day old holds unless the backlog has grown by a quarter, with only one growth groom a run
     state = repo.setdefault("groom", {})

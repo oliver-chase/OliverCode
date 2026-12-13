@@ -494,6 +494,8 @@ class TestGroom(unittest.TestCase):
         mock.patch.object(settle_stopped.repo_name_guard, "fleet_names", return_value=names).start()
         mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
         mock.patch.dict(agent_loop.STORY_SLUG).start()
+        self.history = []  # every issue, closed ones too, as the groom's plan read sees them
+        mock.patch.object(settle_groom.outsiders, "rest_rows", side_effect=lambda *a, **k: self.history).start()
         self.addCleanup(mock.patch.stopall)
         self.repo = {"name": "r", "slug": "o/r", "path": "/repo"}
         self.record = {"start": time.time() - 60, "repos": [self.repo]}
@@ -658,6 +660,46 @@ class TestGroom(unittest.TestCase):
                     self.groom(io)
                 filed.assert_not_called()
                 self.assertEqual(([], []), (io.writes, io.cards))
+
+    def plan(self, table, later=()):
+        body = f"Epic: #9\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\n{table}\n"
+        stage0 = {**_drain_case.OWN, "number": 50, "state": "closed", "title": "Stage 0 of #1: Big job", "body": body}
+        parent = {**_drain_case.OWN, "number": 1, "state": "open", "title": "Big job", "body": "Blocked by: #50."}
+        self.history = [parent, stage0, *later]
+
+    def test_a_closed_plan_files_each_stage_once_in_backlog_and_never_twice(self):  # #3079
+        self.plan("| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n"
+                  "| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |\n"
+                  "| 2 Docs | scripts/lib/intake.py | file_story | add two | tests/test_settle_stopped.py |")
+        io = GroomIo(_drain_case.issue(7, "Priority: P1."))
+        filed = []
+
+        def file_story(slug, root, title, body, gh, **kw):
+            filed.append((title, body, kw))
+            return 60 + len(filed)
+
+        with mock.patch.object(settle_groom.intake, "file_story", side_effect=file_story), \
+                mock.patch.object(settle_groom, "check_body", return_value=[]):
+            self.groom(io)
+            self.assertEqual(["Stage 1 of #1: Big job", "Stage 2 of #1: Big job"], [t for t, _, _ in filed])
+            self.assertEqual({"Backlog"}, {kw["status"] for _, _, kw in filed})
+            self.assertIn("Epic: #9\nBlocked by: none.", filed[0][1])
+            self.assertIn("Blocked by: #61.", filed[1][1])
+            self.assertIn("#50", filed[1][1])
+            self.history.append({**_drain_case.OWN, "number": 61, "state": "open", "title": "Stage 1", "body": "from stage 0 #50"})
+            self.forget()
+            self.groom(io)
+        self.assertEqual(2, len(filed))
+
+    def test_a_closed_plan_with_no_readable_table_queues_one_owner_line_and_files_nothing(self):  # #3079
+        self.plan("No table here.")
+        io = GroomIo(_drain_case.issue(7, "Priority: P1."))
+        with mock.patch.object(settle_groom.intake, "file_story") as filed:
+            self.groom(io)
+            self.forget()
+            self.groom(io)
+        filed.assert_not_called()
+        self.assertEqual(1, len(self.queued(50)))
 
     def test_anything_else_asks_the_owner_and_changes_nothing(self):
         io = GroomIo(_drain_case.issue(1, "Priority: P0."), _drain_case.issue(2, "Priority: P1."), _drain_case.issue(3, "Blocked by: #2.\nPriority: P2."))
