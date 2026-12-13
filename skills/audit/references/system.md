@@ -78,6 +78,14 @@ section lists each one with its story. State the order to migrate in, so a keep 
 
 Judge how the modules connect from the sweep's `import-loop`, `upward-import`, `tool-spread` and `long-function` rows. Write a verdict (sound, weak or tangled), the rows that are the evidence, and the order to untangle: break each loop first, then each upward import, then one home for a tool run from many files, then split a long function. Put it in `docs/SYSTEM-MAP.md` under `## Architecture`, in three short parts the owner reads: what is sound, what is wrong, and what it costs the owner. Each structural finding gets one story like any finding. A target with no code skips the section, and the report says so.
 
+Redesign the repo, not only its modules. Three more parts go in the same `## Architecture` section:
+
+- **One home per job.** For each job the job table shows in more than one place, name the one home, list every place that moves there (code, tests, rules, guides, settings) and file the move as stages at size M or below. The last stage is not done until a command, named in the story, that lists the job's places finds only the home
+- **Missing parts.** Check each journey for a part the repo lacks, such as a way to stop unattended work or one owner for saved data. Name the part, what its absence costs the owner today and what it would replace, and file it as a story in Backlog, as a finding with its own job
+- **Tests.** For each module, say which behaviors its tests cover, which they cover twice and which not at all, and the test layout that stays. Each large test area (the report's step 7) gets a proposal with its line count, such as merge into a table, cut or keep with a reason, never a question to the owner
+
+Every redesign story waits in Backlog until the owner moves it. A repo with no earlier audit, plan or map gets the same redesign in the same report as its findings.
+
 A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
 the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
 owner moves it off Backlog. A finding on a file the design marks delete or merge is held by that rewrite

@@ -72,8 +72,8 @@ Every route ends in one command, `python3 $OC/skills/audit/scripts/findings.py L
 3. **Dropped and unproven.** Each finding no story holds, with its reason or blocker
 4. **Removed and cut.** Each delete or merge the target design named and each confirmed cut, with its story or reason
 5. **Unread.** Each file no reader marked. The audit stays open and the command exits 1 until none is left
-6. **Architecture.** The `## Architecture` section of `docs/SYSTEM-MAP.md`: what is sound, what is wrong and what it means for the owner, or why it is skipped for a target with no code
-7. **Large test areas.** Each test file `cut_measure.py` flags (300 or more lines, a fifth repeated), for the owner to rewrite or keep
+6. **Architecture.** The `## Architecture` section of `docs/SYSTEM-MAP.md`: what is sound, what is wrong and what it means for the owner, then the redesign (one home per job, missing parts, test layout), or why it is skipped for a target with no code
+7. **Large test areas.** Each test file `cut_measure.py` flags (300 or more lines, a fifth repeated), each with the design's proposal (its line count, and the rewrite or the reason to keep), never a question to the owner
 
 The map and history, the target design and the system size are in `docs/SYSTEM-MAP.md`, which the report links to. A plan, docs, changes, leftovers or security audit records its findings in a ledger the same way, so its report shows each finding's `file:line`, evidence and fix, or "Checked, nothing found" with what was checked. A security audit's report carries the principal and boundary in each finding's defect.
 
