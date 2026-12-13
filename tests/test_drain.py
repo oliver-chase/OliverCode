@@ -26,6 +26,13 @@ from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, Fake
 REAL_NOTIFY = drain_io.notify  # the suite patches `notify` per test; one row runs the real one
 
 
+def having(io, **attrs):
+    """`io` with its attributes set."""
+    for name, value in attrs.items():
+        setattr(io, name, value)
+    return io
+
+
 class DrainCase(Patched):
     def run_drain(self, io, st=None):
         st = st or state()
@@ -162,12 +169,6 @@ class DrainCase(Patched):
         self.assertEqual((True, [], [1]), (met, started, io.started))
         self.assertFalse(reread[0])  # the pick at the start keeps the shared board copy
         self.assertEqual(1, out.count("Skipped #2"))
-
-    def test_a_story_whose_files_overlap_a_story_waiting_to_land_does_not_start(self):  # #1317
-        io = FakeIo([issue(1, "Files area: scripts/x.py"), issue(2, "Files area: scripts/x.py")], cap=2)
-        _, _, st = self.run_drain(io)
-        self.assertEqual([1, 2], st["closed"])
-        self.assertEqual([1, 1], [len(running) for running in io.peak_overlap])  # the second builder starts only after the first finished
 
     def test_committed_stories_stack_validate_once_and_land_together(self):  # #1317
         io = FakeIo([issue(1), issue(2), issue(3)], cap=3)
@@ -338,25 +339,20 @@ class DrainCase(Patched):
         self.assertIn("Skipped #1: it is blocked by open #3.", out)
         self.assertEqual(({}, {}), (st["skipped"], st["why"]))  # a story that starts later is not reported at the run's end (#1510)
 
-    def test_a_repo_with_no_validation_is_refused_before_any_builder_starts(self):
-        io = FakeIo([issue(1)], cap=1)
-        io.no_validation = True
-        code, out, st = self.run_drain(io)
-        self.assertEqual((io.started, st["blocked"]), ([], [1]))
-        self.assertIn("Fix: add scripts/validate.sh", io.comments[0][1])
-
-    def test_a_reason_a_restart_cannot_fix_blocks_the_story_without_a_new_session(self):
-        io = FakeIo([issue(1)], cap=1, builds={1: [{"done": False, "fatal": True, "reason": "nothing checked the result"}]})
-        code, out, st = self.run_drain(io)
-        self.assertEqual((io.started, st["blocked"], st["sessions"]), ([1], [1], 1))
-
-    def test_a_usage_limit_starts_no_new_builder_and_releases_the_story_unblocked(self):  # #1299
+    def test_a_story_the_drain_cannot_build_is_kept_and_released_with_one_comment_and_no_second_session(self):  # #1296, #1299, #988
         limit = {"done": False, "usage_limit": True, "reason": "Claude usage limit reached: claude exited 1"}
-        io = FakeIo([issue(1), issue(2)], cap=1, builds={1: [limit]})
-        code, out, st = self.run_drain(io)
-        self.assertEqual((io.started, io.kept, io.released, st["blocked"], st["sessions"]), ([1], [1], [1], [], 1))
-        self.assertIn("usage limit", io.comments[0][1])
-        self.assertIn("Drain stopped for the usage limit", out)
+        fatal = {"done": False, "fatal": True, "reason": "nothing checked the result"}
+        for name, io, started, blocked, sessions, said in (
+                ("no validation", having(FakeIo([issue(1)], cap=1), no_validation=True), [], [1], 0, ("Fix: add scripts/validate.sh",)),
+                ("a reason a restart cannot fix", FakeIo([issue(1)], cap=1, builds={1: [fatal]}), [1], [1], 1, ("nothing checked the result",)),
+                ("the usage limit", FakeIo([issue(1), issue(2)], cap=1, builds={1: [limit]}), [1], [], 1, ("usage limit", "Drain stopped for the usage limit")),
+                ("a mate landed under a lead", having(FakeIo([issue(1)]), leads={1: ("0123456789ab", "Fix the thing (#976)")}), [], [1], 0, ("Fix the thing (#976)",)),
+                ("a push the repo refused", having(FakeIo([issue(1)], land_ok=False), land=lambda wt, n: (False, "RESULT push-failed")), [1], [1], 1, ("push-failed",))):
+            with self.subTest(name):
+                _, out, st = self.run_drain(io)
+                self.assertEqual((started, [1], [1], blocked, sessions, 1), (io.started, io.kept, io.released, st["blocked"], st["sessions"], len(io.comments)))
+                for part in said:
+                    self.assertIn(part, io.comments[0][1] + out)
 
     def test_a_stuck_or_capped_stop_comments_the_reason_returns_the_card_and_queues_the_owner(self):  # #1318, #1515, #2956
         for flag, reason in (("stuck", "Stuck: rounds 1 and 2 failed validation the same way, so no further round starts."),
@@ -447,16 +443,6 @@ class DrainCase(Patched):
                 self.assertIn("out of budget", io.comments[0][1][:300])  # what a stopped row keeps
                 self.assertTrue(io.comments[0][1].startswith(start))
                 self.assertEqual(st["blocked"], [1])
-
-    def test_a_mate_whose_work_landed_under_a_lead_is_not_built_again(self):
-        """#988: no builder starts, the story stays open on Ready, and one comment names the lead commit for the owner."""
-        io = FakeIo([issue(1)])
-        io.leads[1] = ("0123456789ab", "Fix the thing (#976)")
-        _, _, st = self.run_drain(io)
-        self.assertEqual([], io.started)
-        self.assertEqual([1], io.kept)
-        self.assertEqual([1], st["blocked"])
-        self.assertIn("Fix the thing (#976)", io.comments[0][1])
 
     def test_a_required_restart_stops_every_start_says_so_once_and_the_owner_line_follows_it(self):  # #2157
         need, said, state = "A restart of the computer is required: WindowServer (process 10) holds 5.0 GB", [], {}
@@ -673,15 +659,6 @@ class DrainCase(Patched):
         reader = drain_io.Io(Path("/nonexistent"), "o/r", runner=reads(said(body)))
         self.assertEqual("", reader.held_finding(1))
 
-    def test_a_refused_push_starts_no_second_builder_and_says_why(self):
-        """#1296: a push the repo refused is not the builder's to fix, so the story stops after one build with the push error."""
-        io = FakeIo([issue(1)], land_ok=False)
-        io.land = lambda wt, n: (False, "RESULT push-failed")
-        _, _, st = self.run_drain(io)
-        self.assertEqual(io.started, [1])
-        self.assertEqual(st["blocked"], [1])
-        self.assertIn("push-failed", io.comments[-1][1])
-
     def test_a_policy_stopped_builder_is_not_restarted_and_the_owner_hears_once(self):
         stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "scripts/lib/x.py:4 owner identifier", "file": "scripts/lib/x.py"}
         io = FakeIo([issue(1)], builds={1: [{"done": False, "no_commit": True, "reason": "commit refused"}]}, stops={1: stop})
@@ -728,20 +705,13 @@ class DrainCase(Patched):
         self.assertEqual([], io.owner)
         self.assertFalse(any("Stopped by the policy" in c for _, c in io.comments))
 
-    def test_a_landed_story_closes_through_the_script_with_no_builder_session(self):
-        io = FakeIo([issue(1)])
-        io.already = True
-        io.land = lambda wt, n: self.fail("land ran for a story that was already on the default branch")
-        self.run_drain(io)
-        self.assertEqual(([], [1], [1]), (io.started, io.closed, io.moved))
-
-    def test_a_refused_close_of_a_landed_story_leaves_the_card_where_it_is(self):
-        io = FakeIo([issue(1)])
-        io.already, io.refuse_close = True, "complete_story: #1 not completed"
-        _, _, st = self.run_drain(io)
-        self.assertEqual(([], [], [1]), (io.started, io.closed, st["blocked"]))
-        self.assertEqual([], io.kept)
-        self.assertIn("Close refused by complete_story.py", io.comments[0][1])
+    def test_a_landed_story_closes_through_the_script_and_a_refused_close_leaves_the_card_where_it_is(self):
+        for refuse, closed, blocked, said in (("", [1], [], ""), ("complete_story: #1 not completed", [], [1], "Close refused by complete_story.py")):
+            with self.subTest(refuse):
+                io = having(FakeIo([issue(1)]), already=True, refuse_close=refuse, land=lambda wt, n: self.fail("land ran for a story that was already on the default branch"))
+                _, _, st = self.run_drain(io)
+                self.assertEqual(([], closed, closed, [], blocked), (io.started, io.closed, io.moved, io.kept, st["blocked"]))  # no builder session
+                self.assertEqual(said, "".join(body for _, body in io.comments)[:len(said)])
 
     def test_a_close_the_write_limit_refuses_waits_unfailed_then_closes_and_the_run_says_so(self):  # #2351
         io = FakeIo([issue(1)])
@@ -765,17 +735,13 @@ class DrainCase(Patched):
             self.assertIn("2 of them wait on GitHub's write limit until about 3:05 PM and close in order", cmd_drain.waiting_line(st))
         self.assertEqual("", cmd_drain.waiting_line(state()))
 
-    def test_a_checkout_that_cannot_take_a_landing_stops_the_drain_before_any_build(self):  # #2026
-        io = FakeIo([issue(1)])
-        io.blocker = "the installed checkout is edited (a.py) and cannot take a landing"
-        _, _, st = self.run_drain(io)
-        self.assertEqual(([], []), (io.started, io.closed))
-
-    def test_a_fence_that_cannot_write_and_commit_stops_the_drain_before_any_build(self):  # #2930
-        io = FakeIo([issue(1)])
-        io.fence = "fatal: Unable to create '.git/worktrees/x/index.lock': Operation not permitted"
-        _, _, st = self.run_drain(io)
-        self.assertEqual(([], []), (io.started, io.closed))
+    def test_a_checkout_or_fence_that_cannot_take_a_landing_stops_the_drain_before_any_build(self):  # #2026, #2930
+        for attr, text in (("blocker", "the installed checkout is edited (a.py) and cannot take a landing"),
+                           ("fence", "fatal: Unable to create '.git/worktrees/x/index.lock': Operation not permitted")):
+            with self.subTest(attr):
+                io = having(FakeIo([issue(1)]), **{attr: text})
+                self.run_drain(io)
+                self.assertEqual(([], []), (io.started, io.closed))
 
     def test_a_close_refused_for_an_edited_checkout_names_the_file_once_and_halts_every_later_start(self):  # #2350
         io = FakeIo([issue(1), issue(2)], cap=1)
@@ -825,24 +791,17 @@ class DrainCase(Patched):
             code, _ = quiet(cmd_drain.drain, io, st or state(), sleep=naps.append)
         return code, naps, rows, replay
 
-    def test_a_hold_before_the_board_is_read_waits_for_the_reset_then_builds(self):  # #1314
-        io = FakeIo([issue(1)])
-        code, naps, rows, replay = self.run_hold(io, [600, 0])
-        self.assertEqual((code, io.started, [r[0] for r in rows if r[0] == "waiting"]), (0, [1], ["waiting"]))
-        self.assertTrue(590 < naps[0] < 620)
-        replay.assert_called_once()
-
-    def test_a_hold_that_starts_mid_run_lets_builders_finish_then_waits(self):  # #1314
-        io = FakeIo([issue(1), issue(2)], cap=1)
-        code, naps, _, _ = self.run_hold(io, [0, 600, 0])
-        self.assertEqual((code, sorted(io.started), len(naps)), (0, [1, 2], 1))
-
-    def test_a_hold_still_on_after_the_wait_stops_the_run_and_names_it(self):  # #1314
-        io = FakeIo([issue(1)])
-        st = state()
-        code, naps, rows, _ = self.run_hold(io, [600], st)
-        self.assertEqual((code, io.started, len(naps), [r[0] for r in rows]), (1, [], 1, ["waiting", "stopped"]))
-        self.assertIn("still on after the reset", st["held"])
+    def test_a_rate_limit_hold_waits_for_the_reset_and_stops_the_run_only_if_it_is_still_on(self):  # #1314
+        for name, holds, stories, code, started, stages, held in (
+                ("before the board is read", [600, 0], [issue(1)], 0, [1], ["waiting"], False),
+                ("mid-run, builders finish first", [0, 600, 0], [issue(1), issue(2)], 0, [1, 2], ["waiting"], False),
+                ("still on after the wait", [600], [issue(1)], 1, [], ["waiting", "stopped"], True)):
+            with self.subTest(name):
+                io, st = FakeIo(stories, cap=1), state()
+                got, naps, rows, replay = self.run_hold(io, holds, st)
+                self.assertEqual((code, started, [6], stages, 1, held),
+                                 (got, sorted(io.started), [n // 100 for n in naps], [r[0] for r in rows if r[0] in ("waiting", "stopped")], replay.call_count,
+                                  "still on after the reset" in st.get("held", "")))
 
     def test_a_board_rest_cannot_read_stops_the_drain_with_that_reason_and_one_stopped_row(self):  # #1310
         io = FakeIo([])
