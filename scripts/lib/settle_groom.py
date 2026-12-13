@@ -1,108 +1,24 @@
-"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once before a run's first drain and once more when a repo's
-open stories have grown by a quarter. A groom less than a day old is skipped unless the backlog has grown, and each groom reads only the stories that changed (#2600). One fresh reviewer reads the repo's own open stories and the board sweep's findings and proposes operations: a move
-between P1 and P2, a blocker added or a completed one removed, an exact duplicate closed as not planned, or stage 0 of an open story sized L or XL with
-no `Unsplittable:` line (#2966). `groom` writes only those, after reading each story and its claim again, and queues every other question.
+"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once when a run starts and files only stages, with no reviewer:
+the stages of each closed stage 0 whose table names them (#3079), and stage 0 of each of the repo's own open stories sized L or XL with exact files, an
+epic and no `Unsplittable:` line (#2966). It reads each story and its claim again before a write, and changes no priority, blocker or story state.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-import subprocess
-import sys
-import time
-from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, failure_log, gh_budget, intake, local_config, outsiders, repo_name_guard
+from lib import cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
-from lib.settle_stopped import (card_check, frozen, has_security_label, read_open, record_change,
-                                unsafe, write_body)
+from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
 
 from check_story_format import STAGE_SIZES, check_body, UNSPLITTABLE_LINE  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 
-GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read once while a heads down run starts or its backlog grows. You get the stories the "
-               "repo's own people wrote and the board sweep's findings, and you may read and search the repo. Change nothing. Propose only these operations, "
-               "one per line, each after its name, then `|`, then the reason:\n"
-               "MOVE: #N to P1 or P2 | a move between P1 and P2 so the run builds in a sound order\n"
-               "BLOCK: #N by #M | N must wait for M, which is open and in this repo\n"
-               "UNBLOCK: #N from #M | M is closed as completed and N still names it\n"
-               "DUPLICATE: #N of #M | every scenario, Files area path and Creates and Renames line of N already stands word for word in M\n"
-               "STAGE: #N | N is sized L or XL, names no Unsplittable line and names its exact files, so stage 0 tables the files, functions and "
-               "tests the job touches before any later stage is filed\n"
-               "ASK: #N | the question only the owner can answer | the option you recommend, for any other merge or cut, a change to or from P0, or the "
-               "removal of an open blocker\n"
-               "Reply with `VERDICT: groom` on the first line when you propose any operation, or `VERDICT: nothing` when none is needed, then the lines. "
-               "Write nothing else: no story body and no other text is read.\n\nThe stories:\n{task}\n\nThe board sweep's findings:\n{tail}")
-GROOM_SESSION = "headsdown-groom"  # the reviewer's session, whose cost counts toward the repo's spending (#1667)
-GROW = 1.25  # the open stories grow by this share before one more groom runs in the run (#1667)
-DAY = 24 * 3600  # a groom this recent holds, unless the backlog has grown by a quarter (#2600)
-SWEEP = Path(local_config.OC_ROOT) / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
-# close-gate reads every closed-as-not-planned story, 77 of the sweep's 111 seconds (#2600), and drift reads the board again. A groom only moves,
-# blocks, stages and closes open stories, which these three dimensions cover.
-SWEEP_DIMENSIONS = ("fields", "duplicates", "groom")
-GROOM_OPS = re.compile(r"^[ \t>*_-]*(MOVE|BLOCK|UNBLOCK|DUPLICATE|STAGE|ASK)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
-GROOM_ARGS = {"MOVE": re.compile(r"#(\d+) to (P\d)\b"), "BLOCK": re.compile(r"#(\d+) by #(\d+)\b"), "UNBLOCK": re.compile(r"#(\d+) from #(\d+)\b"),
-              "DUPLICATE": re.compile(r"#(\d+) of #(\d+)\b"), "STAGE": re.compile(r"#(\d+)\b"), "ASK": re.compile(r"#(\d+)\b")}
-STEP = re.compile(r"^\s*(?:Given|When|Then|And|But|Examples|\|)")  # the lines a scenario holds under its title
 EPIC_NUMBER = re.compile(r"^\s*Epic:\s*#(\d+)\s*$", re.M)  # a story's own same-repo Epic line; stage 0 files under the same epic (#2966)
 
 
-def sweep_findings(repo: dict) -> list[str] | None:
-    """The board sweep's findings for the repo, one line each, [] when it is clean, or None when it did not run. The sweep runs as its own process, since
-    its helpers exit on a failed read (#1667)."""
-    config = Path(repo["path"]) / "docs" / "backlog-config.json"
-    dimensions = [flag for name in SWEEP_DIMENSIONS for flag in ("--dimension", name)]
-    try:
-        ran = subprocess.run([sys.executable, str(SWEEP), "--config", str(config), *dimensions], capture_output=True, text=True, timeout=900)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if ran.returncode == 0:
-        return []
-    if ran.returncode == 1 and "finding(s)" in ran.stdout:
-        return [line.strip()[2:] for line in ran.stdout.splitlines() if line.startswith("  - ")]
-    return None
-
-
-def record_path() -> Path:
-    """Where each repo's last groom is kept: its count, when it ran and what it read of each story (#2600)."""
-    return failure_log.home() / "headsdown" / "groomed.json"
-
-
-def recorded(slug: str) -> dict:
-    """The last groom of the repo's backlog, from an earlier run, or {} when none is recorded."""
-    return failure_log.read_json(record_path()).get(slug, {})
-
-
-def digest(issue: dict) -> str:
-    """The part of a story the reviewer reads, its title, card and body, so a change to any of them makes it read again (#2600)."""
-    return hashlib.sha256(json.dumps([issue.get("title"), issue.get("status"), issue.get("body")]).encode()).hexdigest()
-
-
-def groom_ops(text: str) -> list[dict] | None:
-    """The operations of a groomer's reply in order, or None when it gives no verdict. A line is `OP: args | reason`, and ASK is `ASK: #N | question |
-    recommended`. A line that does not parse is skipped, and nothing else in the reply is read."""
-    if not agent_loop.verdict_line(text, r"verdict (?:groom|nothing)")[0]:
-        return None
-    ops = []
-    for name, rest in GROOM_OPS.findall(text):
-        name, (head, _, tail) = name.upper(), rest.partition("|")
-        found = GROOM_ARGS[name].match(head.strip())
-        if not found:
-            continue
-        args = [int(value) if value.isdigit() else value for value in found.groups()]
-        if name == "ASK":
-            question, _, recommend = tail.partition("|")
-            if question.strip() and recommend.strip():
-                ops.append({"op": name, "args": args, "question": question.strip(), "reason": recommend.strip()})
-        else:
-            ops.append({"op": name, "args": args, "reason": tail.strip()})
-    return ops
-
-
 def groomable(io, issue: dict, snapshot: str | None) -> str:
-    """Why a groom may not write to the story now, or ''. `snapshot` is its body when the reviewer read it, which the groom checks again before each write."""
+    """Why a groom may not write to the story now, or ''. `snapshot` is its body when the run read the board, which the groom checks again before each write."""
     if why := card_check(io, issue):
         return why
     if cmd_drain.is_epic(issue):
@@ -118,130 +34,6 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
         return f"Not asked about #{n}, since {why}."
     drain_io.queue(io, "groom", n, f"Story #{n} needs your decision: {question}", recommend=recommend, waits=f"#{n}")
     return f"Asked the owner about #{n}: {question}"
-
-
-def groom_move(io, repo: dict, fresh: dict, snapshot: dict, n: int, target: str, reason: str) -> str:
-    issue = fresh.get(n)
-    if issue is None:
-        return f"Not moved: #{n} is not open."
-    if why := groomable(io, issue, snapshot.get(n)):
-        return f"#{n} is left alone, since {why}."
-    current, body = priority(issue), issue.get("body") or ""
-    if "P0" in (current, target):
-        return ask(io, repo, n, f"Should #{n} move from {current or 'no priority'} to {target}?", reason)
-    if current not in ("P1", "P2") or target not in ("P1", "P2") or current == target:
-        return f"Not moved: #{n} is {current or 'unset'}, and a move is only between P1 and P2."
-    new = re.sub(r"(?im)^(\s*(?:\*\*)?Priority:?(?:\*\*)?\s*)P[0-9]\b", rf"\g<1>{target}", body, count=1)
-    if new == body:
-        return f"Not moved: #{n} has no Priority line in its body."
-    if not write_body(io, n, new):
-        return f"GitHub refused #{n}'s body, so its priority is unchanged."
-    io.set_card(n, {"priority": target})  # the body line and the card change together
-    record_change(repo, n, "Priority", current, target)
-    return f"Moved #{n} from {current} to {target}."
-
-
-def groom_block(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int) -> str:
-    issue = fresh.get(n)
-    if issue is None or m not in fresh or n == m:
-        return f"Not blocked: #{n} and #{m} must both be open."
-    if why := groomable(io, issue, snapshot.get(n)):
-        return f"#{n} is left alone, since {why}."
-    seen, todo = set(), [m]  # true when #m already waits on #n through the open stories' Blocked by lines, which a block would turn into a cycle
-    while todo:
-        number = todo.pop()
-        if number == n:
-            return f"Not blocked: #{n} would wait on #{m} in a cycle."
-        if number in seen or number not in fresh:
-            continue
-        seen.add(number)
-        todo += intake.named_blockers(fresh[number].get("body") or "", io.slug)
-    body, old, new = intake.blocker_edit(issue.get("body") or "", io.slug, add=m)
-    if not body or new == old:
-        return f"Not blocked: #{n} has no Blocked by line to add #{m} to."
-    if not write_body(io, n, body):
-        return f"GitHub refused #{n}'s body, so nothing changed."
-    record_change(repo, n, "Blocked by", old, new)
-    return f"#{n} now waits on #{m}."
-
-
-def groom_unblock(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, reason: str) -> str:
-    issue = fresh.get(n)
-    if issue is None:
-        return f"Not unblocked: #{n} is not open."
-    if why := groomable(io, issue, snapshot.get(n)):
-        return f"#{n} is left alone, since {why}."
-    if m in fresh:
-        return ask(io, repo, n, f"Should #{n} stop waiting for #{m}, which is still open?", reason)
-    state = io.gh(["api", f"repos/{io.slug}/issues/{m}", "--jq", ".state_reason"])
-    if state.returncode or state.stdout.strip() != "completed":
-        return ask(io, repo, n, f"Should #{n} stop waiting for #{m}, which is not closed as completed?", reason)
-    body, old, new = intake.blocker_edit(issue.get("body") or "", io.slug, drop=m)
-    if not body or m not in intake.named_blockers(issue.get("body") or "", io.slug):
-        return f"Not unblocked: #{n} does not name #{m}."
-    if not write_body(io, n, body):
-        return f"GitHub refused #{n}'s body, so nothing changed."
-    record_change(repo, n, "Blocked by", old, new)
-    return f"#{n} no longer waits on #{m}, which is closed as completed."
-
-
-def scenario_blocks(body: str) -> set[str]:
-    """Each scenario of `body` as one text, its title line and the Given, When, Then and And lines under it, so two stories compare whole blocks and never a prefix."""
-    lines, blocks = body.replace("\r\n", "\n").splitlines(), set()
-    for i, line in enumerate(lines):
-        if re.match(r"\s*Scenario(?: Outline)?:", line):
-            block = [line]
-            for step in lines[i + 1:]:
-                if not STEP.match(step):  # shortcut: an Examples table is compared as its rows, and a scenario's steps end at the first other line
-                    break
-                block.append(step)
-            blocks.add(" ".join(" ".join(block).split()))
-    return blocks
-
-
-def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, reason: str) -> str:
-    """Close #n as a duplicate of #m when every part of it already stands in #m, no label or higher priority bars it and every story that waits on #n can
-    be repointed to #m first (#1667). Anything else is the owner's question."""
-    issue, kept = fresh.get(n), fresh.get(m)
-    if issue is None or kept is None or n == m:
-        return f"Not closed: #{n} and #{m} must both be open."
-    if why := groomable(io, issue, snapshot.get(n)):
-        return f"#{n} is left alone, since {why}."
-    question = f"Should #{n} close as a duplicate of #{m}?"
-    pn, pm = priority(issue), priority(kept)
-    if has_security_label(issue) or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
-        return ask(io, repo, n, question, reason)
-    dup, kept_body = issue.get("body") or "", kept.get("body") or ""
-    steps, kept_steps = scenario_blocks(dup), scenario_blocks(kept_body)
-    dup_parts, kept_parts = frozen(dup), frozen(kept_body)
-    # whether every scenario, Files area path and Creates and Renames line of #n already stands word for word in #m (#1667)
-    same = (steps and steps <= kept_steps
-            and not set(intake.files_area(dup)) - set(intake.files_area(kept_body))
-            and all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Renames", "Creates")))
-    if n in intake.named_blockers(kept_body, io.slug) or not same:
-        return ask(io, repo, n, question, reason)
-    edits = {}
-    for x in sorted(x for x in fresh if x != n and n in intake.named_blockers(fresh[x].get("body") or "", io.slug)):
-        if why := groomable(io, fresh[x], snapshot.get(x)):
-            return ask(io, repo, n, f"{question} #{x} waits on it and cannot be repointed, since {why}.", reason)
-        body, old, new = intake.blocker_edit(fresh[x].get("body") or "", io.slug, drop=n, add=m)
-        if not body:
-            return ask(io, repo, n, f"{question} #{x} waits on it and its Blocked by line cannot be repointed.", reason)
-        edits[x] = (body, old, new)
-    for x, (body, old, new) in edits.items():  # every waiting story is repointed before the close
-        if not write_body(io, x, body):
-            return f"GitHub refused #{x}'s body, so #{n} stays open."
-        record_change(repo, x, "Blocked by", old, new)
-    closed = io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"])
-    if closed.returncode:
-        return f"GitHub refused to close #{n}, so it stays open."
-    text = (f"Closed as a duplicate by the heads down run's backlog groom: every scenario, Files area path and Creates and Renames line of "
-            f"this story already stands word for word in #{m}, which keeps the work.")
-    io.comment(n, text)
-    io.set_card(n, {"status": "Complete"})
-    record_change(repo, n, "State", "open", "closed as not planned")
-    record_change(repo, n, "Status", issue.get("status"), "Complete")
-    return f"Closed #{n} as a duplicate of #{m}."
 
 
 def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: str, given: str, coverage: str) -> str:
@@ -267,13 +59,9 @@ def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: st
 
 
 def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
-    """File stage 0 of #n, an open story sized L or XL with no Unsplittable line, and hold #n behind it in Backlog
-    (#2966). The size, the Unsplittable line, the Epic line and the Files area the reviewer's claim rests on are all
-    checked again here before anything is filed or written. #n's own write turns it from unblocked to blocked on its
-    stage 0, but that write does not drop the STAGE trigger the way MOVE/BLOCK/UNBLOCK's writes drop theirs, so a
-    later groom pass (including the same run's growth re-groom, which filing the stage 0 can itself trigger) would
-    otherwise hand #n back for a second, duplicate stage 0; an open Blocked by story already titled "Stage 0 of #n:"
-    is read as that stage 0 and stops it."""
+    """File stage 0 of #n, an open story sized L or XL with no Unsplittable line, and hold #n behind it in Backlog (#2966). The size, the
+    Unsplittable line, the Epic line and the Files area are checked here before anything is filed or written. An open Blocked by story already titled
+    "Stage 0 of #n:" is read as its stage 0 and stops a second one."""
     issue = fresh.get(n)
     if issue is None:
         return f"Not staged: #{n} is not open."
@@ -322,6 +110,7 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
                         f"each file, function and test #{n} touches; the later stages are filed from that table once "
                         f"this one closes.")
     return f"Filed #{number} as stage 0 of #{n}, which now waits on it in Backlog."
+
 
 STAGE_ZERO = re.compile(r"^Stage 0 of #(\d+): (.*)", re.S)
 PLAN_COLUMNS = {"stage": ("stage",), "file": ("file", "module", "entry"), "function": ("function",), "change": ("change",), "test": ("test",)}
@@ -411,97 +200,23 @@ def groom_plans(io, repo: dict, say) -> None:
             say(f"Filed #{number} as stage {k} of #{plan['n']}, from stage 0 #{s}, in Backlog.")
 
 
-def skip(state: dict, slug: str, why: str, say) -> None:
-    """Keep why the backlog was not groomed, for the run report, and say it."""
-    state["skipped"] = why
-    say(f"The backlog of {slug} was not groomed: {why}.")
-
-
-def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
-    """Groom the repo's open stories once when the run starts, and once more when their number has grown by a quarter (#1667). One fresh reviewer, never
-    below Sonnet, reads the repo's own stories and the board sweep's findings, and proposes operations. Each is read again and its claim checked before it
-    is written, and a reply with no verdict or a secret changes nothing; another repo's name in it is replaced by "another repo" first (#2554). `may_review` is asked before the reviewer starts. Where
-    OliverCode may write nothing, one line says why, no reviewer starts and a later call tries again (#1744). Returns True when the reviewer was asked,
-    which the growth groom counts as the run's one."""
+def groom(repo: dict, io, say=print) -> None:
+    """File the finished plans' stages, then stage 0 of each of the repo's own open stories that groom_stage accepts, once when the run starts (#1667). Each
+    story is read again with its claim before a write. Where OliverCode may write nothing, one line says why and a later call tries again (#1744)."""
     if gh_budget.refusal() or (issues := read_open(io)) is None:
-        return False
-    groom_plans(io, repo, say)
-    # the stories the reviewer reads now, gated the same way `pending` once was: a restart reads the last groom back from disk, and a groom less
-    # than a day old holds unless the backlog has grown by a quarter, with only one growth groom a run
-    state = repo.setdefault("groom", {})
-    count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
-    if not state:
-        state.update(recorded(io.slug))
-    recent = "count" in state and time.time() - state["at"] < DAY
-    grew = recent and count > state["count"] and count >= state["count"] * GROW
-    if state.get("grown") or (recent and not grew):
-        when = local_config.local_time(state["at"], "%H:%M %Z")
-        why = ("it was groomed once more already in this run" if state.get("grown") else
-               f"it was groomed at {when}, less than a day ago, and has not grown by a quarter")
-        skip(state, io.slug, why, say)
-        return False
+        return
     if why := io.write_refusal():
         say(f"The backlog of {io.slug} is not groomed: {why}.")
-        return False
-    stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
-    if not stories:
-        return False
-    changed = {n: issue for n, issue in stories.items() if state.get("read", {}).get(str(n)) != digest(issue)}
-    if not changed:
-        when = local_config.local_time(state["at"], "%H:%M %Z")
-        skip(state, io.slug, f"none of its {len(stories)} stories changed since the groom at {when}", say)
-        return False
-    if not may_review():
-        return False
-    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
-    state.pop("skipped", None)
-    if grew:
-        state["grown"] = True
+        return
+    groom_plans(io, repo, say)
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
-    findings = sweep(repo)
-    if findings is None:
-        tail = "The board sweep did not run."
-    else:
-        tail = "\n".join(f"- {line}" for line in findings) or "The board sweep found nothing."
-    task_stories = [f"Story #{n}: {issue.get('title', '')}\n"
-                     f"Card: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
-                     for n, issue in sorted(changed.items())]
-    task = f"Repo: {io.slug}\n\n" + "\n\n".join(task_stories)
-    # the reviewer's cost counts toward this repo's spending
-    agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug
-    reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF,
-                   attempts=1, model_name=agent_loop.READER)
-    # another repo's name is replaced before the reply is read
-    reply["text"] = repo_name_guard.scrub(reply["text"], repo_name_guard.others(io.slug))
-    ops = None if reply["verdict"] == "none" else groom_ops(reply["text"])
-    if ops is None:
-        say(f"The backlog groom of {io.slug} gave no verdict, so nothing changed.")
-        return True
-    # a reply with no verdict leaves no record above, so it is read again; this one is kept now that it parsed
-    grooms = failure_log.read_json(record_path())
-    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
-    failure_log.write_private(record_path(), json.dumps(grooms))
-    if why := unsafe(reply["text"], repo):
-        say(f"The backlog groom of {io.slug} is not applied, since {why}.")
-        return True
     changes = len(repo.get("changes", []))
-    for op in ops:  # the reviewer's operations in order, reading the board again before each one
+    for n in sorted(n for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)):
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
             break
-        n = op["args"][0]
-        if op["op"] == "ASK":
-            say(ask(io, repo, n, op["question"], op["reason"]))
-        elif op["op"] == "MOVE":
-            say(groom_move(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
-        elif op["op"] == "BLOCK":
-            say(groom_block(io, repo, fresh, snapshot, n, op["args"][1]))
-        elif op["op"] == "UNBLOCK":
-            say(groom_unblock(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
-        elif op["op"] == "STAGE":
-            say(groom_stage(io, repo, fresh, snapshot, n))
-        else:
-            say(groom_duplicate(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
+        result = groom_stage(io, repo, fresh, snapshot, n)
+        if result.startswith(("Filed", "GitHub refused")) or "filed as" in result or "format check" in result or "refused to file" in result:
+            say(result)
     if len(repo.get("changes", [])) > changes:
         io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
-    return True

@@ -59,7 +59,7 @@ FILES: dict[str, Row] = {
     **_rows("text", "session_check", "none", "update-fetch-attempt"),
     **_rows("object", "cmd_install, health_chat", "none", "auto-compact.json", "auto-memory.json"),
     **_rows("folder", "status_hint", "MARK_DAYS, by maintain_state", "marks/*"),
-    **_rows("object", "cmd_headsdown, settle_groom", "none", "headsdown/run.json", "headsdown/groomed.json"),
+    **_rows("object", "cmd_headsdown", "none", "headsdown/run.json"),
     **_rows("text", "cmd_headsdown, cmd_status", "none", "headsdown/end", "headsdown/stop", "headsdown/report.md"),
     **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
     **_rows("text", "cmd_land", "14 days, by storage.prune", "land/*"),

@@ -43,9 +43,8 @@ class FakeDrains(cmd_headsdown.Io):
     def now(self):
         return self.clock
 
-    def groom(self, repo, may_review):
+    def groom(self, repo):
         self.grooms.append((repo["name"], len(self.drains)))
-        return False
 
     def promote(self, repo):
         self.promoted.append((repo["name"], len(self.drains)))

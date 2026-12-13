@@ -713,13 +713,11 @@ class TestHeadsDownCap(HeadsDownCase):
         self.assertEqual((5.0, True), (record["spent"], record["partial"]))
 
 
-class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain and as each drain ends
-    def test_each_repo_is_groomed_before_any_drain_starts_and_again_when_a_drain_ends(self):
+class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain
+    def test_each_repo_is_groomed_before_any_drain_starts_and_never_again(self):
         io = FakeDrains(plan={"a": [(1, 0)], "b": [(0, 0)]})
         self.run_it(io)
-        before = [(name, started) for name, started in io.grooms if started == 0]
-        self.assertEqual([("a", 0), ("b", 0)], before, "every repo is groomed before its first drain, and no drain has started")
-        self.assertTrue(any(started > 0 for _, started in io.grooms[len(before):]), "a drain's end asks again, for the growth groom")
+        self.assertEqual([("a", 0), ("b", 0)], io.grooms, "every repo is groomed once, before its first drain")
 
 
 class TestHeadsDownPhrase(HeadsDownCase):

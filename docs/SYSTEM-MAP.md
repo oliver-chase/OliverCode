@@ -208,7 +208,7 @@ A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits
 | 5 The drain's lists | cmd_headsdown | `buildable`, `refused_waiting` | Read open stories by state, and a refused close by `Stop.reason`, not by the comment's first words | tests/test_headsdown.py |
 | 6 Settling | settle_stopped | `stopped_stories`, `settle`, `left_alone`, `card_check`, `buildable` | Read `stopped` rows with `next == "reader"`; `seen` and `judgements` are the `settled` record | tests/test_settle_stopped.py |
 | 6 Settling | settle_stopped | `act`, `split_stopped`, `write_body`, `shared_faults` | Each outcome is a move: `retry`, `rewrite` and `waits` to `open`, `owner` to `owner-waits`, `fault` to `owner-waits` once for all | tests/test_settle_stopped.py |
-| 6 Settling | settle_groom | `groom_move`, `groom_block`, `groom_unblock`, `groom_stage`, `ask` | A card or Blocked by change is a move on an `open` story and is refused on a claimed one | tests/test_settle_stopped.py |
+| 6 Settling | settle_groom | `groom`, `groom_stage`, `groom_plans`, `ask` | Stage 0 of an oversized story is a Blocked by and card change on an `open` story, refused on a claimed one | tests/test_settle_stopped.py |
 | 7 Owner waits | cmd_owner | `add`, `close`, `close_key`, `items`, `open_items`, `mark_gone` | Stay the queue (moved to owner_queue.py by the upward stage 5); `add` for a story comes only from `move` | tests/test_owner_queue.py |
 | 7 Owner waits | drain_io | `queue`, `Io.queue_owner` | Call `move(..., "owner-waits")`; one open line per `kind:slug#N` stays | tests/test_owner_queue.py |
 | 7 Owner waits | settle_stopped | `answers`, `judge_answer`, `QUESTION_KEY` | The answer is the `owner-waits → settled` move | tests/test_settle_stopped.py |
@@ -250,7 +250,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `helpers.json`, `wip-last.json`, `update-fetch-attempt` | object, object, text | `pretool_guard`, `wip_save`, `session_check` | the same | 24 hours, none, none | No |
 | `auto-compact.json`, `auto-memory.json` | object | `cmd_install`, `health_chat` | `cmd_install` (uninstall), `health_chat`, `claude_settings` | none | Yes: uninstall then cannot tell what install set from what the owner set |
 | `marks/` | folder | `status_hint` | `status_hint` | `MARK_DAYS` 30, by `maintain_state` | No |
-| `headsdown/run.json`, `end`, `stop`, `groomed.json`, `report.md` | object, text | `cmd_headsdown`, `settle_groom`, `cmd_status` | the same | none | No: the run record is rebuilt from the run log |
+| `headsdown/run.json`, `end`, `stop`, `report.md` | object, text | `cmd_headsdown`, `cmd_status` | the same | none | No: the run record is rebuilt from the run log |
 | `runs/SLUG.json` | object | `run_lock` | `run_lock`, `maintain` | removed by `maintain` when its run is gone | No |
 | `land/land-REPO-N.log`, `*.lock` | text | `cmd_land` | `cmd_land`, `cmd_status` | 14 days, by `storage.prune` | No |
 | `wip-restore/` | folder | `wip` | `wip` | `STATE_SECONDS` 30 days | Yes: uncommitted work saved from a session |
@@ -296,7 +296,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 5 Files that hold saved work | findings, audit | `save`, `load`, the session path | `write` through the lock and the temp file; an unreadable ledger is set aside, not raised over | skills/audit/scripts/test_findings.py |
 | 6 Caches and markers | cmd_install, health_chat | `auto-memory.json`, `auto-compact.json` | `read` and `write`; uninstall refuses to guess when the record is set aside | tests/test_install.py |
 | 6 Caches and markers | pretool_guard, wip_save, session_check, status_hint | `helpers.json`, `wip-last.json`, `update-fetch-attempt`, `marks/` | `read` and `write` | tests/test_pretool_guard.py, tests/test_status_hint.py |
-| 6 Caches and markers | cmd_headsdown, settle_groom, cmd_status, run_lock | `headsdown/`, `runs/` | `read` and `write` | tests/test_headsdown.py, tests/test_run_lock.py |
+| 6 Caches and markers | cmd_headsdown, cmd_status, run_lock | `headsdown/`, `runs/` | `read` and `write` | tests/test_headsdown.py, tests/test_run_lock.py |
 | 6 Caches and markers | cmd_land | the land log and its lock | A `text` row with its 14 days | tests/test_land.py |
 | 7 Owner files and the limit | cmd_fleet, cmd_install | `repo-profiles.json`, `skills/` | `owner` rows; health names a file that cannot be read | tests/test_fleet_name_check.py |
 | 7 Owner files and the limit | adopt (folder) | the folder | Ask the owner to name its writer or remove it | tests/test_health_checks.py |
