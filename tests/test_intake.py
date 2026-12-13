@@ -19,43 +19,18 @@ from lib import backlog_setup, bug_intake, cmd_dispatch, cmd_owner, failure_log,
 from check_story_format import check_body  # noqa: E402
 
 
-def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: str = "claude-sonnet-5-5"):
-    """The desktop app's session files (under HOME/sessions) and the transcripts (under HOME/.claude/projects) of runs of scheduled task TASK. Run N, from FIRST,
-    starts N hours after 2026-11-20 00:00 UTC. TOKENS gives each run's tokens, None for a run with no transcript."""
-    app, projects = home / "sessions" / "a" / "b", home / ".claude" / "projects" / "p"
-    app.mkdir(parents=True, exist_ok=True)
-    projects.mkdir(parents=True, exist_ok=True)
-    for n, used in enumerate(tokens, first):
-        at, session = datetime(2026, 11, 20, tzinfo=timezone.utc) + timedelta(hours=n), f"{task}-{n}"
-        (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
-                                                              "completedTurns": 1}))
-        if used is not None:
-            transcript = projects / f"{session}.jsonl"
-            transcript.parent.mkdir(parents=True, exist_ok=True)
-            message = {"id": f"m-{session}", "model": model, "usage": {"input_tokens": used}}
-            entry = {"type": "assistant", "timestamp": "2026-11-20T00:00:00Z", "message": message}
-            with transcript.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry) + "\n")
-
-
-def _cap_spent():
-    """Every story the day's filed-story cap allows, filed today."""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(bug_intake.DAILY_CAP)}
-
-
 class TestSizeAndPriority(unittest.TestCase):
     def test_the_stated_lines_win_and_the_body_length_sizes_the_rest(self):
-        self.assertEqual("S", intake.size_of({"body": "Priority: P1. Size: S. Work type: Story."}))
-        self.assertEqual("P1", intake.priority_of({"body": "Priority: P1. Size: S."}))
-        self.assertEqual("XS", intake.size_of({"body": "short"}))
-        self.assertEqual("XL", intake.size_of({"body": "x" * 5000}))
-        self.assertEqual("P0", intake.priority_of({"title": "A leaked secret", "body": ""}))
-        self.assertEqual("P1", intake.priority_of({"title": "The run is broken", "body": ""}))
-        self.assertEqual("P2", intake.priority_of({"title": "Add a flag", "body": ""}))
-        self.assertEqual("P2", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}))  # #1867: the line wins over the word
-        self.assertEqual("P3", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P3. Size: S."}))  # #1867: the lowest line, with the word
-        self.assertEqual("P1", intake.priority_of({"title": "x", "body": "**Priority:** P1. Size: S."}))  # #1867: bold-marked line
+        for read, story, want in (
+                (intake.size_of, {"body": "Priority: P1. Size: S. Work type: Story."}, "S"), (intake.size_of, {"body": "short"}, "XS"),
+                (intake.size_of, {"body": "x" * 5000}, "XL"), (intake.priority_of, {"body": "Priority: P1. Size: S."}, "P1"),
+                (intake.priority_of, {"title": "A leaked secret", "body": ""}, "P0"), (intake.priority_of, {"title": "The run is broken", "body": ""}, "P1"),
+                (intake.priority_of, {"title": "Add a flag", "body": ""}, "P2"),  # #1867: the line wins over the word, the lowest line too, and a bold line reads
+                (intake.priority_of, {"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}, "P2"),
+                (intake.priority_of, {"title": "security", "body": "Given a security leak\n\nPriority: P3. Size: S."}, "P3"),
+                (intake.priority_of, {"title": "x", "body": "**Priority:** P1. Size: S."}, "P1")):
+            with self.subTest(story=story):
+                self.assertEqual(want, read(story))
 
 
 def _own_origin(case):
@@ -129,83 +104,65 @@ class TestFit(unittest.TestCase):
         self.assertEqual(0, code)
         fetch.assert_called_once_with("fork/OliverCode")
 
-    def test_a_path_not_on_origin_main_and_not_created_is_printed_with_the_ref_read(self):
-        _, _, clone = _origin_and_clone(self, ["a.py"])
-        _, lines = intake.fit("Files area: a.py, b.py, c.py, word\nCreates: c.py\n", "New", {}, clone)
-        self.assertEqual(2, len(lines))  # the missing path, then the modules beside the Creates line, with no map in this repo (#2450)
-        self.assertIn("names b.py", lines[0])
-        self.assertIn("origin/main", lines[0])
-        self.assertEqual("New: module a.py", lines[1])
-
-    def test_a_files_area_folder_prints_its_system_map_row(self):  # #2450
-        _, _, clone = _origin_and_clone(self, ["scripts/lib/intake.py"])
-        (clone / "docs").mkdir()
-        (clone / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts/lib | The engine |\n", encoding="utf-8")
-        _, lines = intake.fit("Files area: scripts/lib/intake.py\n", "New", {}, clone)
-        self.assertEqual(["New: SYSTEM-MAP | scripts/lib | The engine |"], lines)
-
-    def test_a_check_with_no_copy_of_the_branch_says_it_did_not_run(self):
-        empty = scratch_repo(temp_dir(self, resolve=True) / "empty", branch="main")
-        _, lines = intake.fit("Files area: a.py\n", "New", {}, empty)
-        self.assertEqual(1, len(lines))
-        self.assertIn("did not run", lines[0])
-
-    def test_files_area_keeps_dot_paths_reads_backticked_spaced_paths_and_plain_lists(self):  # #1680, #1748
-        with self.subTest("dot paths keep their dot"):
-            self.assertEqual([".env.example", ".github/workflows/ci.yml"],
-                             intake.files_area("Files area: .env.example, .github/workflows/ci.yml\n"))
-        with self.subTest("punctuation around a dot path is dropped"):
-            self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
-                             intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
-        with self.subTest("a backticked path with spaces is one entry"):
-            self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
-                             area := intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
-            self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
-            self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
-        with self.subTest("a line without backticks reads as a plain list"):
-            self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
-
-    def test_every_test_file_is_inside_the_area_and_an_unlisted_code_file_is_not(self):
-        """The rules ask for a test with every change, and a module's test often has another name (cmd_status.py is tested in
-        test_status.py) or covers a neighbour, so a test file never counts as scope creep. The weakened-test check still guards it."""
+    def test_files_area_reads_each_form_of_path_and_in_area_takes_the_listed_ones_and_every_test_file(self):  # #1680, #1748
+        spaced = "Operations Vault/01 - Skills/scripts/validate.sh"
+        for text, want in (("Files area: .env.example, .github/workflows/ci.yml\n", [".env.example", ".github/workflows/ci.yml"]),  # dot paths keep their dot
+                           ("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n", [".env.example", ".github/workflows/ci.yml", ".env"]),
+                           (f"Files area: `{spaced}`, README.md\n", [spaced, "README.md"]),  # a backticked path with spaces is one entry
+                           ("Files area: a.py, b/c.py; d.md\n", ["a.py", "b/c.py", "d.md"])):
+            with self.subTest(text=text):
+                self.assertEqual(want, intake.files_area(text))
+        # a test file never counts as scope creep: a module's test often has another name (cmd_status.py is tested in test_status.py) or covers a neighbour
+        # (the weakened-test check still guards it), and an unlisted code file is outside
         area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
-        for path in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
-                     "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py"):
-            self.assertTrue(intake.in_area(path, area), path)
-        for path in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"):
-            self.assertFalse(intake.in_area(path, area), path)
+        for path, held, want in ((spaced, [spaced, "README.md"], True), ("Operations Vault/other.sh", [spaced, "README.md"], False),
+                                 *((p, area, True) for p in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
+                                                             "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py")),
+                                 *((p, area, False) for p in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"))):
+            self.assertEqual(want, intake.in_area(path, held), path)
 
-    def test_a_dot_file_is_printed_with_its_dot_only_when_origin_main_lacks_it(self):  # #1680
-        for held, line in ((".env.example", []), ("env.example", ["names .env.example"])):
-            with self.subTest(held=held):
-                _, _, clone = _origin_and_clone(self, [held])
-                _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
-                self.assertEqual(len(line), len(lines))
-                for text in line:
-                    self.assertIn(text, lines[0])
+    def test_the_fit_check_prints_each_finding_with_the_ref_it_read(self):  # #1680, #1687, #2450
+        def cloned(files, then=lambda *_: None, origin=True):
+            def build(case):
+                if origin:
+                    made, seed, clone = _origin_and_clone(case, files)
+                    then(case, made, seed, clone)
+                    return clone
+                repo = scratch_repo(temp_dir(case, resolve=True) / "local", branch="main")  # no origin: the local branch is read
+                if files:
+                    _commit(repo, files, "local")
+                return repo
+            return build
 
-    def test_an_old_origin_copy_is_fetched_once_before_it_is_read(self):  # #1687
-        origin, seed, clone = _origin_and_clone(self, ["a.py"])
-        _commit(seed, ["new.py"], "new")
-        git(seed, "push", "-q", str(origin), "main")  # origin gained new.py; the clone's origin/main has not fetched it
-        self.assertNotEqual(0, git(clone, "cat-file", "-e", "origin/main:new.py", check=False).returncode)  # the clone has not fetched it
-        _, lines = intake.fit("Files area: new.py\n", "New", {}, clone)
-        self.assertEqual([], lines)
+        def mapped(case, origin, seed, clone):
+            (clone / "docs").mkdir()
+            (clone / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts/lib | The engine |\n", encoding="utf-8")
 
-    def test_a_failed_fetch_reads_the_last_copy_and_says_it_may_be_old(self):  # #1687
-        origin, _, clone = _origin_and_clone(self, ["a.py", "c.py"])
-        git(clone, "remote", "set-url", "origin", str(origin.parent / "gone.git"))
-        _, lines = intake.fit("Files area: c.py\n", "New", {}, clone)
-        self.assertEqual(1, len(lines))
-        self.assertIn("may be old", lines[0])
+        def pushed(case, origin, seed, clone):  # origin gained new.py; the clone's origin/main has not fetched it
+            _commit(seed, ["new.py"], "new")
+            git(seed, "push", "-q", str(origin), "main")
+            case.assertNotEqual(0, git(clone, "cat-file", "-e", "origin/main:new.py", check=False).returncode)
 
-    def test_no_origin_copy_reads_the_local_branch_of_that_name(self):  # #1687
-        repo = scratch_repo(temp_dir(self, resolve=True) / "local", branch="main")
-        _commit(repo, ["a.py"], "local")
-        _, lines = intake.fit("Files area: a.py, b.py\n", "New", {}, repo)
-        self.assertEqual(1, len(lines))
-        self.assertIn("names b.py", lines[0])
-        self.assertIn("not on main", lines[0])
+        def gone(case, origin, seed, clone):
+            git(clone, "remote", "set-url", "origin", str(origin.parent / "gone.git"))
+
+        for name, build, body, want in (
+                ("a path not on origin main and not created, then the modules beside the Creates line", cloned(["a.py"]),
+                 "Files area: a.py, b.py, c.py, word\nCreates: c.py\n", [("names b.py", "origin/main"), ("New: module a.py",)]),
+                ("a folder's system map row", cloned(["scripts/lib/intake.py"], mapped), "Files area: scripts/lib/intake.py\n",
+                 [("New: SYSTEM-MAP | scripts/lib | The engine |",)]),
+                ("a dot file the origin holds", cloned([".env.example"]), "Files area: .env.example\n", []),
+                ("a dot file the origin holds without its dot", cloned(["env.example"]), "Files area: .env.example\n", [("names .env.example",)]),
+                ("an old origin copy is fetched before it is read", cloned(["a.py"], pushed), "Files area: new.py\n", []),
+                ("a failed fetch reads the last copy and says so", cloned(["a.py", "c.py"], gone), "Files area: c.py\n", [("may be old",)]),
+                ("no origin copy reads the local branch", cloned(["a.py"], origin=False), "Files area: a.py, b.py\n", [("names b.py", "not on main")]),
+                ("no copy of the branch", cloned([], origin=False), "Files area: a.py\n", [("did not run",)])):
+            with self.subTest(name):
+                _, lines = intake.fit(body, "New", {}, build(self))
+                self.assertEqual(len(want), len(lines), lines)
+                for line, parts in zip(lines, want):
+                    for part in parts:
+                        self.assertIn(part, line)
 
     def test_an_engine_branch_reads_origins_copy_of_that_branch(self):  # #1687
         origin, seed, clone = _origin_and_clone(self, ["a.py"])
@@ -240,12 +197,10 @@ class TestRepeatedBlockers(unittest.TestCase):
         gh.assert_not_called()
         self.assertFalse((self.home / "blocker-seen.json").exists())
 
-    def test_a_repeat_whose_latest_block_is_a_day_old_is_quiet(self):
+    def test_a_repeat_a_day_old_or_from_a_guard_the_tree_no_longer_has_is_quiet(self):
         old = (datetime.now(timezone.utc) - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ")  # just past the 24-hour cutoff, so a moved cutoff fails
-        self.assertEqual([], intake.repeated_blockers({("gate 4", "land interrupted"): [old] * 8}))
-
-    def test_a_refusal_from_a_guard_the_tree_no_longer_has_is_not_reported(self):
-        self.assertEqual([], intake.repeated_blockers({("gone_guard", "x"): ["t1", "t2", "t3"]}))
+        for repeats in ({("gate 4", "land interrupted"): [old] * 8}, {("gone_guard", "x"): ["t1", "t2", "t3"]}):
+            self.assertEqual([], intake.repeated_blockers(repeats))
 
 
 BODY = ("Title: Fix the crash\n**As the owner**, I want the crash fixed, so that drain goes on.\n\n```gherkin\nFeature: x\n  Scenario: y\n    Given a\n    When b\n    Then c\n```\n\n"
@@ -289,11 +244,14 @@ class TestBugIntake(unittest.TestCase):
         with mock.patch.object(bug_intake, "file_story", side_effect=lambda slug, root, t, b, gh, **_: self.bodies.append(b) or 77):
             return bug_intake.bugs(root, gh=gh or self.gh, read=read, say=say)
 
-    def test_a_user_install_reads_and_files_nothing_for_an_olivercode_checkout(self):  # #1596
+    def test_a_user_install_reads_and_files_nothing_for_an_olivercode_checkout_or_a_bug_saved_for_it(self):  # #1596
         self.settings.write_text("{}")
         self.stop("Close refused: no commit")
         for root in (intake.OC_ROOT, Path(".")):
             self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=root))
+        held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
+        self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
         self.assertEqual(([], [], []), (self.prompts, self.bodies, self.calls))
 
     def test_a_user_install_files_its_own_repos_faults_and_none_of_olivercodes(self):  # #1596
@@ -313,13 +271,6 @@ class TestBugIntake(unittest.TestCase):
         self.stop("Close refused: the repo's own script failed", repo=app.name)
         self.assertEqual(1, self.run_bugs("BUG\n" + BODY, root=app))
 
-    def test_a_user_install_holds_a_bug_saved_for_olivercode(self):  # #1596
-        self.settings.write_text("{}")
-        held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
-        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
-        self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
-        self.assertEqual([], self.bodies)
-
     def test_a_crash_a_fatal_stop_or_a_refused_close_is_a_candidate_and_three_stories_refused_for_one_kind_are_one(self):
         rows = [{"stage": "stopped", "reason": r} for r in ("Drain blocked: the worker crashed with ValueError()", "Drain blocked: the landing queue crashed with x.",
                                                             "Close refused: no commit", "Drain blocked: The model finished, but nothing checked the result.")]
@@ -331,14 +282,11 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(5, len(found))
         self.assertIn("- story-3: Landing refused: weakened-test", found[-1]["text"])
 
-    def test_candidates_that_differ_in_hex_numbers_or_worktree_paths_share_a_signature(self):
-        a = intake.signature("drain", "crash 12 at /x/_worktrees/oc-1/f.py in deadbeef01")
-        b = intake.signature("drain", "crash 345 at /y/_worktrees.noindex/oc-9/f.py in cafebabe99")
-        self.assertEqual(a, b)
-
-    def test_a_hook_crash_row_is_a_bug_candidate(self):
+    def test_a_hook_crash_row_is_a_candidate_and_candidates_that_differ_in_hex_numbers_or_worktree_paths_share_a_signature(self):
         failure_log.record("hook-crash", "guard: ValueError()", "r")
         self.assertEqual(1, len(bug_intake.hook_candidates()))
+        self.assertEqual(intake.signature("drain", "crash 12 at /x/_worktrees/oc-1/f.py in deadbeef01"),
+                         intake.signature("drain", "crash 345 at /y/_worktrees.noindex/oc-9/f.py in cafebabe99"))
 
     def test_a_bug_is_filed_once_and_its_signature_is_never_read_again(self):
         self.prime()  # makes bug-seen.json, so older rows are not read
@@ -427,10 +375,19 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(77, saved["held"]["story"])
         self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
 
-    def test_not_a_bug_is_recorded_and_files_nothing(self):
-        self.prime()
-        self.assertEqual(0, self.run_bugs("NOT A BUG\nIt is a feature."))
-        self.assertEqual("not a bug", json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]["verdict"])
+    def test_a_verdict_is_recorded_and_read_once_and_a_reply_with_none_is_read_again(self):  # #1483
+        self.run_bugs("")  # makes bug-seen.json, so the failures below are new
+        for reply, recorded in (("NOT A BUG\nIt is a feature.", "not a bug"), ("I could not tell from the files I read.", None)):
+            with self.subTest(reply=reply):
+                reason = f"Close refused: {reply[:3]}"
+                self.stop(reason)
+                for read in (1, 0 if recorded else 1):
+                    before = len(self.prompts)
+                    self.assertEqual(0, self.run_bugs(reply))
+                    self.assertEqual(read, len(self.prompts) - before)
+                seen = json.loads((self.home / "bug-seen.json").read_text())["seen"].get(intake.signature("drain", reason), {})
+                self.assertEqual(recorded, seen.get("verdict"))
+                self.assertEqual([], self.bodies)
 
     def test_each_answer_is_read_on_the_first_line_or_after_one_line_of_note(self):  # #1477
         for text, answer in (("BUG\nx", "bug"), ("Checked.\n**REGRESSION**\nx", "regression"), ("Checked.\nCOVERED #12\nx", "covered #12"),
@@ -487,13 +444,6 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn('the story fails the format check (Scenario "y" lacks Then)', line)
         self.assertIn("Root cause: scripts/lib/a.py:1", line)
 
-    def test_an_unjudged_reply_is_not_recorded_and_the_next_run_reads_it_again(self):  # #1483
-        self.prime()
-        self.assertEqual(0, self.run_bugs("I could not tell from the files I read."))
-        self.assertNotIn(intake.signature("drain", "Close refused: no commit"), json.loads((self.home / "bug-seen.json").read_text())["seen"])
-        self.run_bugs("NOT A BUG\nIt is a feature.")
-        self.assertEqual(2, len(self.prompts))
-
     def test_a_red_ci_run_carries_the_end_of_the_failing_job_log(self):  # #1483
         log = "\n".join([*(f"line {i}" for i in range(1, 100)), f"line 100 {Path.home()}/work/a.py mail builder@example.com"]) + "\n"
         replies = {"runs?": {"workflow_runs": [{"id": 9, "conclusion": "failure", "created_at": "2999-01-01T00:00:00Z", "html_url": "u"}]},
@@ -544,46 +494,35 @@ class TestBugIntake(unittest.TestCase):
         for who in ("CONTRIBUTOR", "NONE"):
             self.assertNotIn(f"title of {who}", task)
 
-    def test_a_filed_story_that_is_open_counts_as_open_whoever_wrote_it(self):  # #1630
-        reason = "Close refused: no commit"
-        entry = {"verdict": "bug", "story": 30, "at": "2998-01-01T00:00:00Z"}
-        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
-        self.stop(reason)
-        self.run_bugs("", opened=[{"number": 30, "title": "t", "author_association": "NONE"}])
-        self.assertEqual([], self.calls)
-        reopened = {"verdict": "bug", "story": 31, "repo": str(intake.OC_ROOT), "at": "2998-01-01T00:00:00Z"}
-        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
-        closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
-        with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):  # a story filed in OliverCode's origin reopens there (#1867)
-            self.run_bugs("", gh=lambda args: closed if args == ["repos/me/oc/issues/31"] else self.gh(args))
-        self.assertEqual([["-X", "PATCH", "repos/me/oc/issues/31", "-f", "state=open"]], [c for c in self.calls if "PATCH" in c])
-        self.assertIn("repos/me/oc/issues/31/comments", [c[2] for c in self.calls if "POST" in c])
-        # a closed story reopens only for a failure after its closed_at; the one from before the fix stays closed (#1888)
-        later = "Close refused: later"
-        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
-        self.stop(later)  # at 2999-01-01
-        for closed_stamp, reopens in (("2999-06-01T00:00:00Z", False), ("2998-06-01T00:00:00Z", True)):
-            self.calls.clear()
-            stamped = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": closed_stamp}), stderr="")
-            self.run_bugs("", gh=lambda args, s=stamped: s if args == ["repos/o/r/issues/32"] else self.gh(args))
-            self.assertEqual(reopens, any("PATCH" in c for c in self.calls), closed_stamp)
-        # a refused reopen posts no comment and keeps the entry's at, so the next run tries the reopen again (#2464)
-        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
-        stamped = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
-        refused, tried = mock.Mock(returncode=1, stdout="", stderr=""), []
+    def test_a_recurrence_reopens_a_story_closed_before_it_and_leaves_an_open_one_or_a_later_close(self):  # #1630, #1867, #1888, #2464
+        far, near = "2999-01-01T00:00:00Z", "2998-01-01T00:00:00Z"  # the failure's time, and the time kept on the entry
+        refused = mock.Mock(returncode=1, stdout="", stderr="")
+        # story, its entry's own fields, the open issues read, when it closed, whether GitHub refuses the reopen, and whether the failure tries to reopen it
+        for story, own, opened, closed, refuse, tries in (
+                (30, {}, [{"number": 30, "title": "t", "author_association": "NONE"}], "", False, False),  # open counts as open whoever wrote it
+                (31, {"repo": str(intake.OC_ROOT)}, [], "2998-06-01T00:00:00Z", False, True),  # filed in OliverCode's origin, so it reopens there
+                (32, {}, [], "2999-06-01T00:00:00Z", False, False),  # a failure from before the close is the one the story fixed
+                (33, {}, [], "2998-06-01T00:00:00Z", False, True),
+                (34, {}, [], "2998-06-01T00:00:00Z", True, True)):  # a refused reopen posts no comment and keeps the entry's at, so the next run tries again
+            with self.subTest(story=story), mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):
+                mine, reason, sent = "me/oc" if own else "o/r", f"Close refused: {story}", []
 
-        def gh(args):
-            if args == ["repos/o/r/issues/32"]:
-                return stamped
-            if "PATCH" in args:
-                tried.append(args)
-                return refused
-            return self.gh(args)
-        self.calls.clear()
-        self.run_bugs("", gh=gh)
-        self.assertEqual(1, len(tried))
-        self.assertEqual([], [c for c in self.calls if "POST" in c])
-        self.assertEqual("2998-01-01T00:00:00Z", json.loads(bug_intake.seen_path().read_text())["seen"][intake.signature("drain", later)]["at"])
+                def gh(args):
+                    if args == [f"repos/{mine}/issues/{story}"]:
+                        return mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": closed}), stderr="")
+                    if "PATCH" in args:
+                        sent.append(args)
+                    return refused if "PATCH" in args and refuse else self.gh(args)
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)
+                self.stop(reason)
+                key = intake.signature("drain", reason)
+                bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {key: {"verdict": "bug", "story": story, "at": near, **own}}}))
+                self.calls.clear()
+                self.run_bugs("", opened=opened, gh=gh)
+                reopened = tries and not refuse
+                self.assertEqual([["-X", "PATCH", f"repos/{mine}/issues/{story}", "-f", "state=open"]] * tries, sent)
+                self.assertEqual([f"repos/{mine}/issues/{story}/comments"] * reopened, [c[2] for c in self.calls if "POST" in c])
+                self.assertEqual(far if reopened else near, json.loads(bug_intake.seen_path().read_text())["seen"][key]["at"])
 
     def test_a_pull_request_run_is_skipped_and_the_older_runs_are_judged(self):  # #1630
         def failed(rows, runs):
@@ -640,31 +579,25 @@ class TestCountedValidations(unittest.TestCase):
     """Which drain validations the run log counts, the figures the test run comparison of slowdowns.py reads."""
 
     @staticmethod
-    def drain(n, seconds, repo="r"):
+    def drain(n, seconds, repo="r", **extra):
         """A drain build's validating row and its landing row, whose seconds are the validation's."""
-        return [{"story": f"story-{n}", "repo": repo, "stage": "validating"},
-                {"story": f"story-{n}", "repo": repo, "stage": "landing", "seconds": seconds}]
+        return [{"story": f"story-{n}", "repo": repo, "stage": "validating", **extra}, {"story": f"story-{n}", "repo": repo, "stage": "landing", "seconds": seconds, **extra}]
 
-    @staticmethod
-    def reader(n, slug="o/r"):
-        return {"story": f"story-{n}-review", "slug": slug, "round": 1}
-
-    def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count
-        self.assertEqual([400], slowdowns.counted_validations(self.drain(1, 400), "r", "o/r"))
-        with_reader = [self.drain(1, 0)[0], self.reader(1), self.drain(1, 0)[1]]
-        self.assertEqual([], slowdowns.counted_validations(with_reader, "r", "o/r"))
-        other_slug = [self.drain(1, 0)[0], self.reader(1, slug="o/other"), self.drain(1, 400)[1]]
-        self.assertEqual([400], slowdowns.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
-        crossed = [{"story": "story-1", "repo": "r", "stage": "validating"}, {"story": "story-2", "repo": "r", "stage": "validating"},
-                   {"story": "story-2", "repo": "r", "stage": "landing", "seconds": 401}, {"story": "story-1", "repo": "r", "stage": "landing", "seconds": 400}]
-        self.assertEqual([401], slowdowns.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
-        chat = [{"story": "story-3", "repo": "r", "stage": "validating", "runner": "thread"}, {"story": "story-3", "repo": "r", "stage": "landing", "seconds": 900, "runner": "thread"}]
-        self.assertEqual([], slowdowns.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
-        self.assertEqual([], slowdowns.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
-
-    def test_a_timed_count_gives_each_runs_seconds_with_its_landing_time(self):  # #1691
+    def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count, #1691
+        reader = lambda n, slug="o/r": {"story": f"story-{n}-review", "slug": slug, "round": 1}
+        first, last = self.drain(1, 400)
+        for name, rows, want in (
+                ("the landing's seconds", self.drain(1, 400), [400]),
+                ("a reader between", [first, reader(1), last], []),
+                ("a reader of another repo is not this one's", [first, reader(1, "o/other"), last], [400]),
+                ("story 2 landed between story 1's rows", [first, *self.drain(2, 401), last], [401]),
+                ("a chat build is not measured", self.drain(3, 900, runner="thread"), []),
+                ("another repo's rows", self.drain(1, 400, repo="other"), [])):
+            with self.subTest(name):
+                self.assertEqual(want, slowdowns.counted_validations(rows, "r", "o/r"))
         rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
         self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], slowdowns.counted_validations(rows, "r", "o/r", timed=True))
+
 
 class TestOwnRepoOnly(unittest.TestCase):
     """Bug intake sends an issue or a comment only to the repo its checkout comes from and the account can push to (#1744)."""
@@ -696,33 +629,24 @@ class TestOwnRepoOnly(unittest.TestCase):
         read.assert_not_called()
         return filed, err.getvalue(), [c for c in self.calls if "POST" in c or "PATCH" in c]
 
-    def nothing_sent(self, *said, may=access):
-        filed, err, sent = self.bugs(may)
-        self.assertEqual((0, [], 1), (filed, sent, len(err.splitlines())), err)
-        for part in said:
-            self.assertIn(part, err)
-        self.assertFalse(bug_intake.seen_path().exists())  # nothing is recorded as read
-
-    def test_a_fork_set_as_maintainer_sends_nothing_and_names_the_config_and_the_command(self):
-        self.origin("git@github.com:me/r.git")
-        self.nothing_sent(str(self.config), "`olivercode backlog-setup --apply`", "me/r")
-        self.assertEqual([], self.calls)
-
-    def test_a_copied_config_or_a_folder_with_no_origin_sends_nothing_and_says_why(self):
-        self.nothing_sent("has no origin")
-        self.origin("https://github.com/me/other.git")
-        self.nothing_sent("origin is me/other, not o/r")
-        self.assertEqual([], self.calls)
-
-    def test_a_clone_of_a_repo_the_account_cannot_push_to_sends_nothing(self):
-        self.origin("https://github.com/o/r.git")
-        self.nothing_sent("cannot push to o/r", "point origin at your own repo", may=lambda args: access(args, push=False))
-
-    def test_an_unread_access_sends_and_records_nothing(self):
-        self.origin("https://github.com/o/r.git")
-        failed = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502") if access(args) else None
-        self.nothing_sent("push access to o/r could not be read: HTTP 502", may=failed)
-        self.assertEqual([["repos/o/r"]], self.calls)
+    def test_a_fork_a_copied_config_a_repo_without_push_access_or_an_unread_access_sends_and_records_nothing(self):
+        config = str(self.config)
+        unread = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502") if access(args) else None
+        for origin, said, may, read in (
+                ("git@github.com:me/r.git", (config, "`olivercode backlog-setup --apply`", "me/r"), access, []),  # a fork set as maintainer
+                (None, ("has no origin",), access, []), ("https://github.com/me/other.git", ("origin is me/other, not o/r",), access, []),
+                ("https://github.com/o/r.git", ("cannot push to o/r", "point origin at your own repo"), lambda args: access(args, push=False), [["repos/o/r"]]),
+                ("https://github.com/o/r.git", ("push access to o/r could not be read: HTTP 502",), unread, [["repos/o/r"]])):
+            with self.subTest(origin=origin, said=said):
+                git(self.root, "remote", "remove", "origin", check=False)
+                if origin:
+                    git(self.root, "remote", "add", "origin", origin)
+                self.calls.clear()
+                filed, err, sent = self.bugs(may)
+                self.assertEqual((0, [], 1, read), (filed, sent, len(err.splitlines()), self.calls), err)
+                for part in said:
+                    self.assertIn(part, err)
+                self.assertFalse(bug_intake.seen_path().exists())  # nothing is recorded as read
 
     def test_the_users_own_repo_files_after_one_read_of_its_access(self):
         self.origin("ssh://github.com/O/R.git")
@@ -868,18 +792,21 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.assertEqual([], self.posted("repos/o/r/issues"))
         self.assertIn("Open story #12 covers it. Story 12 caches it.", self.lines()[0])
 
-    def test_an_explained_rise_makes_no_story_and_no_line_and_keeps_the_reason(self):
-        self.keep()
-        self.assertEqual(0, self.bugs("NOT A BUG\nThe computer was busier."))
-        self.assertEqual(([], []), (self.calls, self.lines()))
-        self.assertEqual(("not a bug", "The computer was busier."), (self.seen()[self.SIG]["verdict"], self.seen()[self.SIG]["reason"]))
+    def test_an_explained_rise_of_a_repo_or_a_task_makes_no_story_and_no_line_and_keeps_the_reason(self):  # #1696
+        for load, sig, reason in ((self.keep, self.SIG, "The computer was busier."), (self.task, self.TASK_SIG, "The recent runs found more tickets.")):
+            with self.subTest(sig=sig):
+                load()
+                self.assertEqual(0, self.bugs(f"NOT A BUG\n{reason}"))
+                self.assertEqual(([], []), (self.calls, self.lines()))
+                self.assertEqual(("not a bug", reason), (self.seen()[sig]["verdict"], self.seen()[sig]["reason"]))
 
     def test_a_regression_that_cannot_be_filed_still_reaches_the_owner_with_the_fix_and_why(self):
         def missing_epic():
             del self.cfg["errorEpic"]
 
         def limit_spent():
-            seen = _cap_spent()
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")  # every story the day's cap allows, filed today
+            seen = {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(bug_intake.DAILY_CAP)}
             bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
 
         cases = ((missing_epic, FIX, f"add the errorEpic key, set to an epic's issue number, to {self.root / 'docs/backlog-config.local.json'}"),
@@ -955,7 +882,6 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.bugs()
         self.assertEqual((2, 1), (len(self.prompts), len(self.lines())))
 
-
     def test_a_later_reading_with_no_story_keeps_the_earlier_one_on_record(self):  # #1718
         self.keep()
         self.bugs()
@@ -987,7 +913,16 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def task(self, tokens=(1000,) * 30 + (2000,) * 10, first: int = 0, skill: str | None = "Count the open tickets {daily}."):
         """Runs of scheduled task `nightly` in this test's own home, with its SKILL.md unless SKILL is None."""
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions")}))
-        scheduled_runs(self.home, "nightly", list(tokens), first=first, model="claude-opus-5-5")
+        app, projects = self.home / "sessions" / "a" / "b", self.home / ".claude" / "projects" / "p"  # the desktop app's session files, and the transcripts
+        for folder in (app, projects):
+            folder.mkdir(parents=True, exist_ok=True)
+        for n, used in enumerate(tokens, first):  # run N starts N hours after START
+            session = f"nightly-{n}"
+            created = int((self.START + timedelta(hours=n)).timestamp() * 1000)
+            (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": "nightly", "cliSessionId": session, "createdAt": created, "completedTurns": 1}))
+            message = {"id": f"m-{session}", "model": "claude-opus-5-5", "usage": {"input_tokens": used}}
+            with (projects / f"{session}.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z", "message": message}) + "\n")
         path = self.home / ".claude" / "scheduled-tasks" / "nightly" / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)  # a task whose folder is gone is not read, so the folder stays when only its SKILL.md is missing
         if skill:
@@ -1010,12 +945,6 @@ class TestSlowdowns(unittest.TestCase):  # #1695
                                      "names no repo to file under. Proposed fix: its instructions list every ticket twice, so list them once."]),
                          ((self.calls, self.queued), self.lines()))
         self.assertTrue(cmd_owner.open_items()[0]["slowdown"])
-
-    def test_an_explained_task_rise_makes_no_line_and_keeps_the_reason(self):  # #1696
-        self.task()
-        self.bugs("NOT A BUG\nThe recent runs found more tickets.")
-        self.assertEqual(([], []), (self.calls, self.lines()))
-        self.assertEqual("The recent runs found more tickets.", self.seen()[self.TASK_SIG]["reason"])
 
     def test_a_task_rise_is_read_once_for_every_repo(self):  # #1696
         self.task()
