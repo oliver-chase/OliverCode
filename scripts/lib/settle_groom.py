@@ -117,18 +117,23 @@ PLAN_COLUMNS = {"stage": ("stage",), "file": ("file", "module", "entry"), "funct
 
 
 def plan_stages(body: str) -> dict[int, list[dict]]:
-    """The stages of a closed stage 0's table: its rows by the number each row's Stage cell starts with, each row a dict of
-    file, function, change and test. {} when the body holds no table with Stage, File and Change columns, or a row is short."""
-    rows, cols = [], None
+    """The stages of a closed stage 0's table: its rows by the number each row's Stage cell starts with, or, in a table with no
+    Stage column, the nearest "Stage N" heading above it. Each row is a dict of file, function, change and test. {} when the body
+    holds no table with File and Change columns under such a stage, or a row is short."""
+    rows, cols, heading = [], None, ""
     for line in body.splitlines():
+        if found := re.match(r"#+\s*Stage\s+(\d+)", line.strip(), re.I):
+            heading = found.group(1)
         cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
         if not cells or set("".join(cells)) <= set("-: "):
             continue
         heads = {key: next((i for i, c in enumerate(cells) if c.lower() in names), None) for key, names in PLAN_COLUMNS.items()}
-        if heads["stage"] is not None and heads["change"] is not None and heads["file"] is not None:
+        if heads["change"] is not None and heads["file"] is not None and (heads["stage"] is not None or heading):
             cols = heads
         elif cols and len(cells) > max(i for i in cols.values() if i is not None):
             rows.append({key: cells[i] if i is not None else "" for key, i in cols.items()})
+            if cols["stage"] is None:
+                rows[-1]["stage"] = heading
     stages: dict[int, list[dict]] = {}
     for row in rows:
         number = re.match(r"\d+", row["stage"])

@@ -318,7 +318,7 @@ class CloseEpics(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp()).resolve()  # OC_ROOT is a resolved path too
         self.addCleanup(shutil.rmtree, self.home, True)
         self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
-        self.issues, self.subs, self.comments, self.calls, self.refuse = {}, {}, {}, [], None
+        self.issues, self.subs, self.comments, self.calls, self.refuse, self.stage0 = {}, {}, {}, [], None, None
         self.push = True
         own_origin(self)
 
@@ -341,8 +341,8 @@ class CloseEpics(unittest.TestCase):
                 done = sum(reason != "open" for _, reason in self.subs[n])
                 rows.append({**issue, "sub_issues_summary": {"total": len(self.subs[n]), "completed": done}})
         elif "/sub_issues" in path:
-            rows = [{"number": n, "state": "open" if reason == "open" else "closed", "state_reason": None if reason == "open" else reason}
-                    for n, reason in self.subs[number]]
+            rows = [{"number": n, "title": f"Stage 0 of #{number}: x" if n == self.stage0 else "x", "state": "open" if reason == "open" else "closed",
+                     "state_reason": None if reason == "open" else reason} for n, reason in self.subs[number]]
         elif "--slurp" in args:
             return subprocess.CompletedProcess([], 0, json.dumps([self.comments.get(number, [])]), "")
         elif ".body" in args:
@@ -459,6 +459,14 @@ class CloseEpics(unittest.TestCase):
                                         {"number": 4, "state_reason": "completed", "repository_url": "https://api.github.com/repos/o/r"}])
         self.assertIn("- #3 of another repo: closed", text)
         self.assertIn("- #4: closed", text)
+
+    def test_an_epic_whose_only_closed_sub_issue_is_a_stage_0_stays_open(self):
+        self.stage0 = 7
+        self.issue(5, [(7, "completed")])
+        self.assertEqual(([], ""), self.check()[::2])
+        self.assertEqual([], self.writes())
+        self.issue(5, [(7, "completed"), (8, "completed")])
+        self.assertEqual([5], self.check()[0])
 
     def test_an_unfinished_epic_stays_open(self):
         self.issue(1)

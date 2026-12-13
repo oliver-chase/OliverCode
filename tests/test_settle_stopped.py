@@ -611,6 +611,12 @@ class TestGroom(unittest.TestCase):
             self.groom(io)
         self.assertEqual(2, len(filed))
 
+    def test_a_table_under_stage_headings_with_no_stage_column_files_each_stage(self):  # #3115
+        stages = settle_groom.plan_stages("## Stage 1\n| File | Function | Change | Test |\n|---|---|---|---|\n| a.py | f | one | t.py |\n"
+                                          "## Stage 2: docs\n| File | Change |\n|---|---|\n| b.py | two |")
+        self.assertEqual({1: ["a.py"], 2: ["b.py"]}, {k: [r["file"] for r in v] for k, v in stages.items()})
+        self.assertEqual({}, settle_groom.plan_stages("| File | Change |\n|---|---|\n| b.py | two |"))
+
     def test_a_closed_plan_with_no_readable_table_queues_one_owner_line_and_files_nothing(self):  # #3079
         self.plan("No table here.")
         io = GroomIo(_drain_case.issue(7, "Priority: P1."))

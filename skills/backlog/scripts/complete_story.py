@@ -62,7 +62,7 @@ def fetch(repo, story, runner):
 def sub_issues(repo, story, runner):
     """The story's sub-issues, read through REST: empty for a story that is no epic. Raises RuntimeError on a failed read."""
     text = call(runner, ["--paginate", f"repos/{repo}/issues/{story}/sub_issues?per_page=100", "--jq",
-                         ".[] | {number, state, state_reason, repository_url}"])
+                         ".[] | {number, title, state, state_reason, repository_url}"])
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
@@ -79,8 +79,15 @@ def log_landed_builder(story, root, config, runner=gh_api):
                             "--files", str(len(files)), "--result", "Landed; entry written by the close"], runner=runner, out=quiet, err=quiet) == 0
 
 
+def only_stage_zero(subs):
+    """True when every sub-issue is a stage 0, whose later stages are not filed yet."""
+    return all(re.match(r"Stage 0 of #\d+:", s.get("title") or "") for s in subs)
+
+
 def epic_refusal(subs, evidence):
     """Why closed sub-issues do not close an epic that has no builder entry, or None when they do."""
+    if only_stage_zero(subs):
+        return "its only sub-issue is a stage 0, and its stages are not filed yet"
     if not any(s["state_reason"] == "completed" for s in subs):
         return "it has no builder entry and no sub-issue closed as completed"
     unnamed = [f"#{s['number']}" for s in subs if s["state_reason"] != "completed" and not re.search(rf"#{s['number']}(?!\d)", evidence)]
@@ -370,6 +377,8 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                 subs = sub_issues(repo, number, runner)
                 if not subs or any(s["state"] != "closed" for s in subs):
                     continue
+                if only_stage_zero(subs):
+                    continue  # not judged: the stages filed from its table add sub-issues, and a later pass looks again
                 judged.add(number)
                 if not any(s["state_reason"] == "completed" for s in subs):
                     print(f"complete_story: {name} stays open: no sub-issue closed as completed", file=err)
