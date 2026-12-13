@@ -65,9 +65,12 @@ run_bloat_check() {
 }
 
 run_code_quality() {
-  # Code quality in one repo (default: this one): Python syntax errors and hardcoded
-  # reads of git's main branch.
-  python3 "${SCRIPT_DIR}/lib/repo_checks.py" quality "${1:-$REPO_ROOT}"
+  # Code quality in one repo (default: this one): Python syntax errors, hardcoded reads of
+  # git's main branch, and imports that point up a layer (a repo with no docs/LAYERS.json skips that).
+  local rc=0
+  python3 "${SCRIPT_DIR}/lib/repo_checks.py" quality "${1:-$REPO_ROOT}" || rc=1
+  python3 "${SCRIPT_DIR}/lib/layer_check.py" "${1:-$REPO_ROOT}" || rc=1
+  return "$rc"
 }
 
 run_smoke_tests() {
