@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, saved_state, usage_sessions
+from lib import cmd_dispatch, failure_log, figures, intake, local_config, saved_state, status_rows, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -56,7 +56,7 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
         if isinstance(value, dict) and isinstance(before, dict):
             return value if sum(value.values()) >= sum(before.values()) else before
         return value if not isinstance(value, (int, float)) or value >= before else before
-    rows = status.kept_rows() if rows is None else rows
+    rows = status_rows.kept_rows() if rows is None else rows
     start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
     end = start + 86400
     mine = [r for r in rows if start <= figures.epoch(r.get("at")) < end]
@@ -129,7 +129,7 @@ def command_report(argv: list[str]) -> int:
                 saved[day] = save_day(day)
         lines += ["", f"## {day}", *day_lines(saved.get(day))]
     if explicit:  # --days N also answers the window's speed and cost, per tracked repo
-        slugs = list(dict.fromkeys(r["slug"] for r in status.kept_rows() if r.get("slug")))
+        slugs = list(dict.fromkeys(r["slug"] for r in status_rows.kept_rows() if r.get("slug")))
         for slug in slugs:
             lines += ["", f"## {slug}", *speed_lines(slug, days, now)]
     print("\n".join(lines))
@@ -138,7 +138,7 @@ def command_report(argv: list[str]) -> int:
 
 def speed_lines(repo: str, days: int, now: float) -> list[str]:
     name = repo.rsplit("/", 1)[-1].lower()
-    every = status.kept_rows()
+    every = status_rows.kept_rows()
     slugs = [str(r["slug"]) for r in every if r.get("slug")
              and name in (str(r.get("repo")).lower(), r["slug"].rsplit("/", 1)[-1].lower())]
     slug = slugs[-1] if slugs else repo

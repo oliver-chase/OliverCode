@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues
+from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
 from lib.board_api import epic_of, file_story
 from lib.local_config import OC_ROOT, backlog_config
 
@@ -325,9 +325,8 @@ def story_card(cfg: dict) -> dict:
 
 
 def public_text(text: str, limit: int) -> str:
-    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and cmd_status.safe leaves out email addresses and secrets."""
-    from lib import cmd_status
-    return cmd_status.safe(HOME_FOLDER.sub("~", text.replace(str(Path.home()), "~")), limit)
+    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and status_rows.safe leaves out email addresses and secrets."""
+    return status_rows.safe(HOME_FOLDER.sub("~", text.replace(str(Path.home()), "~")), limit)
 
 
 def covering_base(line: str, issues: list[dict]) -> list[int]:

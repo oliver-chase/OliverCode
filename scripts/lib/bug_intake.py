@@ -13,6 +13,7 @@ from lib.slowdowns import (
 )
 from lib.board_api import epic_of, file_story, gh_api, refused
 from lib.intake import api_json, engine_checkout, failed_ci_run, public_text, signature
+from lib.status_rows import safe
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, is_maintainer, setting
 
 
@@ -195,7 +196,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     A slow test run is one such rise, so the slowdown rule of slowdowns.py is the only one that says validation is slower than usual. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
     from check_story_format import check_body, home_for  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
-    from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
     maintainer = is_maintainer()
     if not maintainer and engine_checkout(root):
         return 0
@@ -265,7 +265,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         entry = {"verdict": verdict_word(answer), "at": c["at"], "then": then, "now": latest, "reason": rest}
         created = False
         stated = CAUSE.search(rest)
-        fix = cmd_status.safe(stated[1] if stated else rest or "none given", 400)
+        fix = safe(stated[1] if stated else rest or "none given", 400)
         if "task" in series:
             if answer != "not a bug":
                 queue_slowdown(slug, series, then, latest, f"No story was filed, since a task names no repo to file under. Proposed fix: {fix}")
@@ -275,7 +275,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             if number not in open_numbers or gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", comment]).returncode:
                 return False
             entry["story"] = number
-            queue_slowdown(slug, series, then, latest, f"Open story #{number} covers it. {cmd_status.safe(rest, 300)}")
+            queue_slowdown(slug, series, then, latest, f"Open story #{number} covers it. {safe(rest, 300)}")
         elif answer != "not a bug":
             where = OC_ROOT if own_code(root, rest) else root
             if where == OC_ROOT and not maintainer:
@@ -382,8 +382,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 if problems := format_problems(drafted):
                     stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it
                     entry.update(reason=rest, not_filed=format_failure(problems))
-                    cause = cmd_status.safe(stated[1] if stated else rest or "none given", 400)
-                    owner_queue.add("bug-intake", f"Bug in {slug}: {cmd_status.safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
+                    cause = safe(stated[1] if stated else rest or "none given", 400)
+                    owner_queue.add("bug-intake", f"Bug in {slug}: {safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
                                   key=c["sig"])
                     continue
                 entry.update(drafted)

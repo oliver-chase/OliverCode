@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from lib import intake, local_config, usage_sessions
+from lib.status_rows import text  # noqa: F401  re-exported: callers read figures.text
 
 PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed
 
@@ -91,12 +92,6 @@ def stage_seconds(rows: list[dict]) -> dict:
         if before["stage"] in STAGES:
             took[before["stage"]] = took.get(before["stage"], 0) + int(row.get("seconds") or 0)
     return took
-
-
-def text(value, limit: int | None = 160) -> str:
-    """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut."""
-    flat = " ".join(str(value or "").split())
-    return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
 
 
 def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:

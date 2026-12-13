@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_status, failure_log, figures, gitfiles, owner_queue, schedules, smoke_runner, usage_sessions
+from lib import agent_loop, failure_log, figures, gitfiles, owner_queue, schedules, smoke_runner, status_rows, usage_sessions
 from lib.intake import landing
 from lib.local_config import OC_ROOT, claude_dir, local_time
 
@@ -87,7 +87,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
     runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
     compared with those before) and "needed" (the fewest a comparison takes)}."""
     rows = [r for r in rows if figures.epoch(r.get("at"))]
-    tagged = cmd_status.tag_repos(rows)
+    tagged = status_rows.tag_repos(rows)
     stories = [s for s in figures.usage_stories(tagged) if s["whole"] and not s["chat"]]
     found = []
 
@@ -209,7 +209,7 @@ def rise_candidates(series: list[dict], rows: tuple | list = ()) -> list[dict]:
 def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
     """(the series, their rise_candidates) of every comparison of repo SLUG over the kept run log, each with its signature. A kept log that cannot be read raises OSError or
     ValueError."""
-    rows = repo_rows(cmd_status.kept_rows(), slug)
+    rows = repo_rows(status_rows.kept_rows(), slug)
     series = figure_series(rows)
     for one in series:
         one["sig"] = ":".join(filter(None, ("slowdown", slug.lower(), one["size"], one["what"])))
@@ -293,7 +293,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
         at_rows, number = mine.get(point[2], []), point[2].rsplit("-", 1)[-1]
         sessions = [r for r in at_rows if "round" in r and "stage" not in r]
         used = sorted({str(r["model"]) for r in sessions if r.get("model")})
-        stops = [str(r["stop"]) for r in sessions if r.get("stop") and r["stop"] not in cmd_status.CLEAN_STOPS]
+        stops = [str(r["stop"]) for r in sessions if r.get("stop") and r["stop"] not in status_rows.CLEAN_STOPS]
         stops += [figures.text(r.get("reason")) for r in at_rows if r.get("stage") == "stopped"]
         engine = sorted({str(r["commit"])[:12] for r in at_rows if r.get("commit")})
         figure = series["words"](point[1]) if series["floor"] is not None else "passed first time" if point[1] else "did not pass first time"
@@ -316,7 +316,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
 
 def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: str) -> None:
     """One owner line for a slowdown, marked as one and naming no `story`, so a chat never says a drain handed it back. The caller passes the reader's own
-    words through cmd_status.safe. A scheduled task's line names the task in place of the repo."""
+    words through status_rows.safe. A scheduled task's line names the task in place of the repo."""
     where = f"{series['size']} stories, " if series["size"] else ""
     subject = f"scheduled task {series['task']}" if "task" in series else slug
     step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
