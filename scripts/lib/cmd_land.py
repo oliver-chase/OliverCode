@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, backlog_setup, board_api, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -45,9 +45,6 @@ from lib import gitfiles
 TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
-# what users run, apart from default_branch, which is where stories land
-# shortcut: releases target main by name; upgrade when a repo releases to another branch
-RELEASE_BRANCH = "main"
 ROLLBACK = "Roll main back to"  # how a rollback commit's subject starts
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
 PENDING = "After-landing step pending"  # how the line starts that the drain reads from a land's output (#1566)
@@ -336,7 +333,7 @@ def _story_slug(wt: Path) -> str:
 def _gh(*args: str) -> str | None:
     """The output of one `gh api` REST call, which spends no GraphQL points. None when it fails. A write is recorded, never refused."""
     try:
-        done = intake.gh_api(list(args))
+        done = board_api.gh_api(list(args))
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -361,7 +358,7 @@ def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None
     if text not in told and (slug := _story_slug(wt)):
         told.add(text)
         from log_action import write_refusal  # noqa: PLC0415 -- backlog_setup puts the backlog scripts on the path
-        if why := write_refusal(slug, _main_checkout(wt) or wt, intake.gh_api):
+        if why := write_refusal(slug, _main_checkout(wt) or wt, board_api.gh_api):
             line = f"No comment is posted on story #{story}: {why}."
             if line not in told:
                 told.add(line)
@@ -791,7 +788,7 @@ def promote(repo: Path) -> int:
     if why := _release_refusal(repo):
         print(why)
         return 1
-    main = RELEASE_BRANCH
+    main = gitfiles.RELEASE_BRANCH
     if gitfiles.run(repo, "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{staging}").returncode:
         fix = f"Merge {main} into {staging} first."
         if gitfiles.run(repo, "log", "-1", "--format=%s", f"origin/{main}").stdout.startswith(ROLLBACK):
@@ -864,7 +861,7 @@ def rollback(repo: Path) -> int:
     if why := _release_refusal(repo):
         print(why)
         return 1
-    main = RELEASE_BRANCH
+    main = gitfiles.RELEASE_BRANCH
     if gitfiles.run(repo, "fetch", "-q", "origin", f"+refs/tags/archive/{main}-*:refs/tags/archive/{main}-*").returncode:
         print(f"Refused: the release tags could not be fetched, so {main} was not moved.")
         return 1

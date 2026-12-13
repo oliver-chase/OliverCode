@@ -119,6 +119,11 @@ def is_engine_repo(path: str | Path) -> bool:
     return bool(found) and found == origin_of(OC_ROOT)
 
 
+# what users run, apart from default_branch, which is where stories land
+# shortcut: releases target main by name; upgrade when a repo releases to another branch
+RELEASE_BRANCH = "main"
+
+
 def default_branch(cwd: str | Path) -> str:
     """The branch a story starts from and lands on: the owner's engineBranch for an OliverCode checkout, else origin/HEAD, else the first of
     main, master and develop that origin holds, else main."""
@@ -170,3 +175,14 @@ def ahead_fix(root: Path) -> str:
     """The one command that moves this checkout's local commits to a branch and leaves it level with its upstream. It needs no write access to origin (#785)."""
     q = shlex.quote(str(root))
     return f"git -C {q} branch {free_branch(root)} && git -C {q} reset --keep {upstream(root)}"
+
+
+def is_worktree(path: Path) -> bool:
+    """A linked worktree has a `.git` file that points into the owner's .git/worktrees."""
+    git = path / ".git"
+    if not git.is_file():
+        return False
+    try:
+        return "/worktrees/" in git.read_text(errors="ignore")
+    except OSError:
+        return False

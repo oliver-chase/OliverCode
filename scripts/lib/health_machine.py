@@ -25,14 +25,13 @@ def job_lines() -> tuple[list[str], list[str]]:
     that loads it (#1597), and one per job the user removed with its unschedule command, with the command that turns it back on. A
     removed job is not a failure, so health prints that line and nothing else for it (#1609). Nothing is checked off macOS, for a
     relocated HOME or where install has not linked this checkout, since install loads no job there."""
-    from lib.cmd_install import install_jobs, real_home
     missing, removed = [], []
-    if not (real_home() and install_linked(OC_ROOT)):
+    if not (launchd.real_home() and install_linked(OC_ROOT)):
         return missing, removed
-    for job in install_jobs():
-        if launchd.is_removed(job.module.LABEL):
+    for job in launchd.install_jobs():
+        if launchd.is_removed(job.label):
             removed.append(f"The {job.name} is off, because you removed it. `olivercode {job.command} --schedule` turns it back on")
-        elif not launchd.loaded(job.module.LABEL):
+        elif not launchd.loaded(job.label):
             missing.append(f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`")
     return missing, removed
 

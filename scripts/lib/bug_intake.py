@@ -11,7 +11,8 @@ from lib import agent_loop, cmd_owner, failure_log, gitfiles, open_issues, saved
 from lib.slowdowns import (
     close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
-from lib.intake import api_json, engine_checkout, epic_of, failed_ci_run, file_story, gh_api, public_text, refused, signature
+from lib.board_api import epic_of, file_story, gh_api, refused
+from lib.intake import api_json, engine_checkout, failed_ci_run, public_text, signature
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, is_maintainer, setting
 
 

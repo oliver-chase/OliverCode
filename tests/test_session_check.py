@@ -124,8 +124,7 @@ class TestInstallNotice(unittest.TestCase):
                 self.assertEqual([self.LINE], self.notes())
         for name, old, new in (("health_chat.py", "AUTO_COMPACT_WINDOW = 283_000", "AUTO_COMPACT_WINDOW = 300_000"),
                                ("maintain.py", '"Hour": 6,', '"Hour": 7,'),
-                               ("cmd_ghreplay.py", 'StartInterval=600', 'StartInterval=900'),
-                               ("cmd_ghreplay.py", '"com.olivercode.gh-replay"', '"com.olivercode.replay"')):
+                               ("cmd_ghreplay.py", 'StartInterval=600', 'StartInterval=900')):
             with self.subTest(new):
                 cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))
                 text = (self.root / "scripts/lib" / name).read_text()

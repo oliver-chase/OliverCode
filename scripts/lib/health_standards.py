@@ -13,12 +13,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import launcher as _launcher
 from lib import failure_log, gitfiles, model, repo_gates, repo_state
-from lib.cmd_repo import wanted
 from lib.health_report import row
 from lib.repo_state import Problem
-from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
+from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, launcher_problem, setting
 
 
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
@@ -105,7 +103,7 @@ RELEASE_DAYS = 7
 
 def _check_release_age(root: Path = OC_ROOT) -> list[Problem]:
     """Warn a maintainer when main has lacked work on the engineBranch for more than RELEASE_DAYS. It only reads: the owner releases."""
-    from lib.cmd_land import RELEASE_BRANCH as main
+    main = gitfiles.RELEASE_BRANCH
     # equal content is nothing to release, though a release cut by hand never holds staging's own commits
     if not (staging := setting("engineBranch")) or not gitfiles.run(root, "diff", "--quiet", f"origin/{main}", f"origin/{staging}", timeout=30).returncode:
         return []
@@ -187,7 +185,7 @@ def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> list[Probl
                  else row("WARN", "no GitHub token for builders, so they run with no GitHub access. Make a fine-grained token at "
                                   "https://github.com/settings/personal-access-tokens/new, limited to the repos builders work on, with Contents read-only, "
                                   f"and save it in {token} (then `chmod 600 {token}`)"))
-    gap = _launcher.launcher_problem(oc_root)
+    gap = launcher_problem(oc_root)
     return found + [row("FAIL", gap) if gap else row("OK", "`olivercode` runs from a new shell")]
 
 
@@ -292,7 +290,7 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     changed, lagging = [], []
     for entry in manifest["templatedFiles"]:
         if not (entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
-                and wanted(repo, entry)):  # a file the repo cannot use is not asked for
+                and repo_state.wanted(repo, entry)):  # a file the repo cannot use is not asked for
             continue
         target = repo / entry["target"]
         if target.is_file() and target.read_bytes() == (oc_root / entry["source"]).read_bytes():
@@ -330,12 +328,12 @@ def _read_github(stop: dict, requirement: str, read) -> Gap | None:
 def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     """The board and delete-on-merge gaps of one repo, each read from GitHub now (#1834). It only reads: the owner changes a board
     with `olivercode backlog-setup` and a setting with the command the gap names, and no repair story is filed for either."""
-    from lib import backlog_setup, board_api
+    from lib import board_api
     from lib.local_config import backlog_config, has_backlog_config
 
     def board() -> Gap | None:
         config = backlog_config(repo)
-        kanban = backlog_setup.kanban
+        kanban = board_api.kanban
         problems = kanban.check_baseline(kanban.read_fields_from_gh(config), kanban.load_baseline())
         if not problems:
             return None
@@ -352,7 +350,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     gaps = []
     if has_backlog_config(repo):
         gaps.append(_read_github(stop, "board", board))
-    origin = backlog_setup.origin_owner_name(repo)
+    origin = board_api.origin_owner_name(repo)
     if origin:
         gaps.append(_read_github(stop, "delete-on-merge", lambda: merge(*origin)))
     return [gap for gap in gaps if gap is not None]
@@ -366,21 +364,21 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
     It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
     """
-    from lib import cmd_fleet, cmd_repo, gh_budget, placement
+    from lib import gh_budget, placement
 
     linked = install_linked(oc_root)
     problems = [] if linked else [Problem("", "install has not linked this checkout on this machine, so commit hooks are not checked", level="WARN")]
     github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
     templates = repo_gates.hook_templates(oc_root) if linked else None
     listed = {path.resolve() for path in private.values()}
-    found = [(path.name, path) for path in cmd_fleet._repos_under_root(oc_root)
-             if path.resolve() not in listed and not placement.is_worktree(path)]
+    found = [(path.name, path) for path in repo_state.repos_under_root(placement.config().root, oc_root)
+             if path.resolve() not in listed and not gitfiles.is_worktree(path)]
     for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
         engine = path.resolve() == oc_root.resolve()
         if not (path / ".git").exists() or (engine and not linked):
             continue
         if not engine:
-            if placement.belongs_to_other_device(name, repo_state.origin(path)):
+            if belongs_to_other_device(name, repo_state.origin(path)):
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file():
                 problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
@@ -391,7 +389,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
         if linked:
             # The variant sync-hooks would deploy, by the repo's tag. A held run makes no GitHub call, so a tagged repo reads as public (#1834).
             drift = hook_drift(path)
-            is_private, reason, public = (False, "", False) if engine else cmd_repo.hook_variant(path, held=bool(github["why"]))
+            is_private, reason, public = (False, "", False) if engine else repo_gates.hook_variant(path, held=bool(github["why"]))
             if public:
                 gaps.append(("pii-tag", f'docs/PII-GATE.json tags it private only ({reason}) but GitHub reports it public, so its hook runs the PII scan',
                              f'make the repo private, or remove "privateOnly" from docs/PII-GATE.json in {path} and commit it', False))

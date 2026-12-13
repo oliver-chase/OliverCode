@@ -27,7 +27,7 @@ from lib import board_api, board_mirror, gh_budget, repo_gates, repo_state  # no
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
-    gh_field_list, plan_board, read_board, restore_values, snapshot_board,
+    gh_field_list, origin_owner_name, plan_board, read_board, restore_values, snapshot_board,
     update_field)
 
 
@@ -77,11 +77,6 @@ def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
         if old != path:
             old.unlink(missing_ok=True)
     return path
-
-
-def origin_owner_name(target: Path) -> tuple[str, str] | None:
-    found = repo_state.origin(target, timeout=30, any_host=True)
-    return tuple(found.split("/")) if found else None
 
 
 def config_path(target: Path) -> Path:
@@ -151,13 +146,6 @@ def commit_msg_problem(target: Path, templates: Path) -> str:
     if not hook.stat().st_mode & 0o111:
         return f"{hook} is not executable"
     return "" if hook.read_bytes() == template.read_bytes() else "commit-msg differs from the template"
-
-
-def deploy_hook(hooks_dir: Path, templates_dir: Path, name: str) -> None:
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    dst = hooks_dir / name
-    dst.write_bytes((templates_dir / name).read_bytes())
-    dst.chmod(0o755)
 
 
 ERROR_EPIC_TITLE = "Epic: Errors and repairs"
@@ -473,7 +461,7 @@ def _run_setup(target, apply, api, oc_root, out, restore=None) -> int:
     elif commit_msg_problem(target, templates):
         changes.append(f"install the story-reference commit-msg hook in {hooks}")
         if apply:
-            deploy_hook(hooks, templates, "commit-msg")
+            repo_gates.deploy_hook(hooks, templates, "commit-msg")
     if unset:
         changes.append("set core.hooksPath to .githooks")
         if apply:

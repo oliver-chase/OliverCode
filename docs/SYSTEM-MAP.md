@@ -47,19 +47,10 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 
 ## Upward imports
 
-Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 45 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
+Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 36 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
 
 | Stage | Entry | Function | Change |
 |---|---|---|---|
-| 3 Other guards | health_checks → intake | _check_error_epic | Move `epic_of` to board_api.py |
-| 3 Other guards | health_standards → backlog_setup | _github_gaps, _check_standards | Move `kanban` and `origin_owner_name` to board_api.py |
-| 3 Other guards | health_standards → cmd_fleet | _check_standards | Move `_repos_under_root` to repo_state.py |
-| 3 Other guards | health_standards → cmd_land | _check_release_age | Move `RELEASE_BRANCH` to gitfiles.py |
-| 3 Other guards | health_standards → cmd_repo | top of file, _check_standards | Move `wanted` and `repo_visibility` to repo_state.py |
-| 3 Other guards | health_standards → launcher | top of file | Move `launcher_problem` to local_config.py |
-| 3 Other guards | repo_repair → cmd_fleet | _hooks, check | Move `repair_hooks`, `hook_plan` and `RUNNER` to repo_gates.py |
-| 3 Other guards | repo_repair → intake | top of file | Move `epic_of`, `BACKLOG_CONFIG`, `LOCAL_BACKLOG_CONFIG`, `file_story` and `gh_api` to board_api.py |
-| 3 Other guards | health_machine → cmd_install | job_lines | Move `install_jobs` and `real_home` to launchd.py |
 | 4 Basics | fleet_name_check → placement | top of file | Move `main_checkout`, `config` and `checkouts` to repo_state.py |
 | 4 Basics | schedules → placement | check | Move `config` to repo_state.py |
 | 4 Basics | update_state → cmd_fleet | top of file | Move `FROM_UPDATE_ENV` to local_config.py |
@@ -118,10 +109,10 @@ Source: a search of every `.py` and `.sh` file for a `gh` command run, tests lef
 | 3 Board and queue wrappers | backlog_setup | `_process`, `Api` | No direct call; runs through board_api | tests/test_backlog_setup.py |
 | 3 Board and queue wrappers | health_standards | `_github_gaps` | No direct call; its reads use board_api and check_kanban_baseline | tests/test_health_checks.py |
 | 3 Board and queue wrappers | cmd_dispatch | `gh` | Call `gh_budget.run(refuse=True)` in place of `log_action.gh` | tests/test_dispatch.py |
-| 3 Board and queue wrappers | intake | `gh_api` | Call `gh_budget.run` | tests/test_intake.py |
+| 3 Board and queue wrappers | board_api | `gh_api` | Call `gh_budget.run` | tests/test_intake.py |
 | 3 Board and queue wrappers | drain_io | `Io.gh`, `Io.api` | Default runner is `cmd_dispatch.gh`; no change after the row above | tests/test_drain_io.py |
-| 3 Board and queue wrappers | cmd_land | `_gh`, the `on-main` label | Goes through `intake.gh_api`; no change after the row above | tests/test_land.py |
-| 3 Board and queue wrappers | maintain, repo_repair | story filing | Go through `intake.gh_api`; no change after the row above | tests/test_maintain.py |
+| 3 Board and queue wrappers | cmd_land | `_gh`, the `on-main` label | Goes through `board_api.gh_api`; no change after the row above | tests/test_land.py |
+| 3 Board and queue wrappers | maintain, repo_repair | story filing | Go through `board_api.gh_api`; no change after the row above | tests/test_maintain.py |
 | 4 One-shot reads | repo_state | `_gh` | Call `gh_budget.run` with 3 seconds | tests/test_remote_branches.py |
 | 4 One-shot reads | placement | the open-pull-request check | Call `gh_budget.run`; its `reserve_call` moves into `run` | tests/test_remote_branches.py |
 | 4 One-shot reads | cmd_repo | `repo_visibility` | Call `gh_budget.run` | tests/test_health_checks.py |

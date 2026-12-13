@@ -6,76 +6,15 @@ and health checks it.
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 
-FIX = "run `olivercode install`"
-
-
-def _read(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return None
-
-
-# --- the `olivercode` command on the PATH (#777) ---
-
-LAUNCHER_NAME = "olivercode"
-BLOCK_START = "# >>> olivercode PATH >>>"
-BLOCK_END = "# <<< olivercode PATH <<<"
-BLOCK = f'{BLOCK_START}\ncase ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n{BLOCK_END}\n'
-
-
-def launcher_path() -> Path:
-    return Path.home() / ".local" / "bin" / LAUNCHER_NAME
-
-
-def launcher_target(oc_root: Path) -> Path:
-    return Path(oc_root).resolve() / "scripts" / "olivercode"
-
-
-def profile_files() -> list[Path]:
-    """The startup files a new zsh or bash shell reads, login or not: .zshenv covers every zsh, .bashrc a non-login bash,
-    and the first bash login file that exists (or .bash_profile) a login bash."""
-    home = Path.home()
-    login = next((home / n for n in (".bash_profile", ".bash_login", ".profile") if (home / n).exists()), home / ".bash_profile")
-    return [home / ".zshenv", home / ".bashrc", login]
-
-
-def _local_bin_on_path() -> bool:
-    here = str(Path.home() / ".local" / "bin")
-    return here in os.environ.get("PATH", "").split(os.pathsep)
-
-
-def _has_block(path: Path) -> bool:
-    return BLOCK_START in (_read(path) or "")
-
-
-def _strip_block(text: str) -> str:
-    start = text.find(BLOCK_START)
-    end = text.find(BLOCK_END, start)
-    if start < 0 or end < 0:
-        return text
-    return text[:start] + text[end + len(BLOCK_END):].lstrip("\n")
-
-
-def _has_own_line(path: Path) -> bool:
-    """True when a line outside the OliverCode block puts ~/.local/bin on PATH (#1606).
-    shortcut: reads one-line PATH assignments, so a folder added by a sourced file or through a variable is missed; read more forms when a user reports one."""
-    folder = rf"(?:\$HOME|\$\{{HOME\}}|~|{re.escape(str(Path.home()))})/\.local/bin/?(?=[\"':\s;)]|$)"
-    return bool(re.search(rf"^[^#\n]*\b(?:PATH|path)\+?=[^#;\n]*{folder}", _strip_block(_read(path) or ""), re.M))
+from lib.local_config import (BLOCK, BLOCK_START, _has_block, _local_bin_on_path, _needs, _read, _strip_block, launcher_path,
+                              launcher_target, profile_files)
 
 
 def _points_at_olivercode(path: Path) -> bool:
     """True for a symlink whose target is some checkout's scripts/olivercode, live or gone."""
     return path.is_symlink() and os.readlink(path).endswith("/scripts/olivercode")
-
-
-def _needs() -> tuple[bool, bool]:
-    """(bash, zsh): the shells that need the PATH block, the login shell's own or both."""
-    shell = Path(os.environ.get("SHELL", "")).name
-    return shell != "zsh", shell != "bash"
 
 
 def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
@@ -134,19 +73,3 @@ def uninstall_launcher() -> list[str]:
     if stripped:
         out.append(f"  [REMOVED] PATH block from {', '.join(stripped)}")
     return out
-
-
-def launcher_problem(oc_root: Path) -> str | None:
-    """Why `olivercode` would not run from a new shell, or None. Needs the link to this checkout, and ~/.local/bin on the
-    PATH now, through the person's own line in any zsh or bash startup file, or through the profile block in one of each."""
-    path = launcher_path()
-    if not path.is_symlink() or Path(os.readlink(path)) != launcher_target(oc_root):
-        return f"`olivercode` is not linked to this checkout at {path}, so a new shell will not find it. {FIX.capitalize()}"
-    if not _local_bin_on_path():
-        zsh, *bash = profile_files()
-        startup = [zsh, *(Path.home() / n for n in (".zprofile", ".zshrc", ".zlogin")), *bash]
-        need_bash, need_zsh = _needs()
-        blocks = (not need_zsh or _has_block(zsh)) and (not need_bash or any(map(_has_block, bash)))
-        if not (any(map(_has_own_line, startup)) or blocks):
-            return f"{path.parent} is not on the PATH of a new shell, so `olivercode` is not found. {FIX.capitalize()}"
-    return None

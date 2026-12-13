@@ -17,7 +17,7 @@ from lib.local_config import OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import batch_project  # noqa: E402
 
-LABEL = "com.olivercode.gh-replay"
+LABEL = launchd.GH_REPLAY_LABEL
 
 
 def run() -> str:

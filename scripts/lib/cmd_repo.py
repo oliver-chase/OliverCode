@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shlex
-import subprocess
 from pathlib import Path
 
 from lib.cli import require_dir
@@ -119,32 +118,6 @@ def command_discover(oc_root: Path, roots: list[Path]) -> int:
     return 0
 
 
-def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
-    """The repo's GitHub visibility as ("public" | "private", reason). Anything unreadable is public, the stricter variant, which runs the PII gate."""
-    if not slug:
-        return "public", "the repo has no origin remote"
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{slug[0]}/{slug[1]}", "--jq", ".visibility"],
-                              capture_output=True, text=True, timeout=30)
-        if done.returncode == 0 and done.stdout.strip():
-            return ("public" if done.stdout.strip() == "public" else "private"), ""
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "public", "gh could not read the repo's visibility"
-
-
-def hook_variant(root: Path, held: bool = False) -> tuple[bool, str, bool]:
-    """(private_only, reason, public) for the repo's hook. A repo is PII free unless HEAD's docs/PII-GATE.json holds "privateOnly" with a reason,
-    and GitHub is asked only then. A repo GitHub reports public, or cannot be read (or HELD off), gets the PII scan, and `public` is true only
-    when GitHub said so, which health fails."""
-    from lib.backlog_setup import origin_owner_name
-    reason = repo_gates.private_only_reason(root)
-    if not reason:
-        return False, "", False
-    visibility, unread = ("public", "GitHub is on hold") if held else repo_visibility(origin_owner_name(root))
-    return visibility != "public", reason, visibility == "public" and not unread
-
-
 def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: str) -> None:
     """A public repo's comment limit and privacy advice. It only reads: the adoption skill asks before it sets a limit."""
     if unread:
@@ -167,39 +140,9 @@ def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: s
     print("  Commit with your GitHub noreply address, and keep secrets and personal data out.")
 
 
-def _outside(root: Path, rel: str) -> str:
-    """The line for a path a link takes out of the repo, where nothing is written, or ""."""
-    if (root / rel).resolve().is_relative_to(root.resolve()):
-        return ""
-    return f"{root / rel} leads outside the repo through a link, so nothing is written there"
-
-
-def hand_changes(root: Path, incoming: dict[str, bytes]) -> list[str]:
-    """One line for each path in INCOMING that must not be written: one that leads outside the repo, or one that differs from its incoming
-    bytes and is a link or holds uncommitted work, an ignored file included. A deleted file is neither."""
-    lines = []
-    for rel, new in incoming.items():
-        path, why = root / rel, _outside(root, rel)
-        if not why and path.is_file() and path.read_bytes() != new:
-            status = gitfiles.run(root, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", rel)
-            if path.is_symlink() or status.returncode or status.stdout:
-                discard = ("delete the link" if path.is_symlink()  # a checkout restores a committed link as it was
-                           else f'run `git -C "{root}" checkout HEAD -- {rel}`, or delete an untracked file')
-                why = (f"{path} differs from the incoming copy and is a link or holds uncommitted work, so it is left unchanged. To keep the edit, "
-                       f"leave the file as it is. To discard it, {discard}, then run the command again")
-        if why:
-            lines.append(why)
-    return lines
-
-
-def wanted(root: Path, entry: dict) -> bool:
-    """False when the manifest entry has a `requires` list and the repo holds none of its paths, so the file would read nothing there."""
-    return not entry.get("requires") or any((root / rel).exists() for rel in entry["requires"])
-
-
 def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
     """Why bootstrap leaves the strict file at REL, or "": hand_changes names it, or it differs from NEW and SHIPPED finds no version of it."""
-    line = "".join(hand_changes(root, {rel: new}))
+    line = "".join(repo_gates.hand_changes(root, {rel: new}))
     path = root / rel
     if not line and path.is_file() and path.read_bytes() != new and not shipped(path):
         line = f"{path} matches no shipped version, so it is left unchanged. To take the current copy, delete it and run the command again"
@@ -239,17 +182,17 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     made_dirs = []
     for rel in manifest.get("requiredDirectories", []):
         d = target / rel
-        if not d.is_dir() and not _outside(target, rel):
+        if not d.is_dir() and not repo_gates.outside(target, rel):
             made_dirs.append(rel)
             if not dry_run:
                 d.mkdir(parents=True, exist_ok=True)
     if made_dirs:
         print(f"  directories: {', '.join(made_dirs)}")
 
-    from lib.backlog_setup import origin_owner_name
+    from lib.board_api import origin_owner_name
     target_origin = origin_owner_name(target)
-    visibility, why = repo_visibility(target_origin)
-    private_only, reason, _ = hook_variant(target)
+    visibility, why = repo_state.repo_visibility(target_origin)
+    private_only, reason, _ = repo_gates.hook_variant(target)
     if private_only: print(f"  The hook without the PII scan applies: docs/PII-GATE.json tags this repo private only ({reason}).")
 
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
@@ -276,9 +219,9 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         if dst_rel == ".githooks/pre-commit" and private_only:
             src = src.with_name("pre-commit-private")
         dst = target / dst_rel
-        if not wanted(target, entry):
+        if not repo_state.wanted(target, entry):
             if dst.is_file() or dst.is_symlink():
-                if kept_line := hand_changes(target, {dst_rel: b""}):
+                if kept_line := repo_gates.hand_changes(target, {dst_rel: b""}):
                     print(f"  [KEPT] {kept_line[0]}")
                 else:
                     removed += 1
@@ -297,7 +240,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         data = src.read_bytes().replace(b"<Repo>", target.name.encode())  # the one placeholder the template ships
         if command[:1] == ["npm"] and dst_rel == "CLAUDE.md":
             data = data.replace(b"bash scripts/validate.sh", " ".join(command).encode())
-        left = _outside(target, dst_rel)
+        left = repo_gates.outside(target, dst_rel)
         if not left and mode == "strict" and not dst_rel.startswith(".githooks/"):  # the hooks were compared above
             left = _hand_made(target, dst_rel, data, lambda copy: gitfiles.shipped(oc_root, entry["source"], copy))
         if left:
@@ -321,7 +264,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
 
     from lib import policy
     if not (target / policy.POLICY_FILE).exists():
-        if left := _outside(target, policy.POLICY_FILE):
+        if left := repo_gates.outside(target, policy.POLICY_FILE):
             print(f"  [KEPT] {left}")
         else:
             new += 1

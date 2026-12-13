@@ -35,6 +35,6 @@ class TestTour(unittest.TestCase):
     def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):
         listed = [name.split()[0] for _, names in cmd_guide.COMMAND_SETS for name in names.split(" · ")]
         self.assertEqual(sorted(cmd.split()[1] for cmd, _ in COMMANDS), sorted(listed))
-        from lib.cmd_install import install_jobs
+        from lib.launchd import install_jobs
         for name in [*(n for n, _ in cmd_guide.guard_rows(REPO_ROOT)), *(job.command for job in install_jobs())]:
             self.assertTrue(cmd_guide.explain(REPO_ROOT, name), name)

@@ -30,6 +30,8 @@ FILE = "repo-state.json"
 GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")
 ANY_ORIGIN = re.compile(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")  # a host alias or a local path, as a fleet clone may have
 _said: set[str] = set()
+SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
+MAX_DEPTH = 3
 
 
 def _gh(args: list[str]) -> tuple[int, str]:
@@ -145,6 +147,48 @@ def fleet_repos(root: Path) -> list[Path]:
         found += [p for p in sorted(root.iterdir()) if p.resolve() not in have
                   and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
     return [p for p in found if not skipped(p.name, p)]
+
+
+def checkouts(base: Path):
+    """Yield every folder under base (to MAX_DEPTH) that holds a `.git`, without descending into one."""
+    if not base.is_dir():
+        return
+    base_depth = len(base.parts)
+    for here, dirs, _ in os.walk(base):
+        here_path = Path(here)
+        if (here_path / ".git").exists():
+            dirs[:] = []
+            yield here_path
+            continue
+        if len(here_path.parts) - base_depth >= MAX_DEPTH:
+            dirs[:] = []
+            continue
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (here_path / d).is_symlink()]
+
+
+def repos_under_root(root: Path, oc_root: Path) -> list[Path]:
+    """Every checkout under repoRoot (ROOT) except OliverCode, leaving out `_worktrees.noindex`, `_archive` and every other `_` folder."""
+    return sorted(path for path in checkouts(root)
+                  if path.resolve() != oc_root.resolve() and not any(part.startswith("_") for part in path.relative_to(root).parts))
+
+
+def wanted(root: Path, entry: dict) -> bool:
+    """False when the manifest entry has a `requires` list and the repo holds none of its paths, so the file would read nothing there."""
+    return not entry.get("requires") or any((root / rel).exists() for rel in entry["requires"])
+
+
+def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
+    """The repo's GitHub visibility as ("public" | "private", reason). Anything unreadable is public, the stricter variant, which runs the PII gate."""
+    if not slug:
+        return "public", "the repo has no origin remote"
+    try:
+        done = subprocess.run(["gh", "api", f"repos/{slug[0]}/{slug[1]}", "--jq", ".visibility"],
+                              capture_output=True, text=True, timeout=30)
+        if done.returncode == 0 and done.stdout.strip():
+            return ("public" if done.stdout.strip() == "public" else "private"), ""
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "public", "gh could not read the repo's visibility"
 
 
 if __name__ == "__main__":

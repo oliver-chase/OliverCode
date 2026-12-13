@@ -99,7 +99,7 @@ class TestRemovedJobs(CheckoutHomeCase):
         self.run = self.enterContext(mock.patch.object(launchd.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")))
         self.enterContext(mock.patch.object(launchd, "supported", return_value=True))
         self.enterContext(mock.patch.object(launchd, "newer_python", return_value="/usr/bin/python3"))
-        self.enterContext(mock.patch.object(cmd_install, "real_home", return_value=True))
+        self.enterContext(mock.patch.object(launchd, "real_home", return_value=True))
         quiet(maintain.schedule, False)  # the daily job starts removed in every test
 
     def loaded_labels(self):

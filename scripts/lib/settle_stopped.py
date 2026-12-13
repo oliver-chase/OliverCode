@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, repo_name_guard
+from lib import agent_loop, board_api, cmd_dispatch, cmd_drain, cmd_owner, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, repo_name_guard
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -362,7 +362,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
         return f"#{n} is not split, since a part fails the format check"
     filed = []
     for part, body in parts:
-        if (number := intake.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
+        if (number := board_api.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
             break
         filed.append(number)
     if not filed:  # shortcut: nothing filed means nothing to record, so the card stays as it is and a later stop splits again

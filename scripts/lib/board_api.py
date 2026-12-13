@@ -11,9 +11,10 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-from lib import gh_budget
-from lib.local_config import OC_ROOT
+from lib import gh_budget, gitfiles, repo_state
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 
@@ -345,3 +346,64 @@ def create_field(api: Api, project_id: str, name: str, options: list[dict]) -> N
     api.graphql("mutation{createProjectV2Field(input:{projectId:%s,dataType:SINGLE_SELECT,name:%s,singleSelectOptions:[%s]}){"
                 "projectV2Field{... on ProjectV2SingleSelectField{id}}}}"
                 % (json.dumps(project_id), json.dumps(name), ",".join(_option_literal({**o, "id": None}) for o in options)))
+
+
+def origin_owner_name(target: Path) -> tuple[str, str] | None:
+    found = repo_state.origin(target, timeout=30, any_host=True)
+    return tuple(found.split("/")) if found else None
+
+
+def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready", fields: dict | None = None) -> int | None:
+    """Create the issue over REST and set its card's status (Ready unless told otherwise) and any other FIELDS. Returns its number, or None when it was not created."""
+    done = gh(["-X", "POST", f"repos/{slug}/issues", "-f", f"title={title}", "-f", f"body={body}"])
+    try:
+        n = int(json.loads(done.stdout)["number"]) if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+    if n:
+        import batch_project  # noqa: PLC0415 -- it loads check_story_format, which loads the modules that import this one
+        cfg = backlog_config(root)
+        batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status, **(fields or {})}}]}]))
+    return n
+
+
+def gh_api(args, lane: str = ""):
+    """One `gh api` call through log_action.gh. A write is recorded in `lane`, else the environment's, and never refused."""
+    from log_action import gh  # noqa: PLC0415
+    return gh(["api", *args], lane)
+
+
+def epic_state(slug: str, epic: int, gh=gh_api) -> str:
+    """'open' or 'closed' as GitHub reports the epic, 'deleted' on HTTP 404 or 410, else 'unreadable' (a hold or a failed read)."""
+    done = gh([f"repos/{slug}/issues/{epic}"])
+    if done.returncode:
+        return "deleted" if any(code in str(done.stderr or "") for code in ("HTTP 404", "HTTP 410")) else "unreadable"
+    try:
+        state = json.loads(done.stdout).get("state")
+    except (ValueError, AttributeError):
+        return "unreadable"
+    return state if state in ("open", "closed") else "unreadable"
+
+
+def refused(slug: str, where: Path, gh, asked: dict) -> bool:
+    """True when OliverCode sends no issue or comment to SLUG for checkout WHERE (log_action.write_refusal). ASKED keeps each answer, so
+    one run reads a repo once and says why once, on stderr, which the daily job keeps."""
+    from log_action import write_refusal  # noqa: PLC0415
+    if (slug, where) not in asked:
+        asked[slug, where] = why = write_refusal(slug, where, gh)
+        if why:
+            config = where / (LOCAL_BACKLOG_CONFIG if (where / LOCAL_BACKLOG_CONFIG).is_file() else BACKLOG_CONFIG)
+            print(f"No issue or comment is sent to {slug} for {config}: {why}.", file=sys.stderr)
+    return bool(asked[slug, where])
+
+
+def epic_of(where: Path, root: Path, gh=gh_api, *, asked: dict) -> tuple[str, int, str] | None:
+    """(repo slug, error epic, state) a story files under: ROOT's own repo, or the origin of the user's OliverCode checkout for a fault in
+    OliverCode's code. The state is epic_state's, or 'refused' when nothing may be written there. None when no epic is named."""
+    cfg = backlog_config(where)
+    epic = cfg.get("errorEpic")
+    slug = gitfiles.origin_of(where) if where != root else f"{cfg['repoOwner']}/{cfg['repoName']}"
+    if not (slug and isinstance(epic, int)):
+        return None
+    state = "refused" if refused(slug, where, gh, asked) else epic_state(slug, int(epic), gh)
+    return slug, int(epic), state

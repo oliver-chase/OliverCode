@@ -34,9 +34,9 @@ import datetime, subprocess, sys
 from pathlib import Path
 root, found = Path(sys.argv[1]), sys.argv[2:]
 sys.path.insert(0, str(root / "scripts"))
-from lib import intake, cmd_dispatch
+from lib import board_api, intake, cmd_dispatch
 from lib.local_config import backlog_config
-found_epic = intake.epic_of(root, root, asked={})
+found_epic = board_api.epic_of(root, root, asked={})
 dest = found_epic[:2] if found_epic and found_epic[2] in ("open", "closed") else None
 if not dest:
     sys.exit("No gap was filed: a line above says why nothing is written there, or this checkout's backlog config names no errorEpic that can be read.")
@@ -70,7 +70,7 @@ Existing coverage checked: no open story carried {mark} when the first-run check
 
 Files area: {area}
 """
-    number = intake.file_story(slug, root, f"First run: {text}"[:120], body, gh)
+    number = board_api.file_story(slug, root, f"First run: {text}"[:120], body, gh)
     if not number:
         print(f"Not filed: {text}")
         failed = True

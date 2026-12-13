@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from lib import cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, outsiders
+from lib import board_api, cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import card_check, read_open, record_change, unsafe, write_body
 
@@ -90,7 +90,7 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
                              f"#{n} is sized L or XL with no Unsplittable line", coverage, home_for(files[0], io.repo))
     if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True, home=True):
         return f"Not staged: stage 0's own body fails its format check: {'; '.join(part for part, _ in problems)}."
-    number = intake.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))
+    number = board_api.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))
     if number is None:
         return f"Not staged: GitHub refused to file #{n}'s stage 0."
     new_body, old, new = intake.blocker_edit(body, io.slug, add=number)
@@ -190,7 +190,7 @@ def groom_plans(io, repo: dict, say) -> None:
                     f"Read #{s}'s table and file its stages by hand."))
             continue
         for k in sorted(stages):
-            number = intake.file_story(io.slug, io.repo, f"Stage {k} of #{plan['n']}: {plan['title']}"[:80], plan_body(plan, k, stages[k], waits),
+            number = board_api.file_story(io.slug, io.repo, f"Stage {k} of #{plan['n']}: {plan['title']}"[:80], plan_body(plan, k, stages[k], waits),
                                        gh=lambda args: io.write(["api", *args]), status="Backlog")
             if number is None:
                 say(f"Stage {k} of #{plan['n']} was not filed: GitHub refused it" + (f", and #{', #'.join(map(str, filed))} stand." if filed else "."))

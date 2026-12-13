@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, bug_intake, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
+from lib import backlog_setup, board_api, bug_intake, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -70,7 +70,7 @@ def _maintainer_home(case):
 def _intake_patches(case, opened, cfg=None):
     """The open issues OPENED, the backlog config CFG (the usual one unless given), its check and the CI candidate one bug intake run reads, entered on CASE (#2239)."""
     case.enterContext(mock.patch.object(intake.open_issues, "fetch", return_value=opened))
-    for module in (intake, bug_intake):  # each looks backlog_config up in its own module
+    for module in (intake, bug_intake, board_api):  # each looks backlog_config up in its own module
         case.enterContext(mock.patch.object(module, "backlog_config", return_value=cfg or {"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
     case.enterContext(mock.patch.object(bug_intake, "has_backlog_config", return_value=True))
     case.enterContext(mock.patch.object(bug_intake, "ci_candidate", return_value=None))
@@ -504,7 +504,7 @@ class TestBugIntake(unittest.TestCase):
                 (32, {}, [], "2999-06-01T00:00:00Z", False, False),  # a failure from before the close is the one the story fixed
                 (33, {}, [], "2998-06-01T00:00:00Z", False, True),
                 (34, {}, [], "2998-06-01T00:00:00Z", True, True)):  # a refused reopen posts no comment and keeps the entry's at, so the next run tries again
-            with self.subTest(story=story), mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):
+            with self.subTest(story=story), mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"), mock.patch.object(board_api.gitfiles, "origin_of", return_value="me/oc"):
                 mine, reason, sent = "me/oc" if own else "o/r", f"Close refused: {story}", []
 
                 def gh(args):
@@ -568,20 +568,20 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
         self.sent = self.enterContext(mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr="")))
 
     def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
-        self.assertEqual("open", intake.epic_state("o/r", 5))
+        self.assertEqual("open", board_api.epic_state("o/r", 5))
         self.assertEqual([], recorded_writes(self.home))
-        with mock.patch.object(intake, "backlog_config", return_value={}), mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
-            self.assertEqual(7, intake.file_story("o/r", Path("."), "t", "b", intake.gh_api))
+        with mock.patch.object(board_api, "backlog_config", return_value={}), mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
+            self.assertEqual(7, board_api.file_story("o/r", Path("."), "t", "b", board_api.gh_api))
         self.assertEqual(1, len(recorded_writes(self.home)))
-        intake.gh_api(["-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"])
+        board_api.gh_api(["-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"])
         self.assertEqual(2, len(recorded_writes(self.home)))
-        intake.gh_api(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=This failure came back"])
+        board_api.gh_api(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=This failure came back"])
         self.assertEqual(3, len(recorded_writes(self.home)))
 
     def test_a_write_is_recorded_in_the_lane_the_environment_names(self):
         (self.home / "gh-writes.json").write_text(json.dumps([int(time.time()) - 120] * 150))  # the drain's share is spent, and the write is still sent
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": "drain"}):
-            intake.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"])
+            board_api.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"])
         self.assertEqual((1, [int] * 151), (self.sent.call_count, [type(t) for t in recorded_writes(self.home)]))
 
 
@@ -671,7 +671,7 @@ class TestOwnRepoOnly(unittest.TestCase):
         for push, expected in ((False, ("o/r", 5, "refused")), (True, ("o/r", 5, "open"))):
             gh = lambda args, push=push: access(args, push) or mock.Mock(returncode=0, stdout='{"state": "open"}', stderr="")
             with self.subTest(push=push), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
-                self.assertEqual(expected, intake.epic_of(self.root, self.root, gh, asked={}))
+                self.assertEqual(expected, board_api.epic_of(self.root, self.root, gh, asked={}))
                 self.assertEqual(not push, "cannot push" in err.getvalue())
 
 

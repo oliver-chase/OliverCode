@@ -331,7 +331,7 @@ class TestSplit(SettleStoppedCase):
             filed.append((title, text))
             return 100 + len(filed)
 
-        with mock.patch.object(settle_stopped.intake, "file_story", side_effect=file_story):
+        with mock.patch.object(settle_stopped.board_api, "file_story", side_effect=file_story):
             self.assertEqual([], self.settle(io))
         self.assertEqual(["Story 1 (part 1 of 3)", "Story 1 (part 2 of 3)", "Story 1 (part 3 of 3)"], [title for title, _ in filed])
         self.assertEqual([20, 20, 5], [text.count("  Scenario:") for _, text in filed])  # each names at most 20 items
@@ -359,7 +359,7 @@ class TestSplit(SettleStoppedCase):
                 self.repo.pop("judgements", None)
                 self.repo.pop("seen", None)
                 self.stop(1, reason=reason)
-                with mock.patch.object(settle_stopped.intake, "file_story", return_value=101) as filed:
+                with mock.patch.object(settle_stopped.board_api, "file_story", return_value=101) as filed:
                     self.settle(io)
                 filed.assert_not_called()
                 self.assertEqual([], [c for c in io.comments if c[1].startswith(settle_stopped.SPLIT)])
@@ -367,7 +367,7 @@ class TestSplit(SettleStoppedCase):
     def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
         io = SettleIo([_drain_case.issue(1, BIG, status="Backlog")])
         self.stop(1, reason=HALF_DONE.format(", then it ran out of turns."))
-        with mock.patch.object(settle_stopped.intake, "file_story", return_value=None):
+        with mock.patch.object(settle_stopped.board_api, "file_story", return_value=None):
             self.assertEqual([], self.settle(io))
         self.assertEqual([], io.comments)
         self.assertEqual([], getattr(io, "cards", []))  # the fake creates the list on the first card write
@@ -520,7 +520,7 @@ class TestGroom(unittest.TestCase):
         body = "Epic: #9\nBlocked by: none.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
         io = GroomIo(_drain_case.issue(1, body))
         io.write_refusal = lambda: "this account cannot push to o/r"
-        with mock.patch.object(settle_groom.intake, "file_story", return_value=50) as filed:
+        with mock.patch.object(settle_groom.board_api, "file_story", return_value=50) as filed:
             self.groom(io)
             filed.assert_not_called()
             self.assertEqual(["The backlog of o/r is not groomed: this account cannot push to o/r."], self.said)
@@ -532,7 +532,7 @@ class TestGroom(unittest.TestCase):
         body = "Epic: #9\nBlocked by: none.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
         io = GroomIo(_drain_case.issue(1, body))
         io.claims.add(1)
-        with mock.patch.object(settle_groom.intake, "file_story") as filed:
+        with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
             self.assertIn("left alone", settle_groom.groom_stage(io, self.repo, {1: io.by(1)}, {1: "other"}, 1))
         filed.assert_not_called()
@@ -547,7 +547,7 @@ class TestGroom(unittest.TestCase):
             filed.append((slug, title, stage_body))
             return 50
 
-        with mock.patch.object(settle_groom.intake, "file_story", side_effect=file_story):
+        with mock.patch.object(settle_groom.board_api, "file_story", side_effect=file_story):
             self.groom(io)
         ((slug, title, stage_body),) = filed
         self.assertEqual("o/r", slug)
@@ -564,7 +564,7 @@ class TestGroom(unittest.TestCase):
     def test_a_story_already_waiting_on_its_open_stage_0_is_not_staged_again(self):  # #2966
         body = "Epic: #9\nBlocked by: #50.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
         io = GroomIo(_drain_case.issue(1, body), _drain_case.issue(50, "Epic: #9\nBlocked by: none.", title="Stage 0 of #1: Story 1"))
-        with mock.patch.object(settle_groom.intake, "file_story") as filed:
+        with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
         filed.assert_not_called()
         self.assertEqual([], io.writes)
@@ -577,7 +577,7 @@ class TestGroom(unittest.TestCase):
         for label, size_line in cases.items():
             with self.subTest(label):
                 io = GroomIo(_drain_case.issue(1, f"Epic: #9\nBlocked by: none.\nPriority: P1. {size_line} Work type: Story.\nFiles area: scripts/a.py"))
-                with mock.patch.object(settle_groom.intake, "file_story") as filed:
+                with mock.patch.object(settle_groom.board_api, "file_story") as filed:
                     self.groom(io)
                 filed.assert_not_called()
                 self.assertEqual(([], []), (io.writes, io.cards))
@@ -599,7 +599,7 @@ class TestGroom(unittest.TestCase):
             filed.append((title, body, kw))
             return 60 + len(filed)
 
-        with mock.patch.object(settle_groom.intake, "file_story", side_effect=file_story), \
+        with mock.patch.object(settle_groom.board_api, "file_story", side_effect=file_story), \
                 mock.patch.object(settle_groom, "check_body", return_value=[]):
             self.groom(io)
             self.assertEqual(["Stage 1 of #1: Big job", "Stage 2 of #1: Big job"], [t for t, _, _ in filed])
@@ -614,7 +614,7 @@ class TestGroom(unittest.TestCase):
     def test_a_closed_plan_with_no_readable_table_queues_one_owner_line_and_files_nothing(self):  # #3079
         self.plan("No table here.")
         io = GroomIo(_drain_case.issue(7, "Priority: P1."))
-        with mock.patch.object(settle_groom.intake, "file_story") as filed:
+        with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
             self.groom(io)
         filed.assert_not_called()

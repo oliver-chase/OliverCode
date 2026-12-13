@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from lib import gh_budget
-from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
+from lib import agent_loop, board_api, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
@@ -31,7 +31,7 @@ from lib.repo_state import Problem
 from lib.storage import STORAGE_STEP
 from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
 
-LABEL = "com.olivercode.maintain"
+LABEL = launchd.MAINTAIN_LABEL
 DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it
 HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP
@@ -543,7 +543,7 @@ def close_resolved() -> int:
     for item in cmd_owner.items():
         key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
         if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
-                and key and intake.epic_state(key[1], int(key[2])) == "closed"):
+                and key and board_api.epic_state(key[1], int(key[2])) == "closed"):
             cmd_owner.close(item["id"], answer="Closed: the story it waits on is closed")
             done += 1
     return done
@@ -622,14 +622,14 @@ def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem
     body += "Land it if its commits belong on main, otherwise close it, and say so here."
     fields = {"priority": "P2", "size": "S", **intake.story_card(local_config.backlog_config(repo))}
     title = f"Land or close the idle pull request {ref}"
-    number = intake.file_story(slug, repo, title, body, intake.gh_api, status="Backlog",
+    number = board_api.file_story(slug, repo, title, body, board_api.gh_api, status="Backlog",
                                fields=fields)
     if not number:
         return Problem("pull requests", f"{ref}: the story to land or close it could not be filed",
                        fixable=True)
     comments = f"repos/{slug}/issues/{pr['number']}/comments"
     note = f"Filed #{number} to land or close this pull request."
-    intake.gh_api(["-X", "POST", comments, "-f", f"body={note}"])
+    board_api.gh_api(["-X", "POST", comments, "-f", f"body={note}"])
     return Problem("pull requests", f"{ref}: filed #{number} to land or close it",
                    fixable=True, fixed=True)
 

@@ -16,7 +16,7 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, cmd_repo, local_config, repo_gates, update_state  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, cmd_repo, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):
@@ -47,7 +47,7 @@ class TestCommandSyncHooks(FleetCase):
                     (repo / "docs").mkdir()
                     (repo / "docs" / "PII-GATE.json").write_text(json.dumps({"privateOnly": tag}))
                     commit_paths(repo, "Tag the repo", "docs/PII-GATE.json")
-                with mock.patch.object(cmd_repo, "repo_visibility", return_value=(visibility, "")):
+                with mock.patch.object(repo_state, "repo_visibility", return_value=(visibility, "")):
                     code, out = self.sync({"vault": repo})
                 self.assertEqual(code, 0)
                 self.assertIn(said, out)
@@ -170,8 +170,8 @@ class TestSyncHooksCommit(CommitCase):
         repo = self.repo()
         with mock.patch.object(cmd_fleet._repo_state, "archived", return_value="archived"), \
                 mock.patch.dict(os.environ, git_env(), clear=True):
-            before = cmd_fleet._hook_snapshot(repo)
-            cmd_fleet._install_hook_pair(repo, cmd_fleet.repo_gates.hook_templates(REPO_ROOT), False)
+            before = cmd_fleet.repo_gates.hook_snapshot(repo)
+            cmd_fleet.repo_gates.install_hook_pair(repo, cmd_fleet.repo_gates.hook_templates(REPO_ROOT), False)
             _, out = quiet(cmd_fleet._commit_synced, "alpha", repo, before, "acme/widgets#7")
         self.assertIn("alpha: not committed, archived on GitHub", out)
         self.assertEqual(1, len(git(repo, "log", "--format=%H").stdout.split()))
@@ -419,7 +419,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
                 runs = [lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)]
                 if synced:
                     runs.insert(0, lambda: self.sync(commit=False))
-                    self.assertFalse(cmd_fleet.hook_plan(self.oc, repo, True, cmd_fleet.repo_gates.hook_templates(self.oc)).hooks)  # the daily repair
+                    self.assertFalse(cmd_fleet.repo_gates.hook_plan(self.oc, repo, True, cmd_fleet.repo_gates.hook_templates(self.oc)).hooks)  # the daily repair
                 for run in runs:
                     code, out = run()
                     self.assertEqual(0, code, out)
@@ -568,7 +568,7 @@ class TestSyncHooksAdopted(FleetCase):
     def test_a_sync_that_update_starts_writes_into_no_adopted_repo_outside_private_repos(self):
         differs, listed = self.repo("differs"), self.repo("listed")
         level = self.repo("level")
-        cmd_fleet._install_hook_pair(level, TEMPLATES, private_only=False)
+        cmd_fleet.repo_gates.install_hook_pair(level, TEMPLATES, private_only=False)
         before = {repo: self.files(repo) for repo in (differs, level)}
         with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
             code, out = self.sync({"listed": listed}, commit=True, story="acme/widgets#7")
@@ -595,7 +595,7 @@ class TestSyncHooksAdopted(FleetCase):
 
     def test_an_older_runner_is_updated_named_and_committed(self):
         repo = self.repo("open")
-        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_only=False)
+        cmd_fleet.repo_gates.install_hook_pair(repo, TEMPLATES, private_only=False)
         commit_paths(repo, "Add hooks", ".githooks")
         copy = self.with_runner(repo)
         code, out = self.sync(commit=True, story="acme/widgets#7")
@@ -658,7 +658,7 @@ class TestSyncHooksAdopted(FleetCase):
 
     def test_update_names_an_older_runner_outside_private_repos_and_leaves_it(self):
         level, both = self.repo("level"), self.repo("both")
-        cmd_fleet._install_hook_pair(level, TEMPLATES, private_only=False)
+        cmd_fleet.repo_gates.install_hook_pair(level, TEMPLATES, private_only=False)
         self.with_runner(level)
         self.with_runner(both)
         before = {repo: self.files(repo) for repo in (level, both)}

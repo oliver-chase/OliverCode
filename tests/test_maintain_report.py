@@ -188,9 +188,9 @@ class TestOwnerLines(Base):
                 ("GitHub failed", epic, None, 0, 2), ("no epic", None, [], 0, 2)):
             with self.subTest(name), mock.patch("lib.cmd_health.health_results", health), \
                     mock.patch.object(repo_repair, "adopted", return_value=[mine]), \
-                    mock.patch.object(maintain.intake, "epic_of", return_value=found), \
+                    mock.patch.object(maintain.board_api, "epic_of", return_value=found), \
                     mock.patch.object(repo_repair.open_issues, "fetch", return_value=opened), \
-                    mock.patch.object(maintain.intake, "file_story", return_value=42) as filed:
+                    mock.patch.object(maintain.board_api, "file_story", return_value=42) as filed:
                 self.daily(real=("health",))
                 self.assertEqual((files, asks), (filed.call_count, len(cmd_owner.open_items())))
                 if files:

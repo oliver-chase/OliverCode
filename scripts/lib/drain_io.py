@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log,
+from lib import (agent_loop, board_api, bug_intake, claims, cmd_dispatch, cmd_land, cmd_owner, failure_log,
                  gh_budget, gitfiles, intake, land_gate, local_config, maintain_state,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
@@ -886,7 +886,7 @@ class Io:
     def find_bugs(self) -> None:
         """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code.
         Its writes count in the drain's share."""
-        bug_intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
+        bug_intake.bugs(self.repo, gh=partial(board_api.gh_api, lane="drain"))
 
     def stopped(self, n: int, stop: Stop) -> None:
         """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""
@@ -902,7 +902,7 @@ class Io:
         told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"
         epic = backlog_config(self.repo).get("errorEpic")
         body = told + (f"\nEpic: #{epic}" if epic else "")
-        if number := intake.file_story(
+        if number := board_api.file_story(
                 self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
                 lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
             self.send_cards()  # the next pick reads its card

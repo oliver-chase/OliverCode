@@ -25,7 +25,7 @@ class HooksPathTests(unittest.TestCase):
         put(repo, ".husky/pre-commit", "true\n")
         git(repo, "config", "core.hooksPath", ".husky")
         self.assertEqual(repo_gates.own_hooks_path(repo), ".husky")
-        cmd_fleet._set_hooks_path(repo)
+        cmd_fleet.repo_gates.set_hooks_path(repo)
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".husky")
         self.assertEqual(health_standards.stopped_hook(repo, REPO_ROOT), "")
 
@@ -38,7 +38,7 @@ class HooksPathTests(unittest.TestCase):
 
     def test_a_repo_with_no_hooks_path_gets_githooks(self):
         repo = scratch_repo(temp_dir(self))
-        cmd_fleet._set_hooks_path(repo)
+        cmd_fleet.repo_gates.set_hooks_path(repo)
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".githooks")
 
 

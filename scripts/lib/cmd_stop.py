@@ -15,8 +15,7 @@ WAIT_SECONDS = 20
 
 
 def _labels() -> list[str]:
-    from lib.cmd_install import install_jobs
-    return [job.module.LABEL for job in install_jobs()]
+    return [job.label for job in launchd.install_jobs()]
 
 
 def command_stop(wait: float = WAIT_SECONDS, sleep=time.sleep, labels=None) -> int:

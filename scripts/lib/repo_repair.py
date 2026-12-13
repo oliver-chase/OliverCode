@@ -12,8 +12,8 @@ With fix, a checkout level with its remote then gets each missing managed file, 
 missing permission policy and the missing ignore lines, in one commit of those paths that cites the repair story. Nothing is repaired where
 one of those paths holds uncommitted work or while an earlier repair commit waits to be pushed, and a refused commit puts the files back.
 
-Then its hook files and its test runner copy are updated by cmd_fleet.repair_hooks, in one commit of the hook files and one of the runner
-copy, each citing the repair story, when cmd_fleet.hook_plan finds that no check would go. The hook update counts as a setup gap, so it
+Then its hook files and its test runner copy are updated by repo_gates.repair_hooks, in one commit of the hook files and one of the runner
+copy, each citing the repair story, when repo_gates.hook_plan finds that no check would go. The hook update counts as a setup gap, so it
 files the story too. Nothing is updated where a check would go, where the files hold uncommitted work or lead outside the repo, where the
 visibility cannot be read or where the repo runs its own hooks folder, and the report says why.
 The daily job passes fix only when dailyRepoChanges is true (#1832).
@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from lib import gitfiles, intake, local_config, open_issues, placement, repo_gates, repo_state
+from lib import board_api, gitfiles, local_config, open_issues, placement, repo_gates, repo_state
 
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
@@ -137,13 +137,13 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
     if not gaps:
         return None
     asked: dict = {}
-    found = (intake.epic_of(path, local_config.OC_ROOT, asked=asked)
+    found = (board_api.epic_of(path, local_config.OC_ROOT, asked=asked)
              if local_config.has_backlog_config(path) else None)
     if found and found[2] == "refused":
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no repair story is filed: {asked[found[0], path]}"))
         return None
     if not found or found[2] not in ("open", "closed"):
-        config = path / (intake.BACKLOG_CONFIG if (path / intake.BACKLOG_CONFIG).is_file() else intake.LOCAL_BACKLOG_CONFIG)
+        config = path / (local_config.BACKLOG_CONFIG if (path / local_config.BACKLOG_CONFIG).is_file() else local_config.LOCAL_BACKLOG_CONFIG)
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no errorEpic to file a repair story under: "
                                          f"set the errorEpic key, to an epic's issue number, in {config}"))
         return None
@@ -161,8 +161,8 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
     elif not fix:
         problems.append(_problem(f"{path.name}: a repair story would be filed in Backlog (run with --fix)", fixable=True))
     else:
-        number = intake.file_story(slug, path, title, _body(path, new, epic),
-                                   intake.gh_api, status="Backlog")
+        number = board_api.file_story(slug, path, title, _body(path, new, epic),
+                                      board_api.gh_api, status="Backlog")
         problems.append(_problem(f"{path.name}: filed repair story #{number} in Backlog" if number
                                          else f"{path.name}: the repair story could not be filed", fixable=True, fixed=bool(number)))
         return number
@@ -266,17 +266,16 @@ def _repair(path: Path, gaps: list, story: int | None, fix: bool, problems: list
 
 def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list, templates: Path) -> None:
     """Update the hook files and test runner copy the plan names, citing the repair story, or report why they are left (#1645)."""
-    from lib import cmd_fleet
     problems.extend(_problem(note) for note in plan.notes)
     if not plan.due:
         return
-    what = ", ".join((["hook files"] if plan.hooks else []) + ([cmd_fleet.RUNNER] if plan.runner else []))
+    what = ", ".join((["hook files"] if plan.hooks else []) + ([repo_gates.RUNNER] if plan.runner else []))
     if not fix:
         problems.append(_problem(f"{path.name}: {what} would be updated and committed (run with --fix)", fixable=True))
     elif not story:
         problems.append(_problem(f"{path.name}: {what} not updated, because there is no repair story to cite"))
     else:
-        problems.extend(_problem(text, fixable=True, fixed=done) for text, done in cmd_fleet.repair_hooks(local_config.OC_ROOT, path, plan, story, templates))
+        problems.extend(_problem(text, fixable=True, fixed=done) for text, done in repo_gates.repair_hooks(local_config.OC_ROOT, path, plan, story, templates))
 
 
 def _problem(text: str, fixable: bool = False, fixed: bool = False):
@@ -286,7 +285,7 @@ def _problem(text: str, fixable: bool = False, fixed: bool = False):
 def check(cfg, fix: bool) -> list:
     """The daily repair of every adopted repo: its fast-forward, its repair story, its setup files, then its hook files and runner copy.
     Each repo is reported as fixed or reported."""
-    from lib import cmd_fleet, health_standards
+    from lib import health_standards
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
     templates = repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
@@ -294,7 +293,7 @@ def check(cfg, fix: bool) -> list:
         held = _fast_forward(path, fix, problems)
         granted = health_standards.contract_exceptions(path)  # the setup gaps without skipped checks and those with an unexpired exception
         gaps = [gap for gap in health_standards.file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
-        plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
+        plan = repo_gates.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
         if plan.due:
             gaps.append(health_standards.Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)

@@ -13,7 +13,6 @@ what `placement_guard.py` refuses, and `clean` removes what is reclaimable.
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import subprocess
 import time
@@ -22,16 +21,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
-from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
+from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir, load_local
 from lib import gitfiles, repo_state, saved_state
+from lib.gitfiles import is_worktree
+from lib.repo_state import MAX_DEPTH, SKIP_DIRS, checkouts  # noqa: F401
 
 FRESH_HOURS = 2
 
-SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
 STORY_BRANCH = re.compile(r"story/(\d+)")
 CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?)(\d+)")  # a story's, never a date's
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
-MAX_DEPTH = 3
 WORKTREES = "_worktrees.noindex"
 LEGACY_WORKTREES = "_worktrees"
 
@@ -120,34 +119,6 @@ def main_checkout(path: Path) -> Path | None:
     return None if main == path.resolve() or not main.is_dir() else main
 
 
-def is_worktree(path: Path) -> bool:
-    """A linked worktree has a `.git` file that points into the owner's .git/worktrees."""
-    git = path / ".git"
-    if not git.is_file():
-        return False
-    try:
-        return "/worktrees/" in git.read_text(errors="ignore")
-    except OSError:
-        return False
-
-
-def checkouts(base: Path):
-    """Yield every folder under base (to MAX_DEPTH) that holds a `.git`, without descending into one."""
-    if not base.is_dir():
-        return
-    base_depth = len(base.parts)
-    for here, dirs, _ in os.walk(base):
-        here_path = Path(here)
-        if (here_path / ".git").exists():
-            dirs[:] = []
-            yield here_path
-            continue
-        if len(here_path.parts) - base_depth >= MAX_DEPTH:
-            dirs[:] = []
-            continue
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (here_path / d).is_symlink()]
-
-
 def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:
     """(worktree, owning repo) for every linked worktree git knows about, wherever it sits (including /tmp)."""
     found = []
@@ -160,12 +131,6 @@ def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:
                 if path.resolve() != repo.resolve():
                     found.append((path, repo))
     return found
-
-
-def belongs_to_other_device(name: str, slug: str | None) -> bool:
-    """True when a repo's folder or clone name is listed in otherDeviceRepos, or its GitHub owner in otherDeviceOwners."""
-    repos, owners = other_device()
-    return name.lower() in repos or bool(slug and slug.split("/")[0].lower() in owners)
 
 
 def findings(cfg: Config | None = None) -> list[Finding]:

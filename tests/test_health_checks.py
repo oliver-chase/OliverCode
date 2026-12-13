@@ -21,7 +21,7 @@ from _support import clean_compact_env, git, load_script, looked, scratch_repo, 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
-from lib import limits  # noqa: E402
+from lib import limits, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import row  # noqa: E402
 from lib.repo_state import Problem  # noqa: E402
@@ -240,10 +240,10 @@ class StandardsTally(HealthBase):
         """(result, printed text, the stopped_hook mock, the repo_visibility mock) of the standards check, with GitHub on hold when `held`."""
         with mock.patch.object(health_standards, "install_linked", return_value=True), \
                 mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
-                mock.patch.object(cmd_fleet, "_repos_under_root", return_value=[self.repo]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[self.repo]), \
                 mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
                 mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
-                mock.patch.object(cmd_repo, "repo_visibility", return_value=(visibility, "")) as seen:
+                mock.patch.object(repo_state, "repo_visibility", return_value=(visibility, "")) as seen:
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         return result, text, hook, seen
 
@@ -729,7 +729,7 @@ class ErrorEpic(HealthBase):
             with self.subTest(state=state):
                 config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
                 with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
-                        mock.patch("lib.intake.epic_of", return_value=("owner/repo", 722, state)):
+                        mock.patch("lib.board_api.epic_of", return_value=("owner/repo", 722, state)):
                     result, out = looked(health._check_error_epic, [("repo", repo)])
                 self.assertEqual(tally, result)
                 self.assertIn(label, out)

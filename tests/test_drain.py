@@ -1545,7 +1545,7 @@ class LandingDrought(DrainStubs):
         named = {**issue(7, "RESULT unplanned-file refused #1 and #2 at landing."), "author_association": "OWNER"}
         same_word = {**issue(8, "Fix unplanned-file."), "author_association": "OWNER"}  # uses the word, names no refusal result
         for open_stories, filed, epic in (([], 1, 5), ([], 1, None), ([named], 0, 5), ([same_word], 1, 5)):
-            filing = mock.patch.object(drain_io.intake, "file_story", return_value=9)
+            filing = mock.patch.object(drain_io.board_api, "file_story", return_value=9)
             reading = mock.patch.object(drain_io, "fetch_open", return_value=open_stories)
             config = mock.patch.object(drain_io, "backlog_config", return_value={"errorEpic": epic})
             with self.subTest(filed=filed, epic=epic), config, reading, filing as file_story:

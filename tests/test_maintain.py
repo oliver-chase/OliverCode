@@ -17,7 +17,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
-from lib import cmd_fleet, cmd_health, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import board_api, cmd_fleet, cmd_health, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -173,8 +173,8 @@ class TestPullRequests(Base):
 
     def test_a_fresh_pull_request_is_neither_filed_nor_listed(self):
         rows = [self.pull(12, author="dependabot[bot]", age=6), self.pull(13, age=6)]
-        with self.backlog_repo(rows), mock.patch.object(maintain.intake, "file_story") as filed, \
-                mock.patch.object(maintain.intake, "gh_api") as gh:
+        with self.backlog_repo(rows), mock.patch.object(maintain.board_api, "file_story") as filed, \
+                mock.patch.object(maintain.board_api, "gh_api") as gh:
             self.daily(fix=True)
         self.assertEqual([], self.lines())
         filed.assert_not_called()
@@ -183,8 +183,8 @@ class TestPullRequests(Base):
     def test_an_idle_bot_pull_request_gets_one_story_and_a_comment_until_one_is_open(self):
         story = {40: {"title": "Land or close the idle pull request o/r#12", "body": ""}}
         with self.backlog_repo([self.pull(12, author="dependabot[bot]")]), \
-                mock.patch.object(maintain.intake, "file_story", return_value=40) as filed, \
-                mock.patch.object(maintain.intake, "gh_api") as gh:
+                mock.patch.object(maintain.board_api, "file_story", return_value=40) as filed, \
+                mock.patch.object(maintain.board_api, "gh_api") as gh:
             with mock.patch.object(maintain.intake, "open_stories", return_value={}):
                 self.daily(fix=True)
             with mock.patch.object(maintain.intake, "open_stories", return_value=story):
@@ -767,9 +767,9 @@ class RepoRepairCase(Base):
     def setUp(self):
         super().setUp()
         patches = {
-            "epic": mock.patch.object(intake, "epic_of", return_value=("owner/mine", 900, "open")),
+            "epic": mock.patch.object(board_api, "epic_of", return_value=("owner/mine", 900, "open")),
             "opened": mock.patch.object(open_issues, "fetch", return_value=[]),
-            "file": mock.patch.object(intake, "file_story", return_value=42),
+            "file": mock.patch.object(board_api, "file_story", return_value=42),
             "private": mock.patch.object(local_config, "private_repos", return_value={}),
             "device": mock.patch.object(placement, "belongs_to_other_device", return_value=False),
             "backlog": mock.patch.object(local_config, "has_backlog_config", return_value=True),
@@ -810,7 +810,7 @@ class TestRepoRepair(RepoRepairCase):
     def setUp(self):
         super().setUp()
         self.gaps = started(self, mock.patch.object(health_standards, "file_gaps", return_value=[]))
-        started(self, mock.patch.object(cmd_fleet, "hook_plan", return_value=cmd_fleet.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
+        started(self, mock.patch.object(repo_gates, "hook_plan", return_value=repo_gates.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
 
     def test_a_clean_checkout_behind_its_remote_is_named_without_fix_and_fast_forwarded_with_it(self):
         self.push_one_more()
@@ -1063,7 +1063,7 @@ class TestHookRepair(RepoRepairCase):
 
     def install_current(self, repo):
         """The hooks a sync writes for a PII free repo, committed."""
-        cmd_fleet._install_hook_pair(repo, self.oc / "core" / "templates" / "project", private_only=False)
+        repo_gates.install_hook_pair(repo, self.oc / "core" / "templates" / "project", private_only=False)
         git(repo, "add", ".githooks"); git(repo, "commit", "-q", "--no-verify", "-m", "Add the hooks")
 
     def commit_runner(self, text):
@@ -1183,7 +1183,7 @@ class TestHeldPull(RepoRepairCase):
         git(self.mine, "pull", "-q", "--ff-only")
 
     def assert_held(self, *wanted):
-        with mock.patch.object(cmd_fleet, "repair_hooks") as commit_hooks:
+        with mock.patch.object(repo_gates, "repair_hooks") as commit_hooks:
             problems = self.checked_unchanged()
         text = " | ".join(p.text for p in problems)
         for part in (*wanted, f"To accept it, run `git -C {self.mine} pull --ff-only`"):

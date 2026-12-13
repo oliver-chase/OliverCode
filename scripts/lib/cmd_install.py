@@ -6,14 +6,12 @@ import ast
 import hashlib
 import json
 import os
-import pwd
 import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import NamedTuple
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
@@ -225,11 +223,6 @@ def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
             and os.readlink(claude_dir / k) == record.get(k)}
 
 
-def real_home() -> bool:
-    """True on a Mac when HOME is the real home folder, so a test or a relocated HOME never loads or removes a job."""
-    return sys.platform == "darwin" and Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
-
-
 def _unused(path: Path, sep: str) -> Path:
     """path, or path plus `sep` and the first number from 2 up that is free (a link that dangles still counts as taken)."""
     found, n = path, 1
@@ -248,54 +241,26 @@ def set_aside(path: Path, backups: list[str]) -> None:
     backups.append(str(backup))
 
 
-class Job(NamedTuple):
-    """A job install schedules, with the words install, health and the session start check say about it."""
-    name: str
-    module: object  # holds LABEL and schedule()
-    command: str  # `olivercode <command> --schedule` loads it
-    by_hand: str  # what to run where nothing can be scheduled
-    when: str
-    changes: str
-    stops: str  # what stops working without it
-    summary: str  # one line, which `olivercode guide` prints
-
-
-def install_jobs() -> tuple[Job, ...]:
-    from lib import cmd_ghreplay, maintain
-    return (
-        Job("GitHub replay job", cmd_ghreplay, "gh-limit", "gh-limit replay", "every 10 minutes",
-            "Sends the GitHub writes queued during a rate limit, such as issues, comments and board cards, and deletes each from the queue "
-            "once sent. One that keeps failing moves to your owner queue, and the report is saved in ~/.olivercode/gh-queue-report.txt",
-            "GitHub writes queued during a rate limit are never sent",
-            "Sends the GitHub writes queued during a rate limit"),
-        Job("daily maintenance job", maintain, "maintain", "maintain --fix", "daily at 06:30",
-            "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
-            "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
-            "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",
-            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and, with dailyRepoChanges on, adopted "
-            "repos stop being repaired",
-            "Checks this machine and repairs what is safe"),
-    )
-
-
 def _schedule_jobs() -> bool:
     """Load each job of install_jobs and list it with when it runs and what it changes. Jobs load only on a Mac and only
     for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand.
     Returns False when a job did not load."""
+    from lib import cmd_ghreplay, maintain
+    schedulers = {"gh-limit": cmd_ghreplay.schedule, "maintain": maintain.schedule}
     ok = True
     if not launchd.supported():
         print("  [JOB] No job was scheduled, because scheduling uses launchd, which only macOS has. Run these by hand:")
-        for job in install_jobs():
+        for job in launchd.install_jobs():
             print(f"        `olivercode {job.by_hand}`, {job.when}. {job.changes}")
             print(f"        `olivercode {job.command} --schedule` prints the crontab line that does this for you")
-    elif real_home():
-        for job in install_jobs():
-            if launchd.is_removed(job.module.LABEL):  # the user ran its unschedule command, so install leaves it off (#1609)
+    elif launchd.real_home():
+        for job in launchd.install_jobs():
+            if launchd.is_removed(job.label):  # the user ran its unschedule command, so install leaves it off (#1609)
                 print(f"  [JOB] {job.name} is off, because you removed it. Turn it back on with `olivercode {job.command} --schedule`")
                 continue
             # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
-            own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
-            loaded = own or job.module.schedule(True) == 0
+            own = os.environ.get("XPC_SERVICE_NAME") == job.label
+            loaded = own or schedulers[job.command](True) == 0
             ok = ok and loaded
             state = "is running this install" if own else "loaded" if loaded else f"failed; run `olivercode {job.command} --schedule`"
             print(f"  [JOB] {job.name} {state}")
@@ -345,7 +310,7 @@ def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
     if not launchd.supported():
         return []
     folder = launchd.agents_dir()
-    defined = [job.module.LABEL for job in install_jobs()]
+    defined = [job.label for job in launchd.install_jobs()]
     labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
     # a label another live checkout loaded stays, since the label is the same in every checkout
     return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)
@@ -354,7 +319,7 @@ def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
 
 def _retire_removed_jobs(oc_root: Path) -> None:
     """Remove the jobs of removed commands, and any other job of this checkout the code no longer defines, under the same real-home rule as the scheduled jobs."""
-    if real_home():
+    if launchd.real_home():
         remove_jobs(oc_root, stale_only=True)
 
 

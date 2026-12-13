@@ -847,7 +847,7 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         p = mock.patch.object(cmd_land, "_gh"); self.sent = p.start(); self.addCleanup(p.stop)
 
     def land_with(self, push):
-        with mock.patch.object(cmd_land.intake, "gh_api", side_effect=lambda args: access(args, push)) as gh:
+        with mock.patch.object(cmd_land.board_api, "gh_api", side_effect=lambda args: access(args, push)) as gh:
             code, out = self.land()
         self.assertEqual((0, [mock.call([self.read])]), (code, gh.call_args_list), out)
         self.assertIn("Add b (#9)", git(self.root / "origin.git", "log", "main", "--format=%s").stdout)

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import plistlib
+import pwd
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import failure_log
 from lib.cli import MIN_PYTHON, newer_python
@@ -127,3 +129,41 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     print(f"Installed {label}: {installed}")
     return 0
 
+
+GH_REPLAY_LABEL = "com.olivercode.gh-replay"
+MAINTAIN_LABEL = "com.olivercode.maintain"
+
+
+def real_home() -> bool:
+    """True on a Mac when HOME is the real home folder, so a test or a relocated HOME never loads or removes a job."""
+    return sys.platform == "darwin" and Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+
+
+class Job(NamedTuple):
+    """A job install schedules, with the words install, health and the session start check say about it."""
+    name: str
+    label: str  # the launchd label of the job
+    command: str  # `olivercode <command> --schedule` loads it
+    by_hand: str  # what to run where nothing can be scheduled
+    when: str
+    changes: str
+    stops: str  # what stops working without it
+    summary: str  # one line, which `olivercode guide` prints
+
+
+def install_jobs() -> tuple[Job, ...]:
+    """The jobs install schedules."""
+    return (
+        Job("GitHub replay job", GH_REPLAY_LABEL, "gh-limit", "gh-limit replay", "every 10 minutes",
+            "Sends the GitHub writes queued during a rate limit, such as issues, comments and board cards, and deletes each from the queue "
+            "once sent. One that keeps failing moves to your owner queue, and the report is saved in ~/.olivercode/gh-queue-report.txt",
+            "GitHub writes queued during a rate limit are never sent",
+            "Sends the GitHub writes queued during a rate limit"),
+        Job("daily maintenance job", MAINTAIN_LABEL, "maintain", "maintain --fix", "daily at 06:30",
+            "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
+            "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
+            "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",
+            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and, with dailyRepoChanges on, adopted "
+            "repos stop being repaired",
+            "Checks this machine and repairs what is safe"),
+    )

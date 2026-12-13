@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from lib import local_config
+from lib import launchd, local_config
 from lib.cli import COMMANDS, first_sentence
 from lib.skills_catalog import skill_dirs
 
@@ -157,7 +157,6 @@ def _doc_first(path: Path) -> str:
 
 def explain(oc_root: Path, name: str) -> list[str]:
     """What NAME is and where it lives, for each command, gate, guard, job or skill that carries it. Empty when none does."""
-    from lib.cmd_install import install_jobs  # loaded here, since cmd_install quotes this module's lines at import
     key = name.lower().removeprefix("olivercode ").strip()
     out: list[str] = []
     for cmd, desc in COMMANDS:
@@ -165,7 +164,7 @@ def explain(oc_root: Path, name: str) -> list[str]:
         if words[1] == key.split()[0]:
             out.append(f"Command: {cmd}\n  {desc}\n  Lives in {_lives(oc_root, words[1])}")
             break
-    for job in install_jobs():
+    for job in launchd.install_jobs():
         if job.command == key:
             out.append(f"Scheduled job: {job.summary}, {job.when}. `olivercode {key} --schedule` installs it through launchd and `--unschedule` removes it. It starts no model.")
     for skill, text in skill_triggers(oc_root):
@@ -193,8 +192,8 @@ def status_steps() -> list[str]:
 
 def plain_guide(oc_root: Path) -> list[str]:
     """The guide, short enough to read in a few minutes. The long parts live behind `olivercode guide skills` and `guide design`."""
-    from lib import cmd_fleet, placement  # loaded here, since no other topic needs the fleet code
-    adopted = [p for p in cmd_fleet._repos_under_root(oc_root) if (p / "QUALITY_BASELINE.md").is_file() and not placement.is_worktree(p)]
+    from lib import placement, repo_state  # loaded here, since no other topic needs the fleet code
+    adopted = [p for p in repo_state.repos_under_root(placement.config().root, oc_root) if (p / "QUALITY_BASELINE.md").is_file() and not placement.is_worktree(p)]
     count = len({p.resolve() for p in [*local_config.private_repos().values(), *adopted]})  # a listed repo that is also adopted counts once
     out = ["OliverCode", "",
            "OliverCode lets you hand Claude Code work to complete on its own. You keep working normally, and OliverCode runs delegated work, checks it and gets it across the finish line.", "",
@@ -226,13 +225,12 @@ def _design_topic(oc_root: Path) -> list[str]:
 
 
 def _tour_topic(oc_root: Path) -> list[str]:
-    from lib.cmd_install import install_jobs  # as in explain
     saved = local_config.load_local()
     groups = (
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
         ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),
-        ("Scheduled jobs", [(job.command, f"{job.summary}, {job.when}. `olivercode {job.command} --schedule` turns it on") for job in install_jobs()]),
+        ("Scheduled jobs", [(job.command, f"{job.summary}, {job.when}. `olivercode {job.command} --schedule` turns it on") for job in launchd.install_jobs()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
         ("Settings in olivercode.local.json",
