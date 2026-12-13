@@ -53,6 +53,10 @@ class Problem:
     fixed: bool = False
     removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem
     unread: bool = False  # the step could not read what it judges, so no owner line of it is closed
+    level: str = "FAIL"  # health: FAIL, WARN, OK, INFO or EXCEPTION. The text is the cause, with no repo name in it
+    repo: str = ""  # health: the repo the cause is found in
+    path: str = ""  # health: that repo's folder, which `fix` names
+    fix: str = ""  # health: what to run
 
 
 def names(paths: list[Path]) -> str:

@@ -117,7 +117,7 @@ class TestMemory(Base):
         for building in (False, True):
             with self.subTest(building=building):
                 names = [n for n in dir(cmd_health) if n.startswith("_check_")]
-                others = {n: mock.Mock(return_value=(0, 0, 0, 0)) for n in names}
+                others = {n: mock.Mock(return_value=[] if n in ("_check_error_epic", "_check_standards") else (0, 0, 0, 0)) for n in names}
                 if building:
                     maintain.run_lock.acquire("o/app", "heads down", time.time())
                 with mock.patch.multiple(cmd_health, **others):

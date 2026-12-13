@@ -6,8 +6,11 @@ skipped checks are counted apart from passes, so the summary claims only what wa
 
 from __future__ import annotations
 
+import shlex
 from itertools import zip_longest
 from typing import NamedTuple
+
+from lib.storage import Problem
 
 
 class Tally(NamedTuple):
@@ -56,3 +59,27 @@ def warn(text: str) -> Tally:
 
 def fail(text: str) -> Tally:
     return _row("FAIL", text, FAILED)
+
+
+_LEVELS = {"FAIL": FAILED, "WARN": WARNED, "OK": PASSED}  # INFO and EXCEPTION count nothing
+
+
+def _generic(problem: Problem) -> str:
+    """The fix with the repo's folder written as <repo>, so repos that need the same fix share a line."""
+    return problem.fix.replace(shlex.quote(problem.path), "<repo>").replace(problem.path, "<repo>") if problem.path else problem.fix
+
+
+def by_cause(problems: list[Problem]) -> Tally:
+    """Print one line for each cause (level, requirement, text and fix), naming every repo it covers, and count each problem once."""
+    causes: dict[tuple[str, str, str, str], list[Problem]] = {}
+    for problem in problems:
+        causes.setdefault((problem.level, problem.step, problem.text, _generic(problem)), []).append(problem)
+    total = NOTHING
+    for (level, step, text, fix), found in causes.items():
+        repos = ", ".join(dict.fromkeys(p.repo for p in found if p.repo))
+        shown = fix if len({p.fix for p in found}) > 1 else found[0].fix
+        line = "".join((f"{repos}: " if repos else "", f"{step}: " if step else "", text, f". Fix: {shown}" if fix else ""))
+        _row(level, line + (" (<repo> is each repo named)" if "<repo>" in shown else ""), NOTHING)
+        for _ in found:
+            total += _LEVELS.get(level, NOTHING)
+    return total

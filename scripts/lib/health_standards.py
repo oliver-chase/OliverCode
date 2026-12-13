@@ -17,6 +17,7 @@ from lib import launcher as _launcher
 from lib import failure_log, gitfiles, model, repo_gates, repo_state
 from lib.cmd_repo import wanted
 from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
+from lib.storage import Problem
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
 
 
@@ -358,20 +359,20 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     return [gap for gap in gaps if gap is not None]
 
 
-def _check_standards(oc_root: Path, private: dict[str, Path]) -> Tally:
+def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
     An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
     information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
     as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
+    It returns one Problem for each repo and cause, which health_report.by_cause groups into one line for each cause.
     """
     from lib import cmd_fleet, cmd_repo, gh_budget, placement
     from lib.backlog_setup import origin_owner_name
 
     section("Repo standards (docs/CONTRACT.md)")
     linked = install_linked(oc_root)
-    total = NOTHING if linked else warn("install has not linked this checkout on this machine, so commit hooks are not checked")
-    clean = 0
+    problems = [] if linked else [Problem("", "install has not linked this checkout on this machine, so commit hooks are not checked", level="WARN")]
     github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
     templates = repo_gates.hook_templates(oc_root) if linked else None
     listed = {path.resolve() for path in private.values()}
@@ -385,7 +386,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> Tally:
             if placement.belongs_to_other_device(name, repo_state.origin(path)):
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file():
-                info(f"{name}: no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked")
+                problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
                 continue
             if repo_state.skipped(name, path):
                 continue
@@ -409,10 +410,9 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> Tally:
         granted = contract_exceptions(path)
         for requirement, why, fix, warning in gaps:
             if requirement in granted:
-                print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
-                continue
-            total += (warn if warning else fail)(f"{name}: {requirement}: {why}. Fix: {fix}")
-        clean += all(requirement in granted for requirement, *_ in gaps)  # a repo whose gaps are all excepted passes
-    if clean and not total.failed:
-        print(f"  [OK] {clean} repo(s) miss no standard that health checks")
-    return total + Tally(passed=clean)
+                problems.append(Problem(requirement, granted[requirement], level="EXCEPTION", repo=name))
+            else:
+                problems.append(Problem(requirement, why, level="WARN" if warning else "FAIL", repo=name, path=str(path), fix=fix))
+        if all(requirement in granted for requirement, *_ in gaps):  # a repo whose gaps are all excepted passes
+            problems.append(Problem("", "misses no standard that health checks", level="OK", repo=name))
+    return problems

@@ -18,6 +18,7 @@ TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
+from lib.health_report import by_cause  # noqa: E402
 from lib import gitfiles, health_machine, health_standards, launchd, placement  # noqa: E402
 
 
@@ -148,13 +149,13 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         with mock.patch.object(health_standards, "OC_ROOT", REPO_ROOT), \
                 mock.patch.object(health_standards, "install_linked", return_value=True), \
                 mock.patch.object(health_standards.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
-            _, out = quiet(health_standards._check_standards, REPO_ROOT, {"notes": repo, "more": repo, "third": repo})
+            _, out = quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, {"notes": repo, "more": repo, "third": repo})))
         self.assertEqual(1, built.call_count)
-        self.assertEqual(3, out.count(": hooks: core.hooksPath is unset"))
-        self.assertIn("[FAIL] notes: hooks:", out)
+        self.assertEqual(1, out.count(": hooks: core.hooksPath is unset"))
+        self.assertIn("[FAIL] notes, more, third: hooks:", out)
         self.assertIn(f"Fix: olivercode sync-hooks {repo} --commit --story N", out)
         with mock.patch.object(health_standards, "install_linked", return_value=False):
-            _, out = quiet(health_standards._check_standards, REPO_ROOT, {"notes": repo})
+            _, out = quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, {"notes": repo})))
         self.assertIn("[WARN] install has not linked this checkout", out)
         self.assertNotIn(": hooks:", out)
         note = " ".join(session_check.notes(repo, claude))
@@ -191,7 +192,7 @@ class TestRepoStandards(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def check(self, private=None):
-        return quiet(health_standards._check_standards, REPO_ROOT, private or {})
+        return quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, private or {})))
 
     def break_all(self):
         (self.repo / ".gitignore").write_text(".env\n*.key\n")
@@ -202,7 +203,7 @@ class TestRepoStandards(unittest.TestCase):
         git(self.repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/story/9-stray")
 
     def lines(self, out):
-        return [line for line in out.splitlines() if "widgets: " in line]
+        return [line for line in out.splitlines() if "widgets: " in line and "[OK]" not in line]
 
     def test_an_adopted_repo_under_repo_root_that_meets_every_standard_prints_no_gap(self):
         result, out = self.check()

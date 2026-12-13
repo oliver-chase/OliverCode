@@ -11,7 +11,7 @@ from lib.health_checks import (
 from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
-from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
+from lib.health_report import NOTHING, Tally, fail, info, ok, by_cause, section, warn
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
     _check_gh_auth, _check_gh_version, _check_oversized_tracked,
@@ -105,9 +105,9 @@ def command_health(daily_run: bool = False, skip_settings: bool = False) -> int:
     if not skip_settings:
         total += _check_install_settings()
     total += _check_git_identity()
-    total += _check_error_epic([(OC_ROOT.name, OC_ROOT), *private.items()])
+    total += by_cause(_check_error_epic([(OC_ROOT.name, OC_ROOT), *private.items()]))
     total += _check_undeclared_kind([(OC_ROOT.name, OC_ROOT), *private.items()])
-    total += _check_standards(OC_ROOT, private)
+    total += by_cause(_check_standards(OC_ROOT, private))
     total += _check_state_folder(hint=not daily_run)
     total += _check_temp_folder()
     total += _check_temporary_changes()

@@ -25,6 +25,7 @@ from lib.local_config import has_backlog_config, backlog_config
 from lib.health_report import NOTHING, PASSED, SKIPPED, Tally, fail, info, ok, section, warn
 from lib.skill_links import link_states
 from lib.skills_catalog import skill_dirs
+from lib.storage import Problem
 
 
 def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> Tally:
@@ -326,34 +327,33 @@ def _advise_validation_turns() -> None:
                   f"in 7 days and the load stayed under {cores} cores; set it to {pin + 1}")
 
 
-def _check_error_epic(repos: list[tuple[str, Path]]) -> Tally:
-    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs. A failing line names
+def _check_error_epic(repos: list[tuple[str, Path]]) -> list[Problem]:
+    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs. A failing result names
     the repo, the epic number and the config file to fix."""
     from lib.intake import epic_of  # noqa: PLC0415
 
     section("Backlog error epics")
     if not repos:
-        return info("no repos to check for error epics")
-    total = NOTHING
-    for _, repo in repos:
+        return [Problem("errorEpic", "no repos to check for error epics", level="INFO")]
+    found = []
+    for name, repo in repos:
         if not has_backlog_config(repo):
             continue
         epic = backlog_config(repo).get("errorEpic")
         src = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
-        fix = f"Set errorEpic to an open epic's issue number in {src}."
+        here = {"repo": name, "path": str(repo), "fix": f"Set errorEpic to an open epic's issue number in {src}."}
+        result = epic_of(repo, OC_ROOT, asked={}) if isinstance(epic, int) else None
         if not isinstance(epic, int):
-            total += fail(f"{repo.name} has no errorEpic set. {fix}")
-            continue
-        result = epic_of(repo, OC_ROOT, asked={})
-        if result is None:
-            total += fail(f"{repo.name}'s errorEpic #{epic} could not be checked. {fix}")
+            found.append(Problem("errorEpic", "is not set", **here))
+        elif result is None:
+            found.append(Problem("errorEpic", f"#{epic} could not be checked", **here))
         elif result[2] == "deleted":
-            total += fail(f"{repo.name}'s errorEpic #{result[1]} is deleted. {fix}")
+            found.append(Problem("errorEpic", f"#{result[1]} is deleted", **here))
         elif result[2] not in ("open", "closed"):
-            info(f"{repo.name}'s errorEpic #{result[1]} could not be read.")
+            found.append(Problem("errorEpic", f"#{result[1]} could not be read", level="INFO", repo=name))
         else:
-            total += ok(f"{repo.name}'s errorEpic #{result[1]} exists")
-    return total
+            found.append(Problem("errorEpic", f"#{result[1]} exists", level="OK", repo=name))
+    return found
 
 
 # The suffixes that mark a tracked file as a document, for the kind guess below.

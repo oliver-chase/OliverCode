@@ -21,7 +21,8 @@ health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
-from lib.health_report import PASSED  # noqa: E402
+from lib.health_report import PASSED, by_cause  # noqa: E402
+from lib.storage import Problem  # noqa: E402
 
 
 class HealthBase(unittest.TestCase):
@@ -210,7 +211,7 @@ class StandardsTally(HealthBase):
                 mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
                 mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
                 mock.patch.object(cmd_repo, "repo_visibility", return_value=("private", "")) as visibility:
-            result, text = quiet(health_standards._check_standards, self.oc, {})
+            result, text = quiet(lambda: by_cause(health_standards._check_standards(self.oc, {})))
         return result, text, hook, visibility
 
     def test_a_held_run_reads_the_repo_as_public_with_no_github_call(self):
@@ -219,6 +220,25 @@ class StandardsTally(HealthBase):
                 _, _, hook, visibility = self.check(stopped="pre-commit differs from origin/main", held=held)
                 self.assertEqual(0 if held else 1, visibility.call_count)
                 self.assertEqual([False] if held else [False, True], [call.args[2] for call in hook.call_args_list])
+
+
+class OneLinePerCause(HealthBase):
+    """by_cause() prints one line for each cause with its repos and fix, and counts every problem at its own level."""
+
+    def test_each_level_counts_every_repo_and_prints_one_line(self):
+        for level, tally in (("FAIL", (0, 2, 0, 0)), ("WARN", (0, 0, 0, 2)), ("OK", (2, 0, 0, 0)), ("INFO", (0, 0, 0, 0)), ("EXCEPTION", (0, 0, 0, 0))):
+            with self.subTest(level=level):
+                found = [Problem("hooks", "core.hooksPath is unset", level=level, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name in ("a", "b")]
+                result, out = quiet(by_cause, found)
+                self.assertEqual(tally, result)
+                self.assertEqual([f"  [{level}] a, b: hooks: core.hooksPath is unset" + ". Fix: sync <repo> (<repo> is each repo named)"], out.splitlines())
+
+    def test_a_cause_with_a_different_why_keeps_its_own_line(self):
+        found = [Problem("hooks", why, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name, why in (("a", "x"), ("b", "y"))]
+        self.assertEqual(2, len(quiet(by_cause, found)[1].splitlines()))
+
+    def test_one_repo_keeps_its_own_path_in_the_fix(self):
+        self.assertIn("Fix: sync /r/a\n", quiet(by_cause, [Problem("hooks", "x", repo="a", path="/r/a", fix="sync /r/a")])[1])
 
 
 class PathCheckout(HealthBase):
@@ -658,12 +678,12 @@ class ErrorEpic(HealthBase):
                 config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
                 with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
                         mock.patch("lib.intake.epic_of", return_value=("owner/repo", 722, state)):
-                    result, out = quiet(health._check_error_epic, [("repo", repo)])
+                    result, out = quiet(lambda: by_cause(health._check_error_epic([("repo", repo)])))
                 self.assertEqual(tally, result)
                 self.assertIn(label, out)
         config.unlink()
         for repos in ([], [("repo", repo)]):
-            self.assertEqual((0, 0, 0, 0), quiet(health._check_error_epic, repos)[0])
+            self.assertEqual((0, 0, 0, 0), quiet(lambda: by_cause(health._check_error_epic(repos)))[0])
 
 
 class UndeclaredKind(HealthBase):
