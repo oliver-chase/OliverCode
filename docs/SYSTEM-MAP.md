@@ -150,3 +150,78 @@ Source: a search of every `.py` and `.sh` file for a `gh` command run, tests lef
 | 5 Audit and shell | core/hooks/gates/owner-identifiers.sh | the owner-type read | Run `olivercode gh-limit run -- gh api ...` | tests/test_owner_identifiers.py |
 | Left as is | scripts/first_run_check.sh | the whole script | Exempt in the check, for the reason above | scripts/first_run_check.sh itself |
 | Left as is | model | the git credential helper | Git runs `gh`, not OliverCode; git calls belong to #3002 | tests/test_model.py |
+
+## Story states
+
+Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `settle_stopped.py`, `settle_groom.py` and `cmd_owner.py`, which each hold part of where a story is, and no module owns it. Names are in scripts/lib. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3026 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
+
+**The module** is `story_state.py` in the work layer. It holds the state names, the allowed moves and one function, `move(story, to, who, reason, next)`, which checks the move is allowed and then writes every place the state is saved, so no caller writes a card, a claim, a comment or a stopped row by itself. A move not in the list below is refused and logged. A story's state is read back from those same places, as today, so nothing new is stored.
+
+**The states.**
+
+| State | Meaning | Saved today |
+|---|---|---|
+| open | Backlog or Ready, no live claim, nothing in flight | The card's Status; the issue is open |
+| claimed | One session holds it and no builder has started | `claims.json` (`gh_budget.claims_path`), a `Claim` comment, the card In Progress, a `claimed` run-log row |
+| building | A builder runs in `story/N`'s worktree, or restarts once | The claim, the worktree, `running` and `claim_start` in memory |
+| checking | A fresh reader judges a report, or a refused commit is back with the builder | The claim; `out["held"]`, `fixed`, `state["refused"]` and `state["fix"]` in memory |
+| landing | Committed and queued; validation and the push run | The claim; `waiting` and `committed` in `drain`, a `queued` row |
+| close-waits | Landed, and GitHub's write limit holds the close | The claim; `state["waiting"]` in memory only |
+| closed | The change is on the default branch and the issue is closed | The issue, the card Done, a `landed` or `closed` row |
+| stopped | The run ended the story without landing it | A `stopped` row, the story comment, the card, `state["blocked"]` and `again`, `STOPPED_ENV` for a restarted drain |
+| settled | A reader judged a stopped story | `seen` and `judgements` in the run record, a `Judged` comment, the card |
+| owner-waits | Only the owner can decide | A line in `owner-queue.jsonl` under a `kind:slug#N` key |
+
+**Stopped carries two fields.** `reason` is one of: `refused-landing`, `reader-held`, `idle` (rounds changed nothing), `policy-ask`, `saved-work`, `crashed`, `usage-limit`, `end-or-cap`, `not-the-story` (a failure it did not cause), `close-refused`, `environment`, `no-validation`. `next` is who acts: `builder` (one more round in this run), `reader` (the settle pass), `owner` (a queue line is open), `limit` (a reset time) or `none`. Today the reason is free text in the comment, which `cmd_status.stop_kind` reads back by pattern, and who acts next is in no field at all: `drain_io.keep_open` chooses Backlog or Ready, and `settle_stopped` infers the rest.
+
+**The moves.**
+
+| From | To | Who makes it | Today in |
+|---|---|---|---|
+| open | claimed | the drain or a session | `Io.claim` (`cmd_drain.drain`), `log_action --claim` |
+| claimed | building | the drain | `work_story` |
+| claimed, building | open | the drain, on a halt, a skip or a finish | `Io.release`, `stop_builders` |
+| building | checking | the builder's report or a refused commit | `_work_story` (`read_report`, `refused`) |
+| checking | building | the drain, once | `_work_story` (`fixed`), `retry` |
+| checking | closed | a passing reader | `finish(stage="met")` |
+| building, checking | landing | the builder's commit | `enqueue`, `land_batch` |
+| landing | closed | the landing queue | `land_and_close`, `finish` |
+| landing | close-waits | the write limit | `CloseWaits`, `close_held` |
+| close-waits | closed | the drain, at the limit's end | `close_held` |
+| building, checking, landing | stopped | the drain | `_stop`, `struggling_stop`, `policy_stopped`, `put_back`, `Io.keep_open`, `settle` |
+| stopped | building | the drain, once | `retry`, `state["again"]` |
+| stopped | settled | the settle pass | `settle_stopped.settle`, `act` |
+| stopped | open | `act`, `split_stopped` or a restart | `Io.set_card`, `settle_groom` |
+| stopped, settled | owner-waits | the drain or the settle pass | `Io.queue_owner`, `drain_io.queue`, `act` |
+| owner-waits | settled | the owner's answer | `cmd_owner.close`, `settle_stopped.judge_answer` |
+| owner-waits | open | the owner, or maintenance once it is not reported | `cmd_owner.close_key`, `maintain` |
+| any open state | closed | the owner, by hand | the issue |
+
+A claim is held in `claimed`, `building`, `checking`, `landing` and `close-waits` and ends only on a move to `open`, `closed` or `stopped`, so no exit leaves a story held.
+
+| Stage | File | Function | Change | Test |
+|---|---|---|---|---|
+| 1 The module | story_state (new) | `STATES`, `MOVES`, `move`, `Stop` | The names, the move list above and the stopped fields; `move` refuses an unlisted move and writes its places in one order | tests/test_drain_story.py |
+| 1 The module | drain_io | `Io.stopped`, `Io.keep_open` | `stopped` takes a `Stop` and logs `reason` and `next`; `keep_open` picks Backlog or Ready from `next` | tests/test_drain_io.py |
+| 1 The module | cmd_status | `stop_kind`, `STOP_KINDS` | Read the logged `reason` first; the pattern stays for old rows | tests/test_status.py |
+| 2 Claims | cmd_dispatch | `read_claim`, `write_claim`, `clear_claim`, `live_claim` | Become the `claimed` reads and writes of `move`; they move to claims.py with the upward stage 2 | tests/test_claims.py |
+| 2 Claims | drain_io | `Io.claim`, `Io.release`, `Io.refresh_claims`, `Io.claimed` | `open → claimed` and the exits to `open` go through `move`; a release that cannot post keeps `owed` | tests/test_drain_io.py |
+| 2 Claims | cmd_drain | `take_run`, `local_claims`, `releasing`, `stop_builders` | Release through `move`; a halt moves each building story to `open` or `stopped` | tests/test_drain.py |
+| 3 Building and checking | drain_story | `_work_story`, `work_story` | Each early return names its move and `Stop`; the `finally` release is the `claimed → open` move | tests/test_drain_story.py |
+| 3 Building and checking | drain_story | `_stop`, `struggling_stop`, `policy_stopped`, `put_back`, `held_comment`, `policy_stop_comment` | Build the comment from the `Stop`, and queue the owner only when `next` is `owner` | tests/test_drain_story.py |
+| 3 Building and checking | drain_io | `Io.save_work`, `Io.set_card`, `Io.policy_stop`, `policy_stop_in` | `saved-work` and `policy-ask` are reasons; the card write is part of `move` | tests/test_drain_io.py |
+| 4 Landing | drain_story | `land_and_close`, `finish`, `close_held`, `land_batch`, `CloseWaits`, `CloseRefused` | `landing → closed`, `close-waits` and `stopped(close-refused)` are moves; `state["waiting"]` is read from `close-waits` | tests/test_drain_story.py |
+| 4 Landing | drain_io | `Io.close_by_script`, `Io.landed`, `Io.commits` | The `closed` write is the move's; a close the checkout refuses is `stopped(environment)` | tests/test_drain_io.py |
+| 4 Landing | cmd_drain | `settle` (inner), `close_waiting_in_qa`, `enqueue` | The status loop calls `move`; a QA story with its commit moves to `closed` | tests/test_drain.py |
+| 5 The drain's lists | cmd_drain | `drain`, `new_state`, `retry`, `waiting_line`, `run_end_reason` | `blocked`, `again`, `refused`, `limited`, `base` and `waiting` are read from states and `Stop.next`, not kept as lists | tests/test_drain.py |
+| 5 The drain's lists | cmd_drain | `skip_reason`, `skip_once`, `STOPPED_ENV`, `start_again`, `hand_off` | A skip is a read of the state; the carried stops are `Stop` rows | tests/test_drain.py |
+| 5 The drain's lists | cmd_headsdown | `buildable`, `refused_waiting` | Read open stories by state, and a refused close by `Stop.reason`, not by the comment's first words | tests/test_headsdown.py |
+| 6 Settling | settle_stopped | `stopped_stories`, `settle`, `left_alone`, `card_check`, `buildable` | Read `stopped` rows with `next == "reader"`; `seen` and `judgements` are the `settled` record | tests/test_settle_stopped.py |
+| 6 Settling | settle_stopped | `act`, `split_stopped`, `write_body`, `shared_faults` | Each outcome is a move: `retry`, `rewrite` and `waits` to `open`, `owner` to `owner-waits`, `fault` to `owner-waits` once for all | tests/test_settle_stopped.py |
+| 6 Settling | settle_groom | `groom_move`, `groom_block`, `groom_unblock`, `groom_stage`, `ask` | A card or Blocked by change is a move on an `open` story and is refused on a claimed one | tests/test_settle_stopped.py |
+| 7 Owner waits | cmd_owner | `add`, `close`, `close_key`, `items`, `open_items`, `mark_gone` | Stay the queue (moved to owner_queue.py by the upward stage 5); `add` for a story comes only from `move` | tests/test_owner_queue.py |
+| 7 Owner waits | drain_io | `queue`, `Io.queue_owner` | Call `move(..., "owner-waits")`; one open line per `kind:slug#N` stays | tests/test_owner_queue.py |
+| 7 Owner waits | settle_stopped | `answers`, `judge_answer`, `QUESTION_KEY` | The answer is the `owner-waits → settled` move | tests/test_settle_stopped.py |
+| 7 Owner waits | maintain | `close_resolved`, `_close_gone`, `_queue_decision` | Close a story's line through `move` when its cause clears | tests/test_owner_queue.py |
+
+Stages 2 and 7 wait on the upward-import stages named in their rows. Every function that writes a card Status, a claim, a stopped row or a story owner line is in a row above.
