@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, standard, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, land_gate, limits, local_config, maintain, open_issues, placement, repo_gates, repo_state, run_lock, run_scope, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -792,7 +792,7 @@ def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
 
 
 def promote(repo: Path) -> int:
-    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within bug_speed.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
+    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within slowdowns.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse runs before the push, so a
     refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
@@ -838,7 +838,7 @@ def promote(repo: Path) -> int:
         if not passed:
             print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
             return 1
-        took, limit = time.monotonic() - began[0], bug_speed.VALIDATION_BUDGET
+        took, limit = time.monotonic() - began[0], slowdowns.VALIDATION_BUDGET
         if took > limit:
             print(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
             return 1

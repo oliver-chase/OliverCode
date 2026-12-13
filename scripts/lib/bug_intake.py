@@ -8,9 +8,9 @@ import re
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, open_issues, slowdowns as slow_check  # the alias: bug_speed defines slowdowns()
-from lib.bug_speed import (
-    close_recovered, queue_slowdown, scheduled_task, slowdown_task, slowdowns, task_slowdowns,
+from lib import agent_loop, cmd_owner, failure_log, open_issues
+from lib.slowdowns import (
+    close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
 )
 from lib.intake import api_json, engine_checkout, epic_of, failed_ci_run, file_story, gh_api, public_text, refused, signature
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
@@ -228,8 +228,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     def report_slowdown(c: dict, answer: str, rest: str) -> bool:
         """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed."""
         series = c["series"]
-        before, recent = slow_check.sides(series["points"], series["newest"])
-        then, latest = slow_check.middle(before, series["floor"]), slow_check.middle(recent, series["floor"])
+        before, recent = sides(series["points"], series["newest"])
+        then, latest = middle(before, series["floor"]), middle(recent, series["floor"])
         entry = {"verdict": verdict_word(answer), "at": c["at"], "then": then, "now": latest, "reason": rest}
         created = False
         stated = CAUSE.search(rest)

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
-from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health_machine, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_status, drain_io, drain_story, health_machine, model, settle_stopped, slowdowns  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -144,7 +144,7 @@ class TestValidationRow(unittest.TestCase):
         agent_loop.log_stage("story-17", "widgets", "landing")
 
         def read():
-            return (cmd_status.run_log(), cmd_status.kept_rows(), bug_speed.counted_validations(agent_loop.run_log_rows(), "widgets", "owner/widgets"),
+            return (cmd_status.run_log(), cmd_status.kept_rows(), slowdowns.counted_validations(agent_loop.run_log_rows(), "widgets", "owner/widgets"),
                     agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
 
         before = read()

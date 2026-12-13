@@ -32,7 +32,7 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Board setup and hygiene | Creates the Project, caches reads and reports drift and gaps | scripts/lib/backlog_setup.py, scripts/lib/board_api.py, scripts/lib/board_mirror.py, skills/backlog/scripts/batch_project.py, skills/backlog/scripts/board_rest.py, skills/backlog/scripts/check_board_hygiene.py, skills/backlog/scripts/board_grooming.py, skills/backlog/scripts/check_kanban_baseline.py, shared/kanban-baseline.json | tests/test_backlog_setup.py, tests/test_board_mirror.py, skills/backlog/scripts/test_batch_project.py, skills/backlog/scripts/test_board_hygiene.py, skills/backlog/scripts/test_board_rest.py, skills/backlog/scripts/test_kanban_baseline.py |
 | Who may write and be heard | Writes only with push access and ignores outsiders | skills/backlog/scripts/log_action.py, scripts/lib/outsiders.py, scripts/lib/maintain.py, scripts/lib/cmd_dispatch.py, scripts/lib/backlog_setup.py | tests/test_outsiders.py, skills/backlog/scripts/test_log_action.py, tests/test_dispatch.py |
 | Owner queue | Holds decisions for the owner and closes answered ones | scripts/lib/cmd_owner.py, scripts/lib/maintain.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_headsdown.py, scripts/lib/bug_intake.py | tests/test_owner_queue.py |
-| Bugs and slowdowns | Files bugs and slow runs as stories | scripts/lib/bug_intake.py, scripts/lib/bug_speed.py, scripts/lib/slowdowns.py, scripts/lib/intake.py | tests/test_intake.py |
+| Bugs and slowdowns | Files bugs and slow runs as stories | scripts/lib/bug_intake.py, scripts/lib/slowdowns.py, scripts/lib/intake.py | tests/test_intake.py |
 | Status and reports | Shows progress, speed and token cost | scripts/lib/cmd_status.py, scripts/lib/report_days.py, scripts/lib/usage_sessions.py | tests/test_status.py |
 | Health | Checks the machine, repos, chat setup, voice copies and context size | scripts/lib/cmd_health.py, scripts/lib/health_checks.py, scripts/lib/health_chat.py, scripts/lib/health_machine.py, scripts/lib/health_standards.py, scripts/lib/health_topology.py, scripts/lib/context_budget.py | tests/test_health_checks.py, tests/test_context_budget.py, tests/test_voice_copies.py |
 | Daily maintenance and upkeep | Fixes machine and repo state, syncs checkouts and trims logs | scripts/lib/maintain.py, scripts/lib/maintain_state.py, scripts/lib/repo_repair.py, scripts/lib/main_checkout.py, scripts/lib/hygiene.py, scripts/lib/storage.py, scripts/lib/failure_log.py, core/hooks/failure-log.sh, scripts/lib/schedules.py | tests/test_maintain.py, tests/test_maintain_report.py, tests/test_main_checkout.py, tests/test_hygiene.py, tests/test_storage.py, tests/test_failure_log.py, tests/test_schedules.py |
@@ -80,14 +80,14 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 | 5 Owner queue | gh_budget → cmd_owner | _to_owner | Move the queue (`add`, `items`, `close`, `close_key`, `open_items`, `mark_gone`, `compact`, `holds_secret`) to a new owner_queue.py in the basics layer; cmd_owner keeps the command |
 | 5 Owner queue | agent_loop → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
 | 5 Owner queue | bug_intake → cmd_owner | top of file | Import `add` from owner_queue.py |
-| 5 Owner queue | bug_speed → cmd_owner | top of file | Import `open_items`, `close` and `add` from owner_queue.py |
+| 5 Owner queue | slowdowns → cmd_owner | top of file | Import `open_items`, `close` and `add` from owner_queue.py |
 | 5 Owner queue | drain_io → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
 | 5 Owner queue | maintain → cmd_owner | close_resolved, _owner_step, sync_restart, _queue_decision, _close_gone | Import `items`, `close`, `add`, `holds_secret`, `mark_gone` and `_FIX` from owner_queue.py |
 | 5 Owner queue | maintain_state → cmd_owner | top of file | Import `compact` from owner_queue.py |
 | 5 Owner queue | settle_stopped → cmd_owner | top of file | Import `items`, `holds_secret`, `open_items`, `close` and `add` from owner_queue.py |
 | 6 Status helpers | agent_loop → cmd_status | _window_row, run_loop | Move `PRICE_NOTE` and `stop_kind` to a new status_rows.py in the basics layer; cmd_status keeps the display |
 | 6 Status helpers | bug_intake → cmd_status | bugs | Import `safe` from status_rows.py |
-| 6 Status helpers | bug_speed → cmd_status | slowdowns, slowdown_task | Import `kept_rows`, `epoch`, `CLEAN_STOPS`, `text` and `safe` from status_rows.py |
+| 6 Status helpers | slowdowns → cmd_status | slowdowns, slowdown_task | Import `kept_rows`, `epoch`, `CLEAN_STOPS`, `text` and `safe` from status_rows.py |
 | 6 Status helpers | drain_story → cmd_status | at_cap | Import `PRICE_NOTE` from status_rows.py |
 | 6 Status helpers | intake → cmd_status | public_text | Import `safe` from status_rows.py |
 | 6 Status helpers | report_days → cmd_status | top of file | Import the row helpers it uses from status_rows.py |
@@ -248,7 +248,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `gh-queue-report.txt` | text | `gh_budget` (one write) | `cmd_ghreplay`, the owner | one report | No |
 | `board-OWNER-N.json` | object | `board_mirror` | `board_mirror`, `board_api` | stale files removed by `board_mirror` | No: it is a cache |
 | `repo-state.json` | object | `repo_state` | `repo_state`, `health_checks` | none | No: re-read from GitHub |
-| `run-log.jsonl`, `run-log.jsonl.1` | rows | `agent_loop` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `bug_speed`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `RUN_LOG_CAP` (32 × `stateLogBytes`), then `roll` | No: the speed and spend history |
+| `run-log.jsonl`, `run-log.jsonl.1` | rows | `agent_loop` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `RUN_LOG_CAP` (32 × `stateLogBytes`), then `roll` | No: the speed and spend history |
 | `run-summary.jsonl` | rows | `agent_loop.summarize_runs` | `cmd_status` | rows kept a year | No |
 | `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `LOG_CAP` (`stateLogBytes`), then `roll` | No |
 | `failures.log`, `health-notes.log` | text | `failure_log.record`; the shell hooks (`core/hooks/failure-log.sh`, the copies in `core/templates/project`) | `failure_log.entries`, `cmd_status`, `health_checks` | `KEEP_LINES` 1000, cut lines go to `backups/` | No |

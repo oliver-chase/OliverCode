@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
+from lib import backlog_setup, bug_intake, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -650,21 +650,21 @@ class TestCountedValidations(unittest.TestCase):
         return {"story": f"story-{n}-review", "slug": slug, "round": 1}
 
     def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count
-        self.assertEqual([400], bug_speed.counted_validations(self.drain(1, 400), "r", "o/r"))
+        self.assertEqual([400], slowdowns.counted_validations(self.drain(1, 400), "r", "o/r"))
         with_reader = [self.drain(1, 0)[0], self.reader(1), self.drain(1, 0)[1]]
-        self.assertEqual([], bug_speed.counted_validations(with_reader, "r", "o/r"))
+        self.assertEqual([], slowdowns.counted_validations(with_reader, "r", "o/r"))
         other_slug = [self.drain(1, 0)[0], self.reader(1, slug="o/other"), self.drain(1, 400)[1]]
-        self.assertEqual([400], bug_speed.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
+        self.assertEqual([400], slowdowns.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
         crossed = [{"story": "story-1", "repo": "r", "stage": "validating"}, {"story": "story-2", "repo": "r", "stage": "validating"},
                    {"story": "story-2", "repo": "r", "stage": "landing", "seconds": 401}, {"story": "story-1", "repo": "r", "stage": "landing", "seconds": 400}]
-        self.assertEqual([401], bug_speed.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
+        self.assertEqual([401], slowdowns.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
         chat = [{"story": "story-3", "repo": "r", "stage": "validating", "runner": "thread"}, {"story": "story-3", "repo": "r", "stage": "landing", "seconds": 900, "runner": "thread"}]
-        self.assertEqual([], bug_speed.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
-        self.assertEqual([], bug_speed.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
+        self.assertEqual([], slowdowns.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
+        self.assertEqual([], slowdowns.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
 
     def test_a_timed_count_gives_each_runs_seconds_with_its_landing_time(self):  # #1691
         rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
-        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], bug_speed.counted_validations(rows, "r", "o/r", timed=True))
+        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], slowdowns.counted_validations(rows, "r", "o/r", timed=True))
 
 class TestOwnRepoOnly(unittest.TestCase):
     """Bug intake sends an issue or a comment only to the repo its checkout comes from and the account can push to (#1744)."""
@@ -850,7 +850,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_a_test_run_rise_adds_every_commit_across_both_runs_and_the_slowest_modules(self):
         self.land(2, "A push that names no story")
         self.keep(check=155)
-        with mock.patch.object(bug_speed.smoke_runner, "load_timings", return_value={"test_a": 3.0, "test_b": 40.0}):
+        with mock.patch.object(slowdowns.smoke_runner, "load_timings", return_value={"test_a": 3.0, "test_b": 40.0}):
             self.bugs()
         task = self.prompts[0][0]
         self.assertIn("test run rose: median 155 seconds", task)

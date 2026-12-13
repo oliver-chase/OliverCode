@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, bug_speed, cli, cmd_dispatch, drain_io, failure_log
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, failure_log, slowdowns
 from lib import gh_budget, intake, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
@@ -737,7 +737,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             why = run_end_reason(io, state, code)  # `watch --until-exit` prints it
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
-            pace = bug_speed.run_pace(len(state["closed"]), began, slug)
+            pace = slowdowns.run_pace(len(state["closed"]), began, slug)
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
                                 landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
@@ -757,7 +757,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
-            ended += bug_speed.pace_said(pace)
+            ended += slowdowns.pace_said(pace)
             skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
             if not state.get("handed"):  # the drain on the new code tells the owner when it ends
                 drain_io.notify(f"{ended}{skipped_summary(skipped, repo.name)}")
