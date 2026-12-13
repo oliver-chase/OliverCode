@@ -315,6 +315,77 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 
 Stage 1 comes first. Stages 2 and 5 hold the files whose loss loses work and are filed before 3, 4 and 6. Every file in the table above is in a row of the stage table, and every function that writes a file under the home is in a row.
 
+## Removing branches and working copies
+
+Source: every call in `scripts/lib` that deletes a worktree, a local branch or an origin branch, read from the code at d888e3ac. Names are in scripts/lib. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3030 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
+
+Today four places each decide on their own what is safe: `cmd_land.cleanup`, `placement` (`save_and_remove`, `sweep`/`_remove_closed`, `clean`, `remote_branches`), `storage._remove_worktree` and `maintain.check_branches`. They differ:
+
+| Check before a delete | `cleanup` | `_remove_closed` | `remote_branches` | `save_and_remove` | `storage` | `check_branches` | `temp_worktree` |
+|---|---|---|---|---|---|---|---|
+| Commits held by the default branch | yes | no, a bundle instead | yes | caller's | caller's | git `-d` | none |
+| Uncommitted files saved or kept | no ignored-file check, so `.env` goes | yes | n/a | patch, keeps ignored local files | yes | n/a | none |
+| Open pull request | no | yes | yes | n/a | n/a | no | n/a |
+| Live claim or recent use | no | yes | no | caller's | no | no | no |
+| Lease on the origin delete | yes | yes | yes | n/a | n/a | n/a | n/a |
+
+Two deletes lose work today. `cleanup` runs `git worktree remove` on a clean-looking copy, and git deletes its ignored `.env` and settings files. `gitfiles.temp_worktree` runs `worktree remove --force` and `rmtree` on its path in `finally`, even when its own `worktree add` failed, so a path someone else holds goes. Health also tells the owner to run bare `git worktree remove` and `git push origin --delete`, which skip every check.
+
+**The rule.** Two functions in `placement.py`, the guards layer where `save_and_remove`, `held_reason`, `uncommitted`, `held_by_default` and `_open_pr` already are: `remove_checkout(path)` and `remove_branch(repo, name, where)`. Each returns one line, `REMOVE`, `KEEP` or `FAILED`, with the reason. Placement is the home because it holds the parts already and no new module is needed.
+- A checkout goes only when its commits are on the default branch's remote, its changes are saved first as a patch under `rescued/` and the save succeeded, nothing in it is an ignored env, secrets or local-settings file (no patch holds those), OliverCode does not run from it, no claim holds its story, and no builder used it in the last `FRESH_HOURS`. Otherwise it stays and the line says why. It is removed without `--force` unless the patch was saved.
+- A branch goes only when the default branch holds its commits (`held_by_default`) or a bundle of its refs was written first; no worktree has it checked out; it is not the default, `main`, `master`, `develop` or the `engineBranch`; and an origin branch has no open pull request, or one GitHub cannot be asked about. An origin delete carries `--force-with-lease` on the sha just read, so a branch that moved stays.
+- A removal that cannot read a state (git fails, the list is unreadable) keeps what it holds.
+
+**No place can skip it.** A validation check, `removals`, in `quality_checks.py` and run by `validate_gates.py` like `home_files` in the saved-state stages, fails on a `"worktree", "remove"`, `"branch", "-D"`, `"branch", "-d"`, `--delete` push or `shutil.rmtree` of a checkout in `scripts/lib` outside `placement.py`. A baseline holds the rows below; each stage deletes its rows from it, and the last stage leaves it empty except `temp_worktree`. `temp_worktree` stays in `gitfiles.py`, below the guards layer: it keeps its own removal but removes only when its `worktree add` succeeded.
+
+**One set of tests.** `tests/test_placement.py` keeps one table of cases, each a state of a target and the line it gets. The deletes of the other files' tests move into it, and their selection tests (which entry is old, merged or closed) stay with the caller.
+
+| Kept case | Covers the cases that go |
+|---|---|
+| Landed, clean copy: copy, local and origin branch go | tests/test_land.py landed story loses its worktree and both branches; tests/test_remote_branches.py apply deletes the merged branch, a story branch is listed; tests/test_maintain.py tidy bundles then removes, a just closed story goes |
+| Commits not on the default branch, local or origin, keep everything | tests/test_land.py origin branch with a commit the land did not start from; tests/test_remote_branches.py trunk default, branch that moved after the check; tests/test_maintain.py unmerged branch older than a day, old story branch while its story is open |
+| Tracked or untracked change: patch saved, then removed; a patch that cannot be written keeps the copy | tests/test_placement.py save_and_remove and unwritable patch; tests/test_maintain.py dirty closed worktree saved and removed, patch that cannot be saved |
+| Ignored env or secrets file keeps the copy whole, for every caller (new for `cleanup`) | tests/test_placement.py ignored env or secrets file; tests/test_maintain.py closed worktree with an ignored env file |
+| Held: OliverCode runs from it, a live claim, used within `FRESH_HOURS`, branch checked out in another worktree | tests/test_placement.py worktrees that hold the running code; tests/test_maintain.py claimed and freshly used work, branch checked out; tests/test_remote_branches.py branch a worktree has checked out; tests/test_storage.py base worktree younger than 3 days, checked-out branch |
+| Open pull request, or a pull request check that is refused or fails, keeps the origin branch; a moved origin branch stays under the lease | tests/test_remote_branches.py open pull request, refused or failed check, story branch with open pull request; tests/test_maintain.py open pull request and refused delete |
+| Closed story: bundle first; no bundle, nothing removed | tests/test_maintain.py bundle then removal, refused delete keeps a bundle |
+| Protected names and the default branch are never removed | tests/test_remote_branches.py trunk default; tests/test_maintain.py develop-only repo and engine branch |
+| Unreadable git state keeps what it holds | tests/test_remote_branches.py worktree list git cannot read; tests/test_placement.py unreadable status |
+| `temp_worktree`: a failed add removes nothing (new) | tests/test_settle_stopped.py asserts only the call, so this case is new in tests/test_validate_checks.py beside `removals` |
+
+Kept in place, because they select and do not delete: tests/test_storage.py name, age, link and held-entry cases; tests/test_maintain.py `test_a_worktree_with_no_folder_is_pruned` (a record whose folder is gone) and the move out of the older folder; tests/test_health_checks.py spent worktree line.
+
+**Lines today** (functions and the tests named above, counted by `ast`): code 404 lines in 9 files, tests 421 lines in 6 files. By file, code: placement 179, maintain 124, cmd_land 28, health_standards 31, storage 20, gitfiles 7, maintain_state 10, cmd_health 5. By file, tests: test_maintain 177, test_placement 88, test_remote_branches 85, test_storage 43, test_land 19, test_health_checks 9. The last stage adds its count here for comparison.
+
+**Left out, with the reason.** None of these removes a branch or a working copy.
+- `cmd_land._clean_debris`: untracked files a validation run made, in a land worktree, found by a read taken before it.
+- `run_scope.remove`, `maintain_state.check_run_folders`, `sweep_test_leftovers`: temp run folders named `olivercode-PID-…`, held by no live process; they hold no checkout.
+- `maintain_state.check_state` (`UNREAD_STATE`, `marks/`), `storage.prune` (land logs, restore and audit state): files in the OliverCode home, covered by the saved-state stages.
+- `wip.prune`: age-cuts `refs/wip/` snapshots after 7 days; saved-state stage 5 owns it.
+- `hygiene._clear_strays`: `.git N` sync copies with no objects, refs or hooks; files in them move to the archive.
+- `fetch --prune`: drops local copies of refs origin already removed.
+- `cmd_land.resume_worktree` (`branch -f`, `reset --keep`): moves a branch to a saved sha; tests/test_land.py `test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work` covers it.
+- `cmd_land.promote`, `rollback`: push the default branch after an archive tag; the policy guard refuses a delete of it.
+
+| Stage | File | Function | Change | Test |
+|---|---|---|---|---|
+| 1 The rule | placement | `remove_checkout`, `remove_branch` (new), `save_and_remove`, `remove_landed` | Build both from the checks above; `save_and_remove` and `remove_landed` call `remove_checkout`; the line is `REMOVE`, `KEEP` or `FAILED` with the reason | tests/test_placement.py |
+| 1 The rule | quality_checks, validate_gates | new `removals` | Fails on a removal call outside `placement.py`, with a baseline of the rows below | tests/test_validate_checks.py |
+| 1 The rule | gitfiles | `temp_worktree` | Remove only when its `worktree add` succeeded; the one exemption in `removals` | tests/test_validate_checks.py |
+| 2 Landing | cmd_land | `cleanup` | Call `remove_checkout` and `remove_branch` for the worktree, local branch and origin branch; the ignored-file gap closes here | tests/test_placement.py |
+| 3 Closed stories and origin | placement | `sweep`, `_remove_closed` | The worktree, local and origin steps call `remove_checkout` and `remove_branch`; the bundle stays the save for refs | tests/test_placement.py |
+| 3 Closed stories and origin | placement | `clean`, `remote_branches`, `prunable_remote` | The per-worktree and per-branch decisions call the two functions; the merged and prunable selection stays | tests/test_placement.py |
+| 3 Closed stories and origin | drain_story, cmd_repo, complete_story | the `remove_landed`, `sweep` and `clean` calls | No change to callers beyond the new return line; confirm no caller removes on its own | tests/test_drain_story.py |
+| 4 Daily upkeep | maintain | `check_branches` | `branch -d` becomes `remove_branch`; the merged and busy selection stays | tests/test_placement.py |
+| 4 Daily upkeep | maintain | `check_worktrees` | `worktree prune` (records of folders already gone, no work to lose) goes into placement as `forget_missing`; the move stays in maintain, not a removal | tests/test_placement.py |
+| 4 Daily upkeep | maintain, maintain_state | `check_tidy`, `stray_worktree_files` | A `work/` entry that holds a git checkout goes through `remove_checkout`, and other entries go as today | tests/test_maintain.py |
+| 5 Storage, health | storage | `_remove_worktree`, `_old_base_worktree` | `_remove_worktree` calls `remove_checkout`; the name, age and origin-commit selection stays | tests/test_storage.py |
+| 5 Storage, health | cmd_health | `spent_worktree_lines` | Name `olivercode clean --apply`, not bare `git worktree remove` | tests/test_health_checks.py |
+| 5 Storage, health | health_standards | `_branches_gap` | Drop `git push origin --delete only …`; the fix is `olivercode clean --apply` and the owner for any branch not marked safe | tests/test_hook_install_health.py |
+| 5 Storage, health | quality_checks | `removals` baseline | Empty except `temp_worktree` | tests/test_validate_checks.py |
+
+Stage 1 comes first and stages 2 to 5 can follow in any order, because each deletes only its own rows from the baseline. Every place named in "Today" and every call in `scripts/lib` that deletes a branch or a working copy is in a row above or in the left-out list, and every function that does is in a row.
+
 ## Command reading
 
 Source: every `.py` and `.sh` file under `scripts`, `skills` and `core` that splits a command line, read from the code as it is, and a probe of each guard with the commands below. No code changes in this stage. Each later stage is one story at size M or below, filed from the stage rows below when #3029 closes, by the backlog filing step per "The backlog" in docs/RULES.md.
