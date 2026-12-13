@@ -126,6 +126,8 @@ def check_status_drift(items, config, finished="Complete"):
     # Board Status and issue state are two stores; a close or a status edit moves only one of them.
     problems = []
     repos = {i["content"].get("repository") for i in items if i.get("content", {}).get("repository")}
+    if own_repo(config).lower() not in {r.lower() for r in repos}:
+        repos.add(own_repo(config))  # a board with no card of its own repo still lists that repo's open issues
     for repo in sorted(repos):
         issues = board_rest.repo_issues(repo, run_gh_soft)
         if issues is None:

@@ -23,6 +23,7 @@ from lib import rename_check  # noqa: E402
 from lib import cmd_dispatch, placement  # noqa: E402
 import board_rest  # noqa: E402
 import log_action  # noqa: E402
+from board_grooming import parse_action  # noqa: E402  one reader of action comments
 from live_check import _git, installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate, and its git runner the close reuses
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
@@ -33,16 +34,6 @@ OPEN_JQ = ".[] | select(.pull_request == null) | {number, body, labels, author_a
 EPIC_REF = re.compile(r"^[ \t*-]*Epic:[ \t*]*([\w.-]+/[\w.-]+)?#(\d+)", re.I | re.M)  # (owner/repo or "", number) of a story's Epic line
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
 CLOSE_MARKER = "Closed by complete_story.py."  # the last line of the evidence comment complete_story.py posts
-
-
-def parse_action(body):
-    """Return the lower-case role of an agent-action comment, or None for any other comment."""
-    if not body.lstrip().startswith("Agent action"):
-        return None
-    fields = {k.lower(): v for k, v in re.findall(r"^\s*-?\s*(Agent|Role):\s*(.*?)\s*$", body, re.M)}
-    if "agent" not in fields or "role" not in fields:
-        return None
-    return fields["role"].lower()
 
 
 def builder_commits(bodies):
@@ -78,7 +69,8 @@ def sub_issues(repo, story, runner):
 def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
     base = f"origin/{agent_loop.default_branch(root)}"
-    found = _git(root, "log", base, "--format=%h", "--fixed-strings", f"--grep=(#{story})", "-n", "1").stdout.split()
+    found = _git(root, "log", base, "--format=%h %s", "--fixed-strings", f"--grep=(#{story})").stdout.splitlines()
+    found = [line.split()[0] for line in found if f"(#{story})" in line.split(maxsplit=1)[-1]]  # the subject only, never the body
     if not found:
         return False
     files = _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", found[0]).stdout.split()
@@ -94,8 +86,6 @@ def epic_refusal(subs, evidence):
     unnamed = [f"#{s['number']}" for s in subs if s["state_reason"] != "completed" and not re.search(rf"#{s['number']}(?!\d)", evidence)]
     if unnamed:
         return f"the evidence does not name {', '.join(unnamed)}, closed as not planned; name each one and say why it was dropped"
-    if not RUN_OUTPUT.search(evidence):
-        return NO_RUN_OUTPUT
     return None
 
 
@@ -145,11 +135,12 @@ def finished_lane(cfg):
 def item_id(cfg, story, runner):
     """The story's project item id, read through REST (the core budget), so only the Status write spends GraphQL."""
     number, owner_name, name = cfg["projectNumber"], cfg["repoOwner"], cfg["repoName"]
+    full = f"{owner_name}/{name}".lower()
     read = lambda a: None if (done := runner(a[1:])).returncode else done.stdout
     items = board_rest.project_items(cfg, read)
     if items is not None:
         return next((i["id"] for i in items if i["content"]["number"] == story
-                     and i["content"].get("repository", f"/{name}").endswith("/" + name)), None)
+                     and (i["content"].get("repository") or full).lower() == full), None)
     # REST could not read the whole board: the one-issue GraphQL lookup costs one call
     query = (f'{{ repository(owner: "{owner_name}", name: "{name}") {{ issue(number: {story}) '
              "{ projectItems(first: 5) { nodes { id project { number } } } } } }")
@@ -230,7 +221,8 @@ def story_refusal(args, bodies, body, subs, builder, root, cfg, runner, pushed, 
         return left, None
     gate_from = cfg.get("closeGateFromIssue")
     gated = isinstance(gate_from, int) and not isinstance(gate_from, bool) and args.story >= gate_from
-    if (gated or args.report) and not RUN_OUTPUT.search(args.evidence):
+    epic = not builder and subs  # an epic closes on its sub-issues, so it needs no run output line
+    if (gated or args.report) and not epic and not RUN_OUTPUT.search(args.evidence):
         return NO_RUN_OUTPUT, None
     evidence = args.evidence
     if commits and is_olivercode(root):  # done means live: the checkout holds the work first

@@ -157,8 +157,6 @@ class CompleteStory(unittest.TestCase):
                                                        evidence="#8 dropped.\nRun output:\nOK"), "no sub-issue closed as completed"),
             ("epic evidence does not name a dropped sub-issue", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (8, "closed", "not_planned")],
                                                                       evidence="#80 dropped.\nRun output:\nOK"), "does not name #8"),
-            ("epic with no run output", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (8, "closed", "not_planned")],
-                                              evidence="#8 dropped."), "no run output"),
             ("a failed run spanning lines is never proof", dict(comments="builder-only.json",
                                                                  evidence="Run output:\nRan 3 tests\nFAILED (failures=1)\nmore"), "`FAILED (failures=1)`"),
             ("a failed run on one line is never proof", dict(comments="builder-only.json", evidence="Run output: FAILED (failures=1)"), "`FAILED (failures=1)`"),
@@ -238,7 +236,7 @@ class CompleteStory(unittest.TestCase):
 
     def test_an_epic_with_a_completed_sub_issue_closes_without_a_builder_entry(self):
         subs = [(7, "closed", "completed"), (8, "closed", "not_planned"), (9, "closed", "duplicate")]
-        code, text, calls = self.run_it("no-builder.json", subs=subs, evidence="#8 and #9 were dropped.\nRun output:\nOK")
+        code, text, calls = self.run_it("no-builder.json", subs=subs, evidence="#8 and #9 were dropped.", extra={"closeGateFromIssue": 1})
         self.assertEqual(0, code, text)
         self.assertTrue(any("state=closed" in c for c in calls))
 
@@ -289,6 +287,15 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual("PVTI_card", cs.item_id(cfg, 54, runner))
         calls, found = [], False
         self.assertIsNone(cs.item_id(cfg, 54, runner))
+
+    def test_only_this_owners_card_is_found_when_another_owner_has_the_same_repo_name(self):
+        cfg = {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}
+        items = [{"id": "OTHER", "content": {"number": 54, "repository": "x/r"}}, {"id": "MINE", "content": {"number": 54, "repository": "o/r"}}]
+        with unittest.mock.patch.object(cs.board_rest, "project_items", return_value=items):
+            self.assertEqual("MINE", cs.item_id(cfg, 54, lambda a: None))
+        with unittest.mock.patch.object(cs.board_rest, "project_items", return_value=items[:1]), \
+                unittest.mock.patch.object(cs, "call", return_value='{"data": {}}'):
+            self.assertIsNone(cs.item_id(cfg, 54, lambda a: None), "the other owner's card alone is no match")
 
 
 class CloseRepoNameGuard(unittest.TestCase):
@@ -578,6 +585,11 @@ class LogLandedBuilder(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("- Role: builder", body)
         self.assertIn("- Files changed: 3", body)
+
+    def test_a_mention_in_the_commit_body_refuses(self):
+        root = self.make_repo("Do another thing (#8)\n\nFollows (#7) closely")
+        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+            self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")

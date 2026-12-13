@@ -9,6 +9,16 @@ def field(item, name):
     return next((v for k, v in item.items() if k.lower() == name.lower()), None)
 
 
+def parse_action(body):
+    """Return the lower-case role of an agent-action comment, or None for any other comment."""
+    if not body.lstrip().startswith("Agent action"):
+        return None
+    fields = {k.lower(): v for k, v in re.findall(r"^\s*-?\s*(Agent|Role):\s*(.*?)\s*$", body, re.M)}
+    if "agent" not in fields or "role" not in fields:
+        return None
+    return fields["role"].lower()
+
+
 WAITING_STATUSES = {"Backlog", "Ready"}
 STOPWORDS = {"the", "and", "for", "with", "that", "this", "from", "into", "every", "each", "when",
              "make", "makes", "only", "its", "their", "them", "they", "one", "all", "add", "fix", "put", "move",
@@ -44,7 +54,7 @@ def built_not_moved(items, comments_by_number):
         number = i.get("content", {}).get("number")
         if i.get("status") not in WAITING_STATUSES or number not in comments_by_number:
             continue
-        if any("- Role: builder" in (c.get("body") or "") for c in comments_by_number[number]):
+        if any(parse_action(c.get("body") or "") == "builder" for c in comments_by_number[number]):
             problems.append(f"#{number} \"{i['content'].get('title', '')[:50]}\" ({i.get('status')}): "
                             "has a builder entry, move it to QA")
     return problems

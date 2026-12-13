@@ -72,6 +72,17 @@ class Drift(unittest.TestCase):
         self.assertEqual(3, len(problems))
         self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
 
+    def test_a_board_with_no_card_of_the_own_repo_still_lists_its_open_issues(self):
+        elsewhere = item(1, "Backlog")
+        elsewhere["content"]["repository"] = "o/elsewhere"
+        problems = bh.check_status_drift([elsewhere], CONFIG)
+        self.assertTrue(any("open issue not on the board" in p for p in problems))
+
+    def test_a_comment_that_only_mentions_builder_is_not_an_entry(self):
+        mention = [{"body": "Role: builder is next\n- Role: builder"}]
+        self.assertEqual([], bh.built_not_moved([item(1, "Ready")], {1: mention}))
+
+
 class BoardSpelling(unittest.TestCase):
     """A board that names its columns "Done" and "In progress" and has no Work Type field."""
     CFG = {"repoOwner": "o", "repoName": "r", "fields": {"status": {"id": "F", "options": {
