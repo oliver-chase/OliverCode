@@ -99,14 +99,15 @@ COMMANDS = [
      "story starts and it ends after the work in progress, or at once with `--now`. "
      "While a run is in progress, "
      "only the run starts a drain for a repo it names"),
-    ("olivercode watch [REPO] [--until-exit | --once]", "Print one line per new stage row of the run log, such as `#169 in repo: validating`, and exit when a run ends or no drain holds the repo's run lock. With --until-exit, which needs REPO, print nothing while the drain runs and one line when it ends, with its landed and stopped counts and why. A session runs that form in the background. With --once, which needs REPO, print the opening lines and exit, the form a session runs in the foreground for a progress question. Reads only the run log, with no model or GitHub call"),
+    ("olivercode where [REPO] [--json]", "Answer where things stand from the run log, claims, owner queue and maintenance log, with no model or GitHub call: what is building, what landed, the next Ready story, what needs the owner, today's spend and the last check's problem. With --json, print those parts as one JSON object"),
+    ("olivercode watch REPO --until-exit", "Print nothing while the repo's drain runs and one line when it ends, with its landed and stopped counts and why. A session runs it in the background to learn that a run ended"),
     ("olivercode owner add --session SID --step TEXT (--command CMD --error ERROR | --decision | --tab URL --after TEXT [--check TEXT]) | list | done ID|KIND [--answer TEXT] [--always ACTION] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, and done keeps the words --answer gives, and --always ACTION makes that kind of line a standing rule in .olivercode/policy.json; neither changes a session's title or pin. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
      " for the last N days (7 unset), catching up any day not yet saved. With --days named,"
      " also print each tracked repo's speed and cost for that window: stories closed on"
      " GitHub, this machine's active time and cost, rework and chat session spend, the same"
-     " figures `watch` reads"),
+     " figures `where` reads"),
     ("olivercode docs-check", "Compare the launcher's command table, the gates table and the skills index against README.md and the docs, and fail on every miss with its fix"),
     ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),

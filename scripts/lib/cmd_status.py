@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 import re
 import subprocess
@@ -276,46 +277,56 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
 
 
 def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> int:
-    """`watch [REPO]` opens with what is building, the last three landings and the next Ready story. Then it prints one
-    line per stage row added to the run log from now on, each stamped in the owner's zone, and ends with the run-end row or when no drain holds the repo's
-    run lock for three checks in a row. A queue row is not printed. It reads the log and the claims only: no model and no GitHub call.
-    `watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background.
-    `watch REPO --once` prints the opening lines and returns, which is the form a session runs in the foreground to answer a progress question."""
+    """`watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background to learn that a run ended.
+    The progress read is `where`."""
     from lib import cmd_drain
-    until_exit, once = "--until-exit" in argv, "--once" in argv
-    argv = [a for a in argv if a not in ("--until-exit", "--once")]
+    repo = cmd_drain.resolve_repo(argv[0]) if len(argv) == 2 and argv[1] == "--until-exit" else None
+    if not repo:
+        out("Usage: olivercode watch REPO --until-exit")
+        return 1
+    slug = cmd_drain.slug_of(repo)
+    return wait_for_exit(repo.name, alive or (lambda: bool(run_lock.active(slug, time.time()))), sleep, out)
+
+
+def problem_line() -> str:
+    """The first thing the last maintenance run, which holds the health check, left unfixed, with how many more, or ''. A log that cannot be read says so."""
+    try:
+        lines = kept_file_lines(failure_log.home_path() / "maintenance.log")
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "The maintenance log could not be read, so the last check's result is unknown."
+    heads = [i for i, line in enumerate(lines) if line.startswith("OliverCode maintain ")]
+    left = [m[1] for line in lines[heads[-1]:] if (m := re.match(r"  \[(?!FIXED|OK)[^\]]+\] (.+)", line))] if heads else []
+    return (f"Problem: {left[0]}" + (f" (and {len(left) - 1} more; see `olivercode health`)" if len(left) > 1 else "")) if left else ""
+
+
+def command_where(argv: list[str], out=print, alive=None) -> int:
+    """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
+    and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
+    it prints {"lines", "needs", "spend", "problem"} for other surfaces to read."""
+    from lib import cmd_drain
+    as_json = "--json" in argv
+    argv = [a for a in argv if a != "--json"]
     repo = cmd_drain.resolve_repo(argv[0]) if argv else None
-    if (argv and not repo) or len(argv) > 1 or ((until_exit or once) and not repo) or (until_exit and once):
-        out("Usage: olivercode watch [REPO] | olivercode watch REPO --until-exit | olivercode watch REPO --once")
+    if (argv and not repo) or len(argv) > 1:
+        out("Usage: olivercode where [REPO] [--json]")
         return 1
     slug = cmd_drain.slug_of(repo) if repo else ""
     alive = alive or (lambda: bool(run_lock.active(slug, time.time())) if slug else runner_alive())
-    if until_exit:
-        return wait_for_exit(repo.name, alive, sleep, out)
-    log, state = [], {}
-    grow_log(log, state)
+    log = run_log()
     stamp = time.time()
     held = claims(stamp, slug)
-    for line in activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug):
-        out(line)
-    if once:
+    lines = activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
+    needs = [f"#{i['id']} {i['step']}" for i in cmd_owner.open_items()]
+    today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
+    spend = figures.spend_words(figures.row_tokens(today), figures.row_cost(today)) or "none recorded"
+    problem = problem_line()
+    if as_json:
+        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem}))
         return 0
-    seen, idle, prev = len(log), 0, None
-    while idle < 3:
-        grow_log(log, state)
-        for i, row in enumerate(log[seen:], seen):
-            if row.get("stage") not in (None, "queue") and (not repo or row.get("repo") == repo.name):
-                out(watch_line(row, log[:i + 1]))
-                # a run-end right after a restarting row is the old run handing over to the new one, so the watch keeps reading
-                ends = row["stage"] == "run-end" and prev != "restarting"
-                prev = row["stage"]
-                if ends:
-                    return 0
-        seen = len(log)
-        # a restart's gap counts as alive too, so the watch keeps following the new run
-        idle = 0 if _drain_holds(run_rows(log, repo.name) if repo else [], alive) else idle + 1
-        sleep(2)
-    out("No drain is running" + (f" for {repo.name}" if repo else "") + ".")
+    for line in [*lines, "Needs you: " + ("; ".join(needs[:3]) + (f" (and {len(needs) - 3} more; see `olivercode owner list`)" if len(needs) > 3 else "") if needs else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
+        out(line)
     return 0
 
 

@@ -2,7 +2,7 @@
 name: backlog
 description: >
   Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files, closes and sweeps
-  the board's items. Trigger on "file this", "add a story", "add an epic", "close this out", "backlog status",
+  the board's items. Trigger on "file this", "add a story", "add an epic", "close this out", "backlog status", "where are we",
   "groom the backlog", "board hygiene", "heads down", "drain to 0", "I'll be away", "finish everything", "how's it going",
   or new scope a skill names to track.
 ---
@@ -74,11 +74,7 @@ See `references/heads-down.md` for details on heads down mode.
 
 ## Progress question
 
-For "backlog status" or "how's it going" in a repo whose CLAUDE.md names a backlog config, run `cd ROOT && olivercode watch NAME --once` in the foreground, with ROOT from `git rev-parse --show-toplevel` and NAME its folder name. It prints the opening lines and returns. Report what is building, what landed and the next Ready story, and what needs the owner from `olivercode owner list`.
-
-Offer the watch line only when status names a run holding the repo: a `Run:` line, or a story under Building. Write the line as `cd ROOT && olivercode watch NAME --until-exit`, last and on its own line. A session that runs it does so in the background, as the watch guard requires.
-
-When this chat has already given the watch line, repeat it and say the live view needs no further asking. With no run holding the repo, status is the whole answer.
+For "where are we", "how's it going" or "backlog status" in a repo whose CLAUDE.md names a backlog config, run `cd ROOT && olivercode where NAME` in the foreground, with ROOT from `git rev-parse --show-toplevel` and NAME its folder name. Report its lines as they are: what is building, what landed, the next Ready story, what needs the owner, today's spend and the problem line when it prints one. Offer no watch command.
 
 ## Sweep the board
 

@@ -20,10 +20,10 @@ HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
     "You ask for the change in chat and Claude files the story on the repo's board and tells you its number, apart from a small one-file change, which it commits directly. `olivercode drain` builds only filed stories.",
     "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, runs validation and safely lands or reports blocked work.",
-    "`olivercode watch` shows what is building, the last landings and the next story.",
+    "Ask where are we, and `olivercode where` shows what is building, what landed, the next story, what needs you and today's spend.",
 )
 
-THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost."
+THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode where` reads it from any thread or terminal at no token cost."
 
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
@@ -44,7 +44,7 @@ EXAMPLE = (
     "1. You tell Claude Code: \"The export button times out on large reports.\" You talk it through in chat; nothing is queued.",
     "2. You ask Claude to fix it. Claude files the story on the repo's board and names its number, say 42.",
     "3. olivercode drain REPO: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
-    "4. olivercode watch shows it building, then landed. A step only you can take appears in olivercode owner list.",
+    "4. where are we shows it building, then landed. A step only you can take appears in olivercode owner list.",
     "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is back on Ready.",
 )
 
@@ -53,7 +53,7 @@ COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy · never-ship"),
     ("Build and deliver work",
-     "drain · watch · land · promote · wip · validated · worktree"),
+     "drain · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner · report"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
@@ -185,9 +185,9 @@ def explain(oc_root: Path, name: str) -> list[str]:
 def status_steps() -> list[str]:
     """How to follow a run from a terminal, at no token cost. Install's closing lines, the adoption skill and `olivercode guide status` all print these."""
     return [
-        "In the Terminal app, run `olivercode watch REPO`. It prints a line as each story is claimed, builds, validates, lands or stops, with its time, tokens and API-price equivalent.",
-        "Builds run on the signed-in Claude subscription, and watch shows tokens with an API-price equivalent that is not billed.",
-        "Watch costs no model turn, so run it as often as you like.",
+        "Say where are we in the chat, or run `olivercode where REPO` in the Terminal app. It says what is building, what landed, the next story, what needs you and today's spend.",
+        "Builds run on the signed-in Claude subscription, and where shows tokens with an API-price equivalent that is not billed.",
+        "Where costs no model turn, so run it as often as you like.",
     ]
 
 

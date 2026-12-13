@@ -645,7 +645,7 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
     agent_loop.roll(log / f"drain-{repo.name}.log")
     with open(log / f"drain-{repo.name}.log", "a", encoding="utf-8") as out:
         spawn([sys.executable, "-u", str(OC_ROOT / "scripts" / "olivercode"), "drain", *argv, "--foreground"], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
-    print(f"Drain started for {repo.name} in its own process. Log: {out.name}. Follow it with `olivercode watch {repo.name}`.")
+    print(f"Drain started for {repo.name} in its own process. Log: {out.name}. Ask where are we, or run `olivercode where {repo.name}`.")
     return 0
 
 

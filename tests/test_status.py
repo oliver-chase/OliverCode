@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import re
 import sys
@@ -118,18 +119,33 @@ class TestWatchUntilExit(unittest.TestCase):
         self.assertNotIn("nothing is left to build", text)
 
 
-class TestWatchOnce(unittest.TestCase):
-    def test_once_prints_the_opening_lines_and_returns_without_waiting_for_the_drain(self):
+class TestWhere(unittest.TestCase):
+    def where(self, argv, problem=""):
         lines = []
         with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "claims", return_value={}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
-                mock.patch("lib.cmd_drain.resolve_repo", return_value=Path("/x/r")), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
-            code = cmd_status.command_watch(["r", "--once"], sleep=lambda _s: self.fail("waited"), out=lines.append, alive=lambda: True)
+                mock.patch.object(cmd_status, "problem_line", return_value=problem), \
+                mock.patch.object(cmd_status.cmd_owner, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
+                mock.patch("lib.cmd_drain.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
+            code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
+        return code, lines
+
+    def test_where_answers_in_one_read_and_json_carries_the_same_parts(self):
+        code, lines = self.where(["r"], problem="Problem: hooks: stale")
+        self.assertEqual(0, code)
         self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
-        self.assertEqual([0, 1], [code, cmd_status.command_watch(["--once"], out=lines.append)])
+        self.assertEqual(["Needs you: #4 Pick a name", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
+        _, [raw] = self.where(["r", "--json"], problem="Problem: hooks: stale")
+        self.assertEqual({"lines", "needs", "spend", "problem"}, set(json.loads(raw)))
+        self.assertEqual(["#4 Pick a name"], json.loads(raw)["needs"])
+
+    def test_an_unknown_repo_and_a_watch_without_until_exit_print_usage(self):
+        self.assertEqual(1, self.where(["nope"])[0])
+        lines = []
+        self.assertEqual(1, cmd_status.command_watch(["r"], out=lines.append))
+        self.assertIn("--until-exit", lines[0])
 
 
-class TestWatchActivity(unittest.TestCase):
     def test_watch_shows_only_the_named_repos_stop_and_landings(self):  # #2477
         log = [queue(["x"], slug="o/a", hhmm="08:00"), queue(["y"], slug="o/b", hhmm="08:00"), stage("story-5", "landed", "09:00", repo="a"),
                stage("story-7", "landed", "09:10", repo="b"), stage("story-8", "landed", "09:20", repo="b"), stage("story-9", "landed", "09:30", repo="b"),
