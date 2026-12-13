@@ -12,7 +12,9 @@ counts and file paths only: never an address, a secret value or a commit hash. A
 Kinds:
     secret-file      a tracked credential file (.env, key, token or credentials file)
     home-path        a tracked text file with an absolute home path of a real user
-    owner-identity   a file that holds a git author name or address from history (the row gives a count, never the text)
+    owner-identity   a file that holds an owner identifier: a full author name, a personal address, an address local part or domain,
+                     or the origin owner. One of five or more characters is searched, anywhere in the text; the leak scan
+                     uses the same list (the row gives a count, never the text)
     personal-email   `N-addresses`: author or committer addresses in history that are not noreply or example addresses
     history-secret   `N-commits`: commits whose diff changes a secret-shaped value or a private key (an added or a removed one)
     missing          no LICENSE, no README, or a .gitignore that does not ignore .env
@@ -56,6 +58,7 @@ SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localh
 IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
+GENERIC = {"claude", "anthropic", "github", "noreply", "bot", "root", "user", "users", "test", "example"}
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
 
 # Skill rules.
@@ -98,6 +101,30 @@ def identities(repo):
     return seen
 
 
+def identifiers(repo):
+    """(the owner identifiers to search, how many could not be searched), the one rule portability and the leak scan share.
+    Each author and committer contributes a full name, a personal address, its local part and its domain; the origin remote
+    contributes its owner. An identifier under five characters, inside the repo folder name or generic is not searched
+    and is counted."""
+    found = set()
+    for name, mail in identities(repo):
+        mail = mail.lower()
+        if "[bot]" in name.lower() or mail.endswith("@anthropic.com"):
+            continue
+        local, _, domain = mail.partition("@")
+        found.update([name.lower(), local.split("+")[-1] if "noreply.github.com" in domain else local])
+        if not SAFE_EMAIL.search(mail):
+            found.update([mail, domain])
+    origin = git(repo, "remote", "get-url", "origin").strip()
+    match = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?$", origin) if re.match(r"[a-z][a-z0-9+.-]*://|[^/\s]+@[^/\s]+:", origin) else None  # a local path names a folder, not an owner
+    if match:
+        found.add(match.group(1).lower())
+    product = {Path(repo).resolve().name.lower(), "olivercode"}
+    found = {i for i in found if re.search(r"[a-z]", i) and i not in GENERIC}
+    ok = {i for i in found if len(i) >= 5 and not any(i in q or i.startswith(q + " ") for q in product)}
+    return sorted(ok), len(found - ok)
+
+
 def scan(repo):
     files = tracked(repo)
     rows, texts = [], {f: read(repo, f) for f in files}
@@ -113,13 +140,14 @@ def scan(repo):
     if personal:
         entries = sum(n for (_, a), n in people.items() if a in personal)
         rows.append(("personal-email", f"{len(personal)}-addresses", f"{entries} author or committer entries; use a noreply address"))
-    needles = personal | {nm for (nm, _) in people if len(nm) >= 5 and " " in nm}
+    needles = identifiers(repo)[0]
     for f, t in texts.items():
         if Path(f).name in QUIET:
             continue
-        hits = sum(1 for needle in needles if needle in t)
+        lowered = t.lower()
+        hits = sum(1 for needle in needles if needle in lowered)
         if hits:
-            rows.append(("owner-identity", f, f"holds {hits} author name or address"))
+            rows.append(("owner-identity", f, f"holds {hits} owner identifier"))
     shas = git(repo, "log", "--all", "-E", "-i", "-G", SECRET_VALUE, "--format=%h").split()
     if shas:
         where = f"{len(shas)}-commits"

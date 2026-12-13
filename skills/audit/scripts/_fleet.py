@@ -97,12 +97,12 @@ def git(repo, *args):
 
 def tracked(repo):
     """Tracked files of a git repo that exist on disk. Outside git, every file under `repo` except hidden ones."""
-    done = subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True)
+    done = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True, errors="replace")
     if done.returncode:
         root = Path(repo)
         return sorted(str(p.relative_to(root)) for p in root.rglob("*")
                       if p.is_file() and not any(part.startswith(".") for part in p.relative_to(root).parts))
-    return [f for f in done.stdout.splitlines() if (Path(repo) / f).is_file()]
+    return [f for f in done.stdout.split("\0") if f and (Path(repo) / f).is_file()]
 
 
 def scan_root(argv, default=FLEET_ROOT):

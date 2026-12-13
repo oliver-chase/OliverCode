@@ -406,10 +406,10 @@ class StagedTest(unittest.TestCase):
         with mock.patch("portability.load_local", return_value={}):
             change(root, {"s/a.md": "Works with Acme Corp.\nA new line.\n"})
             self.assertEqual(0, staged(root)[0])
-            change(root, {"s/b.md": "Acme Corp again\n"})
-            code, out = staged(root)
+            change(root, {"s/né b.md": "Acme Corp again\n"})
+            code, out = staged(root, "s/né b.md")
         self.assertEqual(1, code, out)
-        self.assertRegex(out, r"org-name +s/b.md:1 ")
+        self.assertRegex(out, r'org-name +"s/né b.md:1" ')
         self.assertNotIn("s/a.md", out)
 
     def test_a_root_skill_and_a_nested_skill_are_each_scanned_alone(self):

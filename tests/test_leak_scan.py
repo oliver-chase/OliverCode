@@ -35,7 +35,18 @@ class TestLeakScan(unittest.TestCase):
 
     def test_a_local_path_origin_names_no_owner(self):
         git(self.repo, "remote", "set-url", "origin", "/srv/Folders/Thing")
-        self.assertNotIn("folders", leak_scan.identifiers(self.repo))
+        self.assertNotIn("folders", leak_scan.identifiers(self.repo)[0])
+
+    def test_a_file_with_a_space_and_non_ascii_letters_is_named_and_a_non_repository_exits_2(self):
+        (self.repo / "né notes.md").write_text("see zebulon-quartz")
+        commit_as(self.repo, "Other Person", "other" + chr(64) + "elsewhere.test", "Add odd name")
+        result = leak_scan.scan(self.repo)
+        self.assertIn("né notes.md", result["files"])
+        self.assertIn(git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip(), result["commits"])
+        self.assertEqual(0, result["unreadable"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, leak_scan.main([str(temp_dir(self))]))
+            self.assertEqual(2, leak_scan.main([str(self.repo / "docs")]))
 
     def test_a_scrubbed_repo_names_no_file(self):
         (self.repo / "notes.md").write_text("nothing")
@@ -74,7 +85,7 @@ class TestLeakScan(unittest.TestCase):
         self.assertIn("notes.md", out.getvalue())
 
     def test_this_repo_has_no_hit_in_a_tracked_file(self):  # #1716: tracked files only, so no commit diff is read
-        ids = leak_scan.identifiers(REPO_ROOT)
+        ids = leak_scan.identifiers(REPO_ROOT)[0]
         if not ids:
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
         hits = [n for n in leak_scan.tracked_hits(REPO_ROOT, leak_scan._pattern(ids)) if n not in leak_scan.BOARD_FILES]

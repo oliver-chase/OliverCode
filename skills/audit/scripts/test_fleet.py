@@ -2,6 +2,7 @@
 the test-file naming rules, the validation command and the description word count."""
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -57,6 +58,13 @@ class Tracked(unittest.TestCase):
             (Path(tmp) / "skills" / "a" / "SKILL.md").write_text("x\n")
             (Path(tmp) / ".hidden").write_text("x\n")
             self.assertEqual(["skills/a/SKILL.md"], _fleet.tracked(tmp))
+
+    def test_a_tracked_file_with_a_space_and_non_ascii_letters_is_listed_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "né a.md").write_text("x\n")
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            self.assertEqual(["né a.md"], _fleet.tracked(tmp))
 
     def test_test_files_are_found_by_every_naming_rule(self):
         for rel in ("tests/a.py", "x/test_a.py", "a_test.py", "a.test.js", "a.spec.ts"):

@@ -35,10 +35,10 @@ def company_names(texts):
 def added_lines(repo):
     """{path: the line numbers the commit adds}, read from the index diff with no context lines."""
     added, path, line_no = collections.defaultdict(set), None, 0
-    diff = git(repo, "diff", "--cached", "-U0", "--no-renames", "--no-prefix", "--no-color")
+    diff = git(repo, "-c", "core.quotepath=false", "diff", "--cached", "-U0", "--no-renames", "--no-prefix", "--no-color")
     for text in diff.splitlines():
         if text.startswith("+++ "):
-            path = text[4:]
+            path = text[4:].rstrip("\t")   # git ends a name that holds a space with a tab
         elif text.startswith("@@"):
             line_no = int(re.search(r"\+(\d+)", text)[1])
         elif text.startswith("+") and path:
