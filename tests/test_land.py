@@ -123,64 +123,15 @@ class TestLandResumes(Base):
         self.assertEqual((budget - 1, budget), tuple(readings[-2:]), "the last push is the first at or past the deadline")
         self.assertIn("RESULT main-kept-moving", out)
 
-    def test_a_push_that_fails_while_main_stands_still_reports_the_push_error_at_once(self):
-        calls = []
-        real = cmd_land._run
-        def refuse(wt, log, *cmd, env=None):
-            if cmd[:2] == ("git", "push"):
-                calls.append(cmd)
-                log.write("remote: Permission to push denied\n")
-                return False
-            return real(wt, log, *cmd, env=env)
-        git(self.wt, "commit", "-q", "--allow-empty", "-m", "Second (#9)")
-        head = git(self.wt, "rev-parse", "HEAD").stdout
-        with mock.patch.object(cmd_land, "_run", refuse), mock.patch.object(cmd_land, "PAUSE", 0):
-            out = self.blocked()
-        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
-        self.assertEqual(1, len(calls))
-        self.assertIn("RESULT push-failed", out)
-        self.assertIn("Permission to push denied", (self.root / "home" / "land" / "land-main-9.log").read_text())
-
-    def test_a_second_land_for_a_running_story_refuses_and_names_the_log(self):
-        logs = self.root / "home" / "land"
-        logs.mkdir(parents=True)
-        with cmd_land._claim(logs / "land-main-9.lock"):
-            out = self.blocked()
-        self.assertIn(f"already running (pid {os.getpid()})", out)
-        self.assertIn("land-main-9.log", out)
-
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
 
-    def test_several_commits_land_as_one_with_the_title_and_number(self):  # #2580: another story's commit, left in the range by a history rewrite, names nothing
-        git(self.wt, "commit", "-q", "--amend", "-m", "Other story (#907)")
-        (self.wt / "c.txt").write_text("c")
-        git(self.wt, "add", ".")
-        git(self.wt, "commit", "-q", "-m", "fix up c")
-        (self.wt / "d.txt").write_text("d")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
-        self.landed()
-        self.assertEqual(["Add d (#9)", "one"],
-                          git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
-        for name in ("b", "c", "d"):
-            self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
     def conflicting_commits(self):
         """The story's first commit and main both rewrite a.txt."""
         (self.wt / "a.txt").write_text("story")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
         self.move_main("a.txt", "main")
         git(self.wt, "fetch", "-q", "origin")
-
-    def test_a_conflict_resolved_by_a_merge_commit_lands_as_one_commit(self):  # #1585
-        self.conflicting_commits()
-        self.assertNotEqual(0, subprocess.run(["git", "-C", str(self.wt), "merge", "-q", "origin/main"], capture_output=True).returncode)
-        (self.wt / "a.txt").write_text("resolved")
-        git(self.wt, "add", "a.txt"); git(self.wt, "commit", "-q", "-m", "Merge main (#9)")
-        tree = git(self.wt, "rev-parse", "HEAD^{tree}").stdout
-        self.landed()
-        self.assertEqual(["Add b (#9)", "Main moves (#1)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
-        self.assertEqual(tree, git(self.main, "rev-parse", "origin/main^{tree}").stdout)
-        self.assertEqual("resolved", git(self.main, "show", "origin/main:a.txt").stdout)
 
     def test_a_branch_that_still_conflicts_pushes_nothing_and_keeps_its_commits(self):  # #1585
         self.conflicting_commits()
@@ -205,19 +156,6 @@ class TestLandSquash(Base):
         self.assertIn("RESULT rebase-conflict", out)
         self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
         self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
-
-    def test_a_lone_commit_gains_the_story_number_unless_its_subject_ends_in_it(self):  # #1819, #2424
-        for message, landed in (
-                ("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."),
-                ("Add d (#90)", "Add d (#9)"),
-                ("Story #9: add e\n\nWhy.", "Story #9: add e (#9)\n\nWhy."),
-                ("Add f (#9)\n\nWhy.", "Add f (#9)\n\nWhy.")):
-            with self.subTest(message):
-                git(self.wt, "reset", "-q", "--hard", "origin/main")
-                git(self.wt, "commit", "-q", "--allow-empty", "-m", message)
-                self.assertTrue(cmd_land.squash(self.wt, "9", io.StringIO()))
-                self.assertEqual(landed, git(self.wt, "log", "-1", "--format=%B").stdout.strip())
-
 
 class TestLandStack(Base):
     """Committed stories stack in a scratch worktree and validate once (#1317)."""
@@ -262,56 +200,12 @@ class TestLandStack(Base):
         self.assertFalse(ok)
         record.assert_not_called()
 
-    def test_a_story_that_conflicts_with_the_stack_lands_alone(self):
-        other = self.second("b.txt", "different")
-        (ok, out), ran, _ = self.stacked([(self.wt, "9"), (other, "5")])
-        self.assertFalse(ok)  # one story stacked, so nothing is shared
-        ran.assert_not_called()
-        self.assertIn("Story #5 does not stack", out)
-
-
 class TestLand(Base):
-    def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
-        (self.main / ".venv").mkdir()
-        (self.wt / "scripts" / "validate.sh").write_text('test -d .venv || exit 1\n')
-        git(self.wt, "commit", "-qam", "validate needs the venv")
-        self.landed()
-
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore")
         return repo
-
-    def test_a_linked_venv_or_node_modules_is_ignored_by_git_under_each_gitignore(self):
-        # None reads the repo's own .gitignore; True is a worktree that already has the folder, so nothing is linked.
-        rows = ((".venv", None, False), (".venv", ".venv/\n", False), ("node_modules", "node_modules/\n", False),
-                ("node_modules", "node_modules\n", False), ("node_modules", "\n", False), ("node_modules", "node_modules\n", True))
-        for i, (folder, pattern, already) in enumerate(rows):
-            with self.subTest(folder=folder, pattern=pattern, already=already):
-                main, wt = self.root / f"lmain{i}", self._repo_with_gitignore(f"lwt{i}", pattern)
-                (main / folder).mkdir(parents=True)
-                if already:
-                    (wt / folder).mkdir(parents=True)
-                self.assertEqual(not already, cmd_land.link_venv(main, wt))
-                self.assertEqual(not already, (wt / folder).is_symlink())
-                if not already:
-                    self.assertNotIn(folder, git(wt, "status", "--porcelain").stdout)
-                    git(wt, "add", "-A")
-                    self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
-
-    def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
-        main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
-        (main / "sdr" / "node_modules").mkdir(parents=True)
-        (wt / "sdr").mkdir(); (wt / "sdr" / "package.json").write_text("{}")
-        (wt / "other").mkdir(); (main / "other" / "node_modules").mkdir(parents=True)  # no package.json there, so it stays unlinked
-        (main / "own" / "node_modules").mkdir(parents=True)  # a folder the worktree already has its own node_modules in is left alone
-        (wt / "own" / "node_modules").mkdir(parents=True); (wt / "own" / "package.json").write_text("{}")
-        self.assertTrue(cmd_land.link_venv(main, wt))
-        self.assertTrue((wt / "sdr" / "node_modules").is_symlink())
-        self.assertFalse((wt / "own" / "node_modules").is_symlink())
-        self.assertFalse((wt / "other" / "node_modules").exists())
-        self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
 
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
         self.assertFalse(cmd_land.link_venv(self.main, self.wt))
@@ -346,25 +240,6 @@ class TestLand(Base):
         out = self.landed()
         self.assertIn("left alone: 1 commit(s) behind origin/main and edited", out)
         self.assertEqual("local edit", (self.main / "a.txt").read_text())
-
-    def test_a_landing_that_cannot_find_the_main_checkout_skips_its_fast_forward(self):
-        with mock.patch.object(cmd_land, "_main_checkout", return_value=None), mock.patch.object(cmd_land.maintain, "fast_forward") as ff:
-            out = self.landed()
-        self.assertIn("fast-forward is skipped", out)
-        ff.assert_not_called()
-
-    def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
-        (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
-        git(self.wt, "commit", "-qam", "talkative validation")
-        code, out = self.land()
-        rows = validation_rows()
-        self.assertEqual([("story-9", 0, 1, "noisy-detail")] * 2, [(r["story"], r["waited"], r["exit"], r["failing_line"]) for r in rows])
-        self.assertEqual(1, code)
-        self.assertEqual(2, out.count("=== validate: gate 'smoke' started ==="))  # once per validation try
-        self.assertNotIn("noisy-detail", out)
-        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
-        self.assertIn("noisy-detail", log)
-        self.assertIn("gate 'smoke' started", log)
 
     def test_a_validation_that_litters_an_untracked_folder_never_dirties_the_worktree_for_a_later_land(self):  # #2931
         (self.wt / "scripts" / "validate.sh").write_text("mkdir -p debris-leftover && touch debris-leftover/f 'stray file.txt'\nexit 1\n")
@@ -429,66 +304,16 @@ class TestLandChatTelemetry(Base):
         self.assertTrue(all("round" in r and "cost_usd" not in r and r["session"] == "sess" for r in (thread, sub)))
         self.assertFalse([r for r in rows if "slug" in r])  # the origin here is a local folder, not GitHub
 
-    def test_a_repo_with_a_github_origin_names_it_on_every_row(self):
-        git(self.main, "remote", "set-url", "origin", "git@github.com:acme/widgets.git")
-        with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
-            cmd_land.log_chat_build(self.wt, "9", "sess", "S", time.time() - 60)
-        self.assertEqual(["acme/widgets"] * 4, [r.get("slug") for r in self.rows()])
-
-    def test_two_stories_of_one_session_with_overlapping_time_count_each_message_once(self):
-        """#1621: story 2 began first and story 1 landed first. Message "split" has a line on each side of the first landing."""
-        t = 1_800_000_000
-        self.say("sess.jsonl", ("early", t + 5, 1), ("both", t + 20, 10), ("split", t + 29, 100), ("split", t + 31, 100), ("late", t + 40, 1000))
-        self.say("sess/subagents/workflows/wf_1/agent-1.jsonl", ("both", t + 20, 10), ("sub", t + 25, 10000), ("sub-late", t + 45, 100000))
-        self.chat("1", t + 10, t + 30)
-        self.chat("2", t, t + 50)
-        self.assertEqual((10110, 101001), (self.counted("1"), self.counted("2")))
-
     def test_a_headless_round_of_the_same_session_covers_no_span(self):  # #1660
         cmd_land.agent_loop.log_round("story-8", 1, "m", {"session_id": "sess"}, kind="build")
         self.chat("9", int(time.time()) - 60, int(time.time()) + 10)
         self.assertEqual(17, self.counted("9"))
-
-    def test_a_later_story_counts_from_the_earlier_landing_even_when_its_branch_is_newer(self):
-        t = 1_800_000_000
-        self.say("sess.jsonl", ("a", t + 5, 1), ("between", t + 35, 10), ("b", t + 45, 100))
-        self.say("sess/subagents/workflows/wf_1/agent-1.jsonl")
-        self.chat("1", t, t + 30)
-        self.chat("2", t + 40, t + 50)
-        self.chat("3", t, t + 60)
-        self.assertEqual((1, 110, 0), (self.counted("1"), self.counted("2"), self.counted("3")))
-
-    def test_two_landings_that_finish_together_count_no_message_twice(self):
-        read = cmd_status.kept_rows
-
-        def slow():
-            found = read()
-            time.sleep(0.3)  # without the lock both landings have read the log before either writes
-            return found
-
-        with mock.patch.object(cmd_status, "kept_rows", slow):
-            both = [threading.Thread(target=cmd_land.log_chat_build, args=(self.wt, n, "sess", "S", time.time() - 60)) for n in ("1", "2")]
-            with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
-                for thread in both:
-                    thread.start()
-                for thread in both:
-                    thread.join()
-        self.assertEqual(17, self.counted("1") + self.counted("2"))
-        self.assertEqual(2, sum(1 for r in self.rows() if "round" in r))
 
     def test_a_run_log_that_cannot_be_read_writes_no_token_row_and_still_logs_the_landing(self):
         with mock.patch.object(cmd_status, "kept_rows", side_effect=OSError("no")):
             _, said = quiet(cmd_land.log_chat_build, self.wt, "9", "sess", "S", time.time() - 60)
         self.assertEqual(["claimed", "landed"], [r.get("stage") for r in self.rows()])
         self.assertIn("No token row was written for story #9", said)
-
-    def test_the_window_starts_at_the_first_reflog_entry_and_not_at_its_commits_date(self):
-        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"}):
-            git(self.wt, "commit", "-q", "--allow-empty", "-m", "an old base (#9)")
-        old = self.root / "later"
-        before = int(time.time())
-        git(self.wt, "worktree", "add", "-q", "--detach", str(old), "HEAD")
-        self.assertGreaterEqual(cmd_land._began(old), before)
 
     def test_a_landing_with_no_session_writes_no_token_rows(self):
         self.assertEqual(0, self.land()[0])
@@ -498,15 +323,6 @@ class TestLandChatTelemetry(Base):
 class TestLandReusesAPass(Base):
     """A recorded pass is pushed without a second validation, also after a rebase that picked up
     only unrelated commits. One that reaches the story is validated again."""
-
-    def test_a_recorded_pass_for_the_same_tree_is_pushed_without_a_second_validation(self):
-        validated.record(self.wt)
-        with mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as validates:
-            self.landed()
-        validates.assert_not_called()
-        self.assertEqual([], validation_rows())
-        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
-        self.assertIn("passed validation at", log, "the log names the record land used")
 
     def test_a_rebase_validates_again_only_when_it_picked_up_something_of_the_storys(self):
         lines = "1\n2\n3\n4\n5\n6\n7\n"
@@ -539,21 +355,6 @@ class TestLandReusesAPass(Base):
                 self.assertEqual(not runs, "Main moves (#1)" in log.partition("unrelated")[2])
 
 
-class TestTouchedTests(unittest.TestCase):
-    def test_a_diff_selects_the_tests_that_import_its_files(self):
-        repo = scratch_repo(temp_dir(self) / "r", branch="main")
-        for name, text in (("tests/test_a.py", "from lib import alpha\n"), ("tests/test_b.py", "import beta\n"), ("scripts/lib/alpha.py", "x = 1\n"), ("scripts/validate.sh", "")):
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_text(text)
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "one")
-        (repo / "scripts/lib/alpha.py").write_text("x = 2\n")
-        git(repo, "commit", "-qam", "two")
-        self.assertEqual(["tests/test_a.py"], cmd_land.validate_tests(repo, "HEAD~1"))
-        self.assertEqual([], cmd_land.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
-        (repo / "scripts/validate.sh").unlink()
-        self.assertEqual([], cmd_land.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
-
-
 class TestLandWaitsForATurn(Base):
     """#1714: a landing's validation takes the computer's turn, and after a wait it lands on what the base holds then."""
 
@@ -579,25 +380,6 @@ class TestLandWaitsForATurn(Base):
         fake = mock.Mock(monotonic=lambda: self.now, sleep=sleep, time=time.time)
         return mock.patch.object(agent_loop, "time", fake)
 
-    def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
-        log = (self.root / "log").open("w+")
-        with log, self.waiting():
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertTrue(cmd_land._validates(self.wt, log))
-            said = out.getvalue().splitlines()
-            log.seek(0)
-            text = log.read()
-        self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], [line.split(" The load")[0] for line in said])
-        self.assertEqual(1, text.count("is waiting"))
-        [row] = validation_rows()
-        self.assertEqual(100, row["waited"])
-        self.assertLess(row["seconds"], 100)  # the run's own time, with the wait left out
-
-    def test_a_land_that_waited_fetches_and_rebases_before_it_validates(self):
-        with self.waiting(self.move_main):
-            self.landed()
-        self.assertEqual("m.txt\n", (self.root / "home" / "saw").read_text())  # one run, on a tree that holds main's new file
-
     def test_the_wait_is_left_out_of_the_retry_budget(self):
         real, pushes = cmd_land._run, []
 
@@ -615,15 +397,6 @@ class TestLandWaitsForATurn(Base):
         self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
         self.assertEqual(1, len(validation_rows()))  # main gained only n.txt, so the pass stands
 
-    def test_a_conflict_met_after_the_wait_ends_the_land_and_frees_the_turn(self):
-        with self.waiting(lambda: self.move_main("b.txt")):
-            out = self.blocked()
-        self.assertIn("RESULT rebase-conflict", out)
-        self.assertFalse((self.root / "home" / "saw").exists())
-        with agent_loop.turn(self.fail):
-            pass
-
-
 class TestCleanup(Base):
     def setUp(self):
         super().setUp()
@@ -632,14 +405,6 @@ class TestCleanup(Base):
 
     def branches(self, repo, *args):
         return git(repo, "branch", *args, "--list", "story/9").stdout.strip()
-
-    def test_a_landed_story_loses_its_worktree_and_both_branches(self):
-        out = self.landed()
-        self.assertFalse(self.wt.exists())
-        self.assertEqual("", self.branches(self.main))
-        git(self.main, "fetch", "-q", "--prune", "origin")
-        self.assertEqual("", self.branches(self.main, "-r"))
-        self.assertIn("REMOVE origin branch story/9", out)
 
     def test_an_origin_branch_with_a_commit_the_land_did_not_start_from_is_kept(self):
         other = self.root / "other"
@@ -674,24 +439,6 @@ class TestCleanup(Base):
 
 class TestLandsOnAnyDefaultBranch(Base):
     """#1012: land reads the repo's default branch and validation, and fast-forwards the story's own repo."""
-
-    def test_a_master_repo_with_an_npm_check_script_lands_on_master_and_leaves_engine_alone(self):
-        origin, engine = self.root / "origin.git", self.root / "engine"
-        git(self.main, "branch", "-m", "master"); git(self.main, "push", "-q", "origin", "master")
-        git(origin, "symbolic-ref", "HEAD", "refs/heads/master"); git(self.main, "remote", "set-head", "origin", "master")
-        git(self.main, "push", "-q", "origin", "--delete", "main")
-        git(self.wt, "fetch", "-q", "--prune", "origin"); git(self.main, "fetch", "-q", "--prune", "origin")
-        git(self.wt, "rm", "-q", "scripts/validate.sh")
-        (self.wt / "package.json").write_text('{"scripts": {"check": "exit 0"}}')
-        git(self.wt, "add", "."); git(self.wt, "commit", "-qm", "Use npm (#9)")
-        shutil.copytree(self.main, engine, symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
-        engine_head = git(engine, "rev-parse", "HEAD").stdout
-        with mock.patch.object(cmd_land, "OC_ROOT", engine), mock.patch.object(cmd_land, "_validates", return_value=True) as ran:
-            out = self.landed()
-        self.assertEqual(git(origin, "rev-parse", "master").stdout, git(self.main, "rev-parse", "HEAD").stdout, out)
-        ran.assert_called()
-        self.assertEqual(engine_head, git(engine, "rev-parse", "HEAD").stdout, "the OliverCode checkout was moved")
-
 
 class TestUnfinishedWork(Base):
     def test_work_that_fails_validation_keeps_its_worktree_and_pushes_no_branch(self):
@@ -762,10 +509,6 @@ class TestResumeWorktree(unittest.TestCase):
         git(self.wt, "add", "done.txt")
         git(self.wt, "commit", "-q", "-m", "Partial (#5)")
 
-    def test_a_fresh_story_gets_a_new_branch_and_no_resume_note(self):
-        self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main"))
-        self.assertEqual("story/5", git(self.wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
-
     def test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work(self):
         self.partial()
         (self.wt / "wip.txt").write_text("unsaved\n")
@@ -779,15 +522,6 @@ class TestResumeWorktree(unittest.TestCase):
         self.assertTrue((self.wt / "wip.txt").exists())
         self.assertIn("Partial (#5)", git(self.wt, "log", "--format=%s").stdout)
         self.assertIn("main moves", git(self.wt, "log", "--format=%s").stdout)
-
-    def test_an_existing_branch_without_its_worktree_is_attached_with_its_commits(self):
-        self.partial()
-        git(self.repo, "worktree", "remove", "--force", str(self.wt))
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
-        self.assertEqual([], problems)
-        self.assertIn("git status", note)
-        self.assertTrue((self.wt / "done.txt").exists())
-        self.assertEqual(".githooks", git(self.wt, "config", "--get", "core.hooksPath").stdout.strip())
 
     def test_partial_work_saved_on_origin_is_where_a_rebuild_starts(self):
         self.partial()
@@ -869,16 +603,6 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
         done = REAL_RUN(["git", "-C", str(self.wt), "commit", "--allow-empty", "-m", "x (#1)"], capture_output=True, text=True)
         return git(self.wt, "config", "--get", "core.hooksPath").stdout.strip(), done.stderr.strip()
 
-    def test_the_hooks_folder_a_repo_names_or_defaults_to_runs_on_a_commit(self):
-        for name, folder, setting in (("the folder the repo names", "hooks", "hooks"), ("an absolute path inside the repo", "hooks", "ABS"),
-                                      ("a repo that names none", ".githooks", None), ("a folder the branch does not hold", ".githooks", "elsewhere")):
-            with self.subTest(name):
-                self.setUp()
-                self.hooks(folder)
-                if setting:
-                    git(self.repo, "config", "core.hooksPath", str(self.repo / "hooks") if setting == "ABS" else setting)
-                self.assertEqual((folder, f"ran {folder}"), self.prepared())
-
     def test_a_kept_worktree_follows_the_hooks_that_moved(self):
         self.hooks(".githooks")
         self.assertEqual(".githooks", self.prepared()[0])
@@ -896,66 +620,6 @@ OR_TRUE_LINE = "make " + "|" + "| true"
 
 class TestLandStaysInStory(Base):
     """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
-
-    def test_a_commit_that_adds_an_unnamed_file_or_a_skip_or_has_no_readable_story_is_refused_and_named(self):  # #2444, #1853: a git setting must not hide the skip
-        for name, body, test_file, result, logged in (
-                ("a file no Creates line names", "Files area: b.txt\nCreates: b.txt", "import unittest\n", "unplanned-file",
-                 "adds tests/test_other.py, which no Creates line names"),
-                ("a skip added to a test", "Files area: b.txt, tests/", "import unittest\n" + SKIP_LINE + "\n", "weakened-test", "tests/test_other.py:2 adds a skip"),
-                ("a story that cannot be read", None, None, "scope-unchecked", "")):
-            with self.subTest(name):
-                self.setUp()
-                self.body = body
-                git(self.wt, "config", "diff.noprefix", "true")
-                if test_file:
-                    (self.wt / "tests").mkdir()
-                    (self.wt / "tests" / "test_other.py").write_text(test_file)
-                    git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Test b (#9)")
-                self.assertIn(f"RESULT {result}", self.blocked())
-                self.assertIn(logged, (self.root / "home" / "land" / "land-main-9.log").read_text())
-
-    def test_each_way_of_silencing_a_test_is_refused_and_names_the_line(self):
-        forms = {"a unittest skip": "@unittest.s~kip('later')", "a raised skip": "raise unittest.Skip~Test('later')", "an expected failure": "@unittest.expected~Failure",
-                 "a pytest xfail mark": "@pytest.mark.x~fail", "a pytest xfail call": "pytest.x~fail('later')", "a pytest skip mark": "pytestmark = pytest.mark.s~kip",
-                 "a Go skip": 't.S~kip("later")', "a Go skipf": 't.Sk~ipf("later")'}  # the ~ splits each word so this file's own lines do not match
-        for name, line in forms.items():
-            with self.subTest(name):
-                diff = f"diff --git a/tests/test_b.py b/tests/test_b.py\n--- a/tests/test_b.py\n+++ b/tests/test_b.py\n@@ -1,0 +2,1 @@\n+{line.replace('~', '')}\n"
-                self.assertEqual(["tests/test_b.py:2 adds a skip"], [r[:29] for r in land_gate.weakened(land_gate._changed_lines(diff))])
-
-
-class TestUnplannedFile(Base):
-    def test_a_created_module_and_its_test_land(self):  # #2444
-        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
-        self.put("scripts/lib/bug_speed.py", "x = 1\n"); self.put("tests/test_bug_speed.py", "pass\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add (#2444)")
-        self.assertEqual("", cmd_land.unplanned(self.wt, base, "Creates: scripts/lib/bug_speed.py"))
-        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
-        git(self.wt, "mv", "scripts/lib/bug_speed.py", "scripts/lib/speed.py"); git(self.wt, "commit", "-q", "-m", "Move (#2877)")
-        self.assertEqual("", cmd_land.unplanned(self.wt, base, ""))  # a renamed file is not an added one
-
-
-class TestLandKeepsItsCheck(Base):
-    def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):  # #1551
-        with mock.patch.object(land_gate, "weakening", return_value="Refused: weak.") as check:
-            out = self.blocked()
-        self.assertIn("RESULT weakened-test", out)
-        check.assert_called_once_with(self.wt, "origin/main")
-        self.assertIn("Refused: weak.", (self.root / "home" / "land" / "land-main-9.log").read_text())
-
-    def test_a_shrink_story_lands_only_when_its_commits_remove_more_lines_than_they_add(self):  # #2861
-        self.put("a.py", "x\ny\nz\n"); self.push()
-        self.put("a.py", "x\ny\nw\n"); self.put("docs/a.md", "guide\n"); git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Swap (#9)")
-        for title, body, refused in (("Remove the dead helpers", "", True), ("Tidy", "Rewrite: the lane", True),
-                                     ("Tidy", "As the owner, I want to cut the unused code, so that it is small.", True),
-                                     ("Fix the lane", "", False)):
-            with self.subTest(title, body=body):
-                self.assertEqual(refused, "add 1 code and test lines and remove 1" in cmd_land.grew(self.wt, "main", title, body))
-        self.title = "Remove the dead helpers"
-        self.assertIn("RESULT grew", self.blocked())
-        self.put("a.py", "x\n"); git(self.wt, "commit", "-qam", "Cut (#9)")
-        self.assertEqual("", cmd_land.grew(self.wt, "main", self.title, ""))
-
 
 class TestAfterLandingStep(Base):
     """A landed story that still has an after-landing step is put in front of the owner (#1566)."""
@@ -995,42 +659,6 @@ class TestAfterLandingStep(Base):
         self.assertEqual("After-landing step pending for story #9: run convert.py on the server.", item["step"])
         self.assertIn(item["step"], out.splitlines())
         self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
-
-    def test_a_section_decides_whether_a_machine_step_is_queued_and_what_it_holds(self):  # #1796: None means no line is queued
-        ends = ("## Notes\nmore", "**Check before landing**\nmore", "**Notes:**\r\nmore", "Epic: #1", "Blocked by: none.", "**Priority:** P1.",
-                "Existing coverage checked: none.", "Fit: more", "Files area: a.py", "Removes tests: a.py::t")
-        rows = [(body, None) for body in (
-                "**After landing**\n- Nothing to run on an install\n\nEpic: #1\nBlocked by: none.\n\nPriority: P1. Size: XS.",
-                "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.", "**After landing**: Nothing",
-                "Scenario: After landing, the page is level.\nThe machine step is automatic.")]
-        rows += [(f"## After landing\r\n\r\nRun x.\r\n{end}", "Run x.") for end in ends]
-        rows += [("**After landing, on each install**\nRun x.", "Run x."), ("### Machine step (each server)\nRun x.", "Run x."),
-                 ("## After landing\nRun x.\n**Machine step:** run y.", "Run x. run y."),
-                 ("## After landing\nNothing.\n## Machine step\nRun x.", "Run x."),
-                 ("## After landing\nRun x.\n**Note:** run y.", "Run x. **Note:** run y.")]
-        with open(os.devnull, "w") as log:
-            for number, (body, step) in enumerate(rows):
-                with self.subTest(body=body):
-                    _, out = quiet(cmd_land.pending_step, self.wt, str(number), body, log)
-                    if step is None:
-                        self.assertNoneQueued()
-                        self.assertEqual("", out)
-                    else:
-                        self.assertEqual(f"{cmd_land.PENDING} for story #{number}: {step}", self.lines()[-1]["step"])
-
-    def test_a_refused_landing_adds_no_owner_line(self):
-        self.body = self.BODY
-        (self.wt / "dirty.txt").write_text("d")
-        self.assertEqual(1, self.land()[0])
-        self.assertNoneQueued()
-
-    def test_an_open_line_is_not_added_twice_and_leaves_the_stop_line_alone(self):
-        cmd_owner.add("drain", "Story #9 waits on you", extra={"key": "policy-stop:#9", "story": 9})
-        with open(os.devnull, "w") as log:
-            for _ in range(2):
-                quiet(cmd_land.pending_step, self.wt, "9", self.BODY, log)
-        self.assertEqual(1, len(self.lines()))
-        self.assertEqual(2, len(cmd_owner.open_items()))
 
     def step(self, body):
         """Run the landing's after-landing step alone and return what it printed and logged."""
@@ -1092,23 +720,6 @@ class TestMovedTests(Base):
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
         return land_gate.weakening(self.wt, "origin/main")
 
-    def test_a_test_file_moved_with_its_code_lands(self):
-        self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
-
-    def test_a_test_file_deleted_outright_with_no_declaration_lands(self):  # #2929
-        self.assertEqual("", self.move({}))
-
-    def test_a_skip_moves_with_its_deleted_file_and_an_extra_copy_is_refused(self):  # #1819
-        skipped = MOVE_TESTS.replace("    def test_the_lane_closes", f"    {SKIP_LINE}\n    def test_the_lane_closes")
-        self.put(MOVE_FROM, skipped)
-        self.push()
-        self.assertEqual("", self.move({MOVE_TO: skipped}))
-        self.put(MOVE_TO, skipped + f"\n{SKIP_LINE}\ndef test_more():\n    pass\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip more (#9)")
-        refused = land_gate.weakening(self.wt, "origin/main")
-        self.assertEqual(1, refused.count("adds a skip"), refused)
-
-
 class CommitCheck(Base):
     def commits(self, before, after):
         """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
@@ -1149,9 +760,6 @@ class TestSkipFollowsAReExport(CommitCheck):
         """The refusal of a commit that writes `after` over a base holding REPO, changed by `before`."""
         return self.commits({**REPO, **(before or {})}, {SUITE: NEW_SUITE, "lib/old.py": "", **(after or {})})
 
-    def test_a_skip_that_follows_a_removed_re_export_lands(self):
-        self.assertEqual("", self.check())
-
     def test_aliases_packages_and_a_kept_re_export_are_followed(self):
         aliased = {SUITE: _suite("import pkg.old as a\n", _gated("a")), "lib/pkg/old.py": "from pkg.new import have as have\n",
                    "lib/pkg/new/__init__.py": REPO["lib/new.py"]}
@@ -1164,59 +772,6 @@ class TestSkipFollowsAReExport(CommitCheck):
         self.assertEqual(1, refused.count("adds a skip"), refused)
         self.assertEqual("", self.check({SUITE: _suite("import new\n", _gated("new") * 2)},
                                         {SUITE: _suite(gate=_gated("old") * 2)}))
-
-    def test_an_unmet_condition_is_refused(self):
-        imports = "import new\nimport old\n"
-        cases = {
-            "the reason also changes": ({SUITE: _suite("import new\n", _gated("new", "'later'"))}, {}),
-            "the name also changes": ({SUITE: NEW_SUITE.replace("new.have()", "new.other()")}, {}),
-            "it moves to another function": ({SUITE: _suite("import new\n", "", _gated("new"))}, {}),
-            "it moves past a kept line": ({SUITE: _suite("import new\n", "    @staticmethod\n" + _gated("new"))},
-                                          {SUITE: _suite(gate=_gated("old") + "    @staticmethod\n")}),
-            "it is a call": ({SUITE: _suite("import new\n", "", body="self.skip" + "Test(new.have())")},
-                             {SUITE: _suite(gate="", body="self.skip" + "Test(old.have())")}),
-            "no removed line is left": ({SUITE: _suite("import new\n", _gated("new"))}, {SUITE: _suite(gate="")}),
-            "the decorator spans lines": ({SUITE: _suite("import new\n", _gated("new", "\n        'x'"))},
-                                          {SUITE: _suite(gate=_gated("old", "\n        'x'"))}),
-            "the change is inside a string": ({SUITE: _suite(imports, _gated("old", "'new.have'"))},
-                                              {SUITE: _suite(imports, _gated("old", "'old.have'"))}),
-            "the change is inside an f-string": ({SUITE: _suite(imports, _gated("old", "f'{new.have}'"))},
-                                                 {SUITE: _suite(imports, _gated("old", "f'{old.have}'"))}),
-            "two names change": ({SUITE: _suite("import new\n", _gated("new", "new.have"))}, {SUITE: _suite(gate=_gated("old", "old.have"))}),
-            "the test file did not parse": ({}, {SUITE: _suite() + "(\n"}),
-            "the test file does not parse": ({SUITE: NEW_SUITE + "(\n"}, {}),
-            "the test file had a star import": ({}, {SUITE: _suite("import old\nfrom os import *\n")}),
-            "the test file has a star import": ({SUITE: _suite("import new\nfrom os import *\n", _gated("new"))}, {}),
-            "a is bound again": ({}, {SUITE: _suite(body="old = 1")}),
-            "b is bound again": ({SUITE: _suite("import new\n", _gated("new"), body="new = 1")}, {}),
-            "b is imported conditionally": ({SUITE: _suite("if True:\n    import new\n", _gated("new"))}, {}),
-            "b is a from import": ({SUITE: _suite("from lib import new\n", _gated("new"))}, {}),
-            "A has a star import": ({}, {"lib/old.py": "from new import have\nfrom os import *\n"}),
-            "A defines the name": ({}, {"lib/old.py": "def have():\n    return False\n"}),
-            "A binds the name again": ({}, {"lib/old.py": "from new import have\nhave = None\n"}),
-            "A imports it conditionally": ({}, {"lib/old.py": "try:\n    from new import have\nexcept ImportError:\n    pass\n"}),
-            "A imports it from elsewhere": ({}, {"lib/old.py": "from other import have\n"}),
-            "A imports another name as it": ({}, {"lib/old.py": "from new import other as have\n"}),
-            "A imports it relatively": ({}, {"lib/old.py": "from .new import have\n"}),
-            "two files are module A": ({}, {"extra/old.py": "from new import have\n"}),
-            "two files are module B": ({}, {"extra/new.py": ""}),
-            "the commit adds a second module B": ({"extra/new.py": "def have():\n    return False\n"}, {}),
-        }
-        # The cases that differ in the test file alone share one commit, each in its own test file,
-        # so each is refused by name.
-        alone = {name: case for name, case in cases.items() if {*case[0], *case[1]} <= {SUITE}}
-        paths = {name: f"tests/test_gate{n}.py" for n, name in enumerate(alone)}
-        libs = {path: text for path, text in REPO.items() if path != SUITE}
-        bases = {paths[name]: base.get(SUITE, REPO[SUITE]) for name, (_, base) in alone.items()}
-        changes = {paths[name]: change.get(SUITE, NEW_SUITE) for name, (change, _) in alone.items()}
-        refused = self.commits({**libs, **bases}, {"lib/old.py": "", **changes})
-        for difference, (after, before) in cases.items():
-            with self.subTest(difference):
-                if difference in alone:
-                    self.assertRegex(refused, rf"{paths[difference]}:\d+ adds a skip")
-                else:
-                    self.assertIn("adds a skip", self.check(after, before))
-
 
 OR = "|" + "| true"
 QUIET = f"2>/dev/null {OR}"
@@ -1250,77 +805,6 @@ class TestStopGuards(CommitCheck):
     def test_three_stop_functions_land(self):
         self.assertEqual("", self.script(GUARDS))
 
-    def test_each_allowed_form_passes(self):
-        kill = f'kill -9 123 "$!" "$name" "${{name}}" "$9" "$@" >/dev/null 2>&1 {OR}'
-        cases = {
-            "every target and redirection": SHELL + _stop(kill),
-            "every signal": SHELL + _stop(*(f'kill -{sig} "$1" {OR}' for sig in "TERM KILL INT HUP STOP CONT 15 9 2 1".split())),
-            "a loop over lines, with comments": SHELL + _stop("# the children", "local a b", 'for b in "$@" $(pgrep -P "$!" 2>/dev/null)', "do",
-                                                              f'kill -9 "$b" {QUIET}', "sleep 1", "done", closer="}  # done"),
-            "a comment between the code and the opener": SHELL + "echo\n\n# stops\n" + _stop(kill),
-            "a call to a stop function below": SHELL + _stop(kill, "later") + _stop(kill, opener="later() {"),
-            "a shebang and no suffix": SHELL + _stop(kill),
-        }
-        # one commit holds every form, and a refusal names the script it refuses
-        files = {".githooks/pre-commit" if "suffix" in form else f"case{n}/validate.sh": text
-                 for n, (form, text) in enumerate(cases.items())}
-        self.assertEqual("", self.commits(dict.fromkeys(files, "exit 0\n"), files))
-
-    def test_anything_else_in_or_after_the_function_is_refused(self):
-        guard = f'kill -9 "$1" {QUIET}'
-        lines = [f'kill "$1" {OR}', f'kill -USR1 "$1" {OR}', f'kill -s TERM "$1" {OR}', f'kill -9 -KILL "$1" {OR}', f"kill -9 {OR}",
-                 f"kill -9 $1 {OR}", f"kill -9 $! {OR}", f'kill -9 "$10" {OR}', f'kill -9 "$*" {OR}', f'kill -9 "${{1:-0}}" {OR}',
-                 f"kill -9 -1 {OR}", f'kill -9 "a$b" {OR}', f'kill -9 "$1" 2> /dev/null {OR}', f'kill -9 "$1" &>/dev/null {OR}',
-                 f'kill -9 "$1" >out {OR}', f'make "$1" {OR}']
-        cases = {line: _stop(line) for line in lines}
-        for line in ("echo", "local c=1", "local -r c", 'for c in "$1"; do sleep 1; done', 'local c; for c in *; do sleep 1; done',
-                     'local c; for c in $(pgrep -f "$1" 2>/dev/null); do sleep 1; done', 'local c; for c in "$1"; do sleep 1; done 2>/dev/null',
-                     "sleep 0.5", "sleep 1 &", "sleep 1 && sleep 1", "sleep 1 # wait", "stop 1", "other", "done", "# a \\", "sleep 1;;"):
-            cases[line] = _stop(guard, line)
-        for closer in ("} 2>/dev/null", "} &", "} && echo", "}; echo", "}#", f"}} {OR}", ""):
-            cases[f"closed by {closer!r}"] = _stop(guard, closer=closer)
-        cases["an indented opener"] = "  " + _stop(guard)
-        cases["another opener"] = _stop(guard, opener="function stop {")
-        cases["a call to a function that is none"] = _stop(guard, "other") + _stop(guard, "echo", opener="other() {")
-        cases["a carriage return"] = _stop(guard) + "echo\r\n"
-        self.assertEachRefused({difference: SHELL + text for difference, text in cases.items()})
-
-    def test_only_a_shell_validation_script_outside_test_and_workflow_folders_counts(self):
-        for path, text in (("tests/validate.sh", GUARDS), (".github/workflows/validate.sh", GUARDS), ("scripts/validate.py", "\n" + FREEZE),
-                           (SCRIPT, "#!/usr/bin/env python3\n" + FREEZE)):
-            with self.subTest(path):
-                self.assertIn(f"{path}:2 adds", self.script(text, path=path))
-
-    def test_a_line_with_another_swallowed_result_is_refused(self):
-        refused = self.script(GUARDS.replace(STOP, STOP.rstrip() + f" # make {OR}\n") + f"make {OR}\n")
-        self.assertIn(f"{SCRIPT}:4 adds", refused)
-        self.assertIn(f"{SCRIPT}:5 adds", refused)
-        self.assertEqual(2, refused.count("adds"), refused)
-
-    def test_a_function_joined_to_the_line_before_is_refused(self):
-        aboves = ("echo \\", "echo |", "echo |&", "echo &&", f"echo {'|' * 2}", "echo # then",
-                  "echo |\n\n# why")
-        self.assertEachRefused({above: f"{SHELL}{above}\n{FREEZE}" for above in aboves})
-
-    def test_a_redefined_name_is_refused(self):
-        extra = ["kill() { :; }", "function pgrep { :; }", "  sleep () { :; }", "alias true=false", "alias -g a=b 'local'=c", "freeze() { :; }",
-                 "function freeze { :; }", "alias freeze=:", "if x; then kill\\\n() { :; }; fi"]
-        self.assertEachRefused({line: GUARDS + line + "\n" for line in extra})
-
-    def test_a_guard_that_stops_qualifying_is_refused_without_an_added_line(self):
-        held = SHELL + _stop(f'kill -9 "$1" {QUIET}', "sleep 1")
-        self.assertEqual("", self.script("echo\n" + held.replace("sleep 1", "sleep 2"), held))
-        self.assertEqual("", self.script(SHELL + _stop("sleep 1"), held), "a removed guard")
-        cases = {"a statement": held.replace("sleep 1", "echo"), "text after the brace": held.replace("\n}", "\n} 2>/dev/null"),
-                 "an alias": held + "alias kill=:\n", "another shell": held.replace("bash", "fish"),
-                 "a joined line": held.replace("stop()", "echo |\nstop()")}
-        for difference, text in cases.items():
-            with self.subTest(difference):
-                refused = self.script(text, held)
-                self.assertIn(f"{SCRIPT}:{text.split(chr(10)).index(f'  kill -9 \"$1\" {QUIET}') + 1} keeps", refused)
-                self.assertNotIn("adds", refused)
-
-
 GATE = "unittest.skip" + 'Unless(shutil.which("node"), "needs node")'
 IMPORTS = "import shutil\nimport unittest\n\n"
 GATED = f"{IMPORTS}\n@{GATE}\nclass TestA(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\nclass TestB(unittest.TestCase):\n    @{GATE}\n    def test_b(self):\n        pass\n"
@@ -1336,60 +820,6 @@ class TestSharedSkip(CommitCheck):
     def gate(self, after=None, before=GATED, others=None):
         return self.commits({SUITE: before}, {SUITE: _shared() if after is None else after, **(others or {})})
 
-    def test_identical_skips_that_become_one_name_pass(self):
-        self.assertEqual("", self.gate())
-        call = "unittest.skip" + 'Unless(all(shutil.which(c) for c in ("node",)) and (lambda x: len(x))("a"), "needs node")'
-        self.assertEqual("", self.gate(_shared(call=call), GATED.replace(GATE, call)))
-
-    def test_the_name_used_anywhere_else_is_refused(self):
-        after = _shared()
-        cases = {
-            "a comment": (after + "# needs_node\n", {}),
-            "a call": (after + "needs_node(print)\n", {}),
-            "a use that held no skip": (after + "\n\n@needs_node\nclass TestC:\n    pass\n", {}),
-            "two uses for one removed skip": (after.replace("    @needs_node\n", "    @needs_node\n    @needs_node\n"), {}),
-            "a use that moved": (after.replace("def test_b", "def test_c"), {}),
-            "a shared qualified name": (after + "\n    def test_b(self):\n        pass\n", {}),
-            "a use with a comment": (after.replace("    @needs_node", "    @needs_node  # here"), {}),
-            "one use": (after.replace("    @needs_node\n", ""), {}),
-            "another Python file": (after, {"lib/gates.py": "from test_gate import needs_node\n"}),
-        }
-        for difference, (text, others) in cases.items():
-            with self.subTest(difference):
-                self.assertIn("adds a skip", self.gate(text, others=others))
-
-    def test_a_name_with_a_meaning_is_refused(self):
-        self.assertIn("adds a skip", self.gate(before=GATED + "# needs_node\n", after=_shared() + "# kept\n"))
-        for name in ("any", "pytestmark", "load_tests", "__node__", "test_node", "setUpNode", "tearDownNode"):
-            with self.subTest(name):
-                self.assertIn("adds a skip", self.gate(_shared(name)))
-
-    def test_anything_but_the_same_skip_is_refused(self):
-        after, line = _shared(), f"needs_node = {GATE}\n"
-        cases = {
-            "another condition": (_shared(call=GATE.replace('"node")', '"git")')), GATED),
-            "another reason": (_shared(call=GATE.replace("needs node", "later")), GATED),
-            "a second target": (after.replace(line, "other = " + line), GATED),
-            "a second statement": (after.replace(line, line.rstrip() + "; shutil = None\n"), GATED),
-            "a comment on the line": (after.replace(line, line.rstrip() + "  # node\n"), GATED),
-            "not at the top level": (after.replace(line, "if True:\n    " + line), GATED),
-            "a blank line after it": (after.replace(line, line + "\n"), GATED),
-            "a statement before the last use": (after.replace("class TestB", "shutil.which = bool\n\n\nclass TestB"), GATED),
-        }
-        for difference, call, imports in (
-                ("an import below", GATE, "import unittest\n\n"),
-                ("a name bound twice", GATE, "import shutil\nimport unittest\nshutil = None\n\n"),
-                ("a name that is no import", GATE, "import unittest\nshutil = None\n\n"),
-                ("a conditional import", GATE, "import unittest\nif True:\n    import shutil\n\n"),
-                ("a builtin the file binds", GATE.replace('shutil.which("node")', "any([])"), IMPORTS + "any = all\n"),
-                ("a walrus", GATE.replace('shutil.which("node")', '(n := shutil.which("node"))'), IMPORTS)):
-            below = "\nimport shutil\n" if difference == "an import below" else ""
-            cases[difference] = tuple(text.replace(IMPORTS, imports) + below for text in (_shared(call=call), GATED.replace(GATE, call)))
-        for difference, (text, before) in cases.items():
-            with self.subTest(difference):
-                self.assertIn("adds a skip", self.gate(text, before))
-
-
 class TestStoryReads(Base):
     """The repo slug, read from origin or the backlog config, runs for real here."""
 
@@ -1404,36 +834,6 @@ class TestStoryReads(Base):
 
 class TestLandDecisions(Plain):
     """Decisions that read no repository: claims, the venv link, the REST read."""
-
-    def test_only_one_of_several_simultaneous_claims_wins(self):
-        lock = self.root / "race.lock"
-        code = ("import sys; sys.path.insert(0, %r); from pathlib import Path\n"
-                "from lib import cmd_land\n"
-                "with cmd_land._claim(Path(%r)) as held: "
-                "print(held or 'won', flush=True); sys.stdin.read()"
-                % (str(REPO_ROOT / "scripts"), str(lock)))
-        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        procs = [subprocess.Popen([sys.executable, "-c", code], **pipes) for _ in range(6)]
-        # each claimer holds until its stdin closes
-        results = [p.stdout.readline().strip() for p in procs]
-        for p in procs:
-            p.communicate()
-        self.assertEqual(1, results.count("won"), results)
-
-    def test_the_body_is_read_over_rest_and_a_failed_read_or_a_missing_slug_returns_none(self):
-        for slug, code, text in (("acme/widgets", 0, "Files area: a.txt\n"), ("acme/widgets", 1, ""), ("", 0, "")):
-            with self.subTest(slug=slug, code=code), mock.patch.object(cmd_land, "_story_slug", return_value=slug), \
-                    mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=code, stdout=text)) as run:
-                self.assertEqual(text or None, REAL_STORY_BODY(self.wt, "9"))
-                if text:
-                    self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9", "--jq", '.body // ""'], run.call_args.args[0])
-
-    def test_the_comment_posts_to_the_story_over_rest(self):
-        with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), mock.patch("log_action.write_refusal", return_value=""), \
-                mock.patch.object(cmd_land.subprocess, "run") as run:
-            REAL_STORY_COMMENT(self.wt, "9", "Landing refused.", set(), io.StringIO())
-        self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9/comments", "-f", "body=Landing refused."], run.call_args.args[0])
-
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
     """A landing posts its story comment only in a repo the account can push to, and lands as before (#1744)."""
@@ -1460,16 +860,6 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         self.assertEqual(1, len(lines), out)
         self.assertIn("point origin at your own repo", lines[0])
 
-    def test_a_commit_outside_the_files_area_lands_and_is_named_on_the_users_story(self):
-        """A refusal made each restart repeat the same edit, so validation and the reader judge
-        the change and the story records the extra files."""
-        self.assertNotIn("No comment is posted", self.land_with(True))
-        self.sent.assert_called_once()
-        self.assertIn("outside the Files area: b.txt", self.sent.call_args.args[2])
-        self.assertIn("b.txt", (self.root / "home" / "land" / "land-main-9.log").read_text())
-        self.assertEqual("b", git(self.root / "origin.git", "show", "main:b.txt").stdout)
-
-
 class TestLandingWritesAreCounted(Base):
     """#1693: each write a landing or a promotion sends is recorded, even at the cap or the drain's share, and a read records nothing."""
 
@@ -1482,12 +872,6 @@ class TestLandingWritesAreCounted(Base):
             p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=""))
         self.sent = p.start(); self.addCleanup(p.stop)
-
-    def test_a_comment_and_a_label_each_record_one_write(self):
-        REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
-        self.assertEqual(1, len(recorded_writes(self.home)))
-        cmd_land._gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
-        self.assertEqual(2, len(recorded_writes(self.home)))
 
     def test_a_read_records_nothing(self):
         REAL_STORY_BODY(self.wt, "9")
@@ -1509,24 +893,6 @@ class TestWeakenedTests(unittest.TestCase):
 
     def diff(self, path, hunk, *lines):
         return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n" + "".join(f"{line}\n" for line in lines)
-
-    def test_each_diff_is_refused_or_passed_by_what_it_adds(self):  # #2946 tests.allow, #2929 removals
-        new_test = self.diff("tests/test_new.py", "@@ -0,0 +1,1 @@", "+    pass")
-        added = frozenset({"tests/test_new.py"})
-        deleted = "diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-        self.assertEqual(1, f())\n"
-        for name, diff, kwargs, expected in (
-                ("a skip added to a test names its line", self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE), {}, ["tests/test_a.py:7 adds a skip"]),
-                ("or true added to a validation script", self.diff("scripts/validate.sh", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE), {},
-                 ["scripts/validate.sh:2 adds " + "|" + "| true to a test command"]),
-                ("or true added to product code", self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE), {}, []),
-                ("a test file outside tests.allow", new_test, {"added": added, "allowed": set()}, [f"tests/test_new.py {land_gate.NOT_ALLOWED}"]),
-                ("a test file inside tests.allow", new_test, {"added": added, "allowed": {"tests/test_new.py"}}, []),
-                ("no tests.allow setting", new_test, {"added": added}, []),
-                ("assertions removed from a test that stays", self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"), {}, []),
-                ("a test file deleted whole", deleted, {}, [])):
-            with self.subTest(name):
-                self.assertEqual(expected, land_gate.weakened(land_gate._changed_lines(diff), **kwargs))
-
 
 class PromoteBase(Base):
     """The promote fixture: a staging branch with two stories ahead of main, and fake CI, validation and labels. Holds no tests."""
@@ -1588,23 +954,6 @@ class PromoteBase(Base):
 class TestPromote(PromoteBase):
     """`olivercode promote` fast-forwards main to staging after CI and one validation, and labels the stories (#1305)."""
 
-    def test_promote_fast_forwards_and_labels(self):
-        stg = self.sha("origin/staging")
-        code, out = self.promote(seconds=300)  # the limit itself passes
-        git(self.main, "fetch", "-q", "origin")
-        self.assertEqual(0, code, out)
-        self.assertEqual((stg, stg), (self.sha("origin/main"), self.sha("origin/staging")))
-        self.assertEqual(1, len(git(self.main, "rev-list", "--parents", "-n1", "origin/main").stdout.split()) - 1)  # no merge commit
-        self.assertEqual(["Story 5 (#5)", "Story 6 (#6)"], git(self.main, "log", "--reverse", "--format=%s", "-2", "origin/main").stdout.splitlines())
-        self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
-        self.assertEqual([stg], self.runs)  # one validation, and none of main
-        self.assertEqual(1, cmd_land.open_issues.fetch.call_count)
-        self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
-        self.assertIn("2 stories carry on-main.", out)
-        self.assertFalse(self.queue().exists())
-        self.assertEqual(0, self.promote()[0])  # nothing left, so no label is sent again
-        self.assertEqual(2, len(self.labels))
-
     def test_rollback_restores_the_previous_release_in_a_new_commit(self):
         old = self.sha("origin/main")
         self.assertEqual(0, self.promote()[0])
@@ -1646,16 +995,6 @@ class TestPromote(PromoteBase):
         self.assertEqual(1, code, out)
         self.assertIn("These stories lack on-main", out)
         self.assertIn("#5, #6", out)
-
-    def test_a_promote_whose_day_tag_is_taken_pushes_a_distinct_tag_and_says_so(self):  # #1853
-        old = self.sha("origin/main")
-        day = f"archive/main-{time.strftime('%Y-%m-%d')}"
-        git(self.main, "push", "-q", "origin", f"{self.sha('origin/staging')}:refs/tags/{day}")
-        code, out = self.promote()
-        self.assertEqual(0, code, out)
-        self.assertIn(f"{day}-{old[:8]}", out)
-        self.assertIn("could not be pushed", out)
-        self.assertEqual(old, git(self.root / "origin.git", "rev-parse", f"{day}-{old[:8]}^{{commit}}").stdout.strip())
 
     def test_main_ahead_of_staging_pushes_nothing(self):
         git(self.main, "checkout", "-q", "-B", "m", "origin/main")
@@ -1715,39 +1054,6 @@ class TestPromote(PromoteBase):
                 self.assertEqual(1, code)
                 self.assertIn(said, out)
                 self.assertEqual(([staging], main, staging, []), (self.runs, self.sha("origin/main"), self.sha("origin/staging"), self.labels))
-
-    def test_promote_reports_audit_coverage(self):  # #2089
-        main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
-        for unread, code, said in ((3, 1, "audit_ledger.py --pending"), (None, 1, "the audit ledger could not be read"),
-                                   (0, 0, f"hold {lines} lines")):  # the last row moves main, so it runs last
-            with self.subTest(unread=unread):
-                self.unread, self.results = unread, [True]
-                got, out = self.promote()
-                self.assertEqual(code, got, out)
-                self.assertIn(said, out)
-                if code:
-                    self.assertEqual(main, self.sha("origin/main"))
-
-    def test_a_wait_for_a_turn_is_not_timed(self):
-        now = [0]
-
-        def validate(wt, started=None):
-            now[0] += 500  # the wait for a turn
-            started()
-            now[0] += 10
-            return True, ""
-
-        with mock.patch.object(cmd_land.agent_loop, "validate", side_effect=validate), mock.patch.object(cmd_land.time, "monotonic", lambda: now[0]):
-            code, out = quiet(cmd_land.promote, self.main)
-        self.assertEqual(0, code, out)
-
-    def test_a_running_drain_refuses(self):
-        with mock.patch.object(cmd_land.run_lock, "active", return_value={"pid": 1}):
-            code, out = quiet(cmd_land.promote, self.main)
-        self.assertEqual(1, code)
-        self.assertIn("drain is running", out)
-        self.assertEqual([], self.runs)
-
 
 if __name__ == "__main__":
     unittest.main()

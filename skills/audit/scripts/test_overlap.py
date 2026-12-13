@@ -4,34 +4,83 @@
 import contextlib
 import io
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import overlap
 from overlap import main
+
+HELPER = "def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n" + "".join(f"\n\ndef k{n}():\n    return {n}\n" for n in range(7))
+TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
+         "    def test_a(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
+         "    def test_b(self):\n        self.assertEqual(helper_mod.f(2), 3)\n\n"
+         "    def test_a_leaked_secret_is_refused(self):\n        self.assertEqual(helper_mod.f(3), 4)\n\n"
+         "    def test_c(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
+         "    def test_broken(self):\n        helper_mod.f(0)\n        self.fail()\n"
+         + "".join(f"\n    def test_k{n}(self):\n        self.assertEqual(helper_mod.k{n}(), {n})\n" for n in range(7)))
+
+
+def screen(files, args=("overlap",), mutations=True, repo=None):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(repo or d).resolve()
+        if not repo:
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            for name, text in files.items():
+                (root / name).write_text(text)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+        path = str(root / "test_pair.py")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(sys.modules), mock.patch.object(sys, "path", list(sys.path)), mock.patch("overlap.advice", return_value=(1, mutations)):
+            sys.modules.pop("helper_mod", None)
+            code = main([*args, path])
+    return code, out.getvalue().replace(path, "T").splitlines(), root
 
 
 class ScreenTest(unittest.TestCase):
-    def test_lists_only_tests_whose_lines_are_all_shared(self):
+    def test_a_spare_test_is_listed_with_its_kept_cover_and_a_sole_catcher_an_erroring_and_a_harm_test_are_kept(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
+        self.assertEqual(0, code)
+        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept"], rows)
+
+    def test_a_run_resumed_from_saved_breaks_gives_the_same_list(self):
+        whole = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})[1]
+        real = overlap.run_break
+        first, second = [], []
+
+        def killed(*args):
+            first.append(args[3])
+            if len(first) == 4:
+                raise KeyboardInterrupt
+            return real(*args)
+
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d).resolve()
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
-            (root / "helper_mod.py").write_text("def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n")
-            (root / "test_pair.py").write_text(
-                "import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
-                "    v = 0\n\n    @classmethod\n    def setUpClass(cls):\n        cls.v = 1\n\n"
-                "    def test_a(self):\n        helper_mod.f(1)\n\n"
-                "    def test_b(self):\n        helper_mod.f(2)\n\n"
-                "    def test_c(self):\n        helper_mod.g() if self.v else self.fail()\n")
-            path = str(root / "test_pair.py")
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(main(["overlap", path]), 0)
-            mapped = io.StringIO()
-            with contextlib.redirect_stdout(mapped):
-                self.assertEqual(main(["overlap", "--map", path]), 0)
-        self.assertEqual(out.getvalue().splitlines(), [
-            f"{path}::Pair.test_a", f"{path}::Pair.test_b", "2 of 3 tests reaching code have no unique line"])
-        rows = [l.split("\t") for l in mapped.getvalue().splitlines()]
-        self.assertEqual(["test", f"{path}::Pair.test_c", str(root / "helper_mod.py")], rows[2])
-        self.assertEqual(["module", str(root / "helper_mod.py"), "6", "4"], rows[3])
+            repo = Path(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            for name, text in {"helper_mod.py": HELPER, "test_pair.py": TESTS}.items():
+                (repo / name).write_text(text)
+            subprocess.run(["git", "-C", d, "add", "."], check=True)
+            with mock.patch("overlap.run_break", killed), self.assertRaises(KeyboardInterrupt):
+                screen({}, repo=d)
+            with mock.patch("overlap.run_break", lambda *a: second.append(a[3]) or real(*a)):
+                resumed = screen({}, repo=d)[1]
+        self.assertEqual(whole, resumed)
+        self.assertFalse(set(first[:3]) & set(second))
+
+    def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
+        self.assertEqual((1, ["no result: 1 of 5 tests error before any break"]), (code, rows))
+
+    def test_no_break_runs_while_the_machine_is_loaded(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, mutations=False)
+        self.assertEqual((1, ["no result: load_guard.py does not allow mutations now"]), (code, rows))
+
+    def test_the_map_lists_each_test_and_module(self):
+        code, rows, root = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--map"))
+        self.assertEqual(0, code)
+        self.assertIn(f"test\tT::Pair.test_c\t{root / 'helper_mod.py'}", rows)
+        self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
