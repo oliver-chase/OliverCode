@@ -195,6 +195,18 @@ class TestHook(WipCase):
                 self.assertEqual(len([r for r in self.refs() if r.split("/")[2] == session]), made)
                 self.assertEqual(err.getvalue().count("out of time, skipped"), 2 - made)
 
+    def test_a_save_cut_short_starts_with_the_tree_snapshotted_longest_ago(self):
+        self.dirty()
+        tree = self.repo.parent / "tree"
+        git(self.repo, "worktree", "add", "-q", "-b", "side", str(tree))
+        (tree / "wt.txt").write_text("in the worktree\n")
+        for n, expect in enumerate(("wip .", "wip " + os.path.relpath(tree, self.repo))):
+            clock = mock.Mock(wraps=time)
+            clock.monotonic.side_effect = [0, 0, 5.0]  # time for one tree only
+            with mock.patch.object(wip, "time", clock):
+                (made,) = quiet(wip.save, self.repo, "cut", now=1_700_000_000 + n * 100, budget=2.0)[0]
+            self.assertEqual(expect, git(self.repo, "log", "-1", "--format=%s", made).stdout.strip())
+
     def test_the_throttle_is_per_session(self):
         self.dirty()
         self.run_hook("s1")

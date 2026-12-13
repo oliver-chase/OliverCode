@@ -40,8 +40,14 @@ class TestSyncedRoot(Base):
         (repo / ".git 3").mkdir()
         (repo / ".git 3" / "index 7").write_text("old index")
         (repo / ".git 4" / "objects").mkdir(parents=True)
+        archived = cfg.archive / "stray-copies" / "app"
+        (archived / ".git 3").mkdir(parents=True)  # the name is already taken by an earlier archive
+        (archived / ".git 3" / "index 7").write_text("earlier")
         maintain.check_git_sync(cfg, True)
         self.assertTrue((repo / ".git 4" / "objects").is_dir())
+        self.assertFalse((repo / ".git 2").exists())
+        self.assertEqual("earlier", (archived / ".git 3" / "index 7").read_text())
+        self.assertEqual("old index", (archived / ".git 3.1" / "index 7").read_text())
         self.assertEqual(1, git(repo, "log", "--oneline").stdout.count("\n"))
 
 

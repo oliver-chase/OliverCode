@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
-from lib import failure_log, gh_budget, gitfiles, repo_gates  # noqa: E402
+from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates  # noqa: E402
 
 
 class Note(str):
@@ -84,11 +84,15 @@ def old_changes(root: Path) -> list[str]:
     days = int((time.time() - min(times)) // 86400) if times else 0
     if days < 2:
         return []
-    return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
-            f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE origin/main`, "
+    base = f"origin/{agent_loop.default_branch(root)}"
+    land = (f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE {base}`, "
             "move the changes there, commit and run `olivercode land WORKTREE STORY`. "
+            if main_checkout.is_main_checkout(root) else
+            f"To keep them, commit them on a branch off {base} in a worktree made with `git -C {root} worktree add -b story/N WORKTREE {base}`. ")
+    return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. " + land +
             f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
-            f"`git -C {root} checkout -- . && git -C {root} clean -fd`, where `clean -fd` deletes untracked files for good."]
+            f"`git -C {root} reset -q && git -C {root} checkout -- . && git -C {root} clean -fd`, where `reset -q` unstages, "
+            "and `clean -fd` deletes untracked files for good."]
 
 
 def failed_open(what: str, exc: Exception) -> None:

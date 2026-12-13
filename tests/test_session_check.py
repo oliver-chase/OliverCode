@@ -192,10 +192,15 @@ class TestSessionCheck(RepoCase):
         (self.repo / "fresh.txt").write_text("x")
         text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("2 uncommitted file(s), the oldest edit 12 days old", text)
-        self.assertIn(f"git -C {self.repo} checkout -- . && git -C {self.repo} clean -fd", text)
+        self.assertIn(f"git -C {self.repo} reset -q && git -C {self.repo} checkout -- . && git -C {self.repo} clean -fd", text)
         self.assertNotIn("reset --hard", text)
-        self.assertIn(f"git -C {self.repo} worktree add", text)
-        self.assertIn("olivercode land", text)
+        self.assertIn(f"git -C {self.repo} worktree add -b story/N WORKTREE origin/main", text)
+        self.assertNotIn("takes no commit", text)  # a repo outside the fleet may commit on its main checkout
+        with mock.patch.object(session.main_checkout, "is_main_checkout", return_value=True), \
+                mock.patch.object(session.agent_loop, "default_branch", return_value="develop"):
+            text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("takes no commit", text)
+        self.assertIn("WORKTREE origin/develop", text)
         self.assertIn("olivercode wip save", text)
         self.assertNotIn("commit -m", text)
         old.unlink()  # every changed file is now fresh

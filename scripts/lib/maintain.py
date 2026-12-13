@@ -154,7 +154,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     for repo in _repos(cfg):
         if (base := _base_ref(repo)) is None:
             continue
-        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES
+        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES | {agent_loop.default_branch(repo)}
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
         theirs = placement.CLOSED_BRANCH.fullmatch if repo.resolve() in swept else lambda _: None
         mergeable = sorted(b for b in merged - busy if not theirs(b))

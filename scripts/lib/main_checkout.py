@@ -125,7 +125,8 @@ def drift(root: Path) -> list[str]:
             if subprocess.run(["pgrep", "-x", "git"], capture_output=True).returncode == 0:
                 lines.append(f"{root.name}'s main checkout is mid-rebase. Finish it with `git rebase --continue`, or run `git rebase --abort`")
             else:
-                lines.append(f"{root.name}'s main checkout has a stale {folder} folder and no git process runs. Run `git -C {root} rebase --abort`, or delete .git/{folder} when that fails")
+                lines.append(f"{root.name}'s main checkout has a paused rebase and no git process runs. Resolve any conflict and run `git -C {root} rebase --continue` first. "
+                             f"`git -C {root} rebase --abort` discards the rebase's work, so use it only when that work is not wanted")
     marked = gitfiles.run(root, "grep", "-lE", MARKERS, timeout=30)
     if marked.returncode == 0 and marked.stdout.strip():
         files = marked.stdout.split()

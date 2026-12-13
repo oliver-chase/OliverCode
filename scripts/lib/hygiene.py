@@ -99,6 +99,16 @@ def stray_copies(repo: Path, fetch=None) -> list[Copy]:
     return found
 
 
+def _free_name(dest: Path) -> Path:
+    """DEST, or DEST.N when it exists: an archived copy is the only one of its version, so a second move never replaces it."""
+    n = 0
+    free = dest
+    while free.exists():
+        n += 1
+        free = dest.with_name(f"{dest.name}.{n}")
+    return free
+
+
 def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> None:
     """Delete identical copies and archive older ones. A newer copy stays."""
     for c in copies:
@@ -107,12 +117,7 @@ def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> None:
         elif c.verdict == "older":
             dest = archive / "stray-copies" / repo.name / c.path.relative_to(repo)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if dest.exists():  # the archived copy is the only one of its version, so a second move gets a fresh name
-                stem, n = dest.name, 1
-                while dest.with_name(f"{stem}.{n}").exists():
-                    n += 1
-                dest = dest.with_name(f"{stem}.{n}")
-            shutil.move(str(c.path), str(dest))
+            shutil.move(str(c.path), str(_free_name(dest)))
 
 
 NOSYNC = ".git.nosync"
@@ -164,7 +169,7 @@ def _clear_strays(repo: Path, archive: Path | None) -> None:
         elif archive is not None:
             dest = archive / "stray-copies" / repo.name / folder.name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(folder), str(dest))
+            shutil.move(str(folder), str(_free_name(dest)))
 
 
 def git_protected(repo: Path) -> bool:

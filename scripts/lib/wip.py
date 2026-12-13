@@ -107,6 +107,20 @@ def prune(repo: Path, now: float | None = None, timeout: float = 20) -> list[str
     return gone
 
 
+def _longest_unsaved(all_trees: list[Path]) -> list[Path]:
+    """The trees with the one snapshotted longest ago (or never) first, so a budget that cuts a save short reaches every tree in turn."""
+    if not all_trees:
+        return []
+    last: dict[str, int] = {}
+    try:
+        for line in _run(all_trees[0], "for-each-ref", NS, "--format=%(committerdate:unix) %(subject)").splitlines():
+            stamp, _, subject = line.partition(" ")
+            last[subject] = max(last.get(subject, 0), int(stamp))
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError):
+        return all_trees
+    return sorted(all_trees, key=lambda t: last.get(f"wip {os.path.relpath(t, all_trees[0])}", 0))
+
+
 def save(start: Path, session: str | None = None, now: float | None = None, budget: float | None = None,
          say: bool = True) -> list[str]:
     """Snapshot every dirty tree of the repo containing `start`. Returns the refs made.
@@ -118,7 +132,7 @@ def save(start: Path, session: str | None = None, now: float | None = None, budg
     label = label_for(session)
     made: list[str] = []
     all_trees = trees(start)
-    for tree in all_trees:
+    for tree in _longest_unsaved(all_trees):
         left = None if budget is None else budget - (time.monotonic() - start_time)
         if left is not None and left <= 0:
             print(f"wip save: out of time, skipped {tree}", file=sys.stderr)

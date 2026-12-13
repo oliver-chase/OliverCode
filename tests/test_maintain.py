@@ -367,6 +367,11 @@ class TestBranches(Base):
         git(repo, "update-ref", "refs/remotes/origin/engine", git(repo, "rev-parse", "old").stdout.strip())
         with mock.patch.object(placement, "_default_ref", return_value="origin/engine"):
             self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
+        git(repo, "branch", "engine", "old")  # the default branch is merged and not checked out, so it stays
+        with mock.patch.object(placement, "_default_ref", return_value="origin/engine"), \
+                mock.patch.object(maintain.agent_loop, "default_branch", return_value="engine"):
+            maintain.check_branches(self.cfg, True)
+        self.assertIn("engine", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
 
 class TestClosedStorySweep(Base):
@@ -541,14 +546,22 @@ class TestStashes(Base):
         kept, landed = git(repo, "stash", "list", "--format=%H").stdout.split()
         found = maintain.check_stashes(self.cfg, False)
         self.assertEqual([False, True], [p.fixable for p in found])
+        real = maintain.gitfiles.run
+        failing = subprocess.CompletedProcess([], 1, "", "disk full")
+        with mock.patch.object(maintain.gitfiles, "run", side_effect=lambda r, *a, **k: failing if a[0] == "bundle" else real(r, *a, **k)):
+            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
+        self.assertEqual([kept, landed], git(repo, "stash", "list", "--format=%H").stdout.split())  # a failed bundle drops nothing
+        (repo / "a.txt").write_text("edits that never landed")
+        git(repo, "stash", "push", "-q", "-m", "edits")
+        third = git(repo, "rev-parse", "stash@{0}").stdout.strip()
         for _ in range(2):
             quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
-        self.assertEqual([kept], git(repo, "stash", "list", "--format=%H").stdout.split())
+        self.assertEqual([third, kept], git(repo, "stash", "list", "--format=%H").stdout.split())
         bundle = self.home / "backups" / "stashes" / f"app-{landed[:12]}.bundle"
         self.assertIn(landed, git(repo, "bundle", "list-heads", str(bundle)).stdout)
-        (line,) = [i["step"] for i in cmd_owner.open_items()]
-        for part in ("app", kept[:8], "new.txt"):
-            self.assertIn(part, line)
+        lines = " ".join(i["step"] for i in cmd_owner.open_items())
+        for part in ("app", kept[:8], third[:8], "new.txt", "a.txt"):
+            self.assertIn(part, lines)
 
 
 class TestIcloud(Base):

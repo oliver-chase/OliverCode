@@ -165,11 +165,13 @@ class TestMainCheckout(Base):
         self.assertEqual([], main_checkout.drift(work))
         self.assertEqual("", main_checkout.ahead_refusal(work))
 
-    def test_a_rebase_folder_is_stale_without_a_git_process_and_mid_rebase_with_one(self):
+    def test_a_rebase_folder_is_paused_without_a_git_process_and_mid_rebase_with_one(self):
         work = self.repo()
         (work / ".git" / "rebase-merge").mkdir()
         with mock.patch.object(main_checkout.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
-            self.assertIn("stale rebase-merge folder", " ".join(main_checkout.drift(work)))
+            text = " ".join(main_checkout.drift(work))
+            self.assertLess(text.index("rebase --continue"), text.index("rebase --abort"))
+            self.assertIn("rebase --abort` discards", text)
         with mock.patch.object(main_checkout.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
             self.assertIn("mid-rebase", " ".join(main_checkout.drift(work)))
 

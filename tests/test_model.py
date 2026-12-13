@@ -183,6 +183,18 @@ class TestRunCli(unittest.TestCase):
             self.assertEqual(("current", "1"), (out["settings"], run.call_args_list[0][1]["env"]["OLIVERCODE_HEADLESS"]))
             self.assertNotIn("--setting-sources", run.call_args_list[0][0][0])
 
+    def test_every_owner_sign_in_and_credential_path_stays_out_of_a_headless_call(self):
+        signed_in = {k: "x" for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")}
+        with mock.patch.dict(os.environ, signed_in), mock.patch.object(model, "claude_dir", return_value=self.home):
+            env = model.builder_env()
+        self.assertEqual({}, {k: v for k, v in signed_in.items() if env.get(k)})
+        denied = {rule for rule in model.FENCE["permissions"]["deny"]}
+        for path in ("~/.ssh/**", "~/.aws/**", "~/.azure/**", "~/.gnupg/**", "~/.kube/**", "~/.config/gcloud/**", "~/.config/gh/**",
+                     "~/.config/git/credentials", "~/.git-credentials", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.docker/config.json",
+                     "~/Library/Keychains/**", "~/.claude/.credentials.json", "~/.claude/olivercode-builder-token"):
+            self.assertIn(f"Read({path})", denied)
+        self.assertIn("Bash(security:*)", denied)
+
     def test_a_missing_claude_command_says_how_to_get_it(self):
         with mock.patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(model.ModelError, "sign in"):
