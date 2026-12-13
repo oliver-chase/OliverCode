@@ -7,7 +7,6 @@ the caller's gate refuses the commit ahead of the reader, and a stopped loop lea
 
 from __future__ import annotations
 
-import collections
 import contextlib
 import contextvars
 import functools
@@ -16,11 +15,10 @@ import json
 import os
 import re
 import shlex
-import statistics
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -792,130 +790,31 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
 LOG_CAP = health_checks.state_limits()["stateLogBytes"]  # bytes a log grows to before it rolls
 
 
-# the run log keeps more raw rows, since what it replaces is summed up and not kept
+# the run log keeps more raw rows, since what it replaces is saved by day before maintain trims it
 RUN_LOG_CAP = LOG_CAP * 32
 
 
-def roll(path: Path, summary: bool = False) -> None:
+def roll(path: Path, keep: bool = False) -> None:
     """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live
-    log. With `summary`, for the run log, the cap is RUN_LOG_CAP and the backup it replaces is first
-    summed into run-summary.jsonl. A log that cannot be moved or summed is left as it is."""
-    cap = RUN_LOG_CAP if summary else LOG_CAP
+    log. With `keep`, for the run log, the cap is RUN_LOG_CAP and the backup it replaces moves to
+    `backups/<name>.<time>`, where maintain saves its days before it trims them. A log that cannot
+    be moved is left as it is."""
     try:
-        if path.stat().st_size <= cap:
+        if path.stat().st_size <= (RUN_LOG_CAP if keep else LOG_CAP):
             return
         backup = path.with_name(path.name + ".1")
-        if not summary:
+        if not keep:
             os.replace(path, backup)
             return
         with failure_log.locked(path):  # two writers that roll at once would lose a backup
-            if path.stat().st_size <= cap:
+            if path.stat().st_size <= RUN_LOG_CAP:
                 return
             if backup.exists():
-                summarize_runs(_lines_of(backup), _lines_of(path))
+                (path.parent / "backups").mkdir(exist_ok=True)
+                os.replace(backup, path.parent / "backups" / f"{path.name}.{time.time_ns()}")
             os.replace(path, backup)
-    except (OSError, ValueError, TypeError, KeyError):
+    except OSError:
         pass
-
-
-def _lines_of(path: Path) -> list[str]:
-    return path.read_text(encoding="utf-8", errors="replace").splitlines()
-
-
-SUMMARY_SECONDS = 2 * 3600  # the window one summary row covers
-
-
-def summarize_runs(old: list[str], more: list[str]) -> list[str]:
-    """Adds to run-summary.jsonl one row per repo and 2-hour window that the run-log lines `old`
-    hold, with the lines of `more` completing those windows. A line in both counts once, and a
-    window already there is not written again. A row older than a year is dropped. Returns the windows written, and raises OSError when
-    the file does not read them back."""
-    stamp = "%Y-%m-%dT%H:%M:%SZ"
-    names: dict = {}  # story -> repo name, since a reader's row names no repo
-    placed: dict = {}  # (repo, window) -> its rows
-    claimed: dict = {}  # (repo, story) -> its first claim
-    wanted = set(old)
-    keys = set()
-    for line in dict.fromkeys([*old, *more]):
-        for row in json_objects([line]):
-            story = str(row.get("story", "")).removesuffix("-review")
-            name = str(row.get("slug") or "").rsplit("/", 1)[-1] or row.get("repo") or ""
-            name = (name or names.get(story, "")).lower()
-            if not name or not row.get("at"):
-                continue
-            names[story] = name
-            at = datetime.strptime(row["at"], stamp).replace(tzinfo=timezone.utc).timestamp()
-            start = datetime.fromtimestamp(at - at % SUMMARY_SECONDS, timezone.utc)
-            key = (name, start.strftime(stamp))
-            placed.setdefault(key, []).append((at, row))
-            if row.get("stage") == "claimed":
-                claimed[name, story] = min(at, claimed.get((name, story), at))
-            if line in wanted:
-                keys.add(key)
-    path = failure_log.home() / "run-summary.jsonl"
-    with failure_log.locked(path):
-        have = _windows(path)
-        year_ago = datetime.fromtimestamp(time.time() - 365 * 86400, timezone.utc).strftime(stamp)
-        new = sorted(k for k in keys - have if k[1] >= year_ago)
-        text = "".join(json.dumps(_window_row(key, placed[key], claimed)) + "\n" for key in new)
-        failure_log.append_private(path, text)
-        rows = list(json_objects(_lines_of(path)))
-        kept = [r for r in rows if str(r.get("window", "")) >= year_ago]
-        if len(kept) < len(rows):
-            failure_log.write_private(path, "".join(json.dumps(r) + "\n" for r in kept))
-        if not set(new) <= _windows(path):
-            raise OSError(f"{path} does not read back the windows written")
-    return [f"{name} {window}" for name, window in new]
-
-
-def _windows(path: Path) -> set:
-    if not path.exists():
-        return set()
-    return {(row.get("repo"), row.get("window")) for row in json_objects(_lines_of(path))}
-
-
-def _window_row(key: tuple, rows: list, claimed: dict) -> dict:
-    """The summary row of one repo's 2-hour window, from its (time, run-log row) pairs."""
-    from lib.figures import stop_kind  # lazy: figures imports intake, which imports this module
-
-    def stage(name):
-        return [(at, r) for at, r in rows if r.get("stage") == name]
-
-    def median(values):
-        return round(statistics.median(values), 1) if values else None
-
-    landed, stopped = stage("landed"), stage("stopped")
-    took = [(at - claimed[key[0], r["story"]]) / 60 for at, r in landed
-            if (key[0], r.get("story")) in claimed]
-    reasons = collections.Counter(stop_kind(r.get("reason", "")) for _, r in stopped)
-    sizes = collections.Counter(r.get("size") for _, r in landed)
-    reviews = collections.Counter(r.get("review") for _, r in rows)
-    stops = [str(r.get("stop", "")) for _, r in rows]
-    models: dict = {}
-    for _, row in rows:
-        if not row.get("model"):
-            continue
-        zero = {"build": 0, "read": 0, "overhead": 0, "output": 0, "cost": 0.0, "unknown_cost": 0}
-        spent = models.setdefault(row["model"], zero)
-        kind = row.get("kind") if row.get("kind") in ("read", "overhead") else "build"
-        spent[kind] += 1
-        spent["output"] += int(row.get("output") or 0)
-        if row.get("cost_usd") is None:
-            spent["unknown_cost"] += 1
-        else:
-            spent["cost"] = round(spent["cost"] + float(row["cost_usd"]), 6)
-    return {"repo": key[0], "window": key[1], "landed": len(landed), "stopped": len(stopped),
-            "stop_reasons": dict(reasons.most_common(5)), "already_met": len(stage("closed")),
-            "claim_to_land_minutes": median(took),
-            "sizes": {size: sizes[size] for size in ("XS", "S", "M", "L", "XL")},
-            "test_added": sum(int(r.get("test_added") or 0) for _, r in landed),
-            "other_added": sum(int(r.get("other_added") or 0) for _, r in landed),
-            "with_lines": sum("test_added" in r for _, r in landed),
-            "reader_passes": reviews["pass"], "reader_findings": reviews["findings"],
-            "validation_seconds": median([float(r.get("seconds") or 0) for _, r in rows
-                                          if r.get("check") == "validation"]),
-            "max_turns": sum("max_turns" in s for s in stops),
-            "timeouts": sum("timeout" in s for s in stops), "models": models}
 
 
 def run_log_lines() -> list[str]:
@@ -955,7 +854,7 @@ def append_run_log(row: dict) -> None:
     own, rolling the log first. A log that cannot be written never stops a loop."""
     try:
         path = failure_log.home() / "run-log.jsonl"
-        roll(path, summary=True)
+        roll(path, keep=True)
         line = json.dumps({"commit": engine_commit(), **row})
         failure_log.append_private(path, line + "\n")
     except OSError:

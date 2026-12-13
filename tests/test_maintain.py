@@ -1292,6 +1292,22 @@ class TestStateFolder(Base):
         self.assertFalse(stale.exists())
         self.assertTrue(held.exists())
 
+    def test_run_log_backups_are_saved_by_day_and_read_back_before_removal_and_a_failed_save_keeps_them(self):
+        from lib import report_days
+        backups = self.home / "backups"
+        backups.mkdir()
+        old = backups / "run-log.jsonl.1"
+        old.write_text(json.dumps({"story": "story-1", "slug": "o/App", "stage": "landed", "at": "2026-01-05T10:00:00Z"}) + "\n")
+        os.utime(old, (0, 0))
+        with mock.patch.object(report_days, "_gh_count", return_value=None):
+            with mock.patch.object(report_days, "save_day", side_effect=OSError("disk full")):
+                found = maintain_state._summarize_backups(True, self.home)
+            self.assertTrue(old.exists())
+            self.assertIn("disk full", found[0].text)
+            found = maintain_state._summarize_backups(True, self.home)
+        self.assertFalse(old.exists(), found)
+        self.assertIn("2026-01-05", json.loads((self.home / "report-days.json").read_text()))
+
     def test_a_log_deleted_after_the_listing_does_not_stop_the_run(self):
         (self.home / "gone.log").write_text("x" * 500)
         real = Path.stat

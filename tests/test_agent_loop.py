@@ -595,24 +595,12 @@ class TestRunLogHistory(unittest.TestCase):
         agent_loop.append_run_log({"story": "second"})
         self.assertEqual(self.full("first"), self.backup.read_text())
 
-    def test_a_replaced_backup_is_summed_by_repo_and_window_and_no_copy_is_kept(self):
-        def at(days):
-            return datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        rows = [{"story": f"story-{n}", "slug": "o/App", "stage": "landed", "size": "L", "at": at(days)} for n, days in ((1, 10), (2, 400), (3, 360))]
-        self.backup.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    def test_a_replaced_backup_moves_to_backups(self):
+        self.backup.write_text("old\n")
         self.log.write_text(self.full("second"))
         agent_loop.append_run_log({"story": "third"})
-        summed = [json.loads(line) for line in (self.home / "run-summary.jsonl").read_text().splitlines()]
-        self.assertEqual(2, len(summed))  # the row over a year old is not written, the one just under stays
-        self.assertTrue(all(r["window"] > at(366) for r in summed))
-        self.assertFalse((self.home / "backups").exists())
-        old = {"repo": "app", "window": at(400), "landed": 1}
-        with (self.home / "run-summary.jsonl").open("a") as f:
-            f.write(json.dumps(old) + "\n")
-        self.backup.write_text(json.dumps({"story": "story-4", "slug": "o/App", "stage": "landed", "size": "S", "at": at(5)}) + "\n")
-        self.log.write_text(self.full("fourth"))
-        agent_loop.append_run_log({"story": "fifth"})
-        self.assertNotIn(at(400)[:10], (self.home / "run-summary.jsonl").read_text())  # a stored row over a year old is dropped
+        [moved] = (self.home / "backups").glob("run-log.jsonl.*")
+        self.assertEqual("old\n", moved.read_text())
 
     def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
         log = self.home / "drain-x.log"

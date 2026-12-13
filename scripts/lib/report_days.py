@@ -7,13 +7,12 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-import statistics
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, usage_sessions
+from lib import cmd_dispatch, cmd_status as status, failure_log, figures, intake, local_config, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -155,15 +154,8 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
         return int((wall.replace(tzinfo=zone) if zone else wall.astimezone()).timestamp())
 
     start = midnight(days - 1)
-    kept = _summaries(names, start)
-    if not any(r.get("stage") == "landed" and figures.epoch(r.get("at")) >= start for r in rows) \
-            and not any(s["landed"] for _, s in kept):
+    if not any(r.get("stage") == "landed" and figures.epoch(r.get("at")) >= start for r in rows):
         return [f"No story landed in {repo} in the last {days} day(s)."]
-    # a summed window stands for its raw rows, so none is counted twice
-    first = min((figures.epoch(r.get("at")) for r in rows if figures.epoch(r.get("at"))), default=now)
-    kept = [(at, s) for at, s in kept if at < first]
-    cut = max((at + agent_loop.SUMMARY_SECONDS for at, _ in kept), default=0)
-    rows = [r for r in rows if figures.epoch(r.get("at")) >= cut]
     if days == 1:
         windows = [(at, min(at + 7200, now)) for at in range(start, int(now), 7200)]
     else:
@@ -179,11 +171,8 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
             lines += ["", f"## {figures.minute(first)[:10]}",
                       f"Stories closed on GitHub, all machines: {_closed(slug, first)}."]
         mine = [r for r in rows if first <= figures.epoch(r.get("at")) < last]
-        summed = [s for at, s in kept if first <= at < last]
-        if days == 1 and (mine or summed):
+        if days == 1 and mine:
             lines += ["", f"### From {figures.minute(first)}"]
-        if summed:
-            lines += _summed_lines(summed)
         if mine:
             shown = figures.repo_figures(
                 mine, [s for s in stories if first <= s["at"] < last],
@@ -191,36 +180,6 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
             parts = figures.split_lines(split["repos"][slug], split["chats"])
             lines += ["This machine:", *(f"- {line}" for line in shown), *parts]
     return lines + ["", *figures.rework_lines(*rework(slug, stories)), "", *_chat_lines(every, start, now)]
-
-
-def _summaries(names: set, start: float) -> list[tuple[float, dict]]:
-    try:
-        text = (failure_log.home() / "run-summary.jsonl").read_text(encoding="utf-8")
-    except OSError:
-        return []
-    found = [(figures.epoch(s.get("window")), s)
-             for s in agent_loop.json_objects(text.splitlines()) if s.get("repo") in names]
-    return [(at, s) for at, s in found if at >= start]
-
-
-def _summed_lines(summed: list[dict]) -> list[str]:
-    total = {key: sum(s[key] for s in summed)
-             for key in ("landed", "stopped", "already_met", "test_added", "other_added")}
-    took = [s["claim_to_land_minutes"] for s in summed if s["claim_to_land_minutes"] is not None]
-    cost = sum(m["cost"] for s in summed for m in s["models"].values())
-    reasons: dict = {}
-    for window in summed:
-        for reason, count in window["stop_reasons"].items():
-            reasons[reason] = reasons.get(reason, 0) + count
-    return ["This machine, from the 2-hour summaries:",
-            f"- Stories landed: {total['landed']}, stopped: {total['stopped']}, "
-            f"already met: {total['already_met']}.",
-            "- Median minutes from claim to landing, over the windows: "
-            f"{statistics.median(took) if took else 'unknown'}.",
-            f"- Reported cost: {figures.cost_words(cost)}. Lines added: "
-            f"{total['test_added']} test and {total['other_added']} other.",
-            "- Stops by reason: "
-            f"{', '.join(f'{k} {v}' for k, v in reasons.items()) or 'none recorded'}."]
 
 
 def _closed(slug: str, first: float) -> str:

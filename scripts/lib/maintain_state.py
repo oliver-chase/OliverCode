@@ -32,7 +32,7 @@ OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 UNREAD_STATE = ("owner-shown-*", "status-digest.md")  # root-level files no code reads: old markers from before status_hint moved them to marks/, and the digest a retired status command wrote
 MARK_DAYS = 30
 PREFIX = "com.olivercode."
-SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old is summed up and removed
+SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old has its days saved and is removed
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 STRAY_FILE = re.compile(r"out-.*")
 STRAY_FOLDER = re.compile(r"scratch-.*")
@@ -73,8 +73,10 @@ def cut_log(path: Path, cap: int) -> None:
 
 
 def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
-    """The run-log backups older than 30 days. With `fix` their rows go into run-summary.jsonl, and
-    each file is removed only once that is written and read back."""
+    """The run-log backups older than 30 days. With `fix` each day their rows hold is saved to
+    report-days.json and read back, and the files are removed only once every day is. A day that
+    cannot be saved keeps them all and is reported."""
+    from lib import figures, report_days  # lazy: report_days imports modules that import this one
     every = sorted((home / "backups").glob("run-log.jsonl.*"))
     cutoff = time.time() - SUMMARY_AFTER_SECONDS
     old = [p for p in every if p.stat().st_mtime < cutoff]
@@ -83,20 +85,24 @@ def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
     what = f"{len(old)} run-log backup(s) older than 30 days"
     if not fix:
         return [Problem(STATE_STEP, f"{what}: {names(old)}", fixable=True)]
-    rest = [p for p in (*every, home / "run-log.jsonl.1", home / "run-log.jsonl")
-            if p not in old and p.is_file()]
 
-    def lines(paths):
-        return [line for p in paths for line in p.read_text(errors="replace").splitlines()]
+    def rows_of(paths):
+        return list(agent_loop.json_objects(
+            [line for p in paths for line in p.read_text(errors="replace").splitlines()]))
 
     try:
-        windows = agent_loop.summarize_runs(lines(old), lines(rest))
+        rows = rows_of([p for p in (*every, home / "run-log.jsonl.1", home / "run-log.jsonl") if p.is_file()])
+        days = sorted({figures.day(figures.epoch(r["at"])) for r in rows_of(old) if figures.epoch(r.get("at"))})
+        for day in days:
+            saved = report_days.save_day(day, rows)
+            if failure_log.read_json(report_days.path()).get(day) != saved:
+                raise OSError(f"{report_days.path()} does not read back {day}")
         for path in old:
             path.unlink()
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        return [Problem(STATE_STEP, f"{what} could not be summarized: {exc}", fixable=True)]
+        return [Problem(STATE_STEP, f"{what} could not be saved by day, so they are kept: {exc}", fixable=True)]
     removed = ", ".join(p.name for p in old)
-    text = f"summarized {len(windows)} window(s) ({', '.join(windows)}) and removed {removed}"
+    text = f"saved {len(days)} day(s) ({', '.join(days)}) and removed {removed}"
     return [Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text)]
 
 

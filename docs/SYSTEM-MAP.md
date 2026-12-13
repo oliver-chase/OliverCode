@@ -84,7 +84,7 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 | 5 Owner queue | maintain → cmd_owner | close_resolved, _owner_step, sync_restart, _queue_decision, _close_gone | Import `items`, `close`, `add`, `holds_secret`, `mark_gone` and `_FIX` from owner_queue.py |
 | 5 Owner queue | maintain_state → cmd_owner | top of file | Import `compact` from owner_queue.py |
 | 5 Owner queue | settle_stopped → cmd_owner | top of file | Import `items`, `holds_secret`, `open_items`, `close` and `add` from owner_queue.py |
-| 6 Status helpers | agent_loop → cmd_status | _window_row, run_loop | Move `PRICE_NOTE` and `stop_kind` to a new status_rows.py in the basics layer; cmd_status keeps the display |
+| 6 Status helpers | agent_loop → cmd_status | run_loop | Move `PRICE_NOTE` and `stop_kind` to a new status_rows.py in the basics layer; cmd_status keeps the display |
 | 6 Status helpers | bug_intake → cmd_status | bugs | Import `safe` from status_rows.py |
 | 6 Status helpers | slowdowns → cmd_status | slowdowns, slowdown_task | Import `kept_rows`, `epoch`, `CLEAN_STOPS`, `text` and `safe` from status_rows.py |
 | 6 Status helpers | drain_story → cmd_status | at_cap | Import `PRICE_NOTE` from status_rows.py |
@@ -248,14 +248,13 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `board-OWNER-N.json` | object | `board_mirror` | `board_mirror`, `board_api` | stale files removed by `board_mirror` | No: it is a cache |
 | `repo-state.json` | object | `repo_state` | `repo_state`, `health_checks` | none | No: re-read from GitHub |
 | `run-log.jsonl`, `run-log.jsonl.1` | rows | `agent_loop` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `RUN_LOG_CAP` (32 × `stateLogBytes`), then `roll` | No: the speed and spend history |
-| `run-summary.jsonl` | rows | `agent_loop.summarize_runs` | `cmd_status` | rows kept a year | No |
 | `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `LOG_CAP` (`stateLogBytes`), then `roll` | No |
 | `failures.log`, `health-notes.log` | text | `failure_log.record`; the shell hooks (`core/hooks/failure-log.sh`, the copies in `core/templates/project`) | `failure_log.entries`, `cmd_status`, `health_checks` | `KEEP_LINES` 1000, cut lines go to `backups/` | No |
 | `maintenance.log`, `maintain.out`, `gh-replay.out` | text | `maintain`, the launchd jobs | `cmd_status` | `stateLogBytes`; `cut_log` keeps the cut lines nowhere | No |
 | `validated.jsonl`, `launcher` | rows, text | `validated.record` | `validated.check`, `core/hooks/pre-push.sh` | 200 lines, 7 days | No: the push is refused until the tree is validated again |
 | `validate-slots/`, `validate-timings-NAME-HASH.json` | folder, object | `smoke_runner` | `smoke_runner` | one file per repo | No |
 | `limits.json`, `validate-turns/` | object, folder | `agent_loop` | `agent_loop` | none | No: the turn limits are learned again |
-| `report-days.json`, `context-words.json`, `clean-clone-suite.json` | object | `report_days`, `context_budget`, `maintain` | the same, `health_checks` | none | No: `context-words.json` keeps a record that only a lower total lowers |
+| `report-days.json`, `context-words.json`, `clean-clone-suite.json` | object | `report_days` (the one saved history of daily figures; `maintain_state` saves a day before its rows are trimmed), `context_budget`, `maintain` | the same, `health_checks` | none | No: `context-words.json` keeps a record that only a lower total lowers |
 | `bug-seen.json` | object | `bug_intake` | `bug_intake` | `SEEN_DAYS` 90 | Yes: a held bug that is not yet filed |
 | `helpers.json`, `wip-last.json`, `update-fetch-attempt` | object, object, text | `pretool_guard`, `wip_save`, `session_check` | the same | 24 hours, none, none | No |
 | `auto-compact.json`, `auto-memory.json` | object | `cmd_install`, `health_chat` | `cmd_install` (uninstall), `health_chat`, `claude_settings` | none | Yes: uninstall then cannot tell what install set from what the owner set |
@@ -295,7 +294,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 3 GitHub state | gh_cost | the `gh-pending.json` and `gh-cost.jsonl` reads and writes | `read`, `write`, `append` | tests/test_gh_budget.py |
 | 3 GitHub state | gh_budget | the `gh-queue-report.txt` write | A `text` row, written through `write` | tests/test_gh_budget.py |
 | 3 GitHub state | board_mirror, repo_state | the `board-OWNER-N.json` and `repo-state.json` reads and writes | `read` and `write` | tests/test_board_mirror.py |
-| 4 Logs and records | agent_loop | `roll`, `summarize_runs`, the run-log append, `limits.json` and `validate-turns/` | `append` with `v`; `roll` moves what it drops to `backups/` | tests/test_agent_loop.py |
+| 4 Logs and records | agent_loop | `roll`, the run-log append, `limits.json` and `validate-turns/` | `append` with `v`; `roll` moves what it drops to `backups/` | tests/test_agent_loop.py |
 | 4 Logs and records | maintain_state | `cut_log` | The cut lines move to `backups/`, as `failure_log.cut` does | tests/test_maintain.py |
 | 4 Logs and records | cmd_drain, cmd_headsdown, drain_io | the `logs/*.log`, `maintenance.log`, `maintain.out` and `gh-replay.out` writes | `text` rows with `stateLogBytes` as their cap | tests/test_drain_io.py |
 | 4 Logs and records | failure_log, core/hooks/failure-log.sh | `record`, `trim`, `cut` | `record` keeps its form, a text log; the shell writer and the templates name the same file and cut | tests/test_failure_log.py |

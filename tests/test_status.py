@@ -28,8 +28,7 @@ def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
 
 class SpeedCommand(unittest.TestCase):
     def test_a_repo_with_nothing_landed_says_so(self):
-        with mock.patch.object(report_days.status, "kept_rows", return_value=[]), \
-                mock.patch.object(report_days, "_summaries", return_value=[]):
+        with mock.patch.object(report_days.status, "kept_rows", return_value=[]):
             self.assertEqual(["No story landed in o/r in the last 7 day(s)."],
                              report_days.speed_lines("o/r", 7, 1_800_000_000.0))
 
