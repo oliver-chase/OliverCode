@@ -218,7 +218,7 @@ class TestEvaluate(unittest.TestCase):
             else:
                 self.assertEqual(expected, (d.kind, d.rule), command)
         staging = self.on_branch("staging")  # the gate must read engineBranch, not just origin/HEAD
-        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+        with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
             d = policy.evaluate_bash(policy.DEFAULT, "git push origin staging", staging)
             self.assertIsNone(d)
 

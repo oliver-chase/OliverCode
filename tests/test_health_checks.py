@@ -21,6 +21,7 @@ from _support import clean_compact_env, git, load_script, looked, scratch_repo, 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
+from lib import limits  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import row  # noqa: E402
 from lib.storage import Problem  # noqa: E402
@@ -475,7 +476,7 @@ class StaleWorktreeHook(HealthBase):
 
     def test_a_staging_install_is_compared_with_origin_staging(self):
         git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")
-        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+        with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
             self.assertIn("origin/staging", health_standards.stale_hook(self.wt))
             self.assertIn("origin/staging", health_standards.stale_hook_text(self.wt, "why"))
 
@@ -688,14 +689,14 @@ class TestMemoryAndVersion(unittest.TestCase):
 class StateLimits(unittest.TestCase):
     def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
         root = temp_dir(self)
-        none = {key: None for key in health.STATE_KEYS}
-        self.assertEqual(none, health.state_limits(root))  # missing
+        none = {key: None for key in limits.STATE_KEYS}
+        self.assertEqual(none, limits.state_limits(root))  # missing
         path = root / LIMITS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("[1]")
-        self.assertEqual(none, health.state_limits(root))
+        self.assertEqual(none, limits.state_limits(root))
         path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
-        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, health.state_limits(root))
+        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
 
 
 class InstallSettings(HealthBase):

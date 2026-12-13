@@ -522,7 +522,7 @@ class TestTreeScan(GateHarness):
         git(self.tmp, "update-ref", "refs/remotes/origin/staging", base)
         head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
         git(self.tmp, "update-ref", "refs/remotes/origin/main", head)
-        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+        with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
             self.assertEqual(validated.scan_base(self.tmp), base)  # the engine branch, not main
 
 

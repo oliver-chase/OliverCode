@@ -19,7 +19,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
-from lib import failure_log  # noqa: E402
+from lib import failure_log, limits  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -1026,7 +1026,7 @@ class StoppedRun(Patched):
 
     def test_sigterm_releases_the_run_lock_and_the_handler_is_put_back(self):
         """#1076: SIGTERM raises inside the run, so the process ends with 130 after the lock is released."""
-        levels = cmd_drain.agent_loop._state_file()
+        levels = limits.state_file()
         levels.parent.mkdir(parents=True, exist_ok=True)
         levels.write_text("{}")  # the limits an earlier run left
 

@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from lib import agent_loop, gitfiles, intake, local_config, open_issues, placement, repo_gates, repo_state
+from lib import gitfiles, intake, local_config, open_issues, placement, repo_gates, repo_state
 
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
@@ -105,7 +105,7 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
     """Move a clean checkout on its default branch to origin's, or with no fix only say how far behind it is. True when it is held
     because the incoming hooks would drop a check or cannot be compared."""
     from lib import maintain
-    branch = agent_loop.default_branch(path)
+    branch = gitfiles.default_branch(path)
     behind, state = maintain.main_checkout_lag(path, fetch=True, branch=branch)
     if not behind:
         return False
@@ -240,7 +240,7 @@ def _blocked(path: Path, branch: str, paths: list[str]) -> str:
 
 def _repair(path: Path, gaps: list, story: int | None, fix: bool, problems: list) -> None:
     """Repair the managed files, permission policy and ignore rules the repo misses, in one local commit that cites STORY."""
-    branch = agent_loop.default_branch(path)
+    branch = gitfiles.default_branch(path)
     writes, kept = _plan(path, gaps)
     if kept:
         problems.append(_problem(f"{path.name}: {', '.join(kept)} matches no shipped copy, so it stays, since it may hold a check the repo runs"))

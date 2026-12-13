@@ -47,18 +47,10 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 
 ## Upward imports
 
-Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 58 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
+Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.py`. One row per entry, 49 in all, in the order the stages run: a guard that imports the builder or daily upkeep first. Each stage is one story at size M or below, and it removes its rows from the baseline. Names are in scripts/lib.
 
 | Stage | Entry | Function | Change |
 |---|---|---|---|
-| 1 Safety parts: guards that import the builder | health_standards → agent_loop | install_base, file_gaps | Move `default_branch` and `validation_command` to gitfiles.py |
-| 1 Safety parts: guards that import the builder | main_checkout → agent_loop | top of file (3 uses) | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
-| 1 Safety parts: guards that import the builder | placement → agent_loop | _default_ref | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
-| 1 Safety parts: guards that import the builder | policy → agent_loop | _default_branch | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
-| 1 Safety parts: guards that import the builder | repo_repair → agent_loop | top of file | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
-| 1 Safety parts: guards that import the builder | validated → agent_loop | _merge_base | Move `default_branch` to gitfiles.py, the git home of #3002, and import it there |
-| 1 Safety parts: guards that import the builder | run_scope → agent_loop | remove | Move `append_run_log` to failure_log.py, then move run_scope to the basics layer |
-| 1 Safety parts: guards that import the builder | health_checks → agent_loop | _advise_validation_turns | Move `LIMITS`, `pin_of`, `is_fixed`, `ceiling` and `limit_note` to limits.py and `run_log_rows` to failure_log.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | placement → maintain | clean | Move `swept_repos` to repo_state.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | repo_repair → maintain | adopted, _fast_forward, _problem | Move `_repos`, `main_checkout_lag` and `Problem` to repo_state.py |
 | 2 Safety parts: guards that import daily upkeep, update state or dispatch | main_checkout → update_state | top of file | Move `ahead_commits`, `upstream` and `ahead_fix` to gitfiles.py |
@@ -74,7 +66,6 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 | 3 Other guards | health_machine → cmd_install | job_lines | Move `install_jobs` and `real_home` to launchd.py |
 | 4 Basics | fleet_name_check → placement | top of file | Move `main_checkout`, `config` and `checkouts` to repo_state.py |
 | 4 Basics | schedules → placement | check | Move `config` to repo_state.py |
-| 4 Basics | model → run_scope | top of file | Move `make_folder` and `run` with run_scope to the basics layer in stage 1; this row then goes |
 | 4 Basics | update_state → cmd_fleet | top of file | Move `FROM_UPDATE_ENV` to local_config.py |
 | 5 Owner queue | gh_budget → cmd_owner | _to_owner | Move the queue (`add`, `items`, `close`, `close_key`, `open_items`, `mark_gone`, `compact`, `holds_secret`) to a new owner_queue.py in the basics layer; cmd_owner keeps the command |
 | 5 Owner queue | agent_loop → cmd_owner | top of file | Import `add` and `close_key` from owner_queue.py |
@@ -247,13 +238,13 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | `gh-queue-report.txt` | text | `gh_budget` (one write) | `cmd_ghreplay`, the owner | one report | No |
 | `board-OWNER-N.json` | object | `board_mirror` | `board_mirror`, `board_api` | stale files removed by `board_mirror` | No: it is a cache |
 | `repo-state.json` | object | `repo_state` | `repo_state`, `health_checks` | none | No: re-read from GitHub |
-| `run-log.jsonl`, `run-log.jsonl.1` | rows | `agent_loop` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `RUN_LOG_CAP` (32 × `stateLogBytes`), then `roll` | No: the speed and spend history |
-| `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `LOG_CAP` (`stateLogBytes`), then `roll` | No |
+| `run-log.jsonl`, `run-log.jsonl.1` | rows | `failure_log.append_run_log` | `cmd_status`, `cmd_headsdown`, `slowdowns`, `intake`, `status_hint`, `watch_guard`, `maintain_state` | `failure_log.log_cap(True)` (32 × `stateLogBytes`), then `failure_log.roll` | No: the speed and spend history |
+| `logs/*.log` | text | `cmd_drain`, `cmd_headsdown`, `drain_io` | the owner, `cmd_status` | `failure_log.log_cap()` (`stateLogBytes`), then `failure_log.roll` | No |
 | `failures.log`, `health-notes.log` | text | `failure_log.record`; the shell hooks (`core/hooks/failure-log.sh`, the copies in `core/templates/project`) | `failure_log.entries`, `cmd_status`, `health_checks` | `KEEP_LINES` 1000, cut lines go to `backups/` | No |
 | `maintenance.log`, `maintain.out`, `gh-replay.out` | text | `maintain`, the launchd jobs | `cmd_status` | `stateLogBytes`; `cut_log` keeps the cut lines nowhere | No |
 | `validated.jsonl`, `launcher` | rows, text | `validated.record` | `validated.check`, `core/hooks/pre-push.sh` | 200 lines, 7 days | No: the push is refused until the tree is validated again |
 | `validate-slots/`, `validate-timings-NAME-HASH.json` | folder, object | `smoke_runner` | `smoke_runner` | one file per repo | No |
-| `limits.json`, `validate-turns/` | object, folder | `agent_loop` | `agent_loop` | none | No: the turn limits are learned again |
+| `limits.json`, `validate-turns/` | object, folder | `agent_loop`; `cmd_drain` deletes `limits.json` through `limits.state_file` | `limits`, `agent_loop` | none | No: the turn limits are learned again |
 | `report-days.json`, `context-words.json`, `clean-clone-suite.json` | object | `report_days` (the one saved history of daily figures; `maintain_state` saves a day before its rows are trimmed), `context_budget`, `maintain` | the same, `health_checks` | none | No: `context-words.json` keeps a record that only a lower total lowers |
 | `bug-seen.json` | object | `bug_intake` | `bug_intake` | `SEEN_DAYS` 90 | Yes: a held bug that is not yet filed |
 | `helpers.json`, `wip-last.json`, `update-fetch-attempt` | object, object, text | `pretool_guard`, `wip_save`, `session_check` | the same | 24 hours, none, none | No |
@@ -294,7 +285,7 @@ Today the home has no list of its files. Each writer picks its own name, mode an
 | 3 GitHub state | gh_cost | the `gh-pending.json` and `gh-cost.jsonl` reads and writes | `read`, `write`, `append` | tests/test_gh_budget.py |
 | 3 GitHub state | gh_budget | the `gh-queue-report.txt` write | A `text` row, written through `write` | tests/test_gh_budget.py |
 | 3 GitHub state | board_mirror, repo_state | the `board-OWNER-N.json` and `repo-state.json` reads and writes | `read` and `write` | tests/test_board_mirror.py |
-| 4 Logs and records | agent_loop | `roll`, the run-log append, `limits.json` and `validate-turns/` | `append` with `v`; `roll` moves what it drops to `backups/` | tests/test_agent_loop.py |
+| 4 Logs and records | failure_log, limits, agent_loop | `roll`, `append_run_log`, `limits.json` and `validate-turns/` | `append` with `v`; `roll` moves what it drops to `backups/` | tests/test_agent_loop.py |
 | 4 Logs and records | maintain_state | `cut_log` | The cut lines move to `backups/`, as `failure_log.cut` does | tests/test_maintain.py |
 | 4 Logs and records | cmd_drain, cmd_headsdown, drain_io | the `logs/*.log`, `maintenance.log`, `maintain.out` and `gh-replay.out` writes | `text` rows with `stateLogBytes` as their cap | tests/test_drain_io.py |
 | 4 Logs and records | failure_log, core/hooks/failure-log.sh | `record`, `trim`, `cut` | `record` keeps its form, a text log; the shell writer and the templates name the same file and cut | tests/test_failure_log.py |

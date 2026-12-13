@@ -103,3 +103,34 @@ def commit_after(repo: Path, change, subject: str, body: str) -> str:
     change()
     message = f"{subject}\n\n{body}\n\nSize: XS\n"
     return commit_changes(repo, changed_paths(repo), message)
+
+
+def origin_of(path: str | Path) -> str:
+    """'owner/name' of a checkout's origin remote, lower-cased, or '' when it has none."""
+    from lib import repo_state  # local: repo_state imports this module
+    return (repo_state.origin(path, timeout=30, any_host=True) or "").lower()  # 30s: a timeout here fails open on is_engine_repo's engineBranch check
+
+
+def is_engine_repo(path: str | Path) -> bool:
+    """True when `path` is any checkout of the repository OliverCode runs from."""
+    from lib.local_config import OC_ROOT  # local: local_config imports this module
+    found = origin_of(path)
+    return bool(found) and found == origin_of(OC_ROOT)
+
+
+def default_branch(cwd: str | Path) -> str:
+    """The branch a story starts from and lands on: the owner's engineBranch for an OliverCode checkout, else origin/HEAD, else the first of
+    main, master and develop that origin holds, else main."""
+    from lib.local_config import setting  # local: local_config imports this module
+    if (engine := setting("engineBranch")) and is_engine_repo(cwd):
+        return engine
+    try:
+        ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=30)
+        if ran.returncode == 0 and ran.stdout.strip():
+            return ran.stdout.strip().removeprefix("origin/")
+        for name in ("main", "master", "develop"):
+            if subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}"], capture_output=True, timeout=30).returncode == 0:
+                return name
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "main"

@@ -7,11 +7,13 @@ Test files, the ceiling file and the generated changelog are free.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
 
-from lib import failure_log, gitfiles
+from lib import failure_log, gitfiles, local_config
+from lib.local_config import setting
 
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
@@ -31,6 +33,15 @@ def line_totals(root: Path) -> tuple[int, int]:
 def read_limits(root: Path) -> dict:
     """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
     return failure_log.read_json(root / LIMITS_FILE)
+
+
+STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
+
+
+def state_limits(root: Path | None = None) -> dict:
+    """The state folder's ceilings in docs/LIMITS.json (#997). A key the file lacks reads as None, which switches its check off."""
+    data = read_limits(root or local_config.OC_ROOT)
+    return {key: data.get(key) for key in STATE_KEYS}
 
 
 def check(root: Path) -> list[str]:
@@ -56,3 +67,74 @@ def command_limits(argv: list[str]) -> int:
         return 1
     print("\n".join(check(Path(top.stdout.strip()))))
     return 0
+
+
+LIMITS = ("validationTurns", "maxBuilders")  # the two limits that size themselves to the room
+
+
+def pin_of(name: str) -> int | None:
+    """The owner's pinned number for a limit: a whole number from 1. Else None."""
+    saved = setting(name)
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
+
+
+def is_fixed(name: str) -> bool:
+    """True when the owner pinned the limit and listed it in fixedLimits."""
+    fixed = setting("fixedLimits")
+    return pin_of(name) is not None and isinstance(fixed, list) and name in fixed
+
+
+def default_turns() -> int:
+    """The ceiling for validations at once: the smaller of the cores divided by 3
+    and the GB divided by 5, each rounded down, at least 1. A 10 core 16 GB Mac
+    gets 3, and the load, memory pressure and GitHub budget lower it below that."""
+    try:
+        gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
+    except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
+        gb = 0
+    return max(1, min((os.cpu_count() or 1) // 3, gb // 5))
+
+
+def state_file() -> Path:
+    return failure_log.home() / "limits.json"
+
+
+def start_of(name: str) -> int:
+    """Where a limit begins: the pin, else 1 turn or the builder rule for this computer."""
+    return pin_of(name) or (1 if name == "validationTurns" else local_config.max_builders())
+
+
+def ceiling(name: str) -> int:
+    """How far a limit may rise. Validations: default_turns(), or a saved maxBuilders
+    when that is lower. Builders: the cores and memory rule, never below the start."""
+    if name == "maxBuilders":
+        return max(start_of(name), local_config.default_builders())
+    saved = setting("maxBuilders")
+    if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1:
+        return default_turns()
+    return min(default_turns(), saved)
+
+
+def limit(name: str) -> int:
+    """The number a limit has now: a fixed pin as it stands, else the level the waits
+    moved it to from its start, at least 1 and no higher than its ceiling or its pin."""
+    start = start_of(name)
+    if is_fixed(name):
+        return start
+    row = failure_log.read_json(state_file()).get(name)
+    seen = isinstance(row, dict) and row.get("start") == start and isinstance(row.get("level"), int)
+    return max(1, min(row["level"] if seen else start, max(ceiling(name), start)))
+
+
+def limit_note(name: str) -> str:
+    """One sentence for a pinned limit that a run adjusted or the owner fixed: the pin,
+    the number used, why and how to fix it. '' otherwise."""
+    pin, used = pin_of(name), limit(name)
+    if pin is None or (used == pin and not is_fixed(name)):
+        return ""
+    if is_fixed(name):
+        return f"{name} is pinned at {pin} and fixed, so {pin} is used."
+    why = (failure_log.read_json(state_file()).get(name) or {}).get("why") or "the room"
+    return (f"{name} is pinned at {pin} and {used} is used this run because of {why}; "
+            f'the saved setting is unchanged. To keep {pin}, add "{name}" to fixedLimits '
+            "in olivercode.local.json.")

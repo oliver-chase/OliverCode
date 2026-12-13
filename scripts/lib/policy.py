@@ -16,10 +16,12 @@ import json
 import os
 import re
 import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from lib import failure_log, gitfiles
+from lib.local_config import OC_ROOT
 
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
@@ -108,6 +110,42 @@ def repo_kind(policy: dict | None) -> str:
     """The repo's declared kind (KINDS), or "code" when its policy names none or an unknown one."""
     kind = (policy or {}).get("kind")
     return kind if kind in KINDS else "code"
+
+
+def _kind_validation_default(root: Path) -> list[str] | None:
+    """The validation command a repo's declared kind runs when the repo names none of its own: for "skills" with a
+    skills folder, the structure check (dangling references, the description word cap, the portability scan) over
+    it, the closest match since no exact skill-name-length check exists anywhere in the codebase to run; for
+    "files" with an installed hook, the repo's own secrets, PII and owner-identifier gates, through
+    `.githooks/pre-commit` run over the whole tree. None for "code" (unchanged) or when that prerequisite is missing."""
+    kind = repo_kind(load(root))
+    if kind == "skills" and (root / "skills").is_dir():
+        return [sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "check_skill_structure.py"), "--baseline", str(root)]
+    if kind == "files" and (root / ".githooks" / "pre-commit").is_file():
+        return ["bash", "-c", "OLIVERCODE_SCAN_TREE=1 bash .githooks/pre-commit"]
+    return None
+
+
+def validation_command(cwd: str | Path) -> list[str] | None:
+    """The repo's own validation command, or None when it has none this loop can run: scripts/validate.sh, then an
+    `npm run NAME` that CLAUDE.md names and package.json defines, then an npm validate or check script, then the
+    repo's declared kind's default (_kind_validation_default), which a repo's own command always overrides."""
+    root = Path(cwd)
+    if (root / "scripts" / "validate.sh").is_file():
+        return ["bash", "scripts/validate.sh"]
+    try:
+        scripts = json.loads((root / "package.json").read_text(encoding="utf-8")).get("scripts", {})
+    except (OSError, ValueError, AttributeError):
+        scripts = None
+    if scripts is not None:
+        try:
+            text = (root / "CLAUDE.md").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            text = ""
+        for name in [*re.findall(r"npm run ([\w:.-]+)", text), "validate", "check"]:
+            if name in scripts:
+                return ["npm", "run", name]
+    return _kind_validation_default(root)
 
 
 def tests_allow(policy: dict | None) -> set[str] | None:
@@ -571,8 +609,7 @@ def _other_remote(rest: list[str]) -> bool:
 
 def _default_branch(folder: str) -> str:
     """The branch a push lands on: engineBranch for an OliverCode checkout, else origin/HEAD."""
-    from lib import agent_loop  # local: only a push needs it, not every tool call
-    return agent_loop.default_branch(folder)
+    return gitfiles.default_branch(folder)
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "

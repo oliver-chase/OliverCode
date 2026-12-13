@@ -10,6 +10,8 @@ a flock for one writer at a time, write_private() replaces a file at mode 600, a
 from __future__ import annotations
 
 import fcntl
+import functools
+import json
 import os
 import tempfile
 import time
@@ -176,3 +178,70 @@ def repeated() -> dict[tuple[str, str], list[str]]:
         if gate != "maintain":
             seen.setdefault((gate, reason), []).append(when)
     return {k: v for k, v in seen.items() if len(v) >= REPEAT}
+
+
+def log_cap(run_log: bool = False) -> int:
+    """Bytes a log grows to before it rolls: stateLogBytes in docs/LIMITS.json. The run log keeps 32 times more raw rows, since what it replaces is saved by day before maintain trims it."""
+    from lib import limits  # local: limits imports this module
+    cap = limits.state_limits()["stateLogBytes"]
+    return cap * 32 if run_log else cap
+
+
+def roll(path: Path, keep: bool = False) -> None:
+    """Move a log over log_cap() to its one backup `<name>.1`, so the next append starts a small live
+    log. With `keep`, for the run log, the cap is log_cap(True) and the backup it replaces moves to
+    `backups/<name>.<time>`, where maintain saves its days before it trims them. A log that cannot
+    be moved is left as it is."""
+    try:
+        if path.stat().st_size <= log_cap(keep):
+            return
+        backup = path.with_name(path.name + ".1")
+        if not keep:
+            os.replace(path, backup)
+            return
+        with locked(path):  # two writers that roll at once would lose a backup
+            if path.stat().st_size <= log_cap(True):
+                return
+            if backup.exists():
+                (path.parent / "backups").mkdir(exist_ok=True)
+                os.replace(backup, path.parent / "backups" / f"{path.name}.{time.time_ns()}")
+            os.replace(path, backup)
+    except OSError:
+        pass
+
+
+def run_log_lines() -> list[str]:
+    """The run log's lines, oldest first: its backup `run-log.jsonl.1` before the live log, so a roll never hides history. A part that cannot be read is skipped."""
+    lines = []
+    for path in (home() / "run-log.jsonl.1", home() / "run-log.jsonl"):
+        try:
+            lines += path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            pass
+    return lines
+
+
+def run_log_rows() -> list[dict]:
+    """The run log's JSON object rows, oldest first."""
+    from lib import usage_sessions  # local: usage_sessions imports local_config, which imports this module
+    return list(usage_sessions.json_objects(run_log_lines()))
+
+
+@functools.lru_cache(maxsize=None)
+def engine_commit() -> str:
+    """The commit of the OliverCode checkout this process runs, read once so a checkout that moves under a long drain never renames its code. '' when git cannot say."""
+    from lib import gitfiles  # local: hooks import this module flat, outside the lib package
+    from lib.local_config import OC_ROOT  # local: local_config imports this module
+    return gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=10).strip()
+
+
+def append_run_log(row: dict) -> None:
+    """Append one JSON row to the run log with the commit that wrote it, unless the row names its
+    own, rolling the log first. A log that cannot be written never stops a loop."""
+    try:
+        path = home() / "run-log.jsonl"
+        roll(path, keep=True)
+        line = json.dumps({"commit": engine_commit(), **row})
+        append_private(path, line + "\n")
+    except OSError:
+        pass

@@ -111,7 +111,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
     process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders, prunes what runs
     leave, clears the chosen tool caches and reports folder sizes."""
-    from lib.health_checks import state_limits
+    from lib.limits import state_limits
     real = home is None
     home = home or failure_log.home()
     cap = (state_limits() if limits is None else limits)["stateLogBytes"]

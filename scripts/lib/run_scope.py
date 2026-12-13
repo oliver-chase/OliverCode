@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
 
-from lib import process_table, run_lock
+from lib import failure_log, process_table, run_lock
 from lib.cli import MIN_PYTHON, python_version
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
@@ -129,8 +129,7 @@ def remove(path: Path | str) -> None:
     try:
         shutil.rmtree(folder)
     except OSError as exc:
-        from lib import agent_loop, failure_log  # local import: agent_loop imports this module
-        agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
+        failure_log.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
 
 
 def user_temp() -> str:

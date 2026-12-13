@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, maintain_state, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain, maintain_state, run_lock, storage  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -1402,7 +1402,7 @@ class BuilderCount(FakeMachine):
     def test_capacity_grows_the_limit_back_with_no_validation_waiting(self):
         """A limit a builder wait dropped hours ago steps back up with no validation waiting."""
         self.level = 2
-        with mock.patch.object(agent_loop, "setting", side_effect={"maxBuilders": 2}.get), \
+        with mock.patch.object(limits, "setting", side_effect={"maxBuilders": 2}.get), \
                 mock.patch.object(drain_io.run_lock, "building_elsewhere", return_value=1):
             agent_loop._tune(None)  # memory pressure takes the pinned 2 to 1
             self.assertEqual(1, agent_loop.builders())

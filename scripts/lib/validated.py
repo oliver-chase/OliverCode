@@ -136,8 +136,7 @@ def check(root: Path, sha: str) -> int:
 
 
 def _merge_base(root: Path) -> str:  # the merge base of HEAD and the story's start branch on origin, or '' when there is none
-    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
-    return gitfiles.out(root, "merge-base", "HEAD", f"refs/remotes/origin/{agent_loop.default_branch(root)}").strip()
+    return gitfiles.out(root, "merge-base", "HEAD", f"refs/remotes/origin/{gitfiles.default_branch(root)}").strip()
 
 
 def scan_base(root: Path) -> str:

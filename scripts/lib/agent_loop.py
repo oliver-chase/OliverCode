@@ -22,11 +22,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import cmd_owner, failure_log, gitfiles, model, policy, process_table, repo_state, run_scope, smoke_runner, standard, usage_sessions, validated
+from lib import cmd_owner, failure_log, gitfiles, limits, model, process_table, run_scope, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # the one JSON line reader, re-exported for cmd_status and report_days
-from lib import health_checks
-from lib import local_config
+from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # re-exported: the loop's callers read the run log through it
+from lib.gitfiles import default_branch, is_engine_repo, origin_of  # re-exported for the same callers
+from lib.limits import LIMITS, ceiling, is_fixed, limit, limit_note, pin_of
 from lib.local_config import OC_ROOT, setting
+from lib.policy import validation_command
 from lib.validate_gates import PROGRESS
 
 # what the CLI says when the account's allowance is spent. A limit is named by its kind, so a full context never matches.
@@ -93,70 +95,6 @@ NO_VALIDATION_FIX = "add scripts/validate.sh, or an npm validate or check script
 NO_VALIDATION = f"The repo has no validation command to run. Fix: {NO_VALIDATION_FIX}"
 
 
-def _kind_validation_default(root: Path) -> list[str] | None:
-    """The validation command a repo's declared kind runs when the repo names none of its own: for "skills" with a
-    skills folder, the structure check (dangling references, the description word cap, the portability scan) over
-    it, the closest match since no exact skill-name-length check exists anywhere in the codebase to run; for
-    "files" with an installed hook, the repo's own secrets, PII and owner-identifier gates, through
-    `.githooks/pre-commit` run over the whole tree. None for "code" (unchanged) or when that prerequisite is missing."""
-    kind = policy.repo_kind(policy.load(root))
-    if kind == "skills" and (root / "skills").is_dir():
-        return [sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "check_skill_structure.py"), "--baseline", str(root)]
-    if kind == "files" and (root / ".githooks" / "pre-commit").is_file():
-        return ["bash", "-c", "OLIVERCODE_SCAN_TREE=1 bash .githooks/pre-commit"]
-    return None
-
-
-def validation_command(cwd: str | Path) -> list[str] | None:
-    """The repo's own validation command, or None when it has none this loop can run: scripts/validate.sh, then an
-    `npm run NAME` that CLAUDE.md names and package.json defines, then an npm validate or check script, then the
-    repo's declared kind's default (_kind_validation_default), which a repo's own command always overrides."""
-    root = Path(cwd)
-    if (root / "scripts" / "validate.sh").is_file():
-        return ["bash", "scripts/validate.sh"]
-    try:
-        scripts = json.loads((root / "package.json").read_text(encoding="utf-8")).get("scripts", {})
-    except (OSError, ValueError, AttributeError):
-        scripts = None
-    if scripts is not None:
-        try:
-            text = (root / "CLAUDE.md").read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            text = ""
-        for name in [*re.findall(r"npm run ([\w:.-]+)", text), "validate", "check"]:
-            if name in scripts:
-                return ["npm", "run", name]
-    return _kind_validation_default(root)
-
-
-def origin_of(path: str | Path) -> str:
-    """'owner/name' of a checkout's origin remote, lower-cased, or '' when it has none."""
-    return (repo_state.origin(path, timeout=30, any_host=True) or "").lower()  # 30s: a timeout here fails open on is_engine_repo's engineBranch check
-
-
-def is_engine_repo(path: str | Path) -> bool:
-    """True when `path` is any checkout of the repository OliverCode runs from."""
-    found = origin_of(path)
-    return bool(found) and found == origin_of(OC_ROOT)
-
-
-def default_branch(cwd: str | Path) -> str:
-    """The branch a story starts from and lands on: the owner's engineBranch for an OliverCode checkout, else origin/HEAD, else the first of
-    main, master and develop that origin holds, else main."""
-    if (engine := setting("engineBranch")) and is_engine_repo(cwd):
-        return engine
-    try:
-        ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=30)
-        if ran.returncode == 0 and ran.stdout.strip():
-            return ran.stdout.strip().removeprefix("origin/")
-        for name in ("main", "master", "develop"):
-            if subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}"], capture_output=True, timeout=30).returncode == 0:
-                return name
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "main"
-
-
 TIMED_OUT = 124  # the exit validate_gates.py gives when a run passes its time budget, and the code a runner timeout gets here
 # smoke_runner's lines for the test processes it holds, and for the tests it ran
 PROCESSES = re.compile(r"^\s*Test processes at once: (\d+), set by (.+)$", re.M)
@@ -170,63 +108,6 @@ HOLD_KEY = "validation-hold"
 GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn count rises by one
 
 
-LIMITS = ("validationTurns", "maxBuilders")  # the two limits that size themselves to the room
-
-
-def pin_of(name: str) -> int | None:
-    """The owner's pinned number for a limit: a whole number from 1. Else None."""
-    saved = setting(name)
-    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
-
-
-def is_fixed(name: str) -> bool:
-    """True when the owner pinned the limit and listed it in fixedLimits."""
-    fixed = setting("fixedLimits")
-    return pin_of(name) is not None and isinstance(fixed, list) and name in fixed
-
-
-def default_turns() -> int:
-    """The ceiling for validations at once: the smaller of the cores divided by 3
-    and the GB divided by 5, each rounded down, at least 1. A 10 core 16 GB Mac
-    gets 3, and the load, memory pressure and GitHub budget lower it below that."""
-    try:
-        gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
-    except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
-        gb = 0
-    return max(1, min((os.cpu_count() or 1) // 3, gb // 5))
-
-
-def _state_file() -> Path:
-    return failure_log.home() / "limits.json"
-
-
-def _start(name: str) -> int:
-    """Where a limit begins: the pin, else 1 turn or the builder rule for this computer."""
-    return pin_of(name) or (1 if name == "validationTurns" else local_config.max_builders())
-
-
-def ceiling(name: str) -> int:
-    """How far a limit may rise. Validations: default_turns(), or a saved maxBuilders
-    when that is lower. Builders: the cores and memory rule, never below the start."""
-    if name == "maxBuilders":
-        return max(_start(name), local_config.default_builders())
-    saved = setting("maxBuilders")
-    if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1:
-        return default_turns()
-    return min(default_turns(), saved)
-
-
-def limit(name: str) -> int:
-    """The number a limit has now: a fixed pin as it stands, else the level the waits
-    moved it to from its start, at least 1 and no higher than its ceiling or its pin."""
-    start = _start(name)
-    if is_fixed(name):
-        return start
-    row = failure_log.read_json(_state_file()).get(name)
-    seen = isinstance(row, dict) and row.get("start") == start and isinstance(row.get("level"), int)
-    return max(1, min(row["level"] if seen else start, max(ceiling(name), start)))
-
-
 def turns() -> int:
     """How many validations this computer runs at once."""
     return limit("validationTurns")
@@ -235,20 +116,6 @@ def turns() -> int:
 def builders() -> int:
     """How many builders the drain holds at once on this computer."""
     return limit("maxBuilders")
-
-
-def limit_note(name: str) -> str:
-    """One sentence for a pinned limit that a run adjusted or the owner fixed: the pin,
-    the number used, why and how to fix it. '' otherwise."""
-    pin, used = pin_of(name), limit(name)
-    if pin is None or (used == pin and not is_fixed(name)):
-        return ""
-    if is_fixed(name):
-        return f"{name} is pinned at {pin} and fixed, so {pin} is used."
-    why = (failure_log.read_json(_state_file()).get(name) or {}).get("why") or "the room"
-    return (f"{name} is pinned at {pin} and {used} is used this run because of {why}; "
-            f'the saved setting is unchanged. To keep {pin}, add "{name}" to fixedLimits '
-            "in olivercode.local.json.")
 
 
 def _tune(calm, say=print):
@@ -285,7 +152,7 @@ def _tune(calm, say=print):
         calm = "hard" if hard or calm == "hard" else False
         if spent and drop:
             say("Not raised: the GitHub budget has under half its points left.", flush=True)
-    state = failure_log.read_json(_state_file())
+    state = failure_log.read_json(limits.state_file())
     for name in LIMITS:
         if is_fixed(name):
             continue
@@ -294,10 +161,10 @@ def _tune(calm, say=print):
             level, reason = level + 1, "the machine having room"
         elif drop and (why != loaded or level > (pin_of(name) or 1)):
             level, reason = level - 1, why
-        state[name] = {"start": _start(name), "level": max(1, level), "why": reason}
+        state[name] = {"start": limits.start_of(name), "level": max(1, level), "why": reason}
     with contextlib.suppress(OSError):
-        _state_file().parent.mkdir(parents=True, exist_ok=True)
-        _state_file().write_text(json.dumps(state))
+        limits.state_file().parent.mkdir(parents=True, exist_ok=True)
+        limits.state_file().write_text(json.dumps(state))
     return calm
 
 
@@ -840,52 +707,6 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     return {"verdict": "none", "text": failure, **limit}
 
 
-LOG_CAP = health_checks.state_limits()["stateLogBytes"]  # bytes a log grows to before it rolls
-
-
-# the run log keeps more raw rows, since what it replaces is saved by day before maintain trims it
-RUN_LOG_CAP = LOG_CAP * 32
-
-
-def roll(path: Path, keep: bool = False) -> None:
-    """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live
-    log. With `keep`, for the run log, the cap is RUN_LOG_CAP and the backup it replaces moves to
-    `backups/<name>.<time>`, where maintain saves its days before it trims them. A log that cannot
-    be moved is left as it is."""
-    try:
-        if path.stat().st_size <= (RUN_LOG_CAP if keep else LOG_CAP):
-            return
-        backup = path.with_name(path.name + ".1")
-        if not keep:
-            os.replace(path, backup)
-            return
-        with failure_log.locked(path):  # two writers that roll at once would lose a backup
-            if path.stat().st_size <= RUN_LOG_CAP:
-                return
-            if backup.exists():
-                (path.parent / "backups").mkdir(exist_ok=True)
-                os.replace(backup, path.parent / "backups" / f"{path.name}.{time.time_ns()}")
-            os.replace(path, backup)
-    except OSError:
-        pass
-
-
-def run_log_lines() -> list[str]:
-    """The run log's lines, oldest first: its backup `run-log.jsonl.1` before the live log, so a roll never hides history. A part that cannot be read is skipped."""
-    lines = []
-    for path in (failure_log.home() / "run-log.jsonl.1", failure_log.home() / "run-log.jsonl"):
-        try:
-            lines += path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            pass
-    return lines
-
-
-def run_log_rows() -> list[dict]:
-    """The run log's JSON object rows, oldest first."""
-    return list(json_objects(run_log_lines()))
-
-
 def logged_spend(story: str, slug: str) -> float:
     """Dollars the run log's cost rows hold for a story of repo `slug`, reader reviews included, so its spend toward BACKSTOP survives a new drain.
     shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is not read; upgrade when a story is capped by either."""
@@ -894,24 +715,6 @@ def logged_spend(story: str, slug: str) -> float:
         if row.get("story") in (story, f"{story}-review") and row.get("slug", slug) == slug and not row.get("reader_failed"):  # as in SPEND
             total += float(row.get("cost_usd") or 0)
     return total
-
-
-@functools.lru_cache(maxsize=None)
-def engine_commit() -> str:
-    """The commit of the OliverCode checkout this process runs, read once so a checkout that moves under a long drain never renames its code. '' when git cannot say."""
-    return gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=10).strip()
-
-
-def append_run_log(row: dict) -> None:
-    """Append one JSON row to the run log with the commit that wrote it, unless the row names its
-    own, rolling the log first. A log that cannot be written never stops a loop."""
-    try:
-        path = failure_log.home() / "run-log.jsonl"
-        roll(path, keep=True)
-        line = json.dumps({"commit": engine_commit(), **row})
-        failure_log.append_private(path, line + "\n")
-    except OSError:
-        pass
 
 
 def log_review(story: str, verdict: str, text: str, **extra) -> None:

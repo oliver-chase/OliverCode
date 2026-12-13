@@ -49,8 +49,7 @@ GATE_SOURCES = (".githooks", "core/hooks", "scripts/build-hooks.py", "core/templ
 
 def install_base(path: Path) -> str:
     """The ref the install's branch lands on, such as origin/staging, never a literal main."""
-    from lib import agent_loop
-    return f"origin/{agent_loop.default_branch(path)}"
+    return f"origin/{gitfiles.default_branch(path)}"
 
 
 def stale_hook(path: Path, base: str | None = None) -> str:
@@ -264,7 +263,7 @@ def _branches_gap(repo: Path) -> Gap | None:
 
 def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     """One Gap for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
-    from lib import agent_loop, policy
+    from lib import policy
 
     gaps = []
     quoted = shlex.quote(str(repo))
@@ -283,7 +282,7 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
         patterns = " ".join(shlex.quote(pattern) for pattern in lacking)
         gaps.append(Gap("ignore", f"git does not ignore {', '.join(missing)}",
                         f"printf '%s\\n' '' {patterns} >> {shlex.quote(str(repo / '.gitignore'))}", (".gitignore",), lacking))
-    command = agent_loop.validation_command(repo)
+    command = policy.validation_command(repo)
     claude = repo / "CLAUDE.md"
     if command is None:
         gaps.append(Gap("validation", "it has no validation command", bootstrap, ("scripts/validate.sh",)))

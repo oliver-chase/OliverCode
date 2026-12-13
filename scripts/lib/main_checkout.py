@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, update_state
+from lib import gitfiles, update_state
 from lib.local_config import OC_ROOT, private_repos
 from lib import gitfiles
 
@@ -74,7 +74,7 @@ def reason(data: dict) -> str:
                 continue
             from lib import placement
             worktree = placement.config().worktrees / f"{root.name}-N"
-            base = f"origin/{agent_loop.default_branch(root)}"
+            base = f"origin/{gitfiles.default_branch(root)}"
             return (f"Refused: {root.name}'s main checkout holds only landed work. "
                     f"Run `git worktree add -b story/N {worktree} {base}` to work in a worktree, "
                     f"then `olivercode land WORKTREE STORY` to put the commit on {base}.")
@@ -85,7 +85,7 @@ def ahead_refusal(root: Path) -> str:
     """The commits a checkout holds that origin/main lacks, each with its author, and the one command that moves them to a branch;
     empty when it holds none. The SessionStart check, `olivercode health`, `update` and `complete_story` all say this (#785)."""
     head = gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=30).stdout or ""
-    if head.strip() != agent_loop.default_branch(root):  # a story branch is ahead by design
+    if head.strip() != gitfiles.default_branch(root):  # a story branch is ahead by design
         return ""
     commits = update_state.ahead_commits(root)
     if not commits:
@@ -131,7 +131,7 @@ def stale_refusal(root: Path) -> str:
     A diverged checkout is named by ahead_refusal."""
     if (root / ".git").is_file():  # a story worktree sits off main by design and is never the installed checkout
         return ""
-    branch = agent_loop.default_branch(root)  # the install's own branch: staging for an engineBranch owner (#2599)
+    branch = gitfiles.default_branch(root)  # the install's own branch: staging for an engineBranch owner (#2599)
     behind, state = main_checkout_lag(root, branch=branch)
     if not behind or state in ("clean", "unknown", "diverged"):
         return ""

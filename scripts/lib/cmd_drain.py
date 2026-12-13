@@ -19,7 +19,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, failure_log, slowdowns
-from lib import gh_budget, intake, run_lock, run_scope, storage
+from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
                              limit_stop, past_end, put_back, restart_hold, work_story)
@@ -628,7 +628,7 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
     if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself
         say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
     if not run_lock.building_elsewhere(slug):  # another repo's live run keeps its levels
-        agent_loop._state_file().unlink(missing_ok=True)  # this run starts from the pins
+        limits.state_file().unlink(missing_ok=True)  # this run starts from the pins
     return True
 
 

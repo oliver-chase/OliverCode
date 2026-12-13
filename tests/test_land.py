@@ -717,6 +717,7 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
         stale = placement.Worktree(self.wt, "story/9", False, False, self.main)
         def clean(held):
             with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
+                    mock.patch.object(agent_loop, "default_branch", return_value="staging"), mock.patch("lib.gitfiles.default_branch", return_value="staging"), \
                     mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
                     mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(cmd_land, "prepare_worktree", return_value=[]), \
                     mock.patch.object(placement, "held_reason", return_value=held):

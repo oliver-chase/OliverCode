@@ -81,7 +81,7 @@ class TestMainCheckout(Base):
             self.assertEqual("", refused(".claude-optimization/memory/state/current_state.md"))
             self.assertIn("git worktree add", refused(".claude-optimization/tracked.md"))
             self.assertIn("git worktree add", refused("a.txt"))
-            with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+            with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
                 self.assertIn("origin/staging", refused("a.txt"))
 
     def test_a_clean_checkout_reports_no_drift(self):
@@ -131,7 +131,7 @@ class TestMainCheckout(Base):
         git(work, "push", "-q", "origin", "main:staging")
         git(work, "checkout", "-q", "-B", "staging", "origin/staging")
         self._origin_moves_on(work)  # main moves on, staging does not
-        with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+        with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
             self.assertEqual("", main_checkout.stale_refusal(work))
             self.assertEqual("", main_checkout.ahead_refusal(work))  # on staging and level with it
             self.assertEqual([], maintain.check_main_checkout(False, work))  # no drift naming main

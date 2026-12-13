@@ -17,7 +17,7 @@ from pathlib import Path
 
 from lib import failure_log, gitfiles, placement, run_scope
 from lib.local_config import claude_dir as _claude_dir
-from lib.limits import read_limits
+from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
 from lib.local_config import OC_ROOT, design_file, setting, temporary
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
@@ -280,10 +280,10 @@ def _advise_validation_turns() -> list[Problem]:
     stayed under the core count, over half the points left) or was overloaded (the
     load stayed over the core count or under half the points left), and the number
     to set. An unpinned limit has no row."""
-    from lib import agent_loop, gh_budget  # noqa: PLC0415
+    from lib import gh_budget  # noqa: PLC0415
     day = time.time() - 7 * 86400
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(day))
-    rows = [r for r in agent_loop.run_log_rows()
+    rows = [r for r in failure_log.run_log_rows()
             if r.get("check") == "validation" and str(r.get("at", "")) >= since]
     loads = [r["load"] for r in rows if isinstance(r.get("load"), (int, float))]
     cores = os.cpu_count() or 1
@@ -294,19 +294,19 @@ def _advise_validation_turns() -> list[Problem]:
     spent = left is not None and left < 0.5
     roomy = bool(loads) and max(loads) < cores and left is not None and left > 0.5
     found = []
-    for name in agent_loop.LIMITS:
-        pin = agent_loop.pin_of(name)
+    for name in LIMITS:
+        pin = pin_of(name)
         head = f"{name} is pinned at {pin} and fixed, and the machine"
         if pin is None:
             continue
-        if not agent_loop.is_fixed(name):
-            if note := agent_loop.limit_note(name):
+        if not is_fixed(name):
+            if note := limit_note(name):
                 found.append(row("INFO", note))
         elif pin > 1 and (over or spent):
             why = (f"the load stayed above {cores} cores" if over
                    else f"GitHub has {left:.0%} of this hour's points left")
             found.append(row("INFO", f"{head} was overloaded: {why}; set it to {pin - 1}"))
-        elif waited >= 1200 and roomy and pin < agent_loop.ceiling(name):
+        elif waited >= 1200 and roomy and pin < ceiling(name):
             found.append(row("INFO", f"{head} had room for more: validations waited {waited // 60} minutes "
                                      f"in 7 days and the load stayed under {cores} cores; set it to {pin + 1}"))
     return found
@@ -377,16 +377,9 @@ def _check_undeclared_kind(repos: list[tuple[str, Path]]) -> list[Problem]:
     return found or [row("OK", "every repo checked names a kind or looks like code")]
 
 
-STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 TEMP_LINE = "temp folder "  # each temp folder line starts with it, so maintain can tell its warnings from the others (#1638)
-
-
-def state_limits(root: Path | None = None) -> dict:
-    """The state folder's ceilings in docs/LIMITS.json (#997). A key the file lacks reads as None, which switches its check off."""
-    data = read_limits(root or OC_ROOT)
-    return {key: data.get(key) for key in STATE_KEYS}
 
 
 def folder_bytes(home: Path) -> int:

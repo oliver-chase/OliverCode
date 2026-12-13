@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
-from lib import agent_loop, cmd_status, drain_io, drain_story, health_machine, model, settle_stopped, slowdowns  # noqa: E402
+from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, health_machine, limits, model, settle_stopped, slowdowns  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -270,12 +270,12 @@ class TestTurnCount(unittest.TestCase):
         for cores, gb, expected in rows:
             with self.subTest(cores=cores, gb=gb), mock.patch.object(agent_loop.os, "cpu_count", return_value=cores), \
                     mock.patch.object(agent_loop.os, "sysconf", side_effect={"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": gb * 2**18}.get):
-                self.assertEqual(expected, agent_loop.default_turns())
+                self.assertEqual(expected, limits.default_turns())
         with mock.patch.object(agent_loop.os, "cpu_count", return_value=64), mock.patch.object(agent_loop.os, "sysconf", side_effect=OSError):
-            self.assertEqual(1, agent_loop.default_turns())
+            self.assertEqual(1, limits.default_turns())
             pins = ((3, 3), (1, 1), (4, 4), (0, 1), (6, 6), (True, 1), ("3", 1), (None, 1))
             for pinned, expected in pins:  # a value that does not fit is unset
-                with self.subTest(pinned=pinned), mock.patch.object(agent_loop, "setting", return_value=pinned):
+                with self.subTest(pinned=pinned), mock.patch.object(limits, "setting", return_value=pinned):
                     self.assertEqual(expected, agent_loop.turns())
 
 
@@ -286,13 +286,13 @@ class TestTurnGrowth(unittest.TestCase):
     def test_the_level_grows_with_room_stops_at_the_ceiling_and_drops_on_load(self):
         home = temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
-        self.enterContext(mock.patch.object(agent_loop, "setting", side_effect={"maxBuilders": 3}.get))
-        self.enterContext(mock.patch.object(agent_loop, "default_turns", return_value=4))
+        self.enterContext(mock.patch.object(limits, "setting", side_effect={"maxBuilders": 3}.get))
+        self.enterContext(mock.patch.object(limits, "default_turns", return_value=4))
         load, pressure, clock = mock.Mock(return_value=(1.0, 0, 0)), mock.Mock(return_value=(1, "", 0)), mock.Mock(return_value=1000.0)
         for target, name, value in ((agent_loop.os, "getloadavg", load), (agent_loop.os, "cpu_count", mock.Mock(return_value=8)),
                                     (health_machine, "memory_pressure", pressure), (agent_loop.time, "monotonic", clock)):
             self.enterContext(mock.patch.object(target, name, value))
-        self.enterContext(mock.patch.object(agent_loop.local_config, "default_builders",
+        self.enterContext(mock.patch.object(limits.local_config, "default_builders",
                                             return_value=12))
         chrome = [("Chrome", 900.0, False)]
         busy = self.enterContext(mock.patch.object(agent_loop, "processes", return_value=chrome))
@@ -334,7 +334,7 @@ class TestTurnGrowth(unittest.TestCase):
         agent_loop._tune(False)
         self.assertEqual((1, 2), (agent_loop.turns(), agent_loop.builders()))  # under the pin
         fixed = {"maxBuilders": 3, "fixedLimits": ["maxBuilders"]}  # used as it stands
-        agent_loop.setting.side_effect = fixed.get
+        limits.setting.side_effect = fixed.get
         self.assertEqual(3, agent_loop.builders())
 
 
@@ -624,7 +624,7 @@ class TestRunLogHistory(unittest.TestCase):
         self.log, self.backup = self.home / "run-log.jsonl", self.home / "run-log.jsonl.1"
 
     def full(self, name):
-        return json.dumps({"story": name, "pad": "x" * agent_loop.RUN_LOG_CAP}) + "\n"
+        return json.dumps({"story": name, "pad": "x" * failure_log.log_cap(True)}) + "\n"
 
     def test_the_first_roll_moves_the_full_log_to_its_backup(self):
         self.log.write_text(self.full("first"))
@@ -640,10 +640,10 @@ class TestRunLogHistory(unittest.TestCase):
 
     def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
         log = self.home / "drain-x.log"
-        log.write_text("n" * (agent_loop.LOG_CAP + 1))
+        log.write_text("n" * (failure_log.log_cap() + 1))
         log.with_name("drain-x.log.1").write_text("old")
         agent_loop.roll(log)
-        self.assertEqual("n" * (agent_loop.LOG_CAP + 1), log.with_name("drain-x.log.1").read_text())
+        self.assertEqual("n" * (failure_log.log_cap() + 1), log.with_name("drain-x.log.1").read_text())
         self.assertFalse(log.exists())
         self.assertFalse((self.home / "backups").exists())
 

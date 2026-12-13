@@ -170,7 +170,7 @@ class TestFit(unittest.TestCase):
         _commit(seed, ["scripts/lib/cmd_headsdown.py"], "staging")
         git(seed, "push", "-q", str(origin), "staging")
         engine = lambda key, *a, **k: "staging" if key == "engineBranch" else None
-        with mock.patch.object(intake.agent_loop, "setting", engine), mock.patch.object(intake.agent_loop, "is_engine_repo", return_value=True):
+        with mock.patch("lib.local_config.setting", engine), mock.patch("lib.gitfiles.is_engine_repo", return_value=True):
             _, lines = intake.fit("Files area: scripts/lib/cmd_headsdown.py, nope.py\n", "New", {}, clone)
         self.assertEqual(1, len(lines))
         self.assertIn("names nope.py", lines[0])
