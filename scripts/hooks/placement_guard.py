@@ -22,9 +22,11 @@ def reason(command: str, cwd: Path, request: Callable[[], str] = lambda: "") -> 
     try:
         for words in policy.lex(policy.read_line(command, bodies=True)):
             words = policy.unwrap(words)[1]  # the command that runs, so `echo git clone x` names no clone
-            why = (placement_gate.violation(words, cwd) if words[:1] == ["git"] else "") or (
-                placement_gate.repo_create_violation(words, cwd) if words[:1] == ["gh"] else "")
-            why = why or placement_gate.scratch_violation(words, cwd, request=request)
+            here = cwd  # the folder this command runs in; a later one runs where `cd` moved
+            cwd = Path(policy.after_cd(str(cwd), *policy.head(words)))
+            why = (placement_gate.violation(words, here) if words[:1] == ["git"] else "") or (
+                placement_gate.repo_create_violation(words, here) if words[:1] == ["gh"] else "")
+            why = why or placement_gate.scratch_violation(words, here, request=request)
             if why:
                 return why
     except ValueError:

@@ -38,6 +38,7 @@ def _shell_writes(command: str, cwd: Path) -> list[Path]:
         for words in policy.write_segments(command):
             name, rest = policy.head(words)
             found += [cwd / Path(t).expanduser() for t in policy._write_targets(name, rest) if t and not t.startswith("&")]
+            cwd = Path(policy.after_cd(str(cwd), name, rest))  # a later write lands where the `cd` moved
     except ValueError:
         return []
     return [t for t in found if not str(t).startswith("/dev/")]
@@ -59,7 +60,7 @@ def reason(data: dict) -> str:
     if path and data.get("tool_name") in EDIT_TOOLS:
         wheres = [(Path(path).parent if Path(path).is_absolute() else cwd, path)]
     elif command:
-        wheres = [(w, "") for w, *_ in commit_guard._commits(command, cwd)] + [(t.parent, str(t)) for t in _shell_writes(command, cwd)]
+        wheres = [(w, "") for w, *_ in commit_guard._commits(command, cwd)] + [(t if t.is_dir() else t.parent, str(t)) for t in _shell_writes(command, cwd)]
         if not wheres:
             return ""
     else:

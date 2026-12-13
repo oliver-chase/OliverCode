@@ -239,7 +239,12 @@ def write_segments(command: str, depth: int = 0):
     for words in found:
         rest = unwrap(words)[1]
         # A line that starts with its redirect gets `:` as its command, so the target is not read as the command's name.
-        yield [":", *rest] if rest and REDIRECT.match(rest[0]) else words
+        words = [":", *rest] if rest and REDIRECT.match(rest[0]) else words
+        yield words
+        name, args = _head(words)
+        script = " ".join(args) if name == "eval" else _c_script(args) if name in SHELLS else None
+        if script is not None and depth < 2:  # `eval` and `bash -c` run their string as a command line
+            yield from write_segments(script, depth + 1)
 
 
 def _head(words: list[str]) -> tuple[str, list[str]]:
@@ -443,15 +448,20 @@ def _moved(here: str, target: str) -> str:
     return os.path.normpath(os.path.join(here, os.path.expanduser(os.path.expandvars(target))))
 
 
+def after_cd(here: str, name: str, rest: list[str]) -> str:
+    """The folder later commands run in: `cd` and `pushd` move it, and `cd -` or any other command leaves it."""
+    if name in ("cd", "pushd") and rest != ["-"]:
+        return _moved(here, next((w for w in rest if not w.startswith("-")), "~"))
+    return here
+
+
 def commands_by_folder(command: str, here: str = "."):
     """(folder, environment assignments, command name, words after it) for each simple command, with the folder it runs in:
     each `cd` and `pushd` moves the folders after it, and `git -C DIR` moves its own command.
     shortcut: a `cd` inside a subshell or a branch stays in force for the rest of the line, which only refuses more, and a folder held in a variable is not followed; upgrade when a refusal of a legitimate line shows it."""
     for _, env, name, rest in commands_with_env(command):
-        folder = here
-        if name in ("cd", "pushd") and rest != ["-"]:
-            here = folder = _moved(here, next((w for w in rest if not w.startswith("-")), "~"))
-        elif name == "git":
+        folder = here = after_cd(here, name, rest)
+        if name == "git":
             words = iter(rest)
             for w in words:
                 if w == "-C":

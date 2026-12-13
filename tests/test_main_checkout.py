@@ -32,10 +32,13 @@ class TestMainCheckout(Base):
                             "bash <<EOF\necho\ntee a.txt\nEOF",
                             "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF",
                             "echo ok # <<EOF\necho hi > a.txt\nEOF",
-                            "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB"):
+                            "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB",
+                            f"cd /tmp; cd {work}; echo hi > a.txt", "cd sub 2>/dev/null; cd ..; touch b",
+                            "bash -c 'echo hi > a.txt'", 'sh -c "touch b.txt"', "eval 'echo hi > a.txt'", "rm -rf ."):
                 self.assertIn("git worktree add", why(command), command)
             for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr",
-                            'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF"):
+                            'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF",
+                            "cd /tmp && echo hi > a.txt", "bash -c 'echo hi > /tmp/a.txt'"):
                 self.assertEqual("", why(command), command)
 
     def test_an_edit_or_commit_in_a_fleet_main_checkout_is_refused_and_names_the_fix(self):
@@ -50,6 +53,14 @@ class TestMainCheckout(Base):
             self.assertEqual("", main_checkout.reason({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(work)}))
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[]):
             self.assertEqual("", main_checkout.reason(edit))
+
+    def test_a_private_repo_and_a_notebook_edit_in_its_main_checkout_are_refused(self):
+        work = self.repo()
+        with mock.patch.object(main_checkout, "OC_ROOT", self.root), mock.patch.object(main_checkout, "private_repos", return_value={"work": work}):
+            for data in ({"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}},
+                         {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": str(work / "n.ipynb")}},
+                         {"tool_name": "Bash", "tool_input": {"command": "git commit -am x"}}):
+                self.assertIn("git worktree add", main_checkout.reason({**data, "cwd": str(work)}), data)
 
     def test_reason_loads_its_helpers_with_only_scripts_on_the_path(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from lib import main_checkout; "

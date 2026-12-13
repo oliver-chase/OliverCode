@@ -168,9 +168,15 @@
 ],
 "xargs touch < a.txt": [],
 "find . -name x -exec touch {} \\;": [],
-"bash -c 'echo hi > a.txt'": [],
-"sh -c \"touch b.txt\"": [],
-"eval 'echo hi > a.txt'": [],
+"bash -c 'echo hi > a.txt'": [
+"deny"
+],
+"sh -c \"touch b.txt\"": [
+"deny"
+],
+"eval 'echo hi > a.txt'": [
+"deny"
+],
 "bash <<EOF\necho\ntee a.txt\nEOF": [
 "deny"
 ],
@@ -327,6 +333,7 @@
 "deny"
 ],
 "rm -rf .": [
+"deny",
 "deny"
 ],
 "rm -rf /": [
@@ -466,15 +473,9 @@
 "cd sub; echo hi > a.txt": [
 "deny"
 ],
-"cd /tmp; echo hi > a.txt": [
-"deny"
-],
-"cd /tmp && echo hi > a.txt": [
-"deny"
-],
-"pushd /tmp; touch b": [
-"deny"
-],
+"cd /tmp; echo hi > a.txt": [],
+"cd /tmp && echo hi > a.txt": [],
+"pushd /tmp; touch b": [],
 "echo hi | tee /tmp/x.txt": [],
 "echo hi > /tmp/x.txt": []
 }
