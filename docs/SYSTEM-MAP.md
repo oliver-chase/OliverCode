@@ -109,3 +109,44 @@ Source: the `baseline` of `docs/LAYERS.json`, read by `scripts/lib/layer_check.p
 | 9 Command modules used by upkeep | maintain → cmd_health | check_health | Call `command_health` through the command table in cli.py, or move the health run to health_report.py |
 | 9 Command modules used by upkeep | maintain → cmd_install | check_links, check_retired_jobs | Import `RULE_LINKS`, `REMOVED_JOBS` and `command_install` from launchd.py (moved in stage 3) |
 | 9 Command modules used by upkeep | maintain_state → cmd_install | check_state | Import `REMOVED_JOBS` from launchd.py |
+
+## GitHub calls
+
+Source: a search of every `.py` and `.sh` file for a `gh` command run, tests left out. 20 modules run `gh` themselves, one row each below, then the modules that reach it through a wrapper. Names are in scripts/lib unless a folder is given. Each stage is one story at size M or below. Stages 1 to 5 are filed from this table when #3025 closes, by the backlog filing step per "The backlog" in docs/RULES.md, not by this change or by stage 1.
+
+**The door** is `gh_budget.py`, which already holds the cap, the hold, the queue and the report. It gains `run(args, lane, refuse, timeout, input)`, the one `subprocess.run` of `gh`: it counts the call, refuses it while a hold is on, records a write in its lane, and turns a timeout or a missing gh into a failed result. `log_action.gh` and its timeout move into it, and every row below calls it. Shell files call `olivercode gh-limit run -- gh ...`, which runs the same function. `gh_budget` imports `cmd_owner` upward (stage 5 of the upward imports above), so stage 1 waits on that row or moves the queue first.
+
+**The check** is `direct_gh_calls` in `quality_checks.py`, run by `validate_gates.py`. It refuses a `.py` file outside gh_budget.py that puts `"gh"` first in a `subprocess` call, and a `.sh` file that runs `gh` with no `gh-limit run`. Its baseline lists the files below, and each stage removes its own, as `layer_check.py` does. One row in `tests/test_validate_checks.py` proves a new direct call is refused. `scripts/first_run_check.sh` stays on the list for good: it runs `gh` as a new user in a new HOME to test the real tool.
+
+| Stage | Module | Function | Change | Test |
+|---|---|---|---|---|
+| 1 Door and check | gh_budget | `_rate_fields`, `_run_gh` | Both call `run`; `_rate_fields` is free, so it passes no lane | tests/test_gh_budget.py |
+| 1 Door and check | skills/backlog/scripts/log_action | `gh`, `gh_api` | `gh` becomes `gh_budget.run`; `gh_api` keeps its first-write rule and calls it | skills/backlog/scripts/test_log_action.py |
+| 1 Door and check | cmd_repo | `gh-limit` command | Add `run -- gh ...` | tests/test_gh_budget.py |
+| 1 Door and check | quality_checks, validate_gates | new `direct_gh_calls` | The check and its baseline | tests/test_validate_checks.py |
+| 2 Backlog scripts | skills/backlog/scripts/batch_project | `run_gh` | Call `gh_budget.run` with its 120 seconds | skills/backlog/scripts/test_batch_project.py |
+| 2 Backlog scripts | skills/backlog/scripts/check_board_hygiene | `run_gh_soft` | Call `gh_budget.run` | skills/backlog/scripts/test_board_hygiene.py |
+| 2 Backlog scripts | skills/backlog/scripts/check_kanban_baseline | `read_fields_from_gh` | Call `gh_budget.run`; its `points_refusal` check moves into `run` | skills/backlog/scripts/test_kanban_baseline.py |
+| 2 Backlog scripts | skills/backlog/scripts/complete_story | `main`, `log_landed_builder` | Import `gh_api` from log_action as now; no direct call, so the row is the check | skills/backlog/scripts/test_complete_story.py |
+| 3 Board and queue wrappers | board_api | `default_runner` | Call `gh_budget.run` and keep the (code, out, err) shape | tests/test_backlog_setup.py |
+| 3 Board and queue wrappers | backlog_setup | `_process`, `Api` | No direct call; runs through board_api | tests/test_backlog_setup.py |
+| 3 Board and queue wrappers | health_standards | `_github_gaps` | No direct call; its reads use board_api and check_kanban_baseline | tests/test_health_checks.py |
+| 3 Board and queue wrappers | cmd_dispatch | `gh` | Call `gh_budget.run(refuse=True)` in place of `log_action.gh` | tests/test_dispatch.py |
+| 3 Board and queue wrappers | intake | `gh_api` | Call `gh_budget.run` | tests/test_intake.py |
+| 3 Board and queue wrappers | drain_io | `Io.gh`, `Io.api` | Default runner is `cmd_dispatch.gh`; no change after the row above | tests/test_drain_io.py |
+| 3 Board and queue wrappers | cmd_land | `_gh`, the `on-main` label | Goes through `intake.gh_api`; no change after the row above | tests/test_land.py |
+| 3 Board and queue wrappers | maintain, repo_repair | story filing | Go through `intake.gh_api`; no change after the row above | tests/test_maintain.py |
+| 4 One-shot reads | repo_state | `_gh` | Call `gh_budget.run` with 3 seconds | tests/test_remote_branches.py |
+| 4 One-shot reads | placement | the open-pull-request check | Call `gh_budget.run`; its `reserve_call` moves into `run` | tests/test_remote_branches.py |
+| 4 One-shot reads | cmd_repo | `repo_visibility` | Call `gh_budget.run` | tests/test_health_checks.py |
+| 4 One-shot reads | report_days | `_gh_count` | Call `gh_budget.run` | tests/test_status.py |
+| 4 One-shot reads | health_checks | the login read | Call `gh_budget.run` | tests/test_health_checks.py |
+| 4 One-shot reads | health_topology | `gh auth status` runner | Call `gh_budget.run`; it spends no points, so it takes no lane | tests/test_health_checks.py |
+| 4 One-shot reads | cli | `gh_problem` | Call `gh_budget.run`; `gh --version` is local | tests/test_launcher_commands.py |
+| 4 One-shot reads | scripts/hooks/status_hint | the done-story title read | Call `gh_budget.run` with its 2 seconds | tests/test_status_hint.py |
+| 5 Audit and shell | skills/audit/scripts/done_check | the epic reads | Call `gh_budget.run`, with the repo as its folder | skills/audit/scripts/test_done_check.py |
+| 5 Audit and shell | skills/audit/scripts/findings | `_gh` | Call `gh_budget.run`; findings.py is shared, so it imports the module by path as log_action does | skills/audit/scripts/test_findings.py |
+| 5 Audit and shell | core/hooks/gates/commit-msg.sh | the issue-exists read | Run `olivercode gh-limit run -- gh api ...` | tests/test_commit_msg.py |
+| 5 Audit and shell | core/hooks/gates/owner-identifiers.sh | the owner-type read | Run `olivercode gh-limit run -- gh api ...` | tests/test_owner_identifiers.py |
+| Left as is | scripts/first_run_check.sh | the whole script | Exempt in the check, for the reason above | scripts/first_run_check.sh itself |
+| Left as is | model | the git credential helper | Git runs `gh`, not OliverCode; git calls belong to #3002 | tests/test_model.py |
