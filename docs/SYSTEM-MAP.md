@@ -137,7 +137,7 @@ Source: `cmd_dispatch.py`, `cmd_drain.py`, `drain_io.py`, `drain_story.py`, `set
 | landing | Committed and queued; validation and the push run | The claim; `waiting` and `committed` in `drain`, a `queued` row |
 | close-waits | Landed, and GitHub's write limit holds the close | The claim; `state["waiting"]` in memory only |
 | closed | The change is on the default branch and the issue is closed | The issue, the card Done, a `landed` or `closed` row |
-| stopped | The run ended the story without landing it | A `stopped` row, the story comment, the card, `state["blocked"]` and `again`, `STOPPED_ENV` for a restarted drain |
+| stopped | The run ended the story without landing it | A `stopped` row, the story comment, the card, `state["stops"]` and `again`, `STOPPED_ENV` for a restarted drain |
 | settled | A reader judged a stopped story | `seen` and `judgements` in the run record, a `Judged` comment, the card |
 | owner-waits | Only the owner can decide | A line in `owner-queue.jsonl` under a `kind:slug#N` key |
 

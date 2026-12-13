@@ -14,10 +14,10 @@ class UsageLimitStop(DrainStubs):
     """#1677: a crash after another session met the usage limit restarts nothing and counts no failure."""
 
     def test_a_crash_after_another_session_met_the_limit_restarts_nothing_and_counts_no_failure(self):
-        io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "limited": [9]}
+        io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "stops": {9: story_state.Stop("usage-limit", "limit")}}
         io.save_work = lambda wt, n: self.fail("the story did not stop for itself")
         self.assertEqual((False, 10), drain_story.work_story(io, issue(1), st, mock.Mock()))
-        self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
+        self.assertEqual(([1], [1], [9]), (io.started, io.kept, list(st["stops"])))
         self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
 
 class DrainCase(Patched):
@@ -93,24 +93,32 @@ class StopMoves(unittest.TestCase):
         for reason in story_state.REASONS:
             for next, queued, card, released in (("owner", [mock.call(1, {"why": "w"})], "Backlog", [mock.call(1)]), ("reader", [], "Backlog", [mock.call(1)]),
                                                  ("limit", [], "Backlog", [mock.call(1)]), ("none", [], "Backlog", [mock.call(1)]), ("builder", [], "Backlog", [])):
-                io = mock.Mock(blocked=[], claimed_at={1: 0.0})
+                io = mock.Mock(stop_rows={}, claimed_at={1: 0.0})
                 self.assertFalse(story_state.move(story_state.Story(io, 1, "building"), "stopped", "the drain", reason, next, "why it stopped", owner={"why": "w"}), (reason, next))
                 self.assertEqual(([1], [mock.call(1, story_state.Stop(reason, next, "why it stopped"))], [mock.call(1, "why it stopped")], queued, [mock.call(1, {"status": card})], released),
-                                 (io.blocked, io.stopped.mock_calls, io.comment.mock_calls, io.queue_owner.mock_calls, io.set_card.mock_calls, io.release.mock_calls), (reason, next))
+                                 (list(io.stop_rows), io.stopped.mock_calls, io.comment.mock_calls, io.queue_owner.mock_calls, io.set_card.mock_calls, io.release.mock_calls), (reason, next))
                 story_state.move(story_state.Story(io, 1, "building"), "stopped", "the drain", reason, next, "again")
-                self.assertEqual([1], io.blocked)  # a story that stops twice counts once
+                self.assertEqual({1: story_state.Stop(reason, next, "again")}, io.stop_rows)  # a story that stops twice counts once
+
+    def test_limited_reads_usage_limit_stops_and_a_carried_one_is_blamed_not_limited(self):
+        stop, limit = story_state.Stop("crashed", "builder"), story_state.Stop("usage-limit", "limit")
+        state = {"stops": {1: stop, 2: limit, 3: limit}, "carried": {3: ""}}
+        self.assertEqual(([2], [1, 3]), (drain_story.limited(state), drain_story.blamed(state)))  # a restarted drain's stop is its own to retry
 
     def test_a_stop_names_a_reason_and_a_next_of_the_lists_and_writes_nothing_otherwise(self):
         for reason, next in (("Landing refused: x", "reader"), ("crashed", "someone")):
-            io = mock.Mock(blocked=[])
+            io = mock.Mock(stop_rows={})
             with self.assertRaises(ValueError):
                 story_state.move(story_state.Story(io, 1, "building"), "stopped", "the drain", reason, next, "t")
-            self.assertEqual(([], []), (io.blocked, io.stopped.mock_calls))
+            self.assertEqual(([], []), (list(io.stop_rows), io.stopped.mock_calls))
 
     def test_ten_different_stories_stopped_with_none_landed_end_the_drain_but_a_landing_a_limit_or_a_failing_base_does_not_count(self):
-        for state, told in (({"closed": [], "blocked": list(range(10))}, True), ({"closed": [], "blocked": list(range(9))}, False),
-                            ({"closed": [1], "blocked": list(range(10))}, False), ({"closed": [], "blocked": list(range(10)), "limited": [0], "base": {1: ""}}, False),
-                            ({"closed": [], "blocked": list(range(10)), "gone": {0: ""}, "carried": {1: ""}}, False)):
+        def stops(n, **reasons):
+            return {i: story_state.Stop(reasons.get(str(i), "crashed"), "builder") for i in range(n)}
+        for state, told in (({"closed": [], "stops": stops(10)}, True), ({"closed": [], "stops": stops(9)}, False),
+                            ({"closed": [1], "stops": stops(10)}, False), ({"closed": [], "stops": stops(10, **{"0": "usage-limit"}), "base": {1: ""}}, False),
+                            ({"closed": [], "stops": stops(10, **{"0": "not-the-story"})}, True),
+                            ({"closed": [], "stops": stops(10), "gone": {0: ""}, "carried": {1: ""}}, False)):
             said = []
             self.assertEqual(cmd_headsdown.STOPS_REACHED if told else "", drain_story.stops_out(state, said.append), state)
             drain_story.stops_out(state, said.append)

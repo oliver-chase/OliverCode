@@ -42,7 +42,7 @@ class FakeIo:
         self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, 10
         self.saved = set()  # stories whose card goes to Backlog (#1328, #1531)
         self.waiting = {}  # the landed stories the write limit holds, which drain points at its state's dict
-        self.blocked = []  # the stories a stop counted, which drain points at its state's list
+        self.stop_rows = {}  # the stories a stop counted, which drain points at its state's record
         self.stops, self.owner = stops or {}, []  # story number -> the policy stop its builder hit; the owner-queue lines written
         self.closed, self.comments, self.started, self.claims, self.lock = [], [], [], set(), threading.Lock()
         self.active, self.peak_overlap = set(), []

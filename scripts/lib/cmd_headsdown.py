@@ -525,7 +525,7 @@ def buildable(io, repo: dict) -> list[int]:
 
 def refused_waiting(io, record: dict) -> list[str]:
     """Each story of this run left open by a refusal: the landing gate's, with what it needs, or a
-    landed story's refused close, with the refusal's first line."""
+    landed story's refused close (its row's code), with the refusal's first line."""
     found = []
     for repo in record["repos"]:
         try:
@@ -534,7 +534,7 @@ def refused_waiting(io, record: dict) -> list[str]:
             continue
         for n, rows in settle_stopped.stopped_stories(repo, record["start"]).items():
             reason, name = str(rows[-1].get("reason")), f"#{n} ({repo['slug']})"
-            if n in open_ and reason.startswith("Close refused:"):
+            if n in open_ and rows[-1].get("code") == "close-refused":
                 found.append(f"{name} landed and stays open: {reason.splitlines()[0]}")
             elif n in open_ and "weakened-test" in reason:
                 found.append(f"{name} needs the skip or `|| true` its refusal comment names undone")

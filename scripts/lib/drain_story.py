@@ -60,7 +60,13 @@ def at_cap(state: dict, say=print) -> str:
 
 def blamed(state: dict) -> list[int]:
     """The stories this drain stopped that count against it: not one a usage limit, a failing base or a gone command stopped."""
-    return [n for n in state["blocked"] if not any(n in state.get(key, ()) for key in ("limited", "base", "gone"))]
+    return [n for n, stop in state["stops"].items()
+            if n in state.get("carried", ()) or not (stop.reason == "usage-limit" or any(n in state.get(key, ()) for key in ("base", "gone")))]
+
+
+def limited(state: dict) -> list[int]:
+    """The stories this run stopped at the usage limit."""
+    return [n for n, stop in state["stops"].items() if stop.reason == "usage-limit" and n not in state.get("carried", ())]
 
 
 def stops_out(state: dict, say=print) -> str:
@@ -270,8 +276,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         restart, tries = tries, tries + 1
         if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it
             return io.keep_open(n, "end-or-cap", "builder", f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}"), tokens
-        if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either
-            state["limited"].append(n)
+        if restart and limited(state):  # another session met the usage limit, so this story counts no failure either
             return io.keep_open(n, "usage-limit", "limit", f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}"), tokens
         state["sessions"] += 1
         out = io.build(issue, worktree, note)
@@ -307,7 +312,6 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
             return io.keep_open(n, "refused-landing", "reader", f"Drain blocked: Landing failed: {REFUSED} {out['refused']}"), tokens
         if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder
-            state.setdefault("limited", []).append(n)
             if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
                 state["reset"] = max(out["reset"], state.get("reset", 0))
             stopped = io.keep_open(n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")

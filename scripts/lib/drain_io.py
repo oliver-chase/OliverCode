@@ -157,7 +157,7 @@ class Io:
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
-        self.blocked: list[int] = []  # the stories this run stopped, which the drain's state shares
+        self.stop_rows: dict[int, Stop] = {}  # the stories this run stopped, each with its Stop, which the drain's state shares
         self.waiting: dict[int, tuple] = {}  # story number -> (worktree, why, stage) of each landed story the write limit holds, which the drain's state shares
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit

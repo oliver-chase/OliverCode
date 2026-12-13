@@ -113,8 +113,7 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
         raise NotImplementedError(f"the move to {to} is written by its caller until its stage moves it here")
     if reason not in REASONS or next not in NEXT:
         raise ValueError(f"a stop names a reason of {REASONS} and a next of {NEXT}, not {reason!r} and {next!r}")
-    if n not in io.blocked:
-        io.blocked.append(n)
+    io.stop_rows[n] = Stop(reason, next, text)  # a story that stops twice counts once
     try:
         io.stopped(n, Stop(reason, next, text))
         io.comment(n, note or text)

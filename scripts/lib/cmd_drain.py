@@ -21,13 +21,13 @@ from pathlib import Path
 from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
-from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, close_held, finish,
+from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
                              limit_stop, past_end, put_back, restart_hold, stops_out, work_story)
 from lib.drain_story import land_batch
 from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
-from lib.story_state import Story, move
+from lib.story_state import Stop, Story, move
 from lib.placement import config as placement_config
 
 _FIX = "validate-failed|unplanned-file"
@@ -44,7 +44,7 @@ HEARTBEAT = 600  # seconds without a notification before a live run says where i
 NO_AREA = "it names no Files area"
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
-STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark
+STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
 SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
@@ -103,7 +103,7 @@ def is_epic(issue: dict) -> bool:
 
 
 def new_state() -> dict:
-    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0, "skipped": {}, "why": {}}
+    return {"closed": [], "stops": {}, "carried": {}, "sessions": 0, "tokens": 0, "skipped": {}, "why": {}}
 
 
 def waiting_line(state: dict) -> str:
@@ -125,7 +125,7 @@ def skipped_summary(skipped: dict, repo: str) -> str:
 
 def run_end_reason(io, state: dict, code: int) -> str:
     """Why the run ended, for the run-end log row, with any GitHub hold, end time or cap folded in. "" when the run closed every story it met."""
-    why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if state.get("limited")
+    why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if limited(state)
            else f"The run stopped: {state['held']}." if state.get("held")
            else "The run stopped: validation calls a command that is gone." if state.get("gone")
            else "The run was interrupted." if code == 130
@@ -240,7 +240,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     skipped = state["skipped"]  # story number -> the kind of reason the run did not start it
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
-    io.blocked = state["blocked"]  # a stop through move counts its story in the run's state
+    io.stop_rows = state["stops"]  # a stop through move records its story in the run's state
     io.waiting = state.setdefault("waiting", {})  # a move to close-waits files the landed story here
     hold_waited = False
     hold_end = 0.0  # when the oldest waiting story's batch hold ends
@@ -293,8 +293,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if n in state.setdefault("refused", []) or halted():
             return False
         state["refused"].append(n)
-        if n in state["blocked"]:  # its stop counted, and its retry may land
-            state["blocked"].remove(n)
+        state["stops"].pop(n, None)  # its stop counted, and its retry may land
         state.setdefault("fix", {})[n] = brief
         io.saved.discard(n)
         io.set_card(n, {"status": "In Progress"})  # its stop moved the card to Backlog, and the retry claims again
@@ -459,8 +458,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
                     del state["carried"][n]
-                    state["blocked"].remove(n)
-            skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | set(state.get("waiting", ())) | {i["number"] for i in running.values()} | set(committed)
+                    state["stops"].pop(n, None)
+            skip = set(state["closed"]) | set(state["stops"]) | set(state.get("base", ())) | set(state.get("waiting", ())) | {i["number"] for i in running.values()} | set(committed)
             skip |= set(run_lock.finisher(io.slug).get("stories", ()))  # an earlier drain still holds these
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
@@ -520,7 +519,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or stopped_for_restart or state.get("limited") or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
+                if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -545,7 +544,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not stopped_for_restart and not state.get("limited"):
+                if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
                     if not waits:  # said once, since `waits` never resets
                         why = ("for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
                                else f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes")
@@ -580,9 +579,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         lander.shutdown(wait=not stopped)
     if state.get("stuck") and io.agent != "headsdown":  # a heads down run settles its own stopped stories between drains
         attempt(lambda: settle_stuck(io, state, say))
-    if state.get("limited"):
+    if limited(state):
         say(f"Drain stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}, so no new builder started.")
-    say(f"Drain done: {len(state['closed'])} stories closed, {len(state['blocked'])} blocked, {state['sessions']} sessions, {state['tokens']:,} tokens.")
+    say(f"Drain done: {len(state['closed'])} stories closed, {len(state['stops'])} blocked, {state['sessions']} sessions, {state['tokens']:,} tokens.")
     return 0
 
 
@@ -751,8 +750,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _stop_signal(mute=True))
     code, state, ran, restart, began = 0, new_state(), False, False, time.time()
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it
-    state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
-    state["blocked"], state["texts"] = list(state["carried"]), dict(state["carried"])
+    carried_stops = {int(n): row for n, row in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
+    state["carried"] = {n: mark for n, (mark, *_) in carried_stops.items()}
+    state["stops"], state["texts"] = {n: Stop(*stop) for n, (_, *stop) in carried_stops.items()}, dict(state["carried"])
     carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
     if not by_run:
         state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
@@ -771,7 +771,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 code = drain(io, state, sleep=sleep)
             # a new run would only meet the usage limit again or start nothing, and a handed run
             # started its own
-            restart = (code == 0 and bool(state.get("moved")) and not state.get("limited")
+            restart = (code == 0 and bool(state.get("moved")) and not limited(state)
                        and not past_end(io, state) and not at_cap(state)
                        and not state.get("handed"))
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below
@@ -784,7 +784,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                                      reason=f"OliverCode moved from {state['head'][:8]} to {state['moved'][:8]}, so the drain starts again on the new code.")
             why = run_end_reason(io, state, code)  # `watch --until-exit` prints it
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
-            limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
+            limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if limited(state) else {}
             pace = slowdowns.run_pace(len(state["closed"]), began, slug)
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
                                 landed=len(state["closed"]), stopped=len(blamed(state)),
@@ -801,7 +801,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                     clear_leftovers(io)
             landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(blamed(state)) + len(state.get("base", ()))
             count = f"{landed} {'story' if landed == 1 else 'stories'} landed.{waiting_line(state)}"
-            stops = " ".join(filter(None, (limit_stop(state) if state.get("limited") else "", state.get("capped"))))
+            stops = " ".join(filter(None, (limit_stop(state) if limited(state) else "", state.get("capped"))))
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
@@ -826,8 +826,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
 def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
     """Start the drain on the new code with the stopped stories, the end time and the spend."""
     ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
-    stopped = {n: state["texts"][n] for key in ("blocked", "base", "gone")
-               for n in state.get(key, ())}
+    stopped = {n: [state["texts"][n], *stop] for n, stop in state["stops"].items()}
     spend = {k: state["spend"][k] for k in ("start", "spent")} if "spend" in state else None
     spent = {SPEND_ENV: json.dumps(spend)} if spend else {}
     env = {**os.environ, **ends, **spent, STOPPED_ENV: json.dumps(stopped)}

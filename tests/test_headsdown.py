@@ -146,8 +146,8 @@ class TestHeadsDown(HeadsDownCase):
         io.open_stories = lambda repo: ([{"number": 7}, {"number": 8}], "")  # story 9 closed
         stop = {"stage": "stopped", "runner": "drain", "slug": "o/a", "at": "2999-01-01T00:00:00"}
         rows = [{**stop, "story": "story-7", "reason": "Landing refused: weakened-test"},
-                {**stop, "story": "story-8", "reason": "Close refused: no commit\nmore"},
-                {**stop, "story": "story-9", "reason": "Close refused: gone"}]
+                {**stop, "story": "story-8", "reason": "Close refused: no commit\nmore", "code": "close-refused"},
+                {**stop, "story": "story-9", "reason": "Close refused: gone", "code": "close-refused"}]
         with mock.patch.object(cmd_headsdown.settle_stopped.agent_loop, "run_log_rows", return_value=rows), \
                 mock.patch.object(cmd_headsdown.settle_stopped.intake, "runner", return_value="drain"):
             record = self.run_it(io, repos=self.repos[:1])
