@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, drain_io, gh_budget, local_config, placement, run_scope, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
-from lib.story_state import stop_from
+from lib.story_state import Stop, stop_from
 
 def is_audit(issue: dict) -> bool:
     """An audit story: its title starts with Audit and it names the audit skill."""
@@ -154,10 +154,8 @@ def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
     try:
-        closed, used = _work_story(io, issue, state, queue)
+        closed, used = _work_story(io, issue, state, queue)  # a story that did not land has made its own move to stopped
         handed = closed is None
-        if closed is False:
-            io.keep_open(n)  # a story that did not land stays open with its card in Ready
         return closed, used
     except NotTheStorys as exc:
         put_back(io, state, n, exc)
@@ -176,8 +174,7 @@ def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
 def put_back(io, state: dict, n: int, exc: NotTheStorys) -> None:
     """Record a story whose failed validation it did not cause, comment the reason and the line and put the story back on Ready. No builder restarts for it, and this run does not take it again."""
     state.setdefault(exc.key, {})[n] = str(exc)
-    io.comment(n, f"Drain stopped: {exc.cause}, so this story counts no failure. Line: {exc}")
-    io.keep_open(n)
+    _stop(io, n, "not-the-story", "builder", f"Drain stopped: {exc.cause}, so this story counts no failure. Line: {exc}")
 
 
 def held_comment(worktree: Path, finding: str, earlier: str = "") -> str:
@@ -203,36 +200,37 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
     or its landing failure is the reason."""
     if io.commits(worktree) > 0:
         return False
-    stop = io.policy_stop(n, worktree)
-    if stop:
-        io.comment(n, policy_stop_comment(stop))
-        io.queue_owner(n, stop)
+    if stop := io.policy_stop(n, worktree):
+        _stop(io, n, "policy-ask", "owner", policy_stop_comment(stop), stop)
         return True
     return False
 
 
-def _stop(io, n: int, comment: str) -> bool:
-    """Comment why the story stops, and return its closed value."""
+def _stop(io, n: int, reason: str, next: str, comment: str, owner: dict | None = None) -> bool:
+    """Stop the story for REASON with NEXT acting: comment why, queue the owner (with the question OWNER) only when NEXT is owner, and move the story and its card. Returns its closed value."""
     io.comment(n, comment)
+    if next == "owner":
+        io.queue_owner(n, owner)
+    io.keep_open(n, stop=Stop(reason, next, comment))
     return False
 
 
-def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, ask: bool = True) -> bool:
+def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
     """Stop a story that is struggling: spending too much, held twice by the reader, stuck or at the hard backstop. Saves what the
     builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
-    split story itself, queues one owner item naming the story, the reason and the command that resumes it, unless `ask` is False because the run's second reviewer settles the story."""
+    split story itself, queues one owner item naming the story, the reason and the command that resumes it, unless `ask` is False because the run's second reviewer settles the story.
+    REASON is the stop's, unless saved work makes it saved-work."""
     saved = io.save_work(worktree, n)
     comment = f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}" if saved else plain
-    if ask and io.agent != "headsdown":
-        io.queue_owner(n, {"why": f"{note} Resume it with `olivercode drain {io.repo.name}`."})
-    return _stop(io, n, comment)
+    next = "owner" if ask and io.agent != "headsdown" else "reader" if saved or not ask else "builder"  # a story that timed out has its card in Backlog for the drain's end to settle
+    return _stop(io, n, "saved-work" if saved else reason, next, comment, {"why": f"{note} Resume it with `olivercode drain {io.repo.name}`."})
 
 
 def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     n, tokens, note = issue["number"], 0, ""
     lead = io.landed_lead(issue)
     if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides
-        return _stop(io, n, f"Not built: commit {lead[0][:12]} ({lead[1]}) on the default branch changed this story's files, so its work most likely landed under that story. The owner decides whether this story closes."), 0
+        return _stop(io, n, "not-the-story", "builder", f"Not built: commit {lead[0][:12]} ({lead[1]}) on the default branch changed this story's files, so its work most likely landed under that story. The owner decides whether this story closes."), 0
     unlanded = io.pending(n)
     if not unlanded and issue.get("state_reason") != "reopened":  # an earlier run's commit counts too, unless a reopen asks for more work
         io.claim_start.pop(n, None)
@@ -240,16 +238,16 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         finish(io, io.repo, n, "already on the default branch")
         return True, 0
     if io.validation() is None:  # no builder starts in a repo that nothing can validate
-        return _stop(io, n, f"Drain blocked: {agent_loop.NO_VALIDATION}"), 0
+        return _stop(io, n, "no-validation", "none", f"Drain blocked: {agent_loop.NO_VALIDATION}"), 0
     try:
         worktree = io.worktree(n)
     except RuntimeError as exc:
-        return _stop(io, n, f"Drain blocked: the worktree was not created: {exc}"), 0
+        return _stop(io, n, "environment", "none", f"Drain blocked: the worktree was not created: {exc}"), 0
     if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
         try:
             texts, unread = io.read_waves(worktree)
         except RuntimeError as exc:
-            return _stop(io, n, f"Drain blocked: the audit batches could not be listed: {exc}"), 0
+            return _stop(io, n, "environment", "none", f"Drain blocked: the audit batches could not be listed: {exc}"), 0
         findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
         if any(texts) or unread or n not in findings:
             note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]
@@ -265,10 +263,10 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     while tries < 2:
         restart, tries = tries, tries + 1
         if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it
-            return _stop(io, n, f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}"), tokens
+            return _stop(io, n, "end-or-cap", "builder", f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}"), tokens
         if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either
             state["limited"].append(n)
-            return _stop(io, n, f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}"), tokens
+            return _stop(io, n, "usage-limit", "limit", f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}"), tokens
         state["sessions"] += 1
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
@@ -287,33 +285,30 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 if not fixed:
                     fixed, tries, note = True, restart, f"{UNPROVEN}\n\n{verdict['text'][:2000]}"
                     continue
-                io.saved.add(n)
-                io.comment(n, f"{IDLE} its builder left no commit on the branch, and the fresh reader did not pass the report as proof that the work is already met.\n\n"
-                              f"Unproven:\n{verdict['text'][:2000]}\n\nThe builder's report:\n{report[:2000] or 'none'}")
-                return False, tokens
+                return _stop(io, n, "end-or-cap", "reader", f"{IDLE} its builder left no commit on the branch, and the fresh reader did not pass the report as proof that the work is already met.\n\n"
+                                   f"Unproven:\n{verdict['text'][:2000]}\n\nThe builder's report:\n{report[:2000] or 'none'}"), tokens
             out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
                    else {"done": False, "reader_failed": verdict["text"]})
         if out.get("held"):  # a second findings verdict splits the story and starts no third fix session
             held = held_comment(worktree, out["held"], out.get("earlier", ""))
-            return struggling_stop(io, n, worktree, out["reason"], held), tokens
+            return struggling_stop(io, n, worktree, out["reason"], held, "reader-held"), tokens
         if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts
-            return _stop(io, n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}"), tokens
+            return _stop(io, n, "end-or-cap", "builder", f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}"), tokens
         if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress
             word, _, text = out["refused"].partition("\n\n")  # the gate names the check that refused
             fixed, tries, note = True, restart, f"{WAYS_OUT if word == 'weakened-test' else AGAIN}\n\n{text}"
             continue
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
-            io.saved.add(n)
-            return _stop(io, n, f"Drain blocked: Landing failed: {REFUSED} {out['refused']}"), tokens
+            return _stop(io, n, "refused-landing", "reader", f"Drain blocked: Landing failed: {REFUSED} {out['refused']}"), tokens
         if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder
             state.setdefault("limited", []).append(n)
             if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
                 state["reset"] = max(out["reset"], state.get("reset", 0))
-            io.comment(n, f"Drain stopped: {out['reason']}")
+            stopped = _stop(io, n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")
             drain_io.notify(limit_stop(state))
-            return False, tokens
+            return stopped, tokens
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
-            return _stop(io, n, f"Drain blocked: {out['reason']}"), tokens
+            return _stop(io, n, "environment", "none", f"Drain blocked: {out['reason']}"), tokens
         if out["done"]:
             if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it, whatever the report says
                 queue(issue, worktree)
@@ -322,8 +317,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 if not asked:
                     asked, tries, note = True, restart, NO_RUN_OUTPUT
                     continue
-                io.saved.add(n)
-                return _stop(io, n, f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}"), tokens
+                return _stop(io, n, "end-or-cap", "reader", f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}"), tokens
             try:
                 closed, note = land_and_close(io, worktree, n)
             except CloseRefused:  # work_story ends the story and logs no second row, so the tokens are counted here
@@ -334,26 +328,23 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         else:
             note = out["reason"]
         if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides
-            io.saved.add(n)
-            io.comment(n, f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}")
-            io.queue_owner(n, {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."})
-            return False, tokens
+            return _stop(io, n, "idle", "owner", f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}",
+                         {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."}), tokens
         if policy_stopped(io, n, worktree):
             return False, tokens
         if out["done"]:  # a failed landing is neither a crash nor a timeout
             report = f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"  # only a builder that committed nothing lands here, and the drain may build it once more
-            return _stop(io, n, f"Drain blocked: {note}{report}"), tokens
+            return _stop(io, n, "end-or-cap", "builder", f"Drain blocked: {note}{report}"), tokens
         if out.get("timed_out"):  # a third timeout: the work is saved, the card waits in Backlog and the drain's end settles the story
             state.setdefault("stuck", {})[n] = time.time()
-            io.saved.add(n)
             drain_io.notify(f"Story #{n} timed out three times, so it stopped. Its work is saved on its branch and its card is in Backlog.")
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or the backstop decided the story stops; the stopped row takes this comment as its reason
-            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", ask=not out.get("timed_out")), tokens
+            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap", ask=not out.get("timed_out")), tokens
     saved = io.save_work(worktree, n)
     if saved:  # the one comment names where the work is, so a split starts from it
-        return _stop(io, n, f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens
-    return _stop(io, n, f"Drain blocked: the builder crashed or timed out again after its one restart. Last reason: {note} Worktree: {worktree}"), tokens
+        return _stop(io, n, "saved-work", "reader", f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens
+    return _stop(io, n, "crashed", "builder", f"Drain blocked: the builder crashed or timed out again after its one restart. Last reason: {note} Worktree: {worktree}"), tokens
 
 
 def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict, str, str]]:

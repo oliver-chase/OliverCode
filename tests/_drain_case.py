@@ -148,7 +148,11 @@ class FakeIo:
     def fence_failure(self): return getattr(self, "fence", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
-    def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))
+    def keep_open(self, n, reason="", stop=None):
+        self.kept.append(n)
+        self.kept_reasons.append((n, reason))
+        if stop and stop.next in ("reader", "owner"):  # the real keep_open puts the card in Backlog for these
+            self.saved.add(n)
     def save_work(self, wt, n): return self.saves.get(n, [])
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
     def landed(self, n): return self.already or (n in self.on_main)

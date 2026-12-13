@@ -76,6 +76,15 @@ class StoryMoves(unittest.TestCase):
         io.set_card.assert_not_called()
 
 
+class StopMoves(unittest.TestCase):
+    def test_a_stop_queues_the_owner_only_when_the_owner_acts_next_and_moves_the_story_with_its_reason(self):
+        for reason, next, queued in (("idle", "owner", [mock.call(1, {"why": "w"})]), ("saved-work", "reader", []), ("usage-limit", "limit", [])):
+            io = mock.Mock()
+            self.assertFalse(drain_story._stop(io, 1, reason, next, "why it stopped", {"why": "w"}))
+            self.assertEqual((queued, [mock.call(1, "why it stopped")], [mock.call(1, stop=story_state.Stop(reason, next, "why it stopped"))]),
+                             (io.queue_owner.mock_calls, io.comment.mock_calls, io.keep_open.mock_calls))
+
+
 class CloseByScript(unittest.TestCase):
     def test_a_refused_close_leaves_the_story_open_with_one_comment_naming_the_gate(self):
         io = FakeIo([issue(1)])

@@ -926,9 +926,9 @@ class Io:
         """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued."""
         batch_project.replay(out=sys.stdout, err=sys.stderr)
 
-    def keep_open(self, n: int, reason: str = "") -> None:
-        """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready.
-        An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner."""
+    def keep_open(self, n: int, reason: str = "", stop: Stop | None = None) -> None:
+        """After a builder that did not land: reopen the story when something closed it, log its stop and put its card back to Ready. STOP names the reason and who acts next;
+        without it the reason is the last comment, and saved work waits for the reader. An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner."""
         done = self.gh(["api", f"repos/{self.slug}/issues/{n}"])
         try:
             story = json.loads(done.stdout) if done.returncode == 0 else {}
@@ -936,9 +936,8 @@ class Io:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
-        who = "owner" if owner_gated(story) else "reader" if n in self.saved else "builder"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
-        stop = stop_from(reason or self.said.get(n, ""), who)
-        move(Story(self, n, "building"), "stopped", "the drain", stop.reason, stop.next, stop.text, f"Builder stopped without landing: {reason}" if reason else "")
+        stop = stop or stop_from(reason or self.said.get(n, ""), "reader" if n in self.saved else "builder")  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
+        move(Story(self, n, "building"), "stopped", "the drain", stop.reason, "owner" if owner_gated(story) else stop.next, stop.text, f"Builder stopped without landing: {reason}" if reason else "")
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree
@@ -956,7 +955,6 @@ class Io:
         for step in steps:
             if gitfiles.run(worktree, *step).returncode != 0:
                 return []
-        self.saved.add(n)
         return files
 
     def claim_body(self, now: float) -> str:

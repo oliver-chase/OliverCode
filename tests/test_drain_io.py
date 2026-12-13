@@ -16,6 +16,7 @@ from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, sc
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, limits, maintain_state, run_lock, storage  # noqa: E402
+from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -281,6 +282,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual((True, 0), drain_story._work_story(self.io, issue(7), state(), mock.Mock()))
         self.assertEqual([self.repo], closes)
         self.io.claim_start[7], self.io.validation, self.io.comment = time.time() + 60, lambda: None, lambda *a: True
+        self.io.set_card = lambda n, fields: None
         self.assertFalse(drain_story._work_story(self.io, {**issue(7), "state_reason": "reopened"}, state(), mock.Mock())[0])
         self.assertEqual([self.repo], closes)  # a reopened story asks for more work, so its old commit closes nothing
         wt = cmd_drain.placement_config().worktrees / f"{self.repo.name}-7"
@@ -323,7 +325,7 @@ class TestRealIo(unittest.TestCase):
             comments = []
             self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
             self.io.pending, self.io.landed = lambda n: False, lambda n: False
-            self.io.comment = lambda n, body: comments.append(body)
+            self.io.comment, self.io.set_card = lambda n, body: comments.append(body), lambda n, fields: None
             self.io.policy_stop = lambda n, wt: self.fail("a story with no builder was read for a policy stop")
             with mock.patch.object(cmd_drain.agent_loop, "run_loop") as run_loop:
                 result, out = quiet(drain_story._work_story, self.io, issue(7), state(), mock.Mock())
@@ -478,7 +480,7 @@ class TestRealIo(unittest.TestCase):
 
         self.io.validation, self.io.worktree, self.io.build, self.io.land = lambda: ["true"], lambda n: wt, build, land
         self.io.close_by_script = lambda *a, **k: (True, "")
-        self.io.comment = lambda n, body: comments.append(body)
+        self.io.comment, self.io.set_card = lambda n, body: comments.append(body), lambda n, fields: None
         self.assertTrue(self.io.commits(wt, saved=True))
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=wt.parent, worktrees=wt.parent)):
             closed, _ = drain_story._work_story(self.io, issue(7), state(), lambda i, w: land(w, i["number"]))
@@ -506,7 +508,7 @@ class TestRealIo(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", str(remote))
         before = git(self.repo, "rev-parse", "HEAD").stdout
         self.assertEqual([], self.io.save_work(self.repo, 7))  # a clean worktree makes no commit
-        self.assertEqual((before, False), (git(self.repo, "rev-parse", "HEAD").stdout, 7 in self.io.saved))
+        self.assertEqual(before, git(self.repo, "rev-parse", "HEAD").stdout)
         (self.repo / "old.py").write_text("x = 0\n")
         git(self.repo, "add", "old.py")
         git(self.repo, "commit", "-qm", "base")
@@ -517,7 +519,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual("", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
         with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
-            self.io.keep_open(7)
+            self.io.keep_open(7, stop=Stop("saved-work", "reader", "Builder stopped without landing, and its work is kept on branch story/7"))
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
     def test_only_a_refusal_no_retry_can_pass_sends_the_card_to_backlog_with_the_gates_text(self):  # #1539
