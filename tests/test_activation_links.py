@@ -2,14 +2,14 @@
 
 import unittest
 
-from _support import load_script, quiet, temp_dir
+from _support import load_script, looked, temp_dir
 
 health_checks = load_script("scripts/lib/health_checks.py")
 
 
 class TestActivationLinks(unittest.TestCase):
     def run_check(self, claude):
-        return quiet(health_checks._check_activation_links, claude)
+        return looked(health_checks._check_activation_links, claude)
 
     def test_broken_rules_link_fails_and_prints_the_fix(self):
         claude = temp_dir(self)
@@ -26,7 +26,7 @@ class TestActivationLinks(unittest.TestCase):
         (claude / "CLAUDE.md").symlink_to(target)
         (claude / "VOICE.md").symlink_to(target)
         (result, _) = self.run_check(claude)
-        self.assertEqual(result, (2, 0, 0, 0))
+        self.assertEqual(result, (1, 0, 0, 0))
 
     def test_broken_skill_link_fails(self):
         claude = temp_dir(self)

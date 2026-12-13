@@ -120,6 +120,21 @@ def quiet(fn, *args, **kwargs):
     return result, out.getvalue()
 
 
+def looked(fn, *args, **kwargs):
+    """Run a health check; return ((passed, failed, skipped, warned), its rows as the lines `olivercode health` prints)."""
+    from lib.health_report import lines
+    rows = fn(*args, **kwargs)
+    count = {level: sum(r.level == level for r in rows) for level in ("OK", "FAIL", "SKIP", "WARN")}
+    text = "".join(f"  [{'INFO' if level == 'SKIP' else level}] {line}\n" for level, line in lines(rows))
+    return tuple(count.values()), text
+
+
+def fake_health(*rows):
+    """A stand-in for cmd_health.health_results that returns the given (level, text) rows in one section."""
+    from lib.storage import Problem
+    return lambda **_: [("", [Problem("", text, level=level) for level, text in rows])]
+
+
 def git_env(**extra):
     """The environment for a git call in a scratch repo.
 

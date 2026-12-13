@@ -425,21 +425,19 @@ def check_update(start: str) -> list[Problem]:
 def check_health(daily: dict | None = None, cfg: placement.Config | None = None) -> list[Problem]:
     """Anything `olivercode health` fails on that the steps above did not repair, and its temp
     folder warning. `daily` gets each failure and warning. `cfg` files those a commit fixes."""
-    from lib.cmd_health import command_health
+    from lib.cmd_health import health_results
     from lib.health_checks import TEMP_LINE
-    out = io.StringIO()
+    from lib.health_report import lines as cause_lines
     building = _building()
     if building:  # the landing check's gates and tests would take the builders' cores
         names = ", ".join(building)
         print(f"maintain: health's gate and test runs skipped while a run builds in {names}")
-    with contextlib.redirect_stdout(out):
-        code = command_health(daily_run=True, skip_settings=bool(building))
-    printed = [l.strip() for l in out.getvalue().splitlines()]
-    lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
+    found = [(level, line.split("\n")[0]) for _, rows in health_results(daily_run=True, skip_settings=bool(building)) for level, line in cause_lines(rows)]  # the headline only: a detail list would reword a queued owner item
+    lines, warnings = ([line for level, line in found if level == tag] for tag in ("FAIL", "WARN"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
     failed, filed = [], []
-    if code:
+    if lines:
         from lib.health_standards import Gap
         for repo in repo_repair.adopted(cfg) if cfg else []:
             starts = tuple(f"{repo.name}: {r}: " for r in ("hooks", "validation"))

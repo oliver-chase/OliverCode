@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from _maintain_case import Base
-from _support import git, quiet, scratch_repo
+from _support import fake_health, git, looked, quiet, scratch_repo
 from lib.cli import MIN_PYTHON, python_version
 from lib import cmd_owner, failure_log, health_checks, health_standards, launchd, maintain, maintain_state, placement, repo_repair
 
@@ -138,10 +138,9 @@ class TestOwnerLines(Base):
         def day(age, days):
             record = self.home / "suite.json"
             record.write_text('{"exit": 0, "commit": "abc", "at": 0}')
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out), mock.patch.object(health_checks, "setting", return_value="main"):
-                health_checks._check_clean_clone_suite(record, now=days * 86400, head="abc")
-            suite = maintain.Problem("health", out.getvalue().split("[FAIL] ")[1].strip())
+            with mock.patch.object(health_checks, "setting", return_value="main"):
+                out = looked(health_checks._check_clean_clone_suite, record, now=days * 86400, head="abc")[1]
+            suite = maintain.Problem("health", out.split("[FAIL] ")[1].strip())
             with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
                     mock.patch.object(maintain.gitfiles, "run", return_value=mock.Mock(stdout=age)):
                 ps = f"12 {days}-00:00:00 {maintain.getpass.getuser()} 1024 python3\n"
@@ -159,16 +158,13 @@ class TestOwnerLines(Base):
 
     def test_several_repos_failing_hooks_hold_one_question_that_names_the_rest_once_one_is_fixed(self):  # #1841
         def health(lines):
-            def run(**_):
-                print("\n".join(f"  [FAIL] {line}" for line in lines))
-                return 1
-            return run
+            return fake_health(*(("FAIL", line) for line in lines))
 
         docs = "mine: docs: stale. Fix: olivercode sync"
         both = ["mine: hooks: core.hooksPath is unset. Fix: fix mine", "other: hooks: stale. Fix: fix other"]
-        with mock.patch("lib.cmd_health.command_health", health([*both, docs])):
+        with mock.patch("lib.cmd_health.health_results", health([*both, docs])):
             self.daily(real=("health",))
-        with mock.patch("lib.cmd_health.command_health", health([both[1], docs])):
+        with mock.patch("lib.cmd_health.health_results", health([both[1], docs])):
             self.daily(real=("health",))
         self.assertCountEqual(["maintain health: 1 repo(s) fail the hooks requirement, each fixed with its command: other (`fix other`)",
                                f"maintain health: {docs}"], self.lines())
@@ -182,11 +178,7 @@ class TestOwnerLines(Base):
         (mine / "docs").mkdir(parents=True)
         (mine / "docs" / "backlog-config.json").write_text("{}")
 
-        def health(**_):
-            print("  [FAIL] mine: hooks: core.hooksPath is unset. Fix: fix mine")
-            print("  [FAIL] mine: validation: no command. Fix: add one")
-            return 1
-
+        health = fake_health(("FAIL", "mine: hooks: core.hooksPath is unset. Fix: fix mine"), ("FAIL", "mine: validation: no command. Fix: add one"))
         epic = ("o/r", 9, "open")
         hooks = "- hooks: core.hooksPath is unset. Fix: `fix mine`"
         validation = "- validation: no command. Fix: `add one`"
@@ -196,7 +188,7 @@ class TestOwnerLines(Base):
                 ("none open", epic, [], 1, 0), ("story holds both", epic, held, 0, 0),
                 ("story holds one", epic, part, 1, 0),
                 ("GitHub failed", epic, None, 0, 2), ("no epic", None, [], 0, 2)):
-            with self.subTest(name), mock.patch("lib.cmd_health.command_health", health), \
+            with self.subTest(name), mock.patch("lib.cmd_health.health_results", health), \
                     mock.patch.object(repo_repair, "adopted", return_value=[mine]), \
                     mock.patch.object(maintain.intake, "epic_of", return_value=found), \
                     mock.patch.object(repo_repair.open_issues, "fetch", return_value=opened), \

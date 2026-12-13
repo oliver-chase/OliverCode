@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fleet_case import CheckoutHomeCase, _launch
-from _support import REPO_ROOT, load_script, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, load_script, looked, quiet, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_ghreplay, cmd_install, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
@@ -115,7 +115,7 @@ class TestRemovedJobs(CheckoutHomeCase):
     def test_health_prints_one_information_line_and_no_failure_for_a_removed_job(self):
         self.enterContext(mock.patch.object(health_machine, "install_linked", return_value=True))
         self.enterContext(mock.patch.object(launchd, "loaded", side_effect=lambda label: label != maintain.LABEL))
-        result, out = quiet(health_machine._check_scheduled_jobs, self.tmp / "agents")
+        result, out = looked(health_machine._check_scheduled_jobs, self.tmp / "agents")
         self.assertEqual(0, result[1])
         self.assertEqual(1, out.count("[INFO]"))
         self.assertNotIn("[FAIL]", out)

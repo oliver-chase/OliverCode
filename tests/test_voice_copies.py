@@ -1,6 +1,4 @@
 """A suite's docs/VOICE.md copy drifting from OliverCode's must fail health."""
-import contextlib
-import io
 import os
 import sys
 import unittest
@@ -25,8 +23,7 @@ class TestVoiceCopies(unittest.TestCase):
         (self.skills / "one").symlink_to(self.suite / "skills" / "one")
 
     def check(self, skills=None):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return _check_voice_copies(self.oc, skills or self.skills)
+        return _support.looked(_check_voice_copies, self.oc, skills or self.skills)[0]
 
     def test_a_copy_may_add_sections_and_a_matching_design_copy_passes(self):
         (self.suite / "docs" / "VOICE.md").write_text("voice\n")
@@ -49,7 +46,7 @@ class TestVoiceCopies(unittest.TestCase):
         (self.oc / "docs" / "VOICE.md").write_text("voice v2\n")
         _support.commit_paths(self.oc, "Ship voice v2")
         (self.suite / "docs" / "VOICE.md").write_text("voice v1\n\n## The dashboard\n")
-        result, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
+        result, out = _support.looked(_check_voice_copies, self.oc, self.skills)
         self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("[WARN]", out)
         self.assertIn("older release", out)

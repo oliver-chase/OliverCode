@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
+from _support import REPO_ROOT, fake_health, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
 from lib import cmd_fleet, cmd_health, cmd_owner, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -117,7 +117,7 @@ class TestMemory(Base):
         for building in (False, True):
             with self.subTest(building=building):
                 names = [n for n in dir(cmd_health) if n.startswith("_check_")]
-                others = {n: mock.Mock(return_value=[] if n in ("_check_error_epic", "_check_standards") else (0, 0, 0, 0)) for n in names}
+                others = {n: mock.Mock(return_value=[]) for n in names}
                 if building:
                     maintain.run_lock.acquire("o/app", "heads down", time.time())
                 with mock.patch.multiple(cmd_health, **others):
@@ -659,8 +659,7 @@ class TestCleanCloneSuite(unittest.TestCase):
 
     def health(self, record, head=""):
         self.record.write_text(json.dumps(record))
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            return health_checks._check_clean_clone_suite(self.record, head=head), out.getvalue()
+        return looked(health_checks._check_clean_clone_suite, self.record, head=head)
 
     def test_a_failed_daily_run_is_a_problem_that_names_the_modules(self):
         with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(1, SUITE_FAIL)):
@@ -692,7 +691,7 @@ class TestCleanCloneSuite(unittest.TestCase):
 class TestDailyRow(unittest.TestCase):
     """The daily run keeps one run-log row of what health found, and on a maintainer's install what the suite found (#1607, #1732)."""
 
-    HEALTH = "  [OK] fine\n  [WARN] gh is signed out\n  [FAIL] a link is broken\n  [FAIL] the suite failed\n  [INFO] note\n"
+    HEALTH = (("OK", "fine"), ("WARN", "gh is signed out"), ("FAIL", "a link is broken"), ("FAIL", "the suite failed"), ("INFO", "note"))
 
     def setUp(self):
         self.home = temp_dir(self)
@@ -700,17 +699,13 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         record = maintain.suite_record(1, SUITE_FAIL)
 
-        def health(**_):
-            print(self.HEALTH)
-            return 1
-
         for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
                       mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_health", "check_suite"))),  # these two run for real: the row holds their results
                       mock.patch.object(maintain.placement, "config"),
                       mock.patch.object(health_machine, "_sysctl_text", lambda: ""),
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
                       mock.patch.object(maintain.repo_repair, "check", return_value=[]),
-                      mock.patch("lib.cmd_health.command_health", health)):
+                      mock.patch("lib.cmd_health.health_results", fake_health(*self.HEALTH))):
             started(self, patch)
         self.settings = settings
 
@@ -1004,16 +999,20 @@ class TestSetupRepair(RepoRepairCase):
     def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
         lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
 
-        def health(**_):
-            print("\n".join(f"  [FAIL] {line}" for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
-            return 1
-
-        with mock.patch("lib.cmd_health.command_health", health):
+        found = fake_health(*(("FAIL", line) for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
+        with mock.patch("lib.cmd_health.health_results", found):
             _, out = quiet(maintain.report, maintain.check_health(), True)
         for line in lines:
             self.assertIn(f"[REPORTED] repair: {line}", out)
         self.assertEqual(1, len([item for item in cmd_owner.items() if item["status"] == "open"]))
         self.assertIn("mine (`x`)", [item["step"] for item in cmd_owner.items() if item["status"] == "open"][0])
+
+    def test_a_multi_line_health_row_files_and_reports_only_its_first_line(self):
+        daily = {}
+        with mock.patch("lib.cmd_health.health_results", fake_health(("FAIL", "Over budget: 9. Largest files:\n  a.md 5\nTrim them"), ("WARN", "stale:\n   x"))):
+            problems = maintain.check_health(daily)
+        self.assertEqual(["Over budget: 9. Largest files:"], [p.text for p in problems])
+        self.assertEqual((["Over budget: 9. Largest files:"], ["stale:"]), (daily["health_failures"], daily["health_warnings"]))
 
 
 class TestHookRepair(RepoRepairCase):
@@ -1424,11 +1423,9 @@ class TestRunFolders(Base):
         (self.tmp / "one").write_text("x")
 
         def health(**_):
-            print("  [WARN] gh is signed out")
-            health_checks._check_temp_folder(str(self.tmp))
-            return 0
+            return [("", [maintain.Problem("", "gh is signed out", level="WARN"), *health_checks._check_temp_folder(str(self.tmp))])]
 
-        with mock.patch.object(run_scope, "TEMP_ENTRIES", 0), mock.patch("lib.cmd_health.command_health", health):
+        with mock.patch.object(run_scope, "TEMP_ENTRIES", 0), mock.patch("lib.cmd_health.health_results", health):
             problems = maintain.check_health()
         code, out = quiet(maintain.report, problems, True)
         self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))

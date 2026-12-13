@@ -12,13 +12,12 @@ from pathlib import Path
 from datetime import date, timedelta
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, load_script, looked, quiet, scratch_repo, temp_dir
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
-from lib.health_report import by_cause  # noqa: E402
 from lib import gitfiles, health_machine, health_standards, launchd, placement  # noqa: E402
 
 
@@ -149,13 +148,13 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         with mock.patch.object(health_standards, "OC_ROOT", REPO_ROOT), \
                 mock.patch.object(health_standards, "install_linked", return_value=True), \
                 mock.patch.object(health_standards.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
-            _, out = quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, {"notes": repo, "more": repo, "third": repo})))
+            _, out = looked(health_standards._check_standards, REPO_ROOT, {"notes": repo, "more": repo, "third": repo})
         self.assertEqual(1, built.call_count)
         self.assertEqual(1, out.count(": hooks: core.hooksPath is unset"))
         self.assertIn("[FAIL] notes, more, third: hooks:", out)
         self.assertIn(f"Fix: olivercode sync-hooks {repo} --commit --story N", out)
         with mock.patch.object(health_standards, "install_linked", return_value=False):
-            _, out = quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, {"notes": repo})))
+            _, out = looked(health_standards._check_standards, REPO_ROOT, {"notes": repo})
         self.assertIn("[WARN] install has not linked this checkout", out)
         self.assertNotIn(": hooks:", out)
         note = " ".join(session_check.notes(repo, claude))
@@ -192,7 +191,7 @@ class TestRepoStandards(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def check(self, private=None):
-        return quiet(lambda: by_cause(health_standards._check_standards(REPO_ROOT, private or {})))
+        return looked(health_standards._check_standards, REPO_ROOT, private or {})
 
     def break_all(self):
         (self.repo / ".gitignore").write_text(".env\n*.key\n")
@@ -329,7 +328,7 @@ class TestMissingJobs(unittest.TestCase):
             self.assertIn(text, note)
         self.assertNotIn("\n", note)
         self.assertEqual(note, session_check.payload([note], [note])["systemMessage"])
-        result, out = quiet(health_machine._check_scheduled_jobs, temp_dir(self))
+        result, out = looked(health_machine._check_scheduled_jobs, temp_dir(self))
         self.assertEqual((0, 1, 0, 0), result)
         self.assertIn(f"[FAIL] {note[:-1]}", out)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
@@ -338,7 +337,7 @@ class TestMissingJobs(unittest.TestCase):
     def test_loaded_jobs_and_a_machine_with_none_scheduled_print_nothing(self):
         session_check = self.run_with({"com.olivercode.gh-replay", "com.olivercode.maintain"})
         self.assertEqual([], session_check.job_notes())
-        self.assertEqual(((0, 0, 0, 0), ""), quiet(health_machine._check_scheduled_jobs, temp_dir(self)))
+        self.assertEqual(((0, 0, 0, 0), ""), looked(health_machine._check_scheduled_jobs, temp_dir(self)))
         with mock.patch.object(cmd_install, "real_home", return_value=False), mock.patch.object(launchd, "loaded") as asked:
             self.assertEqual([], session_check.job_notes())
         asked.assert_not_called()

@@ -15,13 +15,13 @@ from pathlib import Path
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
+from _support import clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
-from lib.health_report import PASSED, by_cause  # noqa: E402
+from lib.health_report import row  # noqa: E402
 from lib.storage import Problem  # noqa: E402
 
 
@@ -46,7 +46,7 @@ class VaultSkillLinks(HealthBase):
         return folder
 
     def check(self):
-        return quiet(health._check_vault_skill_links, self.skills)[0]
+        return looked(health._check_vault_skill_links, self.skills)[0]
 
     def test_a_missing_folder_or_link_dir_warns_linked_skills_pass_and_a_bad_link_fails(self):
         self.assertEqual((0, 0, 0, 1), self.check())  # no skills folder yet
@@ -56,7 +56,7 @@ class VaultSkillLinks(HealthBase):
         self.linked.mkdir(parents=True)
         for folder in (self.root / "skills-folder" / "alpha", self.skill("family/beta")):
             (self.linked / folder.name).symlink_to(folder)
-        self.assertEqual((2, 0, 0, 0), self.check())
+        self.assertEqual((1, 0, 0, 0), self.check())
 
         self.skill("unlinked")
         broken = self.skill("broken")
@@ -65,7 +65,7 @@ class VaultSkillLinks(HealthBase):
         (self.linked / "misdirected").symlink_to(broken)
         self.skill("folder")
         (self.linked / "folder").mkdir()
-        self.assertEqual((2, 4, 0, 0), self.check())
+        self.assertEqual((0, 4, 0, 0), self.check())
 
 
 class RemotesResolve(HealthBase):
@@ -90,7 +90,7 @@ class RemotesResolve(HealthBase):
             return real_run(cmd, *args, **kwargs)
 
         with mock.patch.object(subprocess, "run", fake_run):
-            return quiet(health_topology._check_remotes_resolve, repos)[0]
+            return looked(health_topology._check_remotes_resolve, repos)[0]
 
     def test_a_reachable_remote_passes_a_denied_one_fails_and_a_network_error_only_warns(self):
         work = self.repo("work", origin="https://example.invalid/gone.git")
@@ -115,13 +115,13 @@ class OversizedTracked(HealthBase):
 
     def check(self, repos):
         with mock.patch.object(health_topology, "GITHUB_FILE_LIMIT", 100):
-            return quiet(health_topology._check_oversized_tracked, repos)
+            return looked(health_topology._check_oversized_tracked, repos)
 
     def test_a_tracked_file_over_the_limit_fails_its_repo(self):
         big = self.repo("big", {"small.txt": 10, "huge.bin": 101})
         ok = self.repo("ok", {"small.txt": 100})
         (result, out) = self.check([("big", big), ("ok", ok)])
-        self.assertEqual((1, 1, 0, 0), result)
+        self.assertEqual((0, 1, 0, 0), result)
         self.assertIn("big: huge.bin", out)
 
         real_stat = Path.stat
@@ -211,7 +211,7 @@ class StandardsTally(HealthBase):
                 mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
                 mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
                 mock.patch.object(cmd_repo, "repo_visibility", return_value=("private", "")) as visibility:
-            result, text = quiet(lambda: by_cause(health_standards._check_standards(self.oc, {})))
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         return result, text, hook, visibility
 
     def test_a_held_run_reads_the_repo_as_public_with_no_github_call(self):
@@ -223,22 +223,22 @@ class StandardsTally(HealthBase):
 
 
 class OneLinePerCause(HealthBase):
-    """by_cause() prints one line for each cause with its repos and fix, and counts every problem at its own level."""
+    """health_report.lines gives one line for each cause with its repos and fix, and every problem counts at its own level."""
 
     def test_each_level_counts_every_repo_and_prints_one_line(self):
         for level, tally in (("FAIL", (0, 2, 0, 0)), ("WARN", (0, 0, 0, 2)), ("OK", (2, 0, 0, 0)), ("INFO", (0, 0, 0, 0)), ("EXCEPTION", (0, 0, 0, 0))):
             with self.subTest(level=level):
                 found = [Problem("hooks", "core.hooksPath is unset", level=level, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name in ("a", "b")]
-                result, out = quiet(by_cause, found)
+                result, out = looked(list, found)
                 self.assertEqual(tally, result)
                 self.assertEqual([f"  [{level}] a, b: hooks: core.hooksPath is unset" + ". Fix: sync <repo> (<repo> is each repo named)"], out.splitlines())
 
     def test_a_cause_with_a_different_why_keeps_its_own_line(self):
         found = [Problem("hooks", why, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name, why in (("a", "x"), ("b", "y"))]
-        self.assertEqual(2, len(quiet(by_cause, found)[1].splitlines()))
+        self.assertEqual(2, len(looked(list, found)[1].splitlines()))
 
     def test_one_repo_keeps_its_own_path_in_the_fix(self):
-        self.assertIn("Fix: sync /r/a\n", quiet(by_cause, [Problem("hooks", "x", repo="a", path="/r/a", fix="sync /r/a")])[1])
+        self.assertIn("Fix: sync /r/a\n", looked(list, [Problem("hooks", "x", repo="a", path="/r/a", fix="sync /r/a")])[1])
 
 
 class PathCheckout(HealthBase):
@@ -256,7 +256,7 @@ class PathCheckout(HealthBase):
 
     def check(self, which_path):
         with mock.patch.object(shutil, "which", return_value=which_path):
-            return quiet(health_topology._check_path_checkout, self.claude_md)
+            return looked(health_topology._check_path_checkout, self.claude_md)
 
     def test_the_olivercode_on_path_must_run_the_checkout_claude_md_links_to(self):
         launcher = self.root / "bin" / "olivercode"
@@ -279,7 +279,7 @@ class ManagedHooksOnly(HealthBase):
         return path
 
     def check(self, path):
-        return quiet(health_standards._check_managed_hooks_only, path)
+        return looked(health_standards._check_managed_hooks_only, path)
 
     def test_the_lock_warns_unless_managed_settings_carry_the_hooks(self):
         self.assertEqual(((0, 0, 0, 0), ""), self.check(self.managed()))
@@ -335,7 +335,7 @@ class MemoryPressure(unittest.TestCase):
         return "".join(f"{pid} {m[0]} {m[1]} S {m[3]}\n" for pid, m in self.machine.items())
 
     def run_check(self, top=None, ps=None):
-        return quiet(health_machine._check_pressure, "darwin", self.sysctl, top or self.top, ps or self.names)
+        return looked(health_machine._check_pressure, "darwin", self.sysctl, top or self.top, ps or self.names)
 
     def line(self, out, start):
         [found] = [l.strip() for l in out.splitlines() if l.strip().startswith(start)]
@@ -396,7 +396,7 @@ class MemoryPressure(unittest.TestCase):
 
     def test_an_unreadable_pressure_or_failed_footprint_read_still_warns_with_no_failure(self):
         warned = (0, 0, 0, 1)
-        pressure, footprint = quiet(health_machine._check_pressure, "darwin", _failing, self.top, self.names), self.run_check(top=_failing)
+        pressure, footprint = looked(health_machine._check_pressure, "darwin", _failing, self.top, self.names), self.run_check(top=_failing)
         self.assertEqual((warned, warned), (pressure[0], footprint[0]))
         self.assertIn("memory pressure could not be read", pressure[1])
         self.assertNotIn("Suggested", pressure[1])
@@ -442,9 +442,9 @@ class StaleWorktreeHook(HealthBase):
     def test_without_origin_main_to_compare_against_the_check_warns_instead_of_passing_silently(self):
         bare = scratch_repo(self.root / "bare-checkout", branch="main")
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
-            self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
+            self.assertEqual((0, 0, 0, 1), looked(health_standards._check_worktree_hooks)[0])
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
-            self.assertEqual((1, 0, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
+            self.assertEqual((1, 0, 0, 0), looked(health_standards._check_worktree_hooks)[0])
 
 
 class WeakenedCommitGate(HealthBase):
@@ -533,7 +533,7 @@ class AutoCompact(Transcripts):
     """After install set the window, health counts the chats summarized and the ones that grew past 300,000 tokens unsummarized (#1749, #1758)."""
 
     def check(self):
-        return quiet(health_chat._check_auto_compact, self.claude)
+        return looked(health_chat._check_auto_compact, self.claude)
 
     def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
         self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
@@ -560,7 +560,7 @@ class ChatStart(Transcripts):
     counts a summary within a chat's first calls (#1756)."""
 
     def check(self):
-        return quiet(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
+        return looked(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
 
     def test_a_summary_within_the_first_calls_is_counted(self):
         self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
@@ -578,12 +578,12 @@ class TempFolder(HealthBase):
         for n in range(3):
             (self.root / f"oc-run-{n}-x").write_text("x")
         with mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
-            over, out = quiet(health._check_temp_folder, str(self.root))
+            over, out = looked(health._check_temp_folder, str(self.root))
         self.assertEqual((0, 0, 0, 1), over)
         self.assertIn("maintain --fix", out)
-        self.assertEqual((1, 0, 0, 0), quiet(health._check_temp_folder, str(self.root))[0])
+        self.assertEqual((1, 0, 0, 0), looked(health._check_temp_folder, str(self.root))[0])
         with mock.patch.object(run_scope, "TEMP_BYTES", 1):
-            self.assertEqual((0, 0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
+            self.assertEqual((0, 0, 0, 1), looked(health._check_temp_folder, str(self.root))[0])
 
 
 class Spotlight(HealthBase):
@@ -599,7 +599,7 @@ class Spotlight(HealthBase):
                     mock.patch.object(run_scope, "BASE", str(self.root)), \
                     mock.patch.object(run_scope, "user_temp", return_value=str(self.root)), \
                     mock.patch.object(subprocess, "run", found_run):
-                out = quiet(health._check_temp_folder)[1]
+                out = looked(health._check_temp_folder)[1]
                 self.assertEqual(
                     ([], found),
                     (list(self.root.iterdir()), "Search Privacy" in out))
@@ -620,7 +620,7 @@ class TestMemoryAndVersion(unittest.TestCase):
 
     def test_memory_over_budget_fails_and_names_the_largest_file(self):
         root = self.make("word " * 5001)
-        out = quiet(health_chat._check_memory, root)
+        out = looked(health_chat._check_memory, root)
         self.assertEqual(out[0][1], 1)
         self.assertIn("MEMORY.md (5001)", out[1])
 
@@ -628,7 +628,7 @@ class TestMemoryAndVersion(unittest.TestCase):
         root = self.make("See `" + "scripts/" + "gone.py` for details.")
         (root / "scripts").mkdir()
         (root / "scripts" / "here.py").write_text("")
-        result, text = quiet(health_chat._check_memory, root)
+        result, text = looked(health_chat._check_memory, root)
         self.assertIn("scripts/gone.py", text)
         self.assertEqual(result[3], 1)
         self.assertTrue((root / ".claude-optimization" / "memory" / "MEMORY.md").exists())
@@ -651,9 +651,9 @@ class InstallSettings(HealthBase):
     def run_check(self, branch, engine=None):
         with mock.patch.object(health, "setting", side_effect={"engineBranch": engine}.get), \
                 mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
-                mock.patch.object(health, "_canary_landing", return_value=PASSED), \
+                mock.patch.object(health, "_canary_landing", return_value=[row("OK", "this computer can land")]), \
                 mock.patch.object(health, "_check_maintainer", side_effect=lambda landing: landing):
-            return quiet(health._check_install_settings)
+            return looked(health._check_install_settings)
 
     def test_a_non_main_user_install_is_named_and_only_a_maintainer_gets_the_canary(self):
         for branch, engine, tally, named in (("staging", None, (0, 0, 0, 0), True), ("main", None, (0, 0, 0, 0), False),
@@ -678,12 +678,12 @@ class ErrorEpic(HealthBase):
                 config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
                 with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
                         mock.patch("lib.intake.epic_of", return_value=("owner/repo", 722, state)):
-                    result, out = quiet(lambda: by_cause(health._check_error_epic([("repo", repo)])))
+                    result, out = looked(health._check_error_epic, [("repo", repo)])
                 self.assertEqual(tally, result)
                 self.assertIn(label, out)
         config.unlink()
         for repos in ([], [("repo", repo)]):
-            self.assertEqual((0, 0, 0, 0), quiet(lambda: by_cause(health._check_error_epic(repos)))[0])
+            self.assertEqual((0, 0, 0, 0), looked(health._check_error_epic, repos)[0])
 
 
 class UndeclaredKind(HealthBase):
@@ -701,14 +701,14 @@ class UndeclaredKind(HealthBase):
     def test_a_mostly_skill_or_document_repo_with_no_declared_kind_is_named_and_changes_nothing(self):  # #2948
         skills_repo = self.repo_of("skills-repo", "skills/a/SKILL.md", "skills/b/SKILL.md", "skills/c/SKILL.md", "README.md")
         before = (skills_repo / "skills" / "a" / "SKILL.md").read_bytes()
-        out = quiet(health._check_undeclared_kind, [("skills-repo", skills_repo)])[1]
+        out = looked(health._check_undeclared_kind, [("skills-repo", skills_repo)])[1]
         self.assertIn("skills-repo looks like a skills repo", out)
         self.assertIn("kind not declared", out)
         self.assertIn('"kind": "skills"', out)
         self.assertEqual(before, (skills_repo / "skills" / "a" / "SKILL.md").read_bytes())  # nothing changed
 
         files_repo = self.repo_of("files-repo", "one.md", "two.md", "three.md", "code.py")
-        out = quiet(health._check_undeclared_kind, [("files-repo", files_repo)])[1]
+        out = looked(health._check_undeclared_kind, [("files-repo", files_repo)])[1]
         self.assertIn("files-repo looks like a files repo", out)
         self.assertIn('"kind": "files"', out)
 
@@ -717,10 +717,10 @@ class UndeclaredKind(HealthBase):
         code_repo = self.repo_of("code-repo", "a.py", "b.py", "c.py", "README.md")
         # A declared kind and a repo that looks like code are each passed over with no line naming it.
         for label, repo in (("files-repo", files_repo), ("code-repo", code_repo)):
-            result, out = quiet(health._check_undeclared_kind, [(label, repo)])
+            result, out = looked(health._check_undeclared_kind, [(label, repo)])
             self.assertNotIn(label, out)
             self.assertEqual((1, 0, 0, 0), result)
-        self.assertEqual((0, 0, 0, 0), quiet(health._check_undeclared_kind, [])[0])
+        self.assertEqual((0, 0, 0, 0), looked(health._check_undeclared_kind, [])[0])
 
 
 class BudgetLine(ScratchHome):
@@ -728,7 +728,7 @@ class BudgetLine(ScratchHome):
         still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
         with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
                 mock.patch.object(context_budget, "report", return_value=(within, text)), \
-                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0, 0)) for name in still}):
+                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=[]) for name in still}):
             return quiet(cmd_health.command_health)[1]
 
     def test_an_over_budget_report_fails_and_names_the_largest_files(self):
@@ -760,7 +760,7 @@ class PlacementDrift(ScratchHome):
         self.add_skill("beta")
 
     def drift(self):
-        return quiet(cmd_health._check_placement_drift, self.oc)
+        return looked(cmd_health._check_placement_drift, self.oc)
 
     def link(self, name, target=None):
         self.skills.mkdir(parents=True, exist_ok=True)
@@ -790,6 +790,6 @@ class PlacementDrift(ScratchHome):
         self.link("beta", self.tmp / "moved")
         self.assertEqual(0, self.drift()[0][1])
         (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
-        failed, out = quiet(health._check_activation_links, self.home / ".claude")
+        failed, out = looked(health._check_activation_links, self.home / ".claude")
         self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
         self.assertIn("olivercode install", out)

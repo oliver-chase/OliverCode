@@ -16,7 +16,7 @@ from lib import claude_settings as _claude_settings
 from lib import launcher as _launcher
 from lib import failure_log, gitfiles, model, repo_gates, repo_state
 from lib.cmd_repo import wanted
-from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
+from lib.health_report import row
 from lib.storage import Problem
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
 
@@ -24,7 +24,7 @@ from lib.local_config import OC_ROOT, claude_dir as _claude_dir, setting
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
 
 
-def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> Tally:
+def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> list[Problem]:
     """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
 
     Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
@@ -32,14 +32,13 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> Tally:
     one or a lock that is off says nothing.
     """
     if failure_log.read_json(managed_path).get("allowManagedHooksOnly") is not True:
-        return NOTHING
+        return []
     lacking = _claude_settings.missing(managed_path)
-    section("Managed hooks lock")
     if not lacking:
-        return ok("managed settings lock hooks and carry all OliverCode hooks")
-    return warn(f"{managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
-                f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
-                "since a user cannot lift the lock")
+        return [row("OK", "managed settings lock hooks and carry all OliverCode hooks")]
+    return [row("WARN", f"{managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
+                        f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
+                        "since a user cannot lift the lock")]
 
 
 # The sources a worktree's commit hooks are built from. A worktree builds them from its own branch, so they are older than
@@ -81,37 +80,35 @@ def stale_hook_text(path, why: str) -> str:
             "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
 
-def _check_worktree_hooks() -> Tally:
+def _check_worktree_hooks() -> list[Problem]:
     """Warn on each linked worktree whose commit hooks predate origin/main, and name it with its fix (#902). It warns because every hook change
     leaves each older branch behind on a correct machine. A worktree with no gates says nothing."""
     from lib import placement
     stale = stale_worktree_hooks(placement.worktrees())
-    section("Worktree hooks")
     if not stale:
         base = install_base(OC_ROOT)
         if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", base, timeout=30).returncode:
             # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
-            return warn(f"{base} is not in this checkout, so hooks were not compared with it")
-        return ok(f"every worktree's commit hooks are current with {base}")
-    return sum((warn(stale_hook_text(path, why)) for path, why in stale), NOTHING)
+            return [row("WARN", f"{base} is not in this checkout, so hooks were not compared with it")]
+        return [row("OK", f"every worktree's commit hooks are current with {base}")]
+    return [row("WARN", stale_hook_text(path, why)) for path, why in stale]
 
 
 RELEASE_DAYS = 7
 
 
-def _check_release_age(root: Path = OC_ROOT) -> Tally:
+def _check_release_age(root: Path = OC_ROOT) -> list[Problem]:
     """Warn a maintainer when main has lacked work on the engineBranch for more than RELEASE_DAYS. It only reads: the owner releases."""
     from lib.cmd_land import RELEASE_BRANCH as main
     # equal content is nothing to release, though a release cut by hand never holds staging's own commits
     if not (staging := setting("engineBranch")) or not gitfiles.run(root, "diff", "--quiet", f"origin/{main}", f"origin/{staging}", timeout=30).returncode:
-        return NOTHING
+        return []
     # shortcut: after a hand-cut release the count and age include its commits until the next promote, which makes main staging's own commit
     log = gitfiles.run(root, "log", "--no-merges", "--format=%ct", f"origin/{main}..origin/{staging}", timeout=30)
     times = [int(t) for t in log.stdout.split()]
     if log.returncode or not times or (age := time.time() - min(times)) <= RELEASE_DAYS * 86400:
-        return NOTHING
-    section("Release")
-    return warn(f"origin/{main} is {len(times)} commit(s) behind origin/{staging}, the oldest {int(age // 86400)} days old. Release them with `olivercode promote`")
+        return []
+    return [row("WARN", f"origin/{main} is {len(times)} commit(s) behind origin/{staging}, the oldest {int(age // 86400)} days old. Release them with `olivercode promote`")]
 
 
 COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
@@ -163,30 +160,29 @@ def install_linked(oc_root: Path) -> bool:
     return claude_md.is_symlink() and claude_md.resolve() == (oc_root / "CLAUDE.md").resolve()
 
 
-def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> Tally:
+def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> list[Problem]:
     """The Claude Code hooks, permissions, launcher and builder token. Only a machine where install linked this checkout is expected to carry them:
     a fresh clone or CI runner has not installed, which is a warning, not a fail. A registered hook whose script is gone is
     reported either way (#1270)."""
-    section("Claude Code hooks")
     settings = claude_dir / "settings.json"
-    total = NOTHING
+    found = []
     if gone := _claude_settings.dead(settings):
-        total += fail(f"~/.claude/settings.json runs {len(gone)} hook script(s) that do not exist: {', '.join(gone)} — run `olivercode install`")
+        found.append(row("FAIL", f"~/.claude/settings.json runs {len(gone)} hook script(s) that do not exist: {', '.join(gone)} — run `olivercode install`"))
     if not install_linked(oc_root):
-        return total + warn("install has not linked this checkout on this machine — hooks not checked")
+        return found + [row("WARN", "install has not linked this checkout on this machine — hooks not checked")]
     lacking = _claude_settings.missing(settings)
-    total += (fail(f"~/.claude/settings.json lacks {', '.join(lacking)} for this checkout — run `olivercode install`") if lacking
-              else ok(f"all {len(_claude_settings.MANAGED)} OliverCode hooks are in ~/.claude/settings.json"))
+    found.append(row("FAIL", f"~/.claude/settings.json lacks {', '.join(lacking)} for this checkout — run `olivercode install`") if lacking
+                 else row("OK", f"all {len(_claude_settings.MANAGED)} OliverCode hooks are in ~/.claude/settings.json"))
     no_allow = _claude_settings.missing_allow(settings)
-    total += (fail(f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`") if no_allow
-              else ok("permissions.allow holds the tools a session needs"))
+    found.append(row("FAIL", f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`") if no_allow
+                 else row("OK", "permissions.allow holds the tools a session needs"))
     token = claude_dir / model.TOKEN_FILE
-    total += (ok("builders have their own GitHub token") if model.builder_token(claude_dir)
-              else warn("no GitHub token for builders, so they run with no GitHub access. Make a fine-grained token at "
-                        "https://github.com/settings/personal-access-tokens/new, limited to the repos builders work on, with Contents read-only, "
-                        f"and save it in {token} (then `chmod 600 {token}`)"))
+    found.append(row("OK", "builders have their own GitHub token") if model.builder_token(claude_dir)
+                 else row("WARN", "no GitHub token for builders, so they run with no GitHub access. Make a fine-grained token at "
+                                  "https://github.com/settings/personal-access-tokens/new, limited to the repos builders work on, with Contents read-only, "
+                                  f"and save it in {token} (then `chmod 600 {token}`)"))
     gap = _launcher.launcher_problem(oc_root)
-    return total + (fail(gap) if gap else ok("`olivercode` runs from a new shell"))
+    return found + [row("FAIL", gap) if gap else row("OK", "`olivercode` runs from a new shell")]
 
 
 # Each credential path git must ignore, with the .gitignore pattern the fix adds for it.
@@ -365,12 +361,11 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
     information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
     as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
-    It returns one Problem for each repo and cause, which health_report.by_cause groups into one line for each cause.
+    It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
     """
     from lib import cmd_fleet, cmd_repo, gh_budget, placement
     from lib.backlog_setup import origin_owner_name
 
-    section("Repo standards (docs/CONTRACT.md)")
     linked = install_linked(oc_root)
     problems = [] if linked else [Problem("", "install has not linked this checkout on this machine, so commit hooks are not checked", level="WARN")]
     github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
