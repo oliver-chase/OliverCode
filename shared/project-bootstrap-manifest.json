@@ -79,6 +79,11 @@
       "source": "core/templates/project/.gitignore",
       "target": ".gitignore",
       "mode": "presence"
+    },
+    {
+      "source": "docs/BUILDER-RULES.md",
+      "target": "docs/BUILDER-RULES.md",
+      "mode": "presence"
     }
   ]
 }

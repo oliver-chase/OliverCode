@@ -1,7 +1,12 @@
 """The one standard every stage follows: five rules and a short section each for the builder, the reader and the audit, said only here.
 The refusals build their messages from the same words. `python3 standard.py build|read|audit` prints a stage's text."""
 
+import re
 import sys
+from pathlib import Path
+
+RULES_FILE = "docs/BUILDER-RULES.md"
+OC_ROOT = Path(__file__).resolve().parents[2]
 
 RULES = """The standard, for every stage:
 1. Find every place that does the job before changing it: code, tests, rules, guides and settings
@@ -27,19 +32,7 @@ BLOAT = ("an assertion on text no code prints", "a test that repeats another tes
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",
          "a docstring that repeats the function name", "a story number in code")
 
-BUILD = f"""Your stage is the build.
-- Change every place that does the job together
-- Tests: {TESTS}. Delete the tests of code you remove
-- Reuse what is here, the standard library or an installed dependency before writing, and add no module, command, file or setting the story does not ask for
-- Give anything new a caller and remove what is now dead. Update only the documents the change makes wrong; it needs no new document, link or docstring the code does not need
-- Never trim input validation, security or error handling that prevents data loss, and fix a bug in the shared code its callers use
-- Clean up scratch with a temporary directory the test removes itself, or `git rm` by named path, never `rm -rf`
-- The fence refuses every write to a `.git/config` or `.git/hooks`, so a test that makes a scratch git repo fails in it with `Operation not permitted`. Run the tests that can run and commit; the report names each test that could not run, and the landing validates the commit outside the fence
-- A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`
-- A command that can outlast the session saves its progress as it goes and resumes from it; adding this is part of the story
-- For L or XL work, state a short plan first
-- Avoid: {"; ".join(BLOAT)}
-These refuse your work, in these words:
+BUILD_TAIL = f"""These refuse your work, in these words:
 - "{DIRTY}": commit by explicit path or remove them
 - "{NO_VALIDATE}"
 - "{WEAKENS}": it "{SKIP_ADDED}" or "{OR_TRUE_ADDED}". Deleting a test or an assertion is never refused
@@ -65,15 +58,27 @@ AUDIT = f"""Your stage is the audit.
 - A new file needs a written reason
 - Tests: {TESTS}"""
 
-STAGES = {"build": BUILD, "read": READ, "audit": AUDIT}
+STAGES = {"read": READ, "audit": AUDIT}
 
 
-def text(stage: str) -> str:
+def rules_section(heading: str, repo=None) -> str:
+    """The bullets under `## heading` of the project's docs/BUILDER-RULES.md, or this repo's copy where the project has none."""
+    path = Path(repo or OC_ROOT) / RULES_FILE
+    text = (path if path.is_file() else OC_ROOT / RULES_FILE).read_text(encoding="utf-8")
+    return re.search(rf"^## {heading}\n\n(.*?)(?:\n\n## |\Z)", text, re.M | re.S).group(1).strip()
+
+
+def build_stage(repo=None) -> str:
+    """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
+    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Tests: {TESTS}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+
+
+def text(stage: str, repo=None) -> str:
     """The five rules and the stage's own section."""
-    return f"{RULES}\n\n{STAGES[stage]}"
+    return f"{RULES}\n\n{build_stage(repo) if stage == 'build' else STAGES[stage]}"
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in STAGES:
-        sys.exit(f"usage: standard.py {'|'.join(STAGES)}")
+    if len(sys.argv) != 2 or sys.argv[1] not in (*STAGES, "build"):
+        sys.exit("usage: standard.py build|read|audit")
     print(text(sys.argv[1]))

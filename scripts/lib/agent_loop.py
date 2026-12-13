@@ -966,7 +966,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
     if rewrite:
         turns, run = REWRITE_TURNS, functools.partial(run, timeout=REWRITE_TIMEOUT)
-    system = f"{SYSTEM}\n\n{standard.text('build')}"
+    system = f"{SYSTEM}\n\n{standard.text('build', cwd)}"
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation

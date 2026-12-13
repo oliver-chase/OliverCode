@@ -68,6 +68,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | How the version moves and a release is cut |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed |
 | [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle. The five rules above live in `scripts/lib/standard.py` |
+| [`docs/BUILDER-RULES.md`](docs/BUILDER-RULES.md) | The working rules a builder follows, written into each project |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
 | [`docs/VOICE.md`](docs/VOICE.md) | Writing rules |

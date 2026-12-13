@@ -165,6 +165,15 @@ class TestBriefRules(unittest.TestCase):
                 self.assertIn(line, text)
                 self.assertNotIn(absent, text)
 
+    def test_the_brief_reads_the_projects_builder_rules_file_and_falls_back_to_this_repos(self):
+        repo = temp_dir(self)
+        self.assertIn("Never use `gh issue` or `gh project`", brief.headless_brief(77, STORY, repo=repo))
+        (repo / "docs").mkdir()
+        (repo / "docs" / "BUILDER-RULES.md").write_text("## Brief\n\n- Own rule of the project\n\n## Build\n\n- Own build rule\n", encoding="utf-8")
+        text = brief.headless_brief(77, STORY, repo=repo)
+        self.assertIn("- Reference the story as (#77) in every commit message\n- Own rule of the project\n- Run on", text)
+        self.assertNotIn("gh issue", text)
+
     def test_a_repo_with_a_layer_list_gets_the_layer_check_rule_and_one_without_gets_none(self):
         layer_line = "run `python3 scripts/lib/layer_check.py .` and fix what it prints"
         repo = temp_dir(self)

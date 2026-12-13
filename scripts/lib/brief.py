@@ -8,27 +8,13 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from lib import agent_loop, intake, repo_checks
+from lib import agent_loop, intake, repo_checks, standard
 from lib.claims import CHECK_SECTION
 from lib.local_config import OC_ROOT
 
 MEASURE = shlex.quote(str(OC_ROOT / "skills" / "audit" / "scripts" / "change_check.py"))
-HEADLESS_RULES = """Builder rules:
-- Reference the story as (#{n}) in every commit message
-- The runner logs the story and closes it, so you never log or close
-- Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
-- Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
-- When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run
-- Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
-- {model}
-- Before you commit, run `python3 {measure}` and clean what it \
-prints once; it refuses nothing
-- Prove a changed message, document or removal with a command's real output
-- For a rewrite story, first read the area's history (`git log --stat -- FILES`), list what each \
-commit added in code and tests, then write each behavior once as one design
-- Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
-{check}{layers}- Report the branch, the commits, and anything you skipped or did not check, with its risk
-- Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
+COMMIT_RULE = "- Reference the story as (#{n}) in every commit message\n"
+MEASURE_RULE = "- Before you commit, run `python3 {measure}` and clean what it prints once; it refuses nothing\n"
 LAYER_RULE = "- This repo has docs/LAYERS.json: a new module goes in a layer there, and before you commit run `python3 scripts/lib/layer_check.py .` and fix what it prints\n"
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
 WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
@@ -55,7 +41,8 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
     layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
-    rules = HEADLESS_RULES.format(measure=MEASURE, n=n, model=model, check=check_rule(body), layers=layers)
+    rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}"
+             f"{check_rule(body)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
     text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:
