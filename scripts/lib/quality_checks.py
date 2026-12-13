@@ -87,9 +87,7 @@ GH_LIST = re.compile(r'\[\s*"gh"\s*(?:,|\]\s*\+)')
 GH_NOT_A_CALL = ("enqueue(", "sends_a_write(", "record_if_write(")
 GH_SHELL = re.compile(r"(?:^|[\s($`|&;])gh\s+(?:api|pr|issue|auth|repo|project|run|release|search|--version)\b")
 # The files that still call gh themselves; each stage that moves a caller to gh_budget.run removes its files.
-DIRECT_GH_BASELINE = {
-    "skills/audit/scripts/done_check.py", "skills/audit/scripts/findings.py",
-    "core/hooks/gates/commit-msg.sh", "core/hooks/gates/owner-identifiers.sh"}
+DIRECT_GH_BASELINE: set[str] = set()
 # It runs gh as a new user in a new HOME to test the real tool, so it stays.
 DIRECT_GH_EXEMPT = {"scripts/first_run_check.sh"}
 

@@ -15,6 +15,9 @@ import findings
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
 
+sys.path.insert(0, str(findings.ROOT / "scripts"))
+from lib import gh_budget  # noqa: E402
+
 
 def fake_run(calls, issues=(), answer=lambda args, line: None):
     """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n.
@@ -86,7 +89,9 @@ class Base(unittest.TestCase):
 
     def run_cli(self, *args, run=None):
         out = io.StringIO()
-        with redirect_stdout(out), mock.patch.object(findings, "run", run or fake_run([])):
+        run = run or fake_run([])
+        gh = lambda args, **_: run(["gh", *args])  # noqa: E731  _gh calls gh_budget.run, which the fake answers like findings.run
+        with redirect_stdout(out), mock.patch.object(findings, "run", run), mock.patch.object(gh_budget, "run", gh):
             code = findings.main(["findings.py", self.path, *args])
         return code, out.getvalue()
 

@@ -185,7 +185,7 @@ elif [ -r "$CONFIG_FILE" ]; then
       echo "[commit-msg] WARNING: gh is not installed, so story numbers were not checked against GitHub."
       break
     fi
-    if reply="$(gh api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
+    if reply="$(olivercode gh-limit run -- gh api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
       echo "$key" >> "$CACHE_FILE"
     elif printf '%s' "$reply" | grep -Eq '404|Not Found'; then
       MISSING="$MISSING $key"

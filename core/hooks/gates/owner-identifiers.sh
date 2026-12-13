@@ -20,7 +20,7 @@ if [ -n "$ID_ORIGIN" ]; then
     [ "${id_cached_owner:-}" = "${ID_ORIGIN%%/*}" ] && ID_TYPE="${id_cached_type:-}"
   fi
   if [ -z "$ID_TYPE" ] && command -v gh >/dev/null 2>&1; then
-    ID_TYPE="$(gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
+    ID_TYPE="$(olivercode gh-limit run -- gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
     if [ -n "$ID_TYPE" ] && [ -n "$ID_CACHE" ]; then printf '%s %s\n' "${ID_ORIGIN%%/*}" "$ID_TYPE" > "$ID_CACHE" 2>/dev/null || true; fi
   fi
   [ "$ID_TYPE" = "Organization" ] && ID_ORG=1

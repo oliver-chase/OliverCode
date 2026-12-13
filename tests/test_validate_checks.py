@@ -91,9 +91,11 @@ class CheckRepo(ScratchCheck):
         self.add("core/hooks/gates/new.sh", 'gh api "repos/$repo"\n')
         self.add("core/hooks/gates/through_door.sh", 'olivercode gh-limit run -- gh api "repos/$repo"\n')
         self.add("scripts/first_run_check.sh", 'newuser gh api user\n')  # exempt for good
-        found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
+        listed = {"skills/audit/scripts/done_check.py", "scripts/lib/gone.py"}
+        with unittest.mock.patch.object(quality_checks, "DIRECT_GH_BASELINE", listed):
+            found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
         self.assertEqual(["core/hooks/gates/new.sh", "scripts/lib/new.py"], [line.split(" ")[0] for line in found[:2]])
-        self.assertEqual(2 + len(quality_checks.DIRECT_GH_BASELINE) - 1, len(found))  # every other baseline file is absent here, so stale
+        self.assertEqual(3, len(found))  # gone.py no longer runs gh, so its entry is stale
 
     def test_a_temp_worktree_whose_add_failed_removes_nothing(self):
         held = temp_dir(self, "olivercode-held-")

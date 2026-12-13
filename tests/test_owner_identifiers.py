@@ -142,6 +142,11 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
                 for word in case["absent"]:
                     self.assertNotIn(word, out.lower())
 
+    @staticmethod
+    def link_olivercode(bin_dir):
+        (bin_dir / "olivercode").unlink(missing_ok=True)
+        (bin_dir / "olivercode").symlink_to(Path(__file__).resolve().parent.parent / "scripts" / "olivercode")
+
     def stub_gh(self, body):
         """A gh on PATH that logs each call to gh.log, then runs `body`."""
         bin_dir = self.tmp.parent / (self.tmp.name + "-bin")
@@ -149,8 +154,9 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
         stub = bin_dir / "gh"
         stub.write_text(f'#!/bin/sh\necho "$@" >> "{bin_dir}/gh.log"\n{body}\n')
         stub.chmod(0o755)
+        self.link_olivercode(bin_dir)
         self.addCleanup(shutil.rmtree, bin_dir, True)
-        return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}, bin_dir / "gh.log"
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "OLIVERCODE_HOME": str(bin_dir / "home")}, bin_dir / "gh.log"
 
     def test_the_owner_type_is_asked_once_and_a_failed_lookup_keeps_the_personal_rule(self):
         git(self.tmp, "remote", "add", "origin", "https://github.com/acme-widgets/repo.git")
@@ -172,8 +178,7 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
         bin_dir = self.tmp.parent / (self.tmp.name + "-oc")
         bin_dir.mkdir(exist_ok=True)
         self.addCleanup(shutil.rmtree, bin_dir, True)
-        (bin_dir / "olivercode").unlink(missing_ok=True)
-        (bin_dir / "olivercode").symlink_to(Path(__file__).resolve().parent.parent / "scripts" / "olivercode")
+        self.link_olivercode(bin_dir)
         config = bin_dir / "local.json"
         config.write_text(json.dumps({"neverShip": terms}))
         return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "OLIVERCODE_LOCAL_CONFIG": str(config)}

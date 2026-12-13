@@ -330,7 +330,9 @@ def _slug(target):
 
 
 def _gh(failure, *args, fix="check gh auth, then run again"):
-    r = run(["gh", *args])
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from lib import gh_budget  # noqa: PLC0415  findings.py is shared, so the module loads by path
+    r = gh_budget.run(list(args))
     if r.returncode != 0:
         raise Refused(f"{failure}: {r.stderr.strip()}. Fix: {fix}")
     return r.stdout

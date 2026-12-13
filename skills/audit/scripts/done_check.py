@@ -22,7 +22,7 @@ from _fleet import BACKLOG_SKILL, LISTED, accepted
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "scripts"))  # OliverCode's lib, for the one validation rule
-from lib import agent_loop  # noqa: E402
+from lib import agent_loop, gh_budget  # noqa: E402
 # "personal" counts only with its reason after a dash or colon.
 VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S))", re.I | re.M)
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
@@ -33,8 +33,16 @@ PROGRAM = "program"  # an open issue of a fleet program tracked on its own epic,
 
 
 def sh(cmd, cwd):
-    done = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True)
+    return _result(subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True))
+
+
+def _result(done):
     return done.returncode, done.stdout + done.stderr
+
+
+def gh_read(args, repo):
+    """A gh read run in the repo through the one door, as (code, output)."""
+    return _result(gh_budget.run(args, cwd=repo))
 
 
 def rows(output):
@@ -90,14 +98,14 @@ def checks(repo, epics=(), run=sh):
     out.append(("portability", not blockers and not crashed(text, rc),
                 "; ".join(crashed(text, rc)) or (f"{len(blockers)} blocker(s), first {blockers[0][0]} {blockers[0][1]}" if blockers else "")))
     for epic in epics:
-        rc, text = run(["gh", "issue", "view", str(epic), "--json", "state,body"], repo)
+        rc, text = gh_read(["issue", "view", str(epic), "--json", "state,body"], repo)
         try:
             issue = json.loads(text) if rc == 0 else {}
         except ValueError:
             issue = {}
         closed = issue.get("state") == "CLOSED"
         out.append((f"epic #{epic} closed", closed, "" if closed else (issue.get("state") or text.strip())[:80]))
-        rc, text = run(["gh", "issue", "list", "--state", "open", "--search", f'"Epic: #{epic}" in:body', "--json", "number", "--jq", "length"], repo)
+        rc, text = gh_read(["issue", "list", "--state", "open", "--search", f'"Epic: #{epic}" in:body', "--json", "number", "--jq", "length"], repo)
         none_open = rc == 0 and text.strip() == "0"
         out.append((f"no open story under epic #{epic}", none_open, "" if none_open else text.strip()[:80]))
     return out + backlog(repo, run)
@@ -106,8 +114,8 @@ def checks(repo, epics=(), run=sh):
 def backlog(repo, run):
     """The board half of done: no open issue except one labeled owner-action, which is the owner's to do and is
     named, or one labeled program, which a fleet program tracks elsewhere and is named too, and a clean board hygiene report when the repo has a backlog config and the backlog skill is beside this one."""
-    rc, text = run(["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq",
-                    '.[] | select(.pull_request | not) | [.number, ([.labels[].name] | join(","))] | @tsv'], repo)
+    rc, text = gh_read(["api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq",
+                 '.[] | select(.pull_request | not) | [.number, ([.labels[].name] | join(","))] | @tsv'], repo)
     issues = [line.split("\t") for line in text.splitlines() if line.strip()] if rc == 0 else None
     if issues is None:
         out = [("no open issue", False, text.strip()[:80] or "gh api failed")]

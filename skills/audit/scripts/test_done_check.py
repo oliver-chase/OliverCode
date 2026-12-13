@@ -30,6 +30,19 @@ def repo(readme="", accepted=""):
 
 
 class DoneCheckTest(unittest.TestCase):
+    def setUp(self):
+        """gh answers come from self.gh_out, by words of the call, through the one door done_check reads GitHub with."""
+        self.gh_out, self.gh_calls = {}, []
+
+        def door(args, cwd=None):
+            self.gh_calls.append((args, cwd))
+            key = " ".join(args)
+            rc, text = next((v for k, v in self.gh_out.items() if k in key), (0, ""))
+            return unittest.mock.Mock(returncode=rc, stdout=text, stderr="")
+        patch = unittest.mock.patch.object(done_check.gh_budget, "run", door)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def names(self, results):
         return {n for n, ok, _ in results if not ok}
 
@@ -97,7 +110,8 @@ class DoneCheckTest(unittest.TestCase):
         )
         for listing, failing, shown, hidden in cases:
             with self.subTest(listing=listing):
-                results = done_check.checks(repo("Sharing: portable\n"), run=fake({"gh api": (0, listing)}))
+                self.gh_out = {"api": (0, listing)}
+                results = done_check.checks(repo("Sharing: portable\n"), run=fake({}))
                 self.assertEqual(self.names(results), failing)
                 detail = dict((n, d) for n, _, d in results)["no open issue"]
                 if shown:
@@ -150,8 +164,10 @@ class DoneCheckTest(unittest.TestCase):
             self.assertEqual("portability" not in self.names(done_check.checks(root, run=fake(out))), hidden, printed)
 
     def test_epic_must_be_closed(self):
-        out = {"issue view": (0, '{"state": "OPEN", "body": ""}'), "issue list": (0, "2\n")}
-        results = done_check.checks(repo("Sharing: portable\n"), epics=[5], run=fake(out))
+        self.gh_out = {"issue view": (0, '{"state": "OPEN", "body": ""}'), "issue list": (0, "2\n")}
+        root = repo("Sharing: portable\n")
+        results = done_check.checks(root, epics=[5], run=fake({}))
+        self.assertEqual({cwd for _, cwd in self.gh_calls}, {root})  # every gh read runs in the repo
         self.assertEqual(self.names(results), {"epic #5 closed", "no open story under epic #5"})
 
     def test_a_board_hygiene_finding_fails_when_the_repo_has_a_backlog_config(self):

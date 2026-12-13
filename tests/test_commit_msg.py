@@ -220,7 +220,9 @@ class TestStoryExists(CommitMsgCase):
         (self.repo / "fakebin" / "gh").write_text(FAKE_GH)
         (self.repo / "fakebin" / "gh").chmod(0o755)
         self.log = self.repo / "gh.log"
+        (self.repo / "fakebin" / "olivercode").symlink_to(Path(__file__).resolve().parent.parent / "scripts" / "olivercode")
         self.env = {"PATH": f"{self.repo / 'fakebin'}:{os.environ['PATH']}", "FAKE_GH_LOG": str(self.log),
+                    "OLIVERCODE_HOME": str(self.repo / "oc-home"),
                     "FAKE_GH_OK": "acme/app/issues/12 acme/other/issues/7"}
 
     def config(self, body):
