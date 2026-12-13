@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, maintain, placement, placement_gate, repo_gates  # noqa: E402
+from lib import cmd_land, maintain, placement, placement_gate, policy, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
@@ -364,7 +364,7 @@ class TestViolation(unittest.TestCase):
                     ("mv out-x.txt ~/.olivercode/work/", "", False),
                     ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
                 with self.subTest(command=command):
-                    self.assertEqual(refused, bool(placement_gate.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
+                    self.assertEqual(refused, bool(placement_gate.scratch_violation(next(policy.write_segments(command)), self.cwd, self.cfg, lambda: request)))
         self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
 
 

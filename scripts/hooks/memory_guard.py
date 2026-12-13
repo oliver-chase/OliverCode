@@ -39,15 +39,11 @@ def _shell_targets(command: str) -> list[str]:
     """The memory paths a parsed shell command writes: redirect, tee, cp, mv and `sed -i` targets."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lib import policy
-    found, here = [], ""
-    for words in policy.write_segments(command):
-        name, rest = policy.head(words)
-        if name == "cd" and rest:
-            here = rest[-1]
-            continue
+    found = []
+    for here, name, rest, written in policy.writes_by_folder(command):
         if name == "rm" or (name == "sed" and DELETE_ONLY.fullmatch(next((w for w in rest if not w.startswith("-")), ""))):
             continue  # a deletion writes no rule
-        targets = [os.path.join(here, t) if here and not os.path.isabs(t) else t for t in policy._write_targets(name, rest)]
+        targets = [t if os.path.isabs(t) else os.path.join(here, t) for t in written]
         found += [t for t in targets if MEMORY_PATH.search(t.replace("\\", "/"))]
     return found
 

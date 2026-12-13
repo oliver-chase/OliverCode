@@ -372,6 +372,15 @@ def write_segments(command: str):
     return commands(command, redirects=True)
 
 
+def writes_by_folder(command: str, here: str = "."):
+    """(folder, command name, words after it, targets) for each command that writes, with the folder it runs in: each `cd`
+    and `pushd` moves the folders after it. A target is a path as written, so a relative one is read against its folder."""
+    for words in write_segments(command):
+        name, rest = _head(words)
+        yield here, name, rest, [t for t in _write_targets(name, rest) if t and not t.startswith("&")]
+        here = after_cd(here, name, rest)
+
+
 def _head(words: list[str]) -> tuple[str, list[str]]:
     """The command a simple command runs, with the words that follow it."""
     _, rest = unwrap(words)
@@ -497,13 +506,14 @@ WRITERS_LAST = {"cp", "install", "ln"}
 HOME_FORMS = {"", "~", "$HOME", "${HOME}"}
 
 
-def redirect_targets(words: list[str]) -> list[str]:
-    """The files the redirects among a simple command's words write."""
+def redirect_targets(words: list[str], own: bool = False) -> list[str]:
+    """The files the redirects among a simple command's words write. `own` says the words come from `write_segments`, where
+    every redirect is its own word, so a `>` inside a word is quoted text."""
     targets = []
     for i, w in enumerate(words):
         if REDIRECT.match(w):
             targets += words[i + 1:i + 2]
-        elif ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
+        elif not own and ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
             targets.append(re.split(r">+\|?", w)[-1])
     return targets
 

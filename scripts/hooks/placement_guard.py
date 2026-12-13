@@ -20,7 +20,7 @@ from lib import placement_gate, policy  # noqa: E402
 
 def reason(command: str, cwd: Path, request: Callable[[], str] = lambda: "") -> str:
     try:
-        for words in policy.lex(policy.read_line(command, bodies=True)):
+        for words in policy.write_segments(command):
             words = policy.unwrap(words)[1]  # the command that runs, so `echo git clone x` names no clone
             here = cwd  # the folder this command runs in; a later one runs where `cd` moved
             cwd = Path(policy.after_cd(str(cwd), *policy.head(words)))

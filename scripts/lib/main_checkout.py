@@ -32,12 +32,8 @@ def _shell_writes(command: str, cwd: Path) -> list[Path]:
     """The files a command writes: redirect targets, tee, cp, mv, touch and `sed -i` files, read from the parsed
     command words so quoted text and comments name nothing."""
     from lib import policy
-    found: list[Path] = []
     try:
-        for words in policy.write_segments(command):
-            name, rest = policy.head(words)
-            found += [cwd / Path(t).expanduser() for t in policy._write_targets(name, rest) if t and not t.startswith("&")]
-            cwd = Path(policy.after_cd(str(cwd), name, rest))  # a later write lands where the `cd` moved
+        found = [Path(folder) / Path(t).expanduser() for folder, _, _, targets in policy.writes_by_folder(command, str(cwd)) for t in targets]
     except ValueError:
         return []
     return [t for t in found if not str(t).startswith("/dev/")]
