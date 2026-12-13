@@ -77,8 +77,6 @@ def _found(found: list, gate: str, kind: str, why: str, cwd: Path) -> None:
 def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
     """The name of each helper of this chat still running: a background agent its transcripts show no end for, or a start in ALLOWED with no result yet.
     Drops from ALLOWED each start that has a result or has gone quiet."""
-    from lib import process_table  # loaded only for a helper start, not on every tool call
-
     own = {p: p.stat().st_mtime for p in usage_sessions.subagents(transcript)}
     agents: dict = {}
     launched: dict = {}
@@ -87,7 +85,7 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
             continue
         for row in usage_sessions.rows(path):
             try:
-                process_table.track_agents(row, agents, launched)
+                usage_sessions.agent_events(row, agents, launched)
                 if row.get("type") == "user":
                     for block in usage_sessions.blocks(row):
                         allowed.pop(block.get("tool_use_id"), None)

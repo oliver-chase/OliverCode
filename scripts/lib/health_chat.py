@@ -15,6 +15,7 @@ from lib import failure_log
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.health_standards import MANAGED_SETTINGS
+from lib import usage_sessions
 from lib.usage_sessions import TOKENS
 
 
@@ -88,42 +89,40 @@ def _chat_calls(projects: Path, since: float, cap: int | None = None):
     compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts.
     `cap` stops each chat's read after that many calls (#1886)."""
     seen: set[str] = set()  # a resumed chat copies earlier lines into its own file, and one reply spans several lines: each id counts once
-    for path in sorted(projects.glob("*/*.jsonl")):
+    for path in sorted(usage_sessions.recent(projects, since, [0.0], [])):
+        if path.parent.parent != projects:
+            continue
         calls = 0
         try:
-            if path.stat().st_mtime < since:
-                continue
             with path.open(encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if '"compact_boundary"' not in line and '"usage"' not in line:
-                        continue
                     try:
-                        row = json.loads(line)
-                        if row.get("isSidechain") or row.get("entrypoint") == "sdk-cli" \
-                                or datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp() < since:
-                            continue
-                        marker = row.get("type") == "system" and row.get("subtype") == "compact_boundary"
-                        if marker:
-                            key, size = row.get("uuid"), int(row["compactMetadata"]["preTokens"])
-                            kind, trigger = "summary", row["compactMetadata"].get("trigger")
-                        elif row.get("type") == "assistant":
-                            usage = row["message"]["usage"]
-                            key = row["message"].get("id")
-                            size = sum(int(usage.get(TOKENS[k]) or 0) for k in ("input", "cache_read", "cache_write"))
-                            kind, trigger = "call", None
+                        found = usage_sessions.reply_in(line, chats_only=True)
+                        if found:
+                            at, message, cwd = found
+                            key, kind, trigger = message.get("id"), "call", None
+                            size = sum(int(message["usage"].get(TOKENS[k]) or 0) for k in ("input", "cache_read", "cache_write"))
+                        elif '"compact_boundary"' in line:
+                            row = next(usage_sessions.json_objects([line]), {})
+                            marker = usage_sessions.compaction(row)
+                            at, cwd = usage_sessions.epoch(row), row.get("cwd")
+                            if not marker or at is None or row.get("isSidechain") or row.get("entrypoint") == "sdk-cli":
+                                continue
+                            (trigger, size, key), kind = marker, "summary"
+                            size = int(size)
                         else:
                             continue
-                        if key:
-                            if key in seen:
-                                continue
-                            seen.add(key)
-                        yield path, row.get("cwd"), kind, size, trigger
-                        if kind == "call":
-                            calls += 1
-                            if cap and calls >= cap:
-                                break
-                    except (ValueError, KeyError, TypeError, AttributeError):
+                    except usage_sessions.SHAPE_ERRORS:
                         continue
+                    if at < since or (key and key in seen):
+                        continue
+                    if key:
+                        seen.add(key)
+                    yield path, cwd or None, kind, size, trigger
+                    if kind == "call":
+                        calls += 1
+                        if cap and calls >= cap:
+                            break
         except OSError:
             continue
 

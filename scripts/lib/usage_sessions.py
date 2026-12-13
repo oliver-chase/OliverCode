@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -125,6 +126,28 @@ def compaction(row: dict) -> tuple | None:
         return None
     meta = row.get("compactMetadata") or {}
     return meta.get("trigger"), meta.get("preTokens"), row.get("uuid")
+
+
+def agent_events(row: dict, agents: dict, launched: dict) -> None:
+    """Update AGENTS, the (description, start time) of each background agent
+    still running by its id, from one transcript row. LAUNCHED keeps each
+    description ever launched, so a resumed agent counts again."""
+    attachment = row.get("attachment") or {}
+    result = row.get("toolUseResult")
+    at = epoch(row) or 0.0
+    if isinstance(result, dict):
+        if result.get("status") == "async_launched" and result.get("agentId"):
+            launched[result["agentId"]] = str(result.get("description") or "")
+            agents[result["agentId"]] = (launched[result["agentId"]], at)
+        resumed = result.get("resumedAgentId") or (result.get("pin") or {}).get("id")
+        if result.get("success") and resumed in launched:
+            agents[resumed] = (launched[resumed], at)
+        agents.pop(result.get("task_id"), None)  # TaskStop
+    for text in (row.get("content"), attachment.get("prompt"),
+                 (row.get("message") or {}).get("content")):
+        if isinstance(text, str) and text.startswith("<task-notification>"):
+            for ended in re.findall(r"<task-id>([^<]+)</task-id>", text):
+                agents.pop(ended, None)
 
 
 def typed(row: dict) -> list[str]:

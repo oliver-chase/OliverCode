@@ -1,9 +1,8 @@
-"""Reads what a process is doing, from the process table and transcript rows.
+"""Reads what a process is doing, from the process table.
 
-`track_agents` keeps the background agents a transcript still runs, which the
-helper guard counts. `table`, `commands` and `tree` list the live processes and
-what runs under a process, and `work` says which process does real work, for
-the health and storage reports.
+`table`, `commands` and `tree` list the live processes and what runs under a
+process, and `work` says which process does real work, for the health and
+storage reports.
 """
 
 from __future__ import annotations
@@ -12,8 +11,6 @@ import os
 import re
 import subprocess
 from pathlib import Path
-
-from lib import usage_sessions
 
 INLINE = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # a shell's or Python's command given as text
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
@@ -24,31 +21,6 @@ RUNNERS = {
 }
 PACKAGE_TOOLS = {"npm", "npm-cli.js", "pnpm", "pnpm.cjs", "yarn", "yarn.js"}
 CHECK_NAMES = re.compile(r"(test|validate|check)(:.*)?")
-
-
-def track_agents(row: dict, agents: dict, launched: dict) -> None:
-    """Update AGENTS, the (description, start time) of each background agent
-    still running by its id, from one transcript row. LAUNCHED keeps each
-    description ever launched, so a resumed agent counts again."""
-    attachment = row.get("attachment") or {}
-    result = row.get("toolUseResult")
-    try:
-        at = usage_sessions.iso_epoch(row.get("timestamp")) or 0.0
-    except (AttributeError, ValueError):
-        at = 0.0
-    if isinstance(result, dict):
-        if result.get("status") == "async_launched" and result.get("agentId"):
-            launched[result["agentId"]] = str(result.get("description") or "")
-            agents[result["agentId"]] = (launched[result["agentId"]], at)
-        resumed = result.get("resumedAgentId") or (result.get("pin") or {}).get("id")
-        if result.get("success") and resumed in launched:
-            agents[resumed] = (launched[resumed], at)
-        agents.pop(result.get("task_id"), None)  # TaskStop
-    for text in (row.get("content"), attachment.get("prompt"),
-                 (row.get("message") or {}).get("content")):
-        if isinstance(text, str) and text.startswith("<task-notification>"):
-            for ended in re.findall(r"<task-id>([^<]+)</task-id>", text):
-                agents.pop(ended, None)
 
 
 def _ps(*args: str) -> str:
