@@ -47,6 +47,8 @@ Each probe maps to one prediction from Phase 3, and you change one variable at a
 
 Write the regression test before the fix, at a seam where the test exercises the real bug pattern as it occurs at the call site. If no such seam exists, that is the finding: the architecture prevents locking the bug down. With a seam: turn the minimised repro into a failing test, watch it fail, apply the fix, watch it pass, then re-run the Phase 1 loop on the original scenario.
 
+**Three failed fixes.** Count the fixes this session that leave the loop red. A fix that turns it green ends the count and changes nothing here. After the third red fix, stop before any fourth try: say what the three showed (each hypothesis, and the red output it produced), run the design check below, and recommend a patch or a whole-function rewrite. Make no further fix until the owner chooses.
+
 ## Phase 6 — Cleanup and post-mortem
 
 Before declaring done: the original repro no longer reproduces, the regression test passes (or the missing seam is documented), all `[DEBUG-...]` instrumentation and throwaway prototypes are gone, and the commit message states the hypothesis that proved correct. Then ask what would have prevented this bug, and make any architectural recommendation after the fix is in.
