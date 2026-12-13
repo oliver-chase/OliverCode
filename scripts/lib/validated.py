@@ -1,4 +1,4 @@
-"""The record of passing full validations, and the pre-push check that reads it.
+"""The record of passing validations, and the pre-push check that reads it.
 
 A passing `scripts/validate.sh` run writes one line to $OLIVERCODE_HOME/validated.jsonl (default
 ~/.olivercode): the tree it validated, the time and exit 0. The pre-push hook refuses a push to main
@@ -129,7 +129,7 @@ def check(root: Path, sha: str) -> int:
         failure_log.record("pre-push", f"unvalidated push allowed for {sha[:12]}", root.name)
         return 0
     branch = gitfiles.out(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip().removeprefix("origin/") or "main"
-    print(f"  BLOCKED: tree {tree[:12]} of {sha[:12]}, pushed to the default branch {branch}, has no passing full validation from the last 7 days.")
+    print(f"  BLOCKED: tree {tree[:12]} of {sha[:12]}, pushed to the default branch {branch}, has no passing validation from the last 7 days (a local run may run only the touched tests, and CI runs every test).")
     print("  Run `bash scripts/validate.sh` in this checkout with the commit checked out and let it finish with exit 0, then push again.")
     print(f"  To push anyway: {OVERRIDE}=1 git push ...")
     return 1

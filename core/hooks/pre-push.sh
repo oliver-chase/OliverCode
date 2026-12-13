@@ -5,7 +5,7 @@
 # Gate 0 refuses a push to any branch but the default. Gate 1 refuses a history rewrite of an existing remote ref. Gate 2 scans every commit
 # the push sends for secrets, in its patch and in its message, including a secret added and removed inside the range. Gate 3 refuses a commit whose subject starts with WIP. Gate 4, beside the
 # public pre-commit hook only, refuses an unpublished commit that carries your personal address. Gate 5 refuses a
-# push to the default branch (or main or master) whose tree has no passing full validation on record (olivercode validated).
+# push to the default branch (or main or master) whose tree has no passing validation on record (olivercode validated).
 set -euo pipefail
 # In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8, so a secret behind one would pass.
 export LC_ALL=C
@@ -187,7 +187,7 @@ else
     "$LAUNCHER" validated check "$sha" || VIOLATIONS=$((VIOLATIONS + 1))
   done
   if [ $VIOLATIONS -gt 0 ]; then
-    echo "PUSH BLOCKED: no passing full validation on record for the tree pushed to the default branch."
+    echo "PUSH BLOCKED: no passing validation on record for the tree pushed to the default branch."
     exit 1
   fi
   echo "  Gate 5 passed."

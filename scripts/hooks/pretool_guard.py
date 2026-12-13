@@ -51,7 +51,7 @@ def suite_reason(command: str) -> str:
     if not (SUITE.search(command) or wrapped or many):
         return ""
     return ("A build runs only the tests that cover its change, "
-            "and the landing runs the full suite once (#2800). "
+            "and the landing runs the full suite once. "
             "Grep the test files for each function you changed "
             f"and run at most {SMOKE_MAX} of them: "
             "`python3 scripts/lib/smoke_runner.py . FILE...`.")

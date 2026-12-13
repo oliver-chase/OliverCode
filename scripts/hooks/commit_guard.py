@@ -2,11 +2,10 @@
 """Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates.
 
 Git's own pre-commit hook cannot catch the case where it never runs. This hook sits one
-level up, in Claude Code, and refuses a commit in five cases:
+level up, in Claude Code, and refuses a commit in four cases, a commit wrapped in `bash -c`, `sh -c`, `zsh -c` or `eval` included, since the wrapped string is read as a command line:
 
 - the repo ships `.githooks/pre-commit` but git is not pointed at it (see repo_gates)
 - the commit passes `--no-verify` or `-n`, which skips every hook
-- the commit is wrapped in `bash -c`, `sh -c`, `zsh -c` or `eval`; the wrapped string is read as a command line
 - the command overrides `core.hooksPath`: `git -c`, `--config-env`, a `GIT_CONFIG_*` variable, or an earlier `git config` in the same line
 - an alias chain is deeper than 200 expansions, too deep to follow to its end
 

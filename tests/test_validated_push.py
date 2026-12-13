@@ -1,4 +1,4 @@
-"""A push to main needs a passing full validation on record for the pushed tree."""
+"""A push to main needs a passing validation on record for the pushed tree."""
 import json
 import os
 import shutil
@@ -87,7 +87,7 @@ class ValidatedPush(unittest.TestCase):
                     self.write_record(**record)
                 result = self.push()
                 self.assertNotEqual(result.returncode, 0, result.output)
-                self.assertIn("has no passing full validation", result.output)
+                self.assertIn("has no passing validation", result.output)
                 self.assertIn("bash scripts/validate.sh", result.output)
 
     def test_a_non_main_push_needs_no_validation_record_once_the_branch_override_is_set(self):
