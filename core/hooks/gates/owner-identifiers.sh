@@ -20,7 +20,7 @@ if [ -n "$ID_ORIGIN" ]; then
     [ "${id_cached_owner:-}" = "${ID_ORIGIN%%/*}" ] && ID_TYPE="${id_cached_type:-}"
   fi
   if [ -z "$ID_TYPE" ] && command -v gh >/dev/null 2>&1; then
-    ID_TYPE="$(olivercode gh-limit run -- gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
+    ID_TYPE="$("${LAUNCHER:-olivercode}" gh-limit run -- gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
     if [ -n "$ID_TYPE" ] && [ -n "$ID_CACHE" ]; then printf '%s %s\n' "${ID_ORIGIN%%/*}" "$ID_TYPE" > "$ID_CACHE" 2>/dev/null || true; fi
   fi
   [ "$ID_TYPE" = "Organization" ] && ID_ORG=1
@@ -61,9 +61,10 @@ id_authors() {
 # The owner's neverShip terms (olivercode.local.json) skip the five-character floor and match with or without punctuation between words.
 ID_NEVER="$(mktemp "${TMPDIR:-/tmp}/oc-identifier-never.XXXXXX")"
 trap 'rc=$?; rm -f "$ID_LIST" "$ID_NEVER" "${ID_SELF:-}" "${ID_RE:-}"; log_failure $rc' EXIT
-ID_TERMS="$(olivercode never-ship 2>/dev/null)" || ID_TERMS=""
+ID_TERMS=""
+[ -z "$LAUNCHER" ] || ID_TERMS="$("$LAUNCHER" never-ship 2>/dev/null)" || ID_TERMS=""
 printf '%s\n' "$ID_TERMS" | tr 'A-Z' 'a-z' | LC_ALL=C tr '[:punct:]' ' ' | tr -s ' ' | sed 's/^ //; s/ $//' | grep . | sort -u > "$ID_NEVER" || true
-[ -s "$ID_NEVER" ] || echo "  The neverShip list was not read (none in olivercode.local.json, or olivercode is not on the PATH)."
+[ -s "$ID_NEVER" ] || echo "  The neverShip list was not read (none in olivercode.local.json, or no olivercode launcher was found)."
 if [ ! -s "$ID_LIST" ] && [ ! -s "$ID_NEVER" ]; then
   echo "  Gate {{N}} skipped (no owner identifier can be derived from git or docs/IDENTIFIER-GATE.json)."
 else

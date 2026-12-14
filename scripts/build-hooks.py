@@ -96,12 +96,14 @@ def build(spec: dict) -> str:
 def main() -> int:
     # The push hook reads a config with the header's gate_list, so it takes that function from the header.
     gate_list = re.search(r"^# gate_list .*?^}\n", HEADER.read_text(encoding="utf-8"), re.S | re.M).group(0)
+    resolve = re.search(r"^# resolve_launcher .*?^}\n", HEADER.read_text(encoding="utf-8"), re.S | re.M).group(0)
     pre_push = PRE_PUSH.read_text(encoding="utf-8").replace("{{GATE_LIST}}\n", gate_list).replace(
+        "{{RESOLVE_LAUNCHER}}", resolve).replace(
         "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")).replace(
         "{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
     builds = {rel: build(spec) for rel, spec in VARIANTS.items()}
     builds[PRE_PUSH_TARGET] = pre_push
-    builds[COMMIT_MSG_TARGET] = COMMIT_MSG_HEADER + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
+    builds[COMMIT_MSG_TARGET] = COMMIT_MSG_HEADER + resolve + 'LAUNCHER="$(resolve_launcher)"\n' + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
     for rel, text in builds.items():
         path = OC_ROOT / rel
         if path.is_file() and path.read_text(encoding="utf-8") == text and os.access(path, os.X_OK):

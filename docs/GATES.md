@@ -111,7 +111,7 @@ An org-owned repo shares its org name on purpose, so when `gh` reports the origi
 
 `docs/IDENTIFIER-GATE.json` holds two lists. `configGlobs` names config files to read and ships empty. `localData` names files that may hold an identifier, each with a reason under `localDataReasons`. Built in as local data are `.secrets/`, `scratch/`, `.githooks/`, `docs/backlog-config.json` and the config file itself.
 
-`neverShip` in the untracked `olivercode.local.json` lists terms that must never ship, such as a company name. The gate reads them with `olivercode never-ship` and adds each to its match list with no five-character floor. A term matches in any case, with any punctuation or none between its words, so "Example Co" also matches "Example-Co" and "exampleco". The gate names only the file and line. With no list, or no `olivercode` on the PATH, it prints one line saying the list was not read. `validate.sh --tree` applies it to every tracked file.
+`neverShip` in the untracked `olivercode.local.json` lists terms that must never ship, such as a company name. The gate reads them with `olivercode never-ship` and adds each to its match list with no five-character floor. A term matches in any case, with any punctuation or none between its words, so "Example Co" also matches "Example-Co" and "exampleco". The gate names only the file and line. The launcher is the one the push hook finds: `OLIVERCODE_LAUNCHER`, `olivercode` on the PATH, or the checkout `~/.claude/CLAUDE.md` links to. With no list, or no launcher, it prints one line saying the list was not read. `validate.sh --tree` applies it to every tracked file.
 
 ### Repo-local hook
 

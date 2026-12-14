@@ -15,19 +15,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 ZERO_SHA="0000000000000000000000000000000000000000"
-# The launcher: OLIVERCODE_LAUNCHER, else the first executable of `olivercode` on PATH, the path a passing validation recorded
-# and the scripts/olivercode of the checkout ~/.claude/CLAUDE.md links to, which is where `olivercode land` runs from. A recorded path
-# whose worktree is gone is skipped, so a plain push from a fleet-repo worktree resolves with no setup.
-resolve_launcher() {
-  local c oc
-  [ -n "${OLIVERCODE_LAUNCHER:-}" ] && { printf '%s' "$OLIVERCODE_LAUNCHER"; return; }
-  oc="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
-  [ -n "$oc" ] && oc="$(dirname "$oc")/scripts/olivercode"
-  for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc"; do
-    if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return; fi
-  done
-}
-LAUNCHER="$(resolve_launcher)"
+{{RESOLVE_LAUNCHER}}LAUNCHER="$(resolve_launcher)"
 REMOTE="${1:-}"   # git passes the remote's name, or the URL when the push names one
 PUSH_INPUT="$(awk -v z="$ZERO_SHA" '$2 != z')"   # a deleted ref (local sha all zeros) is the clean-up Gate 0 wants, so no gate reads it
 VIOLATIONS=0

@@ -203,7 +203,14 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
     def test_with_no_list_the_gate_says_it_read_none_and_passes(self):
         self.stage("a.txt", "abco\n")
         self.assertIn("neverShip list was not read", self.assertAllowed(**self.never_ship_env([])).stdout)
-        self.assertIn("neverShip list was not read", self.assertAllowed(PATH=self.path_without("olivercode")).stdout)
+        self.assertIn("neverShip list was not read", self.assertAllowed(OLIVERCODE_LAUNCHER="", HOME=str(self.tmp), PATH=self.path_without("olivercode")).stdout)
+
+    def test_a_never_ship_term_blocks_when_olivercode_is_not_on_the_path(self):
+        env = self.never_ship_env(["Example Co"])
+        launcher = Path(env["PATH"].split(":")[0]) / "olivercode"
+        env["PATH"] = self.path_without("olivercode")
+        self.stage("a.txt", "by Example-Co\n")
+        self.assertBlocked("never ship", OLIVERCODE_LAUNCHER=str(launcher), **env)
 
     def test_a_missing_python_blocks_because_the_scan_could_not_run(self):
         self.stage("a.txt", "plain\n")

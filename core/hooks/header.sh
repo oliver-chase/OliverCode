@@ -100,4 +100,18 @@ matches_glob() {
   return 1
 }
 
+# resolve_launcher prints the launcher: OLIVERCODE_LAUNCHER, else the first executable of `olivercode` on PATH, the path a passing validation recorded
+# and the scripts/olivercode of the checkout ~/.claude/CLAUDE.md links to, which is where `olivercode land` runs from. A recorded path
+# whose worktree is gone is skipped, so a plain push from a fleet-repo worktree resolves with no setup.
+resolve_launcher() {
+  local c oc
+  [ -n "${OLIVERCODE_LAUNCHER:-}" ] && { printf '%s' "$OLIVERCODE_LAUNCHER"; return; }
+  oc="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
+  [ -n "$oc" ] && oc="$(dirname "$oc")/scripts/olivercode"
+  for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return; fi
+  done
+}
+LAUNCHER="$(resolve_launcher)"
+
 VIOLATIONS=0
