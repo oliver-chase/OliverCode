@@ -61,7 +61,7 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 - **P1.** A wrong result, a broken command, a wrong document for a shipped part, or waste of 10% or more in size, tokens or time
 - **P2.** Everything else. It gets a story like any finding, or the ledger records why it is dropped (`file --reason TEXT`); the report check fails a confirmed finding held by neither
 
-Fix nothing during the audit itself. The exceptions: the whole-target route's step 5, which applies a small known fix in place of filing it (step 5 above), the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. Every target stops at the report and the filed issues unless the owner says "audit and fix", and then the to-done phase starts (`references/done.md`).
+Fix nothing during the audit itself. The exceptions: the whole-target route's File step, which applies a small known fix in place of filing it, the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. Every target stops at the report and the filed issues unless the owner says "audit and fix", and then the to-done phase starts (`references/done.md`).
 
 ## The report
 

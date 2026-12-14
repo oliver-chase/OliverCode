@@ -44,7 +44,11 @@ class CutMeasureTest(unittest.TestCase):
         root = scratch_repo(temp_dir(self, resolve=True), files={"a.py": "x\n"})
         maps = {"t1.py": f"test\tx\ta\nmodule\t{root}/a.py\t4\t10\nmodule\t{root}/b.py\t9\t3\n",
                 "t2.py": f"module\t{root}/a.py\t6\t10\n"}
-        with mock.patch.object(cut_measure.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, maps[Path(cmd[-1]).name])):
-            rows = cut_measure.module_rows(root, ["t1.py", "t2.py"])
+        run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, maps[Path(cmd[-1]).name]) if Path(cmd[-1]).name in maps \
+            else subprocess.CompletedProcess(cmd, 1, "", "Traceback\nImportError: no x\n")
+        out = io.StringIO()
+        with mock.patch.object(cut_measure.subprocess, "run", run), contextlib.redirect_stdout(out):
+            rows = cut_measure.module_rows(root, ["t1.py", "t2.py", "t3.py"])
+        self.assertEqual("module\tt3.py\tno result\tImportError: no x\n", out.getvalue())
         self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
 

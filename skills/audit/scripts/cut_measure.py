@@ -99,8 +99,12 @@ def module_rows(repo, files):
     total = collections.defaultdict(lambda: [0, 0])
     for rel in files:
         # one process per file, so a test file's imports and patches never reach the next
-        out = subprocess.run([sys.executable, str(Path(__file__).with_name("overlap.py")), "--map", str(repo / rel)],
-                             stdout=subprocess.PIPE, text=True, check=True).stdout
+        run = subprocess.run([sys.executable, str(Path(__file__).with_name("overlap.py")), "--map", str(repo / rel)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out = run.stdout
+        if run.returncode:
+            err = run.stderr.strip().splitlines()
+            print("module", rel, "no result", err[-1] if err else f"exit {run.returncode}", sep="\t")
         for row in (l.split("\t") for l in out.splitlines() if l.startswith("module\t")):
             total[row[1]][0] += int(row[2])
             total[row[1]][1] = int(row[3])

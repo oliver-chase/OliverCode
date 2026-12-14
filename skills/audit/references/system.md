@@ -82,7 +82,7 @@ Redesign the repo, not only its modules. Three more parts go in the same `## Arc
 
 - **One home per job.** For each job the job table shows in more than one place, name the one home, list every place that moves there (code, tests, rules, guides, settings) and file the move as stages at size M or below. The last stage is not done until a command, named in the story, that lists the job's places finds only the home
 - **Missing parts.** Check each journey for a part the repo lacks, such as a way to stop unattended work or one owner for saved data. Name the part, what its absence costs the owner today and what it would replace, and file it as a story in Backlog, as a finding with its own job
-- **Tests.** For each module, say which behaviors its tests cover, which they cover twice and which not at all, and the test layout that stays. Each large test area (the report's step 7) gets a proposal with its line count, such as merge into a table, cut or keep with a reason, never a question to the owner
+- **Tests.** For each module, say which behaviors its tests cover, which they cover twice and which not at all, and the test layout that stays. Each large test area (report item 7) gets a proposal with its line count, such as merge into a table, cut or keep with a reason, never a question to the owner
 
 Every redesign story waits in Backlog until the owner moves it. A repo with no earlier audit, plan or map gets the same redesign in the same report as its findings.
 

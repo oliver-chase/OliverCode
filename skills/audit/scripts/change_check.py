@@ -32,6 +32,8 @@ def change_rows(repo):
         elif line[:1] in "+-" and not line.startswith(("+++", "---")) and name.endswith(CODE):
             net["tests" if is_test(name) else "code"] += 1 if line[0] == "+" else -1
             added[name].append(line[1:].strip() if line[0] == "+" else "")
+        elif line.startswith("@@") and name.endswith(CODE):
+            added[name].append("")
     for rel in (f for f in new if f.endswith(CODE)):
         added[rel] = [l.strip() for l in read(repo, rel).splitlines()]
         net["tests" if is_test(rel) else "code"] += len(added[rel])
