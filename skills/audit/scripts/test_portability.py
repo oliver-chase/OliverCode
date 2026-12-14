@@ -109,11 +109,17 @@ class PortabilityTest(unittest.TestCase):
         self.assertNotIn("secret-file", out.getvalue())
 
     def test_a_secret_added_in_history_is_found_even_after_removal(self):
-        root = repo({"README.md": "# T\n", "LICENSE": "x\n", "c.py": "api" + "_key" + ' = "' + "abcdefghij" * 2 + '"\n'},
-                    email=NOREPLY)
-        (root / "c.py").write_text("x = 1\n")
-        subprocess.run(["git", "-C", str(root), "commit", "-qam", "remove"], check=True, capture_output=True, env=NOREPLY_ENV)
-        self.assertIn("history-secret", kinds(root))
+        # The bare AWS key id case has no "key/secret/token/password" name before it: the old SECRET_VALUE
+        # regex (named-assignment or PRIVATE KEY only) missed it; secret_pattern(), built from
+        # core/hooks/secret-patterns.sh's own AKIA shape, catches it.
+        cases = {"named assignment": ("c.py", "api" + "_key" + ' = "' + "abcdefghij" * 2 + '"\n', "x = 1\n"),
+                 "bare vendor token": ("notes.txt", "id " + "AKIA" + "ABCDEFGHIJKLMNOP" + "\n", "id removed\n")}
+        for name, (rel, secret, clean) in cases.items():
+            with self.subTest(name):
+                root = repo({"README.md": "# T\n", "LICENSE": "x\n", rel: secret}, email=NOREPLY)
+                (root / rel).write_text(clean)
+                subprocess.run(["git", "-C", str(root), "commit", "-qam", "remove"], check=True, capture_output=True, env=NOREPLY_ENV)
+                self.assertIn("history-secret", kinds(root))
 
     def test_history_secrets_match_any_case_and_unquoted_and_count_every_commit(self):
         files = {"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n"}

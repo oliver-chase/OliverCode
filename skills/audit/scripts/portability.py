@@ -52,11 +52,13 @@ from org_names import NO_NAMES, ORG_FILE, added_lines, company_names
 from _fleet import (ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, load_local, quoted, read,
                      scan_root, tracked)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib.owner_queue import raw_secret_shapes  # noqa: E402 -- the one home for the vendor and secret-named shapes
+
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost", re.I)
 IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
-SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
 GENERIC = {"claude", "anthropic", "github", "noreply", "bot", "root", "user", "users", "test", "example"}
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
@@ -89,6 +91,14 @@ CONFIG_SUFFIX = r"\.(?:json|ya?ml|toml|ini|cfg|conf|env|plist|properties)"
 EXAMPLE_CONFIG = re.compile(rf"(?:^\..*|{CONFIG_SUFFIX}|config|settings|^env){EXAMPLE}$|{EXAMPLE}{CONFIG_SUFFIX}$", re.I)
 OPTED_OUT = re.compile(r"^metadata:[ \t]*\n(?:[ \t]+.*\n|\n)*?[ \t]+portable:[ \t]*([\"'])false\1", re.M)
 OPT_LINE = re.compile(r"metadata:|[ \t]+portable:[ \t]*([\"']?)(?:true|false)\1")   # the lines an opt-out edit may touch
+
+
+def secret_pattern():
+    """The history-secret regex, built from core/hooks/secret-patterns.sh's own shapes (the one home for every
+    vendor and secret-named shape), so a bare GitHub, AWS, Slack, Google or Stripe token in history is caught
+    the same as one named key, secret, token or password."""
+    # POSIX extended regex, which git -E uses, has no non-capturing group.
+    return "|".join(f"({s})" for s in raw_secret_shapes())
 
 
 def identities(repo):
@@ -148,7 +158,7 @@ def scan(repo):
         hits = sum(1 for needle in needles if needle in lowered)
         if hits:
             rows.append(("owner-identity", f, f"holds {hits} owner identifier"))
-    shas = git(repo, "log", "--all", "-E", "-i", "-G", SECRET_VALUE, "--format=%h").split()
+    shas = git(repo, "log", "--all", "-E", "-i", "-G", secret_pattern(), "--format=%h").split()
     if shas:
         where = f"{len(shas)}-commits"
         kept = ("history-secret", where) in accepted(repo)

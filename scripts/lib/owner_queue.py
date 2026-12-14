@@ -85,11 +85,18 @@ def _luhn(number: str) -> bool:
 
 
 @functools.cache
-def secret_shapes() -> list[re.Pattern]:
-    """The commit gate's secret patterns, read from the file it is built from, in Python's spelling."""
+def raw_secret_shapes() -> list[str]:
+    """The commit gate's secret patterns, read from the one file they are built from (core/hooks/secret-patterns.sh),
+    in that file's own POSIX extended-regex spelling."""
     text = (local_config.OC_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text(encoding="utf-8")
     block = text.partition("SECRET_PATTERNS=(\n")[2].partition("\n)\n")[0]
-    return [re.compile(found[1].replace("'\\''", "'").replace("[:space:]", r"\s")) for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
+    return [found[1].replace("'\\''", "'") for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
+
+
+@functools.cache
+def secret_shapes() -> list[re.Pattern]:
+    """`raw_secret_shapes`, translated to Python's spelling and compiled."""
+    return [re.compile(shape.replace("[:space:]", r"\s")) for shape in raw_secret_shapes()]
 
 
 def holds_secret(text: str) -> bool:
