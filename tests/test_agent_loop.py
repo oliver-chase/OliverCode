@@ -874,6 +874,7 @@ class TestLoop(unittest.TestCase):
 
     def test_a_named_risky_path_is_risky_and_a_look_alike_is_not(self):
         for path in ("scripts/lib/cmd_land.py", "scripts/lib/land_gate.py", "scripts/lib/cmd_drain.py", "scripts/lib/drain_io.py", "scripts/lib/drain_story.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py", "skills/backlog/scripts/live_check.py",
+                     "scripts/lib/claims.py", "scripts/lib/story_state.py", "scripts/lib/land_steps.py",
                      "core/hooks/guard.py", "scripts/hooks/gh_guard.py", "scripts/lib/policy.py", "scripts/lib/main_checkout.py", "scripts/lib/placement.py", "scripts/lib/placement_gate.py",
                      "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py",
                      "scripts/validate.sh", "scripts/smoke_runner.py", "scripts/lib/smoke_runner.py", "scripts/lib/validate_gates.py", "scripts/lib/validated.py",

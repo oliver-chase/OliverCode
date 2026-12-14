@@ -59,7 +59,7 @@ FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
 READER = "sonnet"  # the least capable model that reads a commit: no story is read by anything weaker
-RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py")  # landing, claims, gates and the loop itself
+RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py", "claims.py", "story_state.py", "land_steps.py")  # landing, claims, gates and the loop itself
 RISKY_FILES += ("validate.sh", "run-tests.sh", "smoke_runner.py", "validate_gates.py", "validated.py", "repo_checks.py", "quality_checks.py", "reference_check.py", "docs_check.py", "portability.py", "repo_name_guard.py")  # validation and gates
 RISKY_FILES += ("build-hooks.py", "cmd_fleet.py", "cmd_install.py", "backlog_setup.py", "repo_repair.py", "claude_settings.py", "cmd_repo.py", "maintain.py")  # hook install
 RISKY_FILES += ("run_lock.py", "failure_log.py", "maintain_state.py", "storage.py", "board_mirror.py", "batch_project.py")  # locks
