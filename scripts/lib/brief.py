@@ -158,18 +158,11 @@ def file_excerpts(body: str, repo) -> str:
             tests = _referencing_tests(repo, name) if total + len(callers) * 20 <= EXCERPT_CHARS else []
             called = "\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""
             test_lines = []
-            left_out = 0
             for test_file, test_func in tests:
                 test_line = f"{test_file}: {test_func}"
                 if len("\n".join(test_lines + [test_line])) <= 200:  # reasonable space for tests section
                     test_lines.append(test_line)
-                else:
-                    left_out += 1
-            tested = ""
-            if test_lines:
-                tested = "\nTests:\n" + "\n".join(f"  {t}" for t in test_lines)
-                if left_out > 0:
-                    tested += f"\n  ({left_out} more tests reference this function)"
+            tested = "\nTests:\n" + "\n".join(f"  {t}" for t in test_lines) if test_lines else ""
             part = f"{rel}: {name}\n```python\n{source}\n```" + called + tested
             if total + len(part) <= EXCERPT_CHARS:  # a part too large for what is left is skipped alone, and the smaller ones after it still appear
                 parts.append(part)
