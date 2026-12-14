@@ -21,7 +21,8 @@ When a heads down run ends, `goal_check` has one fresh reviewer judge the run's 
 open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
 
 A stop whose report says `n of m items` done, with some left, is split instead of judged (#2042): the story's finished part is commented on it, and each
-batch of at most 20 remaining scenarios is filed as a story of its own. No reviewer starts for it.
+batch of at most 20 remaining scenarios is filed as a story of its own, and one owner line names the story and its parts (#3186). No reviewer starts for it.
+A split that files nothing queues one owner line with its reason, and no reviewer starts for it either.
 """
 
 from __future__ import annotations
@@ -352,36 +353,45 @@ def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | No
     bodies = [body[:fence.start(1)] + head + "".join(left[i:i + SPLIT_BATCH]) + body[fence.end(1):] for i in range(0, len(left), SPLIT_BATCH)]
     return done, total, bodies
 
-def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int, int, list[str]]) -> str:
+def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int, int, list[str]]) -> tuple[str, bool]:
     """File each batch of the remaining scenarios as a story, `part k of K` of the title, then comment on the story what was finished and which stories hold
-    the rest (#2042). The story stays open in Backlog, so a story that waits on it keeps waiting. Nothing is filed when a part fails the format check or the
-    report cannot be posted. Returns what the run says of it."""
+    the rest (#2042). The story stays open in Backlog, and one owner line names it and its parts, since no drain lands its finished work (#3186). Nothing is
+    filed when a part fails the format check, the report cannot be posted or GitHub refuses part 1: the owner gets one line with the reason instead.
+    Returns what the run says of it and whether parts were filed."""
     n, title = issue["number"], issue.get("title") or ""
     done, total, bodies = plan
     report = "\n".join(f"> {row.get('reason') or 'no reason recorded'}" for row in rows)[:FIELD_CHARS * 3]
     if why := unsafe(report, repo):
-        return f"#{n} is not split, since {why}"
+        return refused_split(io, n, why), False
     parts = [(f"{title} (part {k} of {len(bodies)})"[:120], body) for k, body in enumerate(bodies, 1)]
     if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) for _, body in parts):
-        return f"#{n} is not split, since a part fails the format check"
+        return refused_split(io, n, "a part fails the format check"), False
     filed = []
     for part, body in parts:
         if (number := board_api.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
             break
         filed.append(number)
-    if not filed:  # shortcut: nothing filed means nothing to record, so the card stays as it is and a later stop splits again
-        return f"#{n} is not split, since GitHub refused part 1"
+    if not filed:  # shortcut: the owner is asked, and a later run splits again, since this run's settle pass never retries the story
+        return refused_split(io, n, "GitHub refused part 1"), False
     io.send_cards()
     nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
-    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog")  # a drain builds a Ready story again from the start, which the split replaces
+    owner = {"kind": "settle-split", "n": n, "step": f"Story #{n} was split into {nums}. Its finished work is on story/{n}, which no drain lands: land that branch, "
+                                                  f"then close #{n}, since the parts hold the rest."}
+    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog", line=owner)  # a drain builds a Ready story again from the start, which the split replaces
     if (old := issue["status"]) != "Backlog":
         record_change(repo, n, "Status", old, "Backlog")
     record_change(repo, n, "Split into", "nothing", nums)
     io.comment(n, f"{SPLIT}: the builder finished {done} of {total} items, and its work is kept on story/{n}, which no drain lands by itself.\n\n"
                   f"The builder's report:\n{report}\n\n{stalled}The {total - done} items left are filed as {nums}, at most {SPLIT_BATCH} items each. "
                   "This story stays in Backlog.")  # shortcut: a part filed before a refused one is not undone, so a later stop may file it twice
-    return f"#{n} is split into {nums}"
+    return f"#{n} is split into {nums}", True
+
+def refused_split(io, n: int, why: str) -> str:
+    """Queue the owner one line that says why a stop was not split, which names no part of the report, and return what the run says of it (#3186)."""
+    move(Story(io, n, "stopped"), "open", "the settle pass", line={"kind": "settle-split", "n": n,
+         "step": f"Story #{n} stopped with work to split, and was not split, since {why}. Its next step is yours."})
+    return f"#{n} is not split, since {why}"
 
 def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments: list,
                 question: dict | None, allowed, review) -> tuple[str, bool, bool]:
@@ -470,8 +480,11 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             continue
         if not question and (plan := split_plan(issues[n], rows)) and not left_alone(io, issues[n], set(issues)):  # the finished items stay, the rest is split (#2042)
             if not barred(issues[n], never_lifted(io.slug, n, policy_asked(rows), [])):  # saved work is what a split expects, so no comments are passed
-                judgements[key], seen[key] = {"outcome": "split", "posted": True}, at
-                say(f"Split #{n} in {io.slug}: {split_stopped(io, repo, issues[n], rows, plan)}.")
+                said, filed = split_stopped(io, repo, issues[n], rows, plan)
+                say(f"Split #{n} in {io.slug}: {said}.")
+                if filed:  # a split that files nothing is not a judgement, so a reader never reads its stop as one (#3186)
+                    judgements[key] = {"outcome": "split", "posted": True}
+                seen[key] = at
                 continue
         allowed = functools.partial(may_review, True) if question else may_review
         if limited or left_alone(io, issues[n], set(issues)) or not allowed():

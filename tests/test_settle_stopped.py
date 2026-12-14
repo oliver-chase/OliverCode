@@ -347,6 +347,9 @@ class TestSplit(SettleStoppedCase):
         self.assertEqual(["story-2", "story-3"], [a[0] for a in self.asked])  # a stop with none done, or with nothing left, is judged as before
         self.assertEqual([("Split into", "nothing", "#101, #102, #103")],
                          [(c["field"], c["old"], c["new"]) for c in self.repo["changes"] if c["story"] == 1])
+        line = {i["key"]: i["step"] for i in self.queued()}["settle-split:o/r#1"]  # #3186: the owner is told the finished work is on story/1, which no drain lands
+        self.assertIn("story/1", line)
+        self.assertIn("#101, #102, #103", line)
 
     def test_a_held_story_or_a_report_with_a_secret_or_private_name_files_nothing(self):
         cases = {"a security label": ({"labels": ("security",)}, HALF_DONE.format(".")),
@@ -363,6 +366,7 @@ class TestSplit(SettleStoppedCase):
                     self.settle(io)
                 filed.assert_not_called()
                 self.assertEqual([], [c for c in io.comments if c[1].startswith(settle_stopped.SPLIT)])
+                self.assertNotIn("hunter2", repr(self.queued()))  # the owner line names the refusal, never the report (#3186)
 
     def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
         io = SettleIo([_drain_case.issue(1, BIG, status="Backlog")])
@@ -372,6 +376,9 @@ class TestSplit(SettleStoppedCase):
         self.assertEqual([], io.comments)
         self.assertEqual([], getattr(io, "cards", []))  # the fake creates the list on the first card write
         self.assertTrue(any("#1 is not split, since GitHub refused part 1" in line for line in self.said))
+        self.assertEqual([], self.asked)  # #3186: a split that files nothing is no judgement, so no reviewer starts and no stop reads as judged
+        self.assertEqual({}, self.repo.get("judgements", {}))
+        self.assertIn("since GitHub refused part 1", {i["key"]: i["step"] for i in self.queued()}["settle-split:o/r#1"])
 
 
 class TestSharedFault(SettleStoppedCase):
