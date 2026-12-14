@@ -6,8 +6,8 @@
 # must print no unknown-command error and name the registry repo. Update must name the
 # adopted repo with the command that syncs it (or as current) and change no file in it. Each fix health prints for it
 # runs and is committed in the sandbox, then health must pass. Every hook command in the sandbox's settings.json and
-# every file in ~/.local/bin must still name a file that exists, and every launchd job the install scheduled, before the
-# update and after it, must name a command the launcher still has. Nothing outside the sandbox is touched.
+# every file in ~/.local/bin must still name a file that exists. On macOS, every launchd job scheduled before
+# the update and after it must name a command the launcher still has. Nothing outside the sandbox is touched.
 #
 # Usage: bash scripts/qa/rehearse-upgrade.sh REPO REF   (REPO is a clone with origin/main fetched; REF is a commit that descends from it)
 # Exit codes: 0 = the update works, 1 = a step failed (its name and output are printed).
@@ -50,7 +50,28 @@ out="$(git -C "$ADOPTED" add -A && git -C "$ADOPTED" commit -q -m "Adopt main's 
 step "sync-hooks from main" oc sync-hooks
 out="$(git -C "$UP" fetch -q "$REPO" "$REF:refs/heads/main" 2>&1)" || fail "put staging's head in the sandbox origin" "$out"
 BEFORE="$(snapshot "$ADOPTED")" || fail "read the adopted repo" "$BEFORE"
-mkdir -p "$ROOT/agents-before" && cp "$H"/Library/LaunchAgents/*.plist "$ROOT/agents-before/" 2>/dev/null  # the jobs as the install scheduled them; the update may rewrite them
+mkdir -p "$ROOT/agents-before"
+if [ "$(uname)" = "Darwin" ]; then
+  out="$(cd "$OC" && HOME="$H" python3 - <<'PY' 2>&1
+import plistlib
+from pathlib import Path
+import sys
+sys.path.insert(0, "scripts")
+from lib import launchd, cmd_ghreplay, maintain
+agents_dir = Path.home() / "Library" / "LaunchAgents"
+agents_dir.mkdir(parents=True, exist_ok=True)
+for plist_func, label in [(cmd_ghreplay.plist, cmd_ghreplay.LABEL), (maintain.plist, maintain.LABEL)]:
+  plist = plist_func()
+  plist.setdefault("EnvironmentVariables", {}).setdefault("PATH", launchd.job_path())
+  path = agents_dir / f"{label}.plist"
+  path.write_bytes(plistlib.dumps(plist))
+  print(f"Seeded {path.name}")
+PY
+)" || fail "seed the sandbox LaunchAgents" "$out"
+  cp "$H"/Library/LaunchAgents/*.plist "$ROOT/agents-before/" 2>/dev/null || fail "copy seeded LaunchAgents to agents-before" ""
+else
+  : # plist jobs only on macOS, so nothing to seed or check
+fi
 UPDATED="$(cd "$OC" && HOME="$H" oc update 2>&1)" || fail "olivercode update" "$UPDATED"
 case "$UPDATED" in *"is not a valid command"*) fail "olivercode update printed an unknown-command error" "$UPDATED" ;; esac
 case "$UPDATED" in *rehearsal-repo*) ;; *) fail "olivercode update neither synced nor named the registry repo" "$UPDATED" ;; esac
@@ -77,7 +98,7 @@ out="$(cd "$OC" && HOME="$H" oc health 2>&1)" || fail "olivercode health" "$(pri
 step "olivercode sync-hooks" oc sync-hooks
 
 out="$(cd "$OC" && HOME="$H" python3 - "$ROOT/agents-before" <<'PY' 2>&1
-import json, plistlib, shlex, sys
+import json, plistlib, shlex, sys, platform
 from pathlib import Path
 sys.path.insert(0, "scripts")
 from lib import cli
@@ -96,14 +117,20 @@ for entry in sorted((home / ".local" / "bin").glob("*")):
         for token in shlex.split(entry.read_text(errors="ignore"), comments=True):
             if token.startswith(str(Path.cwd())) and not Path(token).exists():
                 bad.append(f"{entry} runs {token}, which does not exist")
-launcher_commands = {row.split()[1] for row, _ in cli.COMMANDS}
-for folder in (Path(sys.argv[1]), home / "Library" / "LaunchAgents"):  # the jobs before the update, then after it
+if platform.system() == "Darwin":
+  launcher_commands = {row.split()[1] for row, _ in cli.COMMANDS}
+  agents_before = Path(sys.argv[1])
+  if not list(agents_before.glob("*.plist")):
+    bad.append("No launchd jobs were seeded in the sandbox LaunchAgents")
+  for folder in (agents_before, home / "Library" / "LaunchAgents"):
     for plist in sorted(folder.glob("*.plist")):
-        args = plistlib.loads(plist.read_bytes()).get("ProgramArguments", [])
-        if len(args) > 2 and args[2] not in launcher_commands:
-            bad.append(f"{plist.name} runs `olivercode {args[2]}`, which the launcher no longer has")
+      args = plistlib.loads(plist.read_bytes()).get("ProgramArguments", [])
+      if len(args) > 2 and args[2] not in launcher_commands:
+        bad.append(f"{plist.name} runs `olivercode {args[2]}`, which the launcher no longer has")
 print("\n".join(dict.fromkeys(bad)))  # a job in both folders is named once
 sys.exit(1 if bad else 0)
 PY
 )" || fail "settings.json hooks and launchd jobs" "$out"
-echo "Upgrade rehearsal passed: update, health and sync-hooks exit 0, the registry repo is named, the adopted repo is named by update, left unchanged and passes health after its fixes, every hook and command file exists and every scheduled job's command is still there."
+msg="Upgrade rehearsal passed: update, health and sync-hooks exit 0, the registry repo is named, the adopted repo is named by update, left unchanged and passes health after its fixes, every hook and command file exists"
+[ "$(uname)" = "Darwin" ] && msg="$msg and every scheduled job's command is still there"
+echo "$msg."
