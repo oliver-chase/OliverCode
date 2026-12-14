@@ -786,6 +786,11 @@ class TestSkipFollowsAReExport(CommitCheck):
         self.assertEqual("", self.check({SUITE: _suite("import new\n", _gated("new") * 2)},
                                         {SUITE: _suite(gate=_gated("old") * 2)}))
 
+    def test_a_skip_in_a_file_with_a_space_or_an_accent_in_its_name_is_refused_and_a_quoted_name_is_named(self):
+        for name in ("tests/test gate.py", "tests/test_gâté.py"):
+            self.assertIn(f"{name}:8 adds a skip", self.check({name: _suite("import new\n", _gated("new") * 2)}, {name: _suite()}), name)
+        self.assertIn('tests/test\\"q.py', self.check({'tests/test"q.py': NEW_SUITE}))
+
 OR = "|" + "| true"
 QUIET = f"2>/dev/null {OR}"
 FREEZE = f'freeze() {{ local c; kill -STOP "$1" {QUIET}; for c in $(pgrep -P "$1" 2>/dev/null); do freeze "$c"; done; }}\n'

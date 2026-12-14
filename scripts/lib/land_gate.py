@@ -41,9 +41,9 @@ def _changed_lines(diff: str) -> list[tuple[str, int, str, str, int]]:
         if raw.startswith("diff --git "):
             header = True
         elif header and raw.startswith("--- "):
-            old = raw[6:] if raw.startswith("--- a/") else ""
+            old = raw[6:].removesuffix("\t") if raw.startswith("--- a/") else ""
         elif header and raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else old
+            path = raw[6:].removesuffix("\t") if raw.startswith("+++ b/") else old
         elif raw.startswith("@@"):
             header, new = False, max(1, int(re.search(r"\+(\d+)", raw).group(1)))  # git writes +0 for a removal before line 1
             was = int(re.search(r"-(\d+)", raw).group(1))
@@ -370,8 +370,12 @@ def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str
 def weakening(wt: Path, since: str) -> str:
     """The refusal of the commit since `since` for a weakened test, or "". The drain's loop asks it of the merge base before the reader, and
     land asks it of the base it rebased on."""
-    changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
-    rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout)
+    fields = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--no-renames", "--name-status", "-z", since, "HEAD").stdout.split("\0")
+    changed = [list(pair) for pair in zip(fields[0::2], fields[1::2])]
+    diff = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout
+    if quoted := sorted({raw[4:] for raw in diff.splitlines() if raw.startswith(('--- "', '+++ "'))}):
+        return f"Refused: a file name git quotes cannot be checked for a weakened test, so nothing landed: {'; '.join(quoted)}."
+    rows = _changed_lines(diff)
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     added = frozenset(path for status, path in changed if status == "A" and TEST_FILE.search(path))

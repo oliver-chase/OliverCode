@@ -28,7 +28,7 @@ def validate_tests(wt: Path, base: str) -> list[str]:
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
     if agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
         return []
-    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", base, "HEAD").stdout.split()
+    changed = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0")[:-1]
     names = {Path(p).stem for p in changed if p.endswith(".py")}
     found = []
     for test in sorted(Path(wt, "tests").glob("test_*.py")):
