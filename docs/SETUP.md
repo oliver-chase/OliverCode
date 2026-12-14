@@ -40,7 +40,7 @@ scripts/olivercode health
 
 `install` backs up existing `~/.claude/CLAUDE.md` and never deletes `~/.claude/skills/`. Before installing, run `scripts/olivercode install --show-allow` to review permissions.
 
-The install sets `autoMemoryEnabled: false` and `autoCompactWindow: 283000` in `~/.claude/settings.json` to manage chat context. See `~/.claude/settings.json` to adjust.
+The install turns auto memory off only on a fresh setup that keeps OliverCode's memory; otherwise it prints why it left the setting. It sets `autoCompactWindow: 283000` to manage chat context unless auto-compaction is already set. See `~/.claude/settings.json` to adjust.
 
 For a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts.
 
