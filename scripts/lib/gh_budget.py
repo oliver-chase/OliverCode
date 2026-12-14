@@ -64,7 +64,9 @@ CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
 POINTS_FLOOR = 500  # OLIVERCODE_GH_POINTS_FLOOR overrides it, read on each call so a test or session can change it
 POINTS_TTL = 60
 REREAD_SECONDS = 5  # the points check reads GitHub again past this age
-LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit", re.IGNORECASE)
+LIMIT_TEXT = re.compile(
+    r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit|gh calls in the last minute, the cap",
+    re.IGNORECASE)
 
 
 def claims_path() -> Path:

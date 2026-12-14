@@ -641,6 +641,16 @@ class TestRealIo(unittest.TestCase):
             with mock.patch.object(drain_io.gh_budget, "enqueue"):
                 self.assertEqual(posted, io.comment(1, "x"), stderr)
 
+    def test_a_comment_queues_instead_of_dropping_when_the_machines_gh_calls_are_full(self):  # F34
+        now = time.time()
+        for _ in range(drain_io.gh_budget.CALLS_PER_MINUTE):
+            self.assertEqual("", drain_io.gh_budget.reserve_call(now=now))
+        with mock.patch.object(drain_io.subprocess, "run") as started:
+            self.assertTrue(self.io.comment(7, "capped"))
+        started.assert_not_called()
+        queued = json.loads(drain_io.gh_budget._queue().read_text())["argv"]
+        self.assertEqual(["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=capped"], queued)
+
 
 class RunnerWrites(unittest.TestCase):
     """#1692: the runner's comments and edits count in the drain's share and are never refused, and the processes it starts are told the lane."""

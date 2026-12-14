@@ -210,10 +210,16 @@ class Io:
 
     def write(self, args: list[str]):
         """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
-        story wrong. While REST is held nothing is sent, so nothing is recorded. A claim or release comment reserves its own write instead."""
-        if not gh_budget.refusal("rest"):
+        story wrong. While REST is held nothing is sent, so nothing is recorded. A write the per-minute call cap alone refused joins the GitHub
+        write queue instead, so the next replay sends it. A claim or release comment reserves its own write instead."""
+        held = gh_budget.refusal("rest")
+        if not held:
             gh_budget.record_write("drain")
-        return self.gh(args)
+        done = self.gh(args)
+        if done.returncode and not held and gh_budget.is_limit(done.stderr):
+            gh_budget.enqueue(["gh", *args], cwd=str(self.repo), lane="drain")
+            return subprocess.CompletedProcess(args, 0, done.stdout, done.stderr)
+        return done
 
     def branch(self) -> str:
         """The repo's default branch, which every ancestry and count check reads."""
