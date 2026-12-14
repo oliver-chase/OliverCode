@@ -338,10 +338,11 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
         return 1
     slug = cmd_drain.slug_of(repo) if repo else ""
     alive = alive or (lambda: bool(run_lock.active(slug, time.time())) if slug else runner_alive())
-    log = run_log()
+    every = failure_log.run_log_rows()  # unfiltered: the validation rows carry the turns figures
+    log = [row for row in every if "check" not in row]
     stamp = time.time()
     held = claims(stamp, slug)
-    lines = activity(stamp, held, log, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
+    lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
         lines.insert(0, where_banner(stamp, held, log, slug))
     needs = [f"#{i['id']} {i['step']}" for i in owner_queue.open_items()]
@@ -411,8 +412,10 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
 def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
     """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
-    warnings. It reads only what it is given, and with a SLUG only that repo's rows, so another repo's stop or landing never shows."""
-    mine = own_rows(log, slug) if slug else log
+    warnings. LOG is every run-log row, the validation rows included, and it reads only what it is given: with a SLUG only that repo's story rows, so another
+    repo's stop or landing never shows, and the validation turns come from the check rows of the last hour."""
+    stories = [row for row in log if "check" not in row]
+    mine = own_rows(stories, slug) if slug else stories
     lines, warnings = building_block(now, claims, mine, alive, holders, slug)
     done = landings(mine)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]

@@ -55,7 +55,8 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
         if isinstance(value, dict) and isinstance(before, dict):
             return value if sum(value.values()) >= sum(before.values()) else before
         return value if not isinstance(value, (int, float)) or value >= before else before
-    rows = status_rows.kept_rows() if rows is None else rows
+    every = list(usage_sessions.json_objects(status_rows.kept_lines())) if rows is None else rows  # every row; the check rows are the validation figures
+    rows = [r for r in every if "check" not in r]
     start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
     end = start + 86400
     mine = [r for r in rows if start <= figures.epoch(r.get("at")) < end]
@@ -66,7 +67,7 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
     for row in mine:
         if row.get("model") and row.get("kind") in figures.KINDS:
             models[row["model"]] = models.get(row["model"], 0) + int(row.get("output") or 0)
-    checks = [r for r in mine if r.get("check") == "validation"]
+    checks = [r for r in every if r.get("check") == "validation" and start <= figures.epoch(r.get("at")) < end]
     stops = [figures.stop_kind(str(r.get("reason") or ""), str(r.get("code") or ""))
              for r in mine if r.get("stage") == "stopped"]
     costed = [r for r in figures.priced(mine) if "round" in r]

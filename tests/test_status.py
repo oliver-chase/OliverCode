@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,7 +16,7 @@ from unittest import mock
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, drain_io, figures, report_days  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -120,9 +121,12 @@ class TestWatchUntilExit(unittest.TestCase):
 
 
 class TestWhere(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # the run log is read from here
+
     def where(self, argv, problem=""):
         lines = []
-        with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "claims", return_value={}), \
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
                 mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
@@ -160,12 +164,12 @@ class TestWhere(unittest.TestCase):
                 self.assertNotRegex(text, r"#\d+ in %s\b" % ("b" if slug == "o/a" else "a"))
 
     def test_status_names_each_holders_share_of_the_last_hours_turns_and_the_longest_wait(self):  # #2585
-        now = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc).timestamp()
-        rows = [{"check": "validation", "at": f"2026-11-22T{at}:00Z", "holder": h, "seconds": s, "waited": w}
-                for at, h, s, w in (("09:30", "builder", 60, 5), ("09:40", "landing", 180, 90), ("09:50", "builder", 60, 0), ("07:00", "drain", 999, 999))]
-        text = "\n".join(cmd_status.activity(now, {}, rows, False, None, {}))
-        self.assertIn("Validation turns, the last hour: landing 60%, builder 40% of the held seconds. Longest wait 90 seconds.", text)
-        self.assertNotIn("Validation turns", "\n".join(cmd_status.activity(now + 86400, {}, rows, False, None, {})))
+        now = time.time()
+        rows = [{"check": "validation", "at": failure_log.stamp(now - ago), "holder": h, "seconds": s, "waited": w}
+                for ago, h, s, w in ((1800, "builder", 60, 5), (1200, "landing", 180, 90), (600, "builder", 60, 0), (7200, "drain", 999, 999))]
+        (failure_log.home_path() / "run-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        _, lines = self.where(["r"])
+        self.assertIn("Validation turns, the last hour: landing 60%, builder 40% of the held seconds. Longest wait 90 seconds.", lines)
 
 
 class TestRunReport(unittest.TestCase):  # #1662
