@@ -156,7 +156,7 @@ class ConvergeLocalConfig(unittest.TestCase):
 
     def test_a_value_the_user_chose_is_kept(self):
         """A pinned validationTurns is a listed key, so install keeps it."""
-        saved = {"maxBuilders": 3, "repoRoot": str(self.fleet), "validationTurns": 2}
+        saved = {"maxBuilders": 3, "repoRoot": str(self.fleet), "validationTurns": 2, "rescuedDays": 60, "organizationNames": ["Acme"]}
         self.write(saved)
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(self.read(), saved)

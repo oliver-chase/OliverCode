@@ -41,8 +41,9 @@ DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
     "designFile": None, "engineBranch": None, "fixedLimits": [], "maxBuilders": None,
-    "maxHelpers": None, "neverShip": [],
-    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
+    "maxHelpers": None, "neverShip": [], "organizationNames": [],
+    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "rescuedDays": None,
+    "schedules": {},
     "skillsRoot": None, "standing": [], "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None,
 }
