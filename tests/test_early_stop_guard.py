@@ -137,6 +137,8 @@ class EarlyStopGuard(unittest.TestCase):
         for closing in ("The service is down. You need to restart it from the dashboard.", "Please run the migration on your machine."):
             self.assertTrue(self.blocks(user("x"), text(closing)), closing)
         self.assertFalse(self.blocks(user("x"), text("The report is done and saved to docs/report.md.")))
+        self.assertFalse(self.blocks(user("x"), text("Fixed: the reader no longer fails to open the ledger.")))
+        self.assertTrue(self.blocks(user("x"), text("Done. Open the dashboard and approve it.")))
 
     def test_a_step_that_names_a_command_is_judged_by_whether_that_command_was_refused(self):
         # (the tool calls before the closing text, the closing text, whether the guard blocks)

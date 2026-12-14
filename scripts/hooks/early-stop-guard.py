@@ -41,13 +41,15 @@ ASKS_USER_RE = re.compile(
     re.IGNORECASE,
 )
 QUOTED_RE = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|^>.*$", re.DOTALL | re.MULTILINE)
-# A closing message that hands the owner a step ("you need to run", "please open") needs a tool call in this
-# session that was refused or failed, and one that ran a backticked command when the message names any (#550, #622).
+# A closing message that hands the owner a step ("you need to run", "please open", or a sentence or bullet that
+# starts "open the") needs a tool call in this session that was refused or failed, and one that ran a backticked
+# command when the message names any (#550, #622). "open the" inside a sentence only describes.
 OWNER_STEP_RE = re.compile(
     r"\b(you(?:'ll| will)? (?:need|have|must|should) to|please (?:run|open|click|install|add|set|paste|enter|log|sign|go|copy|restart|check|create)|"
-    r"(?:run|paste|copy) (?:this|the following|these)|you (?:can|could) (?:run|open|click|install|paste)|"
-    r"(?:open|click) (?:the|this|your) )",
-    re.IGNORECASE,
+    r"(?:run|paste|copy) (?:this|the following|these)|"
+    r"you (?:can|could) (?:run|open|click|install|paste))|"
+    r"(?:^[ \t]*(?:[-*]|\d+[.)])?[ \t]*|(?<=[.!?])[ \t]+)(?:open|click) (?:the|this|your) ",
+    re.IGNORECASE | re.MULTILINE,
 )
 # Words in a Bash result that show the call was refused or failed (#622). Text the agent wrote never counts.
 REFUSAL_RE = re.compile(
@@ -67,15 +69,10 @@ ASK_TOOLS = ("AskUserQuestion",)
 NEXT_STEP_TOOL_SUFFIX = "__wrap_up"
 
 
-def _ask_text(block: dict) -> str | None:
-    """The question a tool call puts to the owner, "" when it asks with no readable text, None when it asks nothing."""
-    name, data = block.get("name", ""), block.get("input") or {}
-    if name in ASK_TOOLS:
-        qs = [q for q in data.get("questions") or [] if isinstance(q, dict)]
-        return " ".join(f"{q.get('question', '')} " + " ".join(str(o.get("label", "")) for o in q.get("options") or [] if isinstance(o, dict)) for q in qs)
-    if name.endswith(NEXT_STEP_TOOL_SUFFIX) and data.get("ask"):
-        return str(data["ask"])
-    return None
+def _asks_by_tool(block: dict) -> bool:
+    """True when a tool call puts a question to the owner, readable or not."""
+    name = block.get("name", "")
+    return name in ASK_TOOLS or (name.endswith(NEXT_STEP_TOOL_SUFFIX) and bool((block.get("input") or {}).get("ask")))
 
 
 def _current_turn(transcript_path: Path) -> list[dict] | None:
@@ -94,11 +91,11 @@ def _current_turn(transcript_path: Path) -> list[dict] | None:
     return turn
 
 
-def _last_assistant_turn(turn: list[dict]) -> tuple[str, bool, list[str]]:
-    """Return (closing text, ended with a tool call, the questions put to the owner this turn)."""
+def _last_assistant_turn(turn: list[dict]) -> tuple[str, bool, bool]:
+    """Return (closing text, ended with a tool call, whether a tool call asked the owner this turn)."""
     last_text = ""
     last_had_tool = False
-    asked: list[str] = []
+    asked = False
     for obj in reversed(turn):
         msg = obj.get("message", obj)
         if obj.get("type") != "assistant" and msg.get("role") != "assistant":
@@ -108,7 +105,7 @@ def _last_assistant_turn(turn: list[dict]) -> tuple[str, bool, list[str]]:
             continue
         texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
         tools = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
-        asked += [t for t in (_ask_text(b) for b in tools) if t is not None]
+        asked = asked or any(_asks_by_tool(b) for b in tools)
         if texts or tools:
             last_text = "\n".join(texts).strip()
             last_had_tool = bool(tools)
