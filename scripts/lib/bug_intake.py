@@ -87,7 +87,7 @@ def hook_candidates(repo: str = "") -> list[dict]:
             for when, where, gate, reason in failure_log.entries() if gate == "hook-crash" and (not repo or where == repo)]
 
 
-def ci_candidate(slug: str, gh, branch: str = "staging") -> dict | None:
+def ci_candidate(slug: str, gh, branch: str) -> dict | None:
     """The newest completed CI run on the repo's engine branch when it failed, keyed by its failing job and step."""
     run = failed_ci_run(slug, gh, branch)
     if not run:
@@ -182,7 +182,7 @@ def closed_at(slug: str, number: int, gh) -> str:
 
 
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
-    """Read the new candidates (a drain stop, red CI on staging, a hook crash, then a confirmed rise) with a fresh reader and file a story for each bug or regression.
+    """Read the new candidates (a drain stop, red CI on the engine branch, a hook crash, then a confirmed rise) with a fresh reader and file a story for each bug or regression.
     Returns how many stories were filed.
     A repo OliverCode may not write in (refused) gets one line on stderr, and nothing is read, sent or recorded.
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
@@ -240,9 +240,11 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         body = entry["body"].replace("\n\nEpic: #0\n", f"\n\nEpic: #{found[1]}\n")
         if filed >= DAILY_CAP:
             return f"the day's limit of {DAILY_CAP} filed stories is spent"
-        if not (n := file_story(found[0], where, entry["title"], body, gh, fields=entry.get("fields"))):
+        if not (n := file_story(found[0], where, entry["title"], body, gh)):
             return "GitHub did not create the issue"
-        entry.update(story=n, filed_on=today, body=body)
+        entry.update(story=n, filed_on=today)
+        entry.pop("title", None)  # the filed story holds the text, so the record keeps only its number and day
+        entry.pop("body", None)
         filed += 1
         return None
 

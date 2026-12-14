@@ -374,7 +374,8 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(1, self.run_bugs("", root=root, gh=self.epic_gh(closed)))
         saved = json.loads(bug_intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["held"]["story"])
-        self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
+        self.assertIn("\n\nEpic: #5\n", self.bodies[0])  # the filed text, since the record keeps no body
+        self.assertNotIn("body", saved["held"])
 
     def test_a_verdict_is_recorded_and_read_once_and_a_reply_with_none_is_read_again(self):  # #1483
         self.run_bugs("")  # makes bug-seen.json, so the failures below are new
@@ -455,7 +456,7 @@ class TestBugIntake(unittest.TestCase):
             if path.endswith("/logs"):
                 return mock.Mock(returncode=0, stdout=log)
             return mock.Mock(returncode=0, stdout=json.dumps(replies["runs?" if "runs?" in path else "jobs"]))
-        cand = bug_intake.ci_candidate("o/r", gh)
+        cand = bug_intake.ci_candidate("o/r", gh, "staging")
         self.assertIn("line 100", cand["text"])
         self.assertIn(f"line {100 - bug_intake.LOG_LINES + 1}\n", cand["text"])
         self.assertNotIn("line 1\n", cand["text"])
@@ -466,7 +467,7 @@ class TestBugIntake(unittest.TestCase):
 
     def test_a_failed_run_keeps_the_stories_it_filed(self):  # #1866
         def held(title):
-            return {"verdict": "bug", "at": "2999-01-01T00:00:00Z", "title": title, "body": f"{title}\n\nEpic: #0\n", "fields": {}}
+            return {"verdict": "bug", "at": "2999-01-01T00:00:00Z", "title": title, "body": f"{title}\n\nEpic: #0\n"}
         sig = [intake.signature("drain", f"Close refused: {n}") for n in ("one", "two")]
         bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
         posted = []
