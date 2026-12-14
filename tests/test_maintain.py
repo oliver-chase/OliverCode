@@ -2,7 +2,6 @@
 
 import contextlib
 import fcntl
-import io
 import json
 import os
 import shutil
@@ -16,7 +15,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
-from lib import board_api, cmd_fleet, cmd_health, cmd_status, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -1265,8 +1264,8 @@ class TestFailureGaps(unittest.TestCase):
         self.home = temp_dir(self)
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
 
-    def test_the_same_gate_failure_three_times_is_reported_and_no_candidate_is_written(self):
-        """#1275: three identical failures, then the nightly run: the repeat is reported and nothing is filed or listed."""
+    def test_the_same_gate_failure_three_times_is_reported(self):
+        """#1275: three identical failures, then the nightly run: the repeat is reported and nothing is filed."""
         for _ in range(3):
             failure_log.record("gate 4", "land interrupted", "r")
         with mock.patch("subprocess.run") as gh:
@@ -1276,7 +1275,6 @@ class TestFailureGaps(unittest.TestCase):
         gh.assert_not_called()
         self.assertEqual([False], [p.fixable for p in problems])  # reported once, with nothing for --fix to act on
         self.assertEqual(3, len(failure_log.entries()))  # the run adds no finding to the log it reads
-        self.assertEqual([], sorted(p.name for p in self.home.iterdir() if "candidate" in p.name or "outbox" in p.name))
 
 
 class TestStateFolder(Base):

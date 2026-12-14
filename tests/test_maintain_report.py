@@ -1,7 +1,5 @@
 """olivercode maintain: the report, the schedule, tidying and the main checkout."""
 
-import contextlib
-import io
 import os
 import plistlib
 import time
