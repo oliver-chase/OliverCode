@@ -71,14 +71,17 @@ class TestMainCheckout(Base):
         self.assertEqual(0, done.returncode, done.stderr)
 
     def test_a_git_ignored_state_file_is_not_refused(self):
-        """#846: a file under .claude-optimization/memory/state is git ignored and holds no landed work, so it is not refused."""
+        """#846: a file under .claude-optimization/memory/state is git ignored and holds no landed work, so it is not refused.
+
+        #3182: any git-ignored file is exempt, not just ones under .claude-optimization."""
         work = self.repo()
-        (work / ".gitignore").write_text(".claude-optimization/memory/\n")
+        (work / ".gitignore").write_text(".claude-optimization/memory/\nolivercode.local.json\n")
         git(work, "add", "."); git(work, "commit", "-q", "-m", "ignore")
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
             def refused(name):
                 return main_checkout.reason({"tool_name": "Write", "tool_input": {"file_path": str(work / name)}, "cwd": str(work)})
             self.assertEqual("", refused(".claude-optimization/memory/state/current_state.md"))
+            self.assertEqual("", refused("olivercode.local.json"))  # ignored outside .claude-optimization: #3182
             self.assertIn("git worktree add", refused(".claude-optimization/tracked.md"))
             self.assertIn("git worktree add", refused("a.txt"))
             with mock.patch("lib.gitfiles.default_branch", return_value="staging"):

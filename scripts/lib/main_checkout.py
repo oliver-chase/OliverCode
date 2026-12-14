@@ -65,8 +65,8 @@ def reason(data: dict) -> str:
             where = where.parent
         root = repo_gates.repo_root(where)
         if is_main_checkout(root):
-            if path and Path(path).resolve().is_relative_to(root.resolve() / ".claude-optimization") and gitfiles.run(root, "check-ignore", "-q", path, timeout=30).returncode == 0:
-                continue
+            if path and gitfiles.run(root, "check-ignore", "-q", path, timeout=30).returncode == 0:
+                continue  # a git-ignored file, such as olivercode.local.json, holds no landed work (#3182)
             from lib import placement
             worktree = placement.config().worktrees / f"{root.name}-N"
             base = f"origin/{gitfiles.default_branch(root)}"
