@@ -150,8 +150,9 @@ def scan_base(root: Path) -> str:
 # a change to one of these, or an added line that deletes or handles a secret, runs every test
 RISKY_PATH = re.compile(r"secret|auth|money|promote|install|hooks|gates|validat|smoke_runner|land|"
                         r"placement|maintain|sweep|\.(sh|json|ya?ml)$", re.I)
-RISKY_LINE = re.compile(r"^\+(?!\+\+).*(rmtree|unlink|rmdir|--force|reset\W+--hard|\"-[dD]\"|"
-                        r"worktree\W+remove|secret|password|api_?key)", re.M | re.I)
+_RISKY_CONTENT = r"(rmtree|unlink|rmdir|--force|reset\W+--hard|\"-[dD]\"|worktree\W+remove|secret|password|api_?key)"
+RISKY_LINE = re.compile(rf"^\+(?!\+\+).*{_RISKY_CONTENT}", re.M | re.I)
+RISKY_UNTRACKED_LINE = re.compile(_RISKY_CONTENT, re.I)  # untracked content has no diff "+" to anchor on
 
 
 def touching(root: Path) -> list[str] | None:
@@ -162,10 +163,12 @@ def touching(root: Path) -> list[str] | None:
         return None
     rows = [row.split("\t", 1) for row in
             gitfiles.out(root, "diff", "--no-renames", "--name-status", base).splitlines()]
-    rows += [("A", p) for p in
-             gitfiles.out(root, "ls-files", "--others", "--exclude-standard").splitlines()]
+    untracked = gitfiles.out(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    rows += [("A", p) for p in untracked]
     if (not rows or any(state == "D" or RISKY_PATH.search(p) for state, p in rows)
-            or RISKY_LINE.search(gitfiles.out(root, "diff", base))):
+            or RISKY_LINE.search(gitfiles.out(root, "diff", base))
+            or any(RISKY_UNTRACKED_LINE.search((root / p).read_text(encoding="utf-8", errors="replace"))
+                   for p in untracked)):
         return None
     tests = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in gitfiles.out(
         root, "ls-files", "tests/test_*.py", "skills/*/scripts/test_*.py").splitlines()}

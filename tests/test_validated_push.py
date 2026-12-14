@@ -194,6 +194,10 @@ class FullValidationConditions(unittest.TestCase):
         self.add("scripts/unnamed.py", "x = 1\n")
         self.assertIsNone(validated.touching(self.repo))
 
+    def test_an_untracked_risky_file_runs_every_test(self):
+        (self.repo / "a.py").write_text("shutil.rmtree(path)\n")  # untracked, so no git add: no leading "+" for RISKY_LINE to anchor on
+        self.assertIsNone(validated.touching(self.repo))
+
     def test_a_risky_path_runs_every_test(self):
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "validate.sh").write_text("echo ok\n")
