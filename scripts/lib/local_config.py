@@ -44,7 +44,7 @@ DEFAULTS: dict = {
     "maxHelpers": None, "neverShip": [], "organizationNames": [],
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "rescuedDays": None,
     "schedules": {},
-    "skillsRoot": None, "standing": [], "temporary": [], "timeZone": "local",
+    "skillsRoot": None, "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
@@ -158,26 +158,6 @@ def setting(key: str):
 def is_maintainer() -> bool:
     """True when this install's settings name an engineBranch: the one test of who may change, test and file faults in OliverCode."""
     return bool(setting("engineBranch"))
-
-
-STANDING_ACTIONS = ("keep-newest-3-and-7-days",)
-
-
-def standing(kind: str) -> dict | None:
-    """The owner's standing rule for a kind of queue line ({"kind", "action", "date"}), or None. It is read from this machine's
-    local settings, so setting one leaves the checkout clean (#2008, #2156)."""
-    rules = setting("standing")
-    return next((r for r in rules if isinstance(r, dict) and r.get("kind") == kind), None) if isinstance(rules, list) else None
-
-
-def add_standing(kind: str, action: str, date: str) -> None:
-    """Save the rule in this machine's local settings, replacing an earlier rule of the kind.
-    Ending a rule is editing that section by hand."""
-    if action not in STANDING_ACTIONS:
-        raise ValueError(f"a standing action is one of {', '.join(STANDING_ACTIONS)}")
-    rules = setting("standing")
-    kept = [r for r in rules if isinstance(r, dict) and r.get("kind") != kind] if isinstance(rules, list) else []
-    save_local({"standing": kept + [{"kind": kind, "action": action, "date": date}]})
 
 
 def temporary() -> list[dict]:

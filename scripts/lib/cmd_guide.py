@@ -80,7 +80,6 @@ SETTING_LINES = {
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
     "skillsRoot": "Your personal skills folder, which health checks",
-    "standing": "Your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking",
     "temporary": "Changes the daily job undoes once their date passes or issue closes",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",

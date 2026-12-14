@@ -4,7 +4,6 @@ records the answers (#1659)."""
 import contextlib
 import functools
 import io
-import json
 import os
 import time
 import types
@@ -13,7 +12,7 @@ from unittest import mock
 
 from _support import HomeCase, quiet, scratch_repo, started, temp_dir
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake heads down run and the questions it queues
-from lib import board_api, cmd_headsdown, cmd_owner, local_config, maintain, owner_queue, policy, settle_stopped
+from lib import board_api, cmd_headsdown, cmd_owner, maintain, owner_queue, settle_stopped
 from lib import health_standards, story_state
 from lib.health_standards import stale_hook_text
 
@@ -190,21 +189,6 @@ class TestPreparedOwnerSteps(unittest.TestCase):
         self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
         _, closed = self.run_cmd("done", "1")
         self.assertNotIn("Resume:", closed)
-        saved = temp_dir(self) / "local.json"  # --always saves the answer as a standing rule of the line's kind in the local settings, not the checkout (#2008, #2156)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(saved)}):
-            self.run_cmd("add", "--session", "s1", "--step", "maintain branches: 2 old", "--decision")
-            code, out = self.run_cmd("done", "2", "--always", "delete-everything")
-            self.assertEqual((1, "open"), (code, owner_queue.open_items()[0]["status"]))
-            self.assertIn("Refused", out)
-            self.assertFalse(saved.exists())
-            action = "keep-newest-3-and-7-days"
-            self.assertEqual(0, self.run_cmd("done", "2", "--always", action)[0])
-            self.assertEqual(action, local_config.standing("maintain-branches")["action"])
-        rules = json.loads(saved.read_text())["standing"]
-        self.assertNotIn("standing", policy.DEFAULT)
-        rule = {"kind": "maintain-branches", "action": action, "date": rules[0]["date"]}
-        self.assertEqual([rule], rules)
-        self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
 
 
 class TestOwnerAnswer(HeadsDownCase):

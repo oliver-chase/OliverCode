@@ -9,7 +9,7 @@ could not make, or prepared to its final screen: the signed-in browser tab where
 remain, what happens after submit and how to check the result. A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
 Daily maintenance closes its own lines once it no longer reports them.
-`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once. `done ID|KIND --always ACTION` also writes a standing rule that applies ACTION to that kind.
+`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once.
 """
 
 from __future__ import annotations
@@ -26,14 +26,14 @@ USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" (--command "CMD" --error "ERROR" | --decision)
   olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
   olivercode owner list
-  olivercode owner done ID|KIND [--answer "TEXT"] [--always ACTION]
+  olivercode owner done ID|KIND [--answer "TEXT"]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
 
 
 def kind(item: dict) -> str:
     """The label before the first colon, e.g. "maintain branches:" is maintain-branches, and a story number in it is #N, so every story's
-    "After-landing step pending for story #7:" is one kind. The owner names a kind in `done KIND` and in standing rules (#2593)."""
+    "After-landing step pending for story #7:" is one kind. The owner names a kind in `done KIND` (#2593)."""
     return re.sub(r"#\d+", "#N", str(item.get("step", "")).split(":")[0].replace(" ", "-"))
 
 
@@ -91,7 +91,7 @@ def command_owner(argv: list[str]) -> int:
         waiting = open_items()
         print("\n".join(_show(i) for i in waiting) if waiting else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and (parsed := _flags(rest, {"--answer", "--always"})) and len(parsed[1]) == 1:
+    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[1]) == 1:
         target, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
         if "--answer" in parsed[0] and (not answer or holds_secret(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
@@ -103,15 +103,8 @@ def command_owner(argv: list[str]) -> int:
         if not found:
             print(f"No open owner step #{target}." if target.isdigit() else f"No open owner step of kind {target}.")
             return 1
-        if always := parsed[0].get("--always"):  # the answer becomes a standing rule for the kind, e.g. "maintain branches:" is maintain-branches (#2008)
-            from lib import local_config
-            try:
-                local_config.add_standing(kind(found[0]), always, now().date().isoformat())
-            except ValueError as exc:
-                print(f"Refused: {exc}. Nothing was written.")
-                return 1
         for item in found:
-            close(item["id"], answer=answer or always or "")
+            close(item["id"], answer=answer)
             print(f"Closed owner step #{item['id']}")
             if item.get("tab"):  # what the agent does once the owner says a prepared step is done: check the result, then carry on
                 check = item.get("check") or "the page in the tab or the service's API"

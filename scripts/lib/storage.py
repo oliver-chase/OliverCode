@@ -316,8 +316,8 @@ def _retention(fix: bool, hub: Path) -> list[Problem]:
 
 
 def sizes(repo_root: Path, fix: bool = False) -> list[Problem]:
-    """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups the owner's standing rule
-    names with `fix` (#2002). Under DISK_FLOOR after the cleanups, one more line says builders cannot start and names the three largest (#2153)."""
+    """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups with
+    `fix` (#2002). Under DISK_FLOOR after the cleanups, one more line says builders cannot start and names the three largest (#2153)."""
     home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
     caches = [home / ".npm", tool_cache("pip"), tool_cache("brew"), home / "Library" / "pnpm" / "store", home / ".cargo" / "registry",
               home / ".gradle" / "caches", home / "go" / "pkg" / "mod"]
