@@ -518,9 +518,9 @@ def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
 
 
 def promote(repo: Path) -> int:
-    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within slowdowns.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
-    The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse runs before the push, so a
-    refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
+    """Put one commit of staging's files on main's head after CI, the upgrade rehearsal and one validation within slowdowns.VALIDATION_BUDGET seconds, tag the released staging head, merge main into staging with the ours strategy, and label each story since the last release `on-main`.
+    The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse before the main push leaves main, staging and every label as they were;
+    a refusal after it (the release tag, the merge into staging) leaves main released and says what to run. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
     staging, slug = local_config.setting("engineBranch") or "", land_steps.story_slug(repo)
     if slug and run_lock.active(slug):
         print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
@@ -535,7 +535,9 @@ def promote(repo: Path) -> int:
             fix = f"A plain merge would take the rolled back work off {staging}: run `git merge -s ours origin/{main}` on {staging} and push it."
         print(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. {fix}")
         return 1
-    ahead = gitfiles.run(repo, "log", "--reverse", "--no-merges", "--format=%s", f"origin/{main}..origin/{staging}").stdout.splitlines()
+    last = gitfiles.run(repo, "describe", "--tags", "--abbrev=0", "--match", "released/*", f"origin/{staging}")  # the staging head of the last release
+    since = last.stdout.strip() if not last.returncode else f"origin/{main}"
+    ahead = gitfiles.run(repo, "log", "--reverse", "--no-merges", "--format=%s", f"{since}..origin/{staging}").stdout.splitlines()
     if not ahead:
         print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
@@ -576,11 +578,20 @@ def promote(repo: Path) -> int:
             if _push(wt, f"{old}:refs/tags/{archive}").returncode:
                 print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
                 return 1
-        if _push(wt, f"{head}:refs/heads/{main}").returncode:
-            print(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
-            return 1
         names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
-        print(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
+        release = gitfiles.run(repo, "commit-tree", f"{head}^{{tree}}", "-p", old, "-m", f"Release {staging} {head[:8]}: {names}").stdout.strip()
+        if not release or _push(wt, f"{release}:refs/heads/{main}").returncode:
+            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+            return 1
+        print(f"{main} gained one commit, {release[:8]}, with the files of {staging} at {head[:8]}, which carries {names}.")
+        fix = f"Run `git merge -s ours origin/{main}` on {staging} and push it before the next promote."
+        if _push(wt, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
+            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}")
+            return 1
+        merged = gitfiles.run(wt, "merge", "-s", "ours", "--no-edit", "-m", f"Merge {main} into {staging} after the release", release)
+        if merged.returncode or _push(wt, f"HEAD:refs/heads/{staging}").returncode:
+            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}")
+            return 1
         unlabeled = [n for n in stories if land_steps.gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
         if unlabeled:
             try:

@@ -28,7 +28,7 @@ Hook drift fails validation: OliverCode's hook, the public template and the priv
 
 Hook enforcement fails open: a repo with an unset or broken `core.hooksPath` runs no gates and prints nothing. `olivercode health` fails for OliverCode and each adopted repo (`docs/CONTRACT.md`) whose `core.hooksPath` is unset or wrong, unless the repo records an exception. Its line names the fix: `git -C <repo> config core.hooksPath .githooks` for OliverCode, and `olivercode sync-hooks REPO --commit --story N` for an adopted repo, which syncs that repo alone.
 
-`.github/workflows/framework-ci.yml` runs `validate.sh` (health checks the machine, so CI skips it) and the install rehearsal on every push to main or staging and on every pull request into main, so `olivercode promote` finds a passing check on staging's head before it fast-forwards main to it. `validate.sh` includes `tests/test_drain_canary.py` through the smoke tests, so each run drives a fake story through the drain. The local commands and this workflow both check a change.
+`.github/workflows/framework-ci.yml` runs `validate.sh` (health checks the machine, so CI skips it) and the install rehearsal on every push to main or staging and on every pull request into main, so `olivercode promote` finds a passing check on staging's head before it releases it. `validate.sh` includes `tests/test_drain_canary.py` through the smoke tests, so each run drives a fake story through the drain. The local commands and this workflow both check a change.
 
 ## Commit gates
 
@@ -226,7 +226,7 @@ A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story
 
 ## Before a release
 
-A maintainer releases with `olivercode promote`, which fast-forwards main to staging's head. Before a release the maintainer runs each check below, and promote runs only the checks marked yes. The others depend on the maintainer reading this list and running each one.
+A maintainer releases with `olivercode promote`, which puts one commit of staging's files on main's head, tags the released staging head `released/staging-SHA`, and merges main into staging with the ours strategy, so main is an ancestor of staging again and the next release labels only the stories since that tag. Main's old head keeps its `archive/main-DATE` tag. Before a release the maintainer runs each check below, and promote runs only the checks marked yes. The others depend on the maintainer reading this list and running each one.
 
 | Check | How to run it | Promote runs it |
 |-------|---------------|:---:|

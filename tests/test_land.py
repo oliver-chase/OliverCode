@@ -952,7 +952,7 @@ class PromoteBase(Base):
 
 
 class TestPromote(PromoteBase):
-    """`olivercode promote` fast-forwards main to staging after CI and one validation, and labels the stories (#1305)."""
+    """`olivercode promote` puts one commit of staging's files on main after CI and one validation, and labels the stories (#1305)."""
 
     def test_rollback_restores_the_previous_release_in_a_new_commit(self):
         old = self.sha("origin/main")
@@ -972,6 +972,24 @@ class TestPromote(PromoteBase):
         code, out = self.promote()
         self.assertEqual((1, new), (code, self.sha("origin/main")))
         self.assertIn("git merge -s ours origin/main", out)  # a plain merge would drop the release from staging
+
+    def test_promote_writes_one_commit_and_the_next_release_labels_only_its_own_story(self):
+        old, staging = self.sha("origin/main"), self.sha("origin/staging")
+        code, out = self.promote()
+        self.assertEqual(0, code, out)
+        new = self.sha("origin/main")
+        self.assertEqual((old, self.sha(f"{staging}^{{tree}}"), 1), (self.sha(f"{new}^"), self.sha(f"{new}^{{tree}}"), int(git(self.main, "rev-list", "--count", f"{old}..{new}").stdout)))
+        self.assertEqual(0, git(self.main, "merge-base", "--is-ancestor", new, "origin/staging").returncode)
+        self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
+        (self.main / "s7.txt").write_text("7")
+        git(self.main, "checkout", "-q", "-B", "stg", "origin/staging")
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Story 7 (#7)")
+        git(self.main, "push", "-q", "origin", "stg:staging")
+        self.labels.clear(); self.results = [True]
+        code, out = self.promote()
+        self.assertEqual(0, code, out)
+        self.assertEqual(["repos/o/r/issues/7/labels"], self.labels)
+        self.assertEqual(new, self.sha(f"{self.sha('origin/main')}^"))
 
     def test_refused_labels_are_queued_and_promote_succeeds(self):
         (self.main / "s7.txt").write_text("7")

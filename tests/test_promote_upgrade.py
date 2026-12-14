@@ -35,7 +35,7 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         self.assertEqual([stg], self.rehearsed)
         self.assertEqual([stg], self.runs)
         self.assertEqual(old, self.sha("refs/tags/archive/main-" + time.strftime("%Y-%m-%d")))
-        self.assertEqual(stg, self.sha("origin/main"))
+        self.assertEqual(self.sha(f"{stg}^{{tree}}"), self.sha("origin/main^{tree}"))
 
     def test_a_failing_rehearsal_pushes_nothing_and_prints_the_step_and_its_output(self):
         main = self.sha("origin/main")
