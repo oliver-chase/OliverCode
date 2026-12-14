@@ -368,8 +368,9 @@ def commands(command: str, depth: int = 0, spell: bool = False, redirects: bool 
 
 
 def write_segments(command: str):
-    """The commands a write guard reads: `commands` with its redirects."""
-    return commands(command, redirects=True)
+    """The commands a write guard reads: `commands` with its redirects, and backticks spelled out so a write
+    hidden inside them reads the same as one inside $( )."""
+    return commands(command, spell=True, redirects=True)
 
 
 def writes_by_folder(command: str, here: str = "."):

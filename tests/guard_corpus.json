@@ -236,7 +236,9 @@
 "deny"
 ],
 "cat <<<'a > b'": [],
-"echo `touch b.txt`": [],
+"echo `touch b.txt`": [
+"deny"
+],
 "echo `echo hi > a.txt`": [
 "deny"
 ],
