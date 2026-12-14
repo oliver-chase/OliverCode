@@ -44,3 +44,12 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Audit | Reads a target, verifies findings, files jobs and checks done | skills/audit | skills/audit/scripts/test_audit.py, skills/audit/scripts/test_audit_ledger.py, skills/audit/scripts/test_change_check.py, skills/audit/scripts/test_check_skill_structure.py, skills/audit/scripts/test_cut_measure.py, skills/audit/scripts/test_done_check.py, skills/audit/scripts/test_findings.py, skills/audit/scripts/test_fleet.py, skills/audit/scripts/test_fleet_check.py, skills/audit/scripts/test_load_guard.py, skills/audit/scripts/test_overlap.py, skills/audit/scripts/test_portability.py, skills/audit/scripts/test_sweep.py |
 | Bug diagnosis | Walks a hard bug through a loop before code changes | skills/diagnosing-bugs, docs/RULES.md, scripts/lib/drain_story.py | skills/diagnosing-bugs/scripts/test_hitl_loop.py, tests/test_drain_story.py |
 | Test isolation | Keeps tests off the owner's real settings, accounts and tools | tests/_support.py | tests/test_harness_isolation.py, tests/test_support_guard.py |
+
+## Saved state
+
+The module `saved_state.py` in the basics layer holds the registry of saved files (`FILES`), and the calls `read`, `write` and `append`, built on the lock and the temp-file write in `failure_log`. A name not in `FILES` is refused.
+
+| File | Form | Writers | Readers | Limit | Loses work |
+|---|---|---|---|---|---|
+| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes |
+| `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |
