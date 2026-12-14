@@ -32,7 +32,7 @@ async function stop($: EngineInterface): Promise<void> {
     return
   }
   await update($, strip, was => ({ ...was, confirmStop: false }))
-  await $.process.run(olivercode('drain', '--stop'))
+  const result = await $.process.run(olivercode('drain', '--stop'))
   await refresh($)
 }
 
@@ -60,6 +60,7 @@ export const register: Register = on => {
     }
     const waiting = `${where.needs.length} waiting on you`
     const running = where.building > 0
+    const isHeadsDown = where.heads_down === true
     const line = running
       ? `${where.building} building · ${where.landed} landed today · spend ${where.spend} · ${waiting} · data ${age(where.age)}`
       : `No run is building · ${waiting}`
@@ -70,7 +71,7 @@ export const register: Register = on => {
           <Text>{line}</Text>
           <Button key="needs" label="Needs me" onPress={() => show($, 'needs')}>Needs me</Button>
           <Button key="today" label="Today" onPress={() => show($, 'today')}>Today</Button>
-          {running && (
+          {running && isHeadsDown && (
             <Button key="stop" label={now.confirmStop ? 'Press again to stop after the work in progress' : 'Stop'} onPress={() => stop($)}>
               {now.confirmStop ? 'Press again to stop after the work in progress' : 'Stop'}
             </Button>

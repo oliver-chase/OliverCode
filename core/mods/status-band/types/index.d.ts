@@ -6,6 +6,8 @@ export type Where = {
   landed: number
   /** Seconds since the newest log row; null with no log. */
   age: number | null
+  /** True when a heads down run is in progress. */
+  heads_down: boolean
 }
 
 export type Strip = {

@@ -326,9 +326,9 @@ def problem_line() -> str:
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
     and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
-    it prints {"lines", "needs", "spend", "problem", "building", "landed", "age"} for other surfaces to read: the stories building, the stories landed today
-    and the seconds since the newest log row (null with no log)."""
-    from lib import cmd_drain, drain_io
+    it prints {"lines", "needs", "spend", "problem", "building", "landed", "age", "heads_down"} for other surfaces to read: the stories building, the stories landed today,
+    the seconds since the newest log row (null with no log), and whether a heads down run is in progress."""
+    from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
     repo = drain_io.resolve_repo(argv[0]) if argv else None
@@ -349,8 +349,9 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     problem = problem_line()
     if as_json:
         age = int(stamp - max(figures.epoch(r.get("at")) for r in log)) if log else None
+        heads_down = bool(cmd_headsdown.active(stamp))
         out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": len(held) * bool(alive()),
-                        "landed": sum(r.get("stage") == "landed" for r in today), "age": age}))
+                        "landed": sum(r.get("stage") == "landed" for r in today), "age": age, "heads_down": heads_down}))
         return 0
     for line in [*lines, "Needs you: " + ("; ".join(needs[:3]) + (f" (and {len(needs) - 3} more; see `olivercode owner list`)" if len(needs) > 3 else "") if needs else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
         out(line)

@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 
 const SESSION = { surface: 'mobile', isInteractive: true, cwd: '/work' } as const
 const DRAW = { component: 'AbovePrompt', surface: 'mobile', requestId: 'strip', viewport: { columns: 60, rows: 30 }, props: {} } as never
-const WHERE = { lines: [], needs: ['#4 Pick a name'], spend: '$1.20', problem: '', building: 2, landed: 3, age: 12 }
+const WHERE = { lines: [], needs: ['#4 Pick a name'], spend: '$1.20', problem: '', building: 2, landed: 3, age: 12, heads_down: true }
 
 /** Seats `olivercode` under the strip: `where --json` answers `reply` (or fails with null), and every call is recorded. */
 function cli(on: any, reply: unknown) {
@@ -39,6 +39,15 @@ describe('the strip on the mobile surface', () => {
     await drawn($)
     await press($, 'stop')
     expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', '--stop']])
+  })
+
+  test('a plain drain building shows figures but no Stop button', async ($, on) => {
+    const calls = cli(on, { ...WHERE, building: 2, heads_down: false })
+    mock.clock(on)
+    await $.session.start(SESSION)
+    const text = await drawn($)
+    expect(text).toContain('2 building')
+    expect(text).not.toContain('Stop')
   })
 
   test('no run is one line, and an unreadable status says so', async ($, on) => {
