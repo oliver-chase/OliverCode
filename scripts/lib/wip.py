@@ -42,14 +42,14 @@ def label_for(session: str | None) -> str:
 
 
 def trees(start: Path) -> list[Path]:
-    """The repo containing `start` and every worktree of it, or [] outside a repo."""
+    """The repo containing `start` and every worktree of it, the main checkout first, or [] outside a repo."""
     try:
         top = Path(_run(start, "rev-parse", "--show-toplevel").strip())
         out = _run(top, "worktree", "list", "--porcelain")
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return []
     found = [Path(line[9:]) for line in out.splitlines() if line.startswith("worktree ")]
-    return [p for p in dict.fromkeys([top, *found]) if p.is_dir()]
+    return [p for p in dict.fromkeys([*found, top]) if p.is_dir()]
 
 
 def _stamp(now: float) -> str:
@@ -59,7 +59,7 @@ def _stamp(now: float) -> str:
 def _snapshot(tree: Path, label: str, now: float, timeout: float, base: Path | None = None) -> str | None:
     """Make the ref for one tree and return its name, or None when there is nothing new to keep.
 
-    The commit subject names the tree relative to `base` (the repo itself), so no machine path reaches a ref."""
+    The commit subject names the tree relative to `base` (the main checkout), so no machine path reaches a ref."""
     lock = Path(_run(tree, "rev-parse", "--path-format=absolute", "--git-path", "index.lock", timeout=timeout).strip())
     if lock.exists():
         return None

@@ -97,9 +97,12 @@ class TestSave(WipCase):
         tree = self.repo.parent / "tree"
         git(self.repo, "worktree", "add", "-q", "-b", "side", str(tree))
         (tree / "wt.txt").write_text("in the worktree\n")
-        made, _ = quiet(wip.save, self.repo, "sess1")
-        self.assertEqual(len(made), 1)
-        self.assertIn("wt.txt", git(self.repo, "ls-tree", "-r", "--name-only", self.refs()[0]).stdout)
+        self.dirty()
+        made, _ = quiet(wip.save, tree, "sess1")
+        self.assertEqual(len(made), 2)
+        subjects = {git(self.repo, "log", "-1", "--format=%s", ref).stdout.strip(): ref for ref in self.refs()}
+        self.assertEqual(set(subjects), {"wip .", "wip ../tree"})
+        self.assertIn("wt.txt", git(self.repo, "ls-tree", "-r", "--name-only", subjects["wip ../tree"]).stdout)
 
     def test_refs_older_than_seven_days_are_pruned_on_save(self):
         self.dirty()
