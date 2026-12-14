@@ -77,8 +77,8 @@ def named_blockers(body: str, slug: str) -> set[int]:
             for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
 
 
-def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str, str, str]:
-    """(body, old, new) with `#drop` off the Blocked by line and `#add` on it, else three ''.
+def blocker_edit(body: str, slug: str, add: int = 0) -> tuple[str, str, str]:
+    """(body, old, new) with `#add` on the Blocked by line, else three ''.
     shortcut: a line keeps its story numbers only, so prose is dropped; upgrade if a groom must."""
     line = BLOCKED_BY.search(body)
     if not line:
@@ -90,7 +90,7 @@ def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str
         return ref.group(1).lower() in ("", slug.lower())
     if not refs and not old.lower().startswith("none"):
         return "", "", ""
-    kept = [ref.group(0) for ref in refs if not (same(ref) and int(ref.group(2)) == drop)]
+    kept = [ref.group(0) for ref in refs]
     if add and add not in {int(ref.group(2)) for ref in refs if same(ref)}:
         kept.append(f"#{add}")
     new = ", ".join(kept) + "." if kept else "none."

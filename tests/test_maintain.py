@@ -5,7 +5,6 @@ import fcntl
 import io
 import json
 import os
-import plistlib
 import shutil
 import subprocess
 import sys
@@ -36,7 +35,7 @@ def committed_repo(path):
     return repo
 
 
-class TestEpicsAndJobPython(Base):
+class TestEpics(Base):
     def test_a_finished_epic_closes_with_fix_and_a_check_only_run_closes_nothing(self):  # #2048
         board = {"repoOwner": "o", "repoName": "r"}
         close = mock.Mock()
@@ -50,14 +49,6 @@ class TestEpicsAndJobPython(Base):
             close.assert_not_called()
             self.assertEqual([], maintain.check_epics(self.cfg, True))
         close.assert_called_once_with(board, maintain.OC_ROOT)
-
-    def test_a_daily_job_on_an_old_python_is_one_jobpython_problem(self):  # #2048
-        agents = temp_dir(self)
-        (agents / f"{maintain.LABEL}.plist").write_bytes(plistlib.dumps({"ProgramArguments": [sys.executable]}))
-        with mock.patch.object(maintain.health_machine, "python_version", return_value=(3, 9)):
-            self.assertEqual(["jobpython"], [p.step for p in maintain.check_job_python(agents)])
-        with mock.patch.object(maintain.health_machine, "python_version", return_value=(3, 12)):
-            self.assertEqual([], maintain.check_job_python(agents))
 
 
 class TestMemory(Base):

@@ -37,8 +37,7 @@ def job_lines() -> tuple[list[str], list[str]]:
 
 
 def old_job_python(plist_file: Path) -> str:
-    """The line when the job in `plist_file` runs a python3 below the minimum, else "". Shared by `olivercode health` and
-    `olivercode maintain`."""
+    """The line when the job in `plist_file` runs a python3 below the minimum, else "". Read by `olivercode health`."""
     args = launchd.job_arguments(plist_file)
     if not args or not isinstance(args[0], str):
         return ""

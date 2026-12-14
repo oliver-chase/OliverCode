@@ -221,10 +221,9 @@ def spell_backticks(command: str) -> str:
     return BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", COMMENT.sub(lambda m: m.group(1) or "", command))
 
 
-def read_line(command: str, bodies: bool = False) -> str:
-    """The line as every guard reads it. A heredoc body is data and is cut, unless `bodies` keeps it for a guard that
-    reads it as lines."""
-    return _drop_fd(_uncomment(command if bodies else _cut_heredocs(command)))
+def read_line(command: str) -> str:
+    """The line as every guard reads it. A heredoc body is data and is cut."""
+    return _drop_fd(_uncomment(_cut_heredocs(command)))
 
 
 def segments(command: str):

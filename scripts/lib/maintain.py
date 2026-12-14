@@ -40,7 +40,7 @@ IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
-STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
+STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "tidy", "synced",
          "placement", "docs", "hooks")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
@@ -524,12 +524,6 @@ def check_memory(before: tuple | None = None, steps: list[Problem] | None = None
     return found
 
 
-def check_job_python(agents: Path | None = None) -> list[Problem]:
-    """The installed daily job must run a python3 at the minimum; health_machine.old_job_python words it."""
-    text = health_machine.old_job_python((agents or launchd.agents_dir()) / f"{LABEL}.plist")
-    return [Problem("jobpython", text)] if text else []
-
-
 def close_resolved() -> int:
     """Close each open owner question whose story closed on GitHub, except after-landing steps, which the owner runs after the story closes. Returns how many closed."""
     from lib import owner_queue, settle_stopped
@@ -821,7 +815,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
         start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
+              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_outsiders(fix),
