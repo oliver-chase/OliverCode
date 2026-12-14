@@ -131,15 +131,13 @@ def gate_problem(root: Path) -> str:
 # The first lines of a hook the shared source built, in this release and the older ones.
 _BUILT = re.compile(r"^# Generated (from a shared hook source|by the repo's hook generator|by OliverCode's scripts/build-hooks\.py)", re.M)
 _GATE_NAME = re.compile(r"""^[ \t]*GATE_NAME=["']?([^"'\n;]+)""", re.M)
-# Checks with no GATE_NAME of their own: the text that shows a hook holds one, and the name it is listed by.
-_MARKERS = {"SIZE-RAISE-1": "Size baseline cap"}
 # Checks OliverCode deleted on purpose, so a sync removes them. Name a check here when you delete it.
 RETIRED_CHECKS = ("Archived content", "Code style", "Duplicate text", "Icons / Emojis", "Size baseline cap", "Size ratchet",
                   "Skill citations", "Version files", "Workflow push auth safety")
 
 
 def _checks(text: str) -> list[str]:
-    return list(dict.fromkeys(_GATE_NAME.findall(text) + [name for marker, name in _MARKERS.items() if marker in text]))
+    return list(dict.fromkeys(_GATE_NAME.findall(text)))
 
 
 def hook_losses(root: Path, templates_dir: Path, private_only: bool, names: tuple[str, ...]) -> list[str]:

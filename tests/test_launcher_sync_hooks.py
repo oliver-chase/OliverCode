@@ -256,14 +256,13 @@ class TestSyncHooksKeepsChecks(CommitCase):
     def test_a_retired_check_is_removed_and_named_unless_another_check_would_go(self):
         repo = self.repo()
         self.hook(repo, template="pre-commit-private", extra='GATE_NAME="Size ratchet"\n')
-        path = self.hook(repo, "commit-msg", extra='# SIZE-RAISE-1. A raise over the cap blocks.\nGATE_NAME="Local lint"\n')
+        path = self.hook(repo, "commit-msg", extra='GATE_NAME="Local lint"\n')
         out = self.assert_kept(repo, 'the check "Local lint" would go', f"delete {path}")
         self.assertEqual(1, out.count("would go"), out)
-        self.hook(repo, "commit-msg", extra="# SIZE-RAISE-1. A raise over the cap blocks.\n")
+        self.hook(repo, "commit-msg")
         code, out = self.sync()
         self.assertEqual(0, code, out)
-        for check in ("Size ratchet", "Size baseline cap"):
-            self.assertIn(f'[OK] alpha: removed the retired check "{check}"', out)
+        self.assertIn('[OK] alpha: removed the retired check "Size ratchet"', out)
         for name, template in (("pre-commit", "pre-commit"), ("commit-msg", "commit-msg")):
             self.assertEqual((TEMPLATES / template).read_bytes(), (repo / ".githooks" / name).read_bytes())
 
