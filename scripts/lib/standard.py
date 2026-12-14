@@ -13,7 +13,7 @@ RULES = """The standard, for every stage:
 2. Rewrite it whole, so one version replaces the old ones in the same change. A small fix stays small, after a check that no other place needs it
 3. Say it once, in code: the agent is told before it starts, and the same code does the checking
 4. Prove what can do harm: lost data or money, a leaked secret, a wrong send, publish or push, spend past a limit, a skipped safety refusal
-5. Come out no bigger without a reason: a change that adds weight names the new ability it buys"""
+5. Come out the same size or smaller: extend what exists before adding, simplify, trim or strengthen the code and tests next to what you change, and keep the documents that describe it true, without removing a working feature, check or safety handling. A change that has to grow says why in its report and names what its new lines buy"""
 
 # the words each refusal uses, which cmd_land, land_gate and drain_story write their messages from
 DIRTY = "has uncommitted files"
@@ -56,6 +56,7 @@ AUDIT = f"""Your stage is the audit.
 - File one rewrite for each scattered job, holding its findings, with no patch story beside it
 - A missing document and a feature the goal only implies are notes
 - A new file needs a written reason
+- A document or diagram that no longer matches the code is a finding
 - Tests: {TESTS}"""
 
 STAGES = {"read": READ, "audit": AUDIT}

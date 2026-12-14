@@ -376,7 +376,7 @@ class Pipeline(Base):
         self.assertEqual(findings.group([dict(f, reason="a rewrite answers it") for f in found]), [])
         text = findings.body(1, found[1:], ["skills/a.md"])
         for part in ("findings F2, F3", "Finding F2 is fixed", "Finding F3 is fixed", "ran F2", "ran F3",
-                     "Priority: P1."):
+                     "Priority: P1.", "Size goal: the same size or smaller"):
             self.assertIn(part, text)
         text = findings.body(1, [dict(found[0], defect="see <name> at Line 17")], ["skills/a.md"])
         self.assertIn("see name at line", text)
