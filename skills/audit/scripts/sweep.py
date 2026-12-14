@@ -13,6 +13,9 @@ Kinds:
     similar      a function five lines or more, 70% or more alike to one in another tracked .py file
     misplaced-test  a test class in test_<name>.py that names nothing <name>.py defines, or a test file that imports another test file
     unused-import  a name a .py file imports and never reads, bar __init__.py re-exports
+    unused-value  a local name a function sets by plain assignment and neither it nor a nested function reads
+    unused-method  a method in non-test code that no file names, bar dunders and classes with a base the repo does not define
+    unreachable  a statement after a return, raise, break or continue in the same block
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant
     pinned-literal  a test string equal to a constant of a module the test imports
     stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with
@@ -408,9 +411,40 @@ def weak_test_rows(trees, text):
     return rows
 
 
+def _dead_rows(rel, tree, seen, known):
+    """unused-value, unused-method and unreachable rows of one tree. seen counts each word of the repo's text, known holds its class names."""
+    rows = []
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if isinstance(block, list):
+                end = next((i for i, st in enumerate(block[:-1]) if isinstance(st, (ast.Return, ast.Raise, ast.Break, ast.Continue))), None)
+                if end is not None:
+                    rows.append(("unreachable", f"{rel}:{block[end + 1].lineno}", f"after line {block[end].lineno}"))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            read = {x.id for x in ast.walk(node) if isinstance(x, ast.Name) and not isinstance(x.ctx, ast.Store)}
+            shared = {name for x in ast.walk(node) if isinstance(x, (ast.Global, ast.Nonlocal)) for name in x.names}
+            stack, sets = list(node.body), []
+            while stack:
+                st = stack.pop()
+                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    continue
+                targets = st.targets if isinstance(st, ast.Assign) else [st.target] if isinstance(st, ast.AnnAssign) and st.value else []
+                sets += [t for t in targets if isinstance(t, ast.Name)]
+                stack.extend(ast.iter_child_nodes(st))
+            rows += [("unused-value", f"{rel}:{t.lineno}", t.id) for t in sets if t.id not in read | shared and not t.id.startswith("_")]
+        if isinstance(node, ast.ClassDef) and not is_test(rel) and all(getattr(b, "id", getattr(b, "attr", "")) in known for b in node.bases):
+            rows += [("unused-method", f"{rel}:{m.lineno}", f"{node.name}.{m.name}") for m in node.body
+                     if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("__") and seen[m.name] <= 1]
+    return rows
+
+
 def layout_rows(text, files, trees):
     """misplaced-test: a test file importing a test_ file, or a TestCase class in test_<name>.py that reads no name <name>.py defines at
-    top level. unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped)."""
+    top level. unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped).
+    unused-value, unused-method and unreachable: see _dead_rows."""
+    seen = collections.Counter(w for body in text.values() for w in WORD.findall(body))
+    known = {n.name for t in trees.values() for n in ast.walk(t) if isinstance(n, ast.ClassDef)}
     tests = {Path(rel).stem for rel in trees if is_test(rel) and Path(rel).stem.startswith("test_")}
     defined = {Path(rel).stem: {n.name for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
                for rel, t in trees.items() if not is_test(rel)}
@@ -431,6 +465,7 @@ def layout_rows(text, files, trees):
         bound = [(n.lineno, a.asname or a.name.split(".")[0]) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
                  and getattr(n, "module", "") != "__future__" and "noqa" not in lines[n.lineno - 1] for a in n.names if a.name != "*"]
         rows += [("unused-import", f"{rel}:{line}", name) for line, name in bound if name not in read and not rel.endswith("__init__.py")]
+        rows += _dead_rows(rel, tree, seen, known)
     return rows
 
 

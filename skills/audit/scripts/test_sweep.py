@@ -124,6 +124,11 @@ class SweepTest(unittest.TestCase):
              ("misplaced-test",), "", {"tests/test_a.py:2"}),
             ({"scripts/lib/u.py": "import os\nimport sys\nfrom a import b as c\nimport re  # noqa: F401\nprint(sys.argv, c)\n",
               "tests/test_u.py": "from h import setUpModule, tearDownModule\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
+            # each dead spot is reported; a read, nested read, overriding, named, test and nonlocal-shared one is not
+            ({"scripts/lib/d.py": "def f():\n    used = 1\n    dead = 2\n    def g():\n        return used\n    return g\n    print(1)\n\n\n"
+              "class K:\n    def gone(self):\n        pass\n    def named(self):\n        pass\n\n\nclass S(Base):\n    def hook(self):\n        pass\n",
+              "scripts/lib/e.py": "from d import K\nK().named()\n", "tests/test_d.py": "class T:\n    def helper_never_named(self):\n        pass\n"},
+             ("unused-value", "unused-method", "unreachable"), "d.py", {"scripts/lib/d.py:3", "scripts/lib/d.py:7", "scripts/lib/d.py:11"}),
             ({"scripts/lib/m.py": "def run(a, b=1):\n    pass\n", "scripts/lib/n.py": "from m import run\nrun(1)\n",
               "scripts/olivercode": "#!/usr/bin/env python3\nfrom lib.m import run\nrun(1, b=2)\n"}, ("unpassed-param",), "", set()),
             ({"scripts/lib/a.py": "import b\n", "scripts/lib/b.py": "import c\n", "scripts/lib/c.py": "import a\n", "scripts/lib/d.py": "import a\n",

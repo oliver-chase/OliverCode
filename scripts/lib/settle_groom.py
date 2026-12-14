@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from lib import board_api, claims, drain_io, gh_budget, intake, outsiders
+from lib import board_api, claims, gh_budget, intake, outsiders
 from lib.open_issues import priority, size_match
 from lib.settle_stopped import card_check, read_open, record_change, unsafe
 from lib.story_state import Story, move

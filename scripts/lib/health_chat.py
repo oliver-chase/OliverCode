@@ -7,7 +7,7 @@ import os
 import re
 import statistics
 import time
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings

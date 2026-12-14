@@ -14,7 +14,7 @@ from lib.slowdowns import (
 from lib.board_api import epic_of, file_story, gh_api, refused
 from lib.intake import api_json, engine_checkout, failed_ci_run, public_text, signature
 from lib.status_rows import safe
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, is_maintainer, setting
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, is_maintainer
 
 
 # Bug intake: a failure OliverCode's own code caused becomes one story, once a fresh reader has checked it. The failure log is no source, since its gate blocks are the

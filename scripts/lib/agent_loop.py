@@ -22,11 +22,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from lib import failure_log, gitfiles, limits, model, owner_queue, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
-from lib.usage_sessions import json_objects  # the one JSON line reader, re-exported for cmd_status and report_days
-from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # re-exported: the loop's callers read the run log through it
-from lib.gitfiles import default_branch, is_engine_repo, origin_of  # re-exported for the same callers
-from lib.limits import LIMITS, ceiling, is_fixed, limit, limit_note, pin_of
-from lib.local_config import OC_ROOT, setting
+from lib.usage_sessions import json_objects  # noqa: F401 -- the one JSON line reader, re-exported for cmd_status and report_days
+from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # noqa: F401 -- re-exported: the loop's callers read the run log through it
+from lib.gitfiles import default_branch, is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
+from lib.limits import LIMITS, ceiling, is_fixed, limit, limit_note, pin_of  # noqa: F401 -- limit_note is read through this module
+from lib.local_config import OC_ROOT, setting  # noqa: F401 -- setting is read through this module
 from lib.policy import validation_command
 from lib.validate_gates import PROGRESS
 

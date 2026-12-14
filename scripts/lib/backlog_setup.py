@@ -23,7 +23,7 @@ from pathlib import Path
 from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, board_mirror, claims, gh_budget, intake, repo_gates, repo_state  # noqa: E402
+from lib import board_api, board_mirror, claims, gh_budget, intake, repo_gates  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,

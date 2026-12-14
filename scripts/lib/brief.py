@@ -151,7 +151,6 @@ def file_excerpts(body: str, repo) -> str:
     for rel in intake.files_area(body):
         if not rel.endswith(repo_checks.STYLE_SUFFIXES):
             continue
-        text = (repo / rel).read_text("utf-8", "replace") if (repo / rel).is_file() else ""
         for name, source in _functions(repo / rel, body):
             if total >= EXCERPT_CHARS:  # the budget is full, so no further grep for callers or tests
                 continue

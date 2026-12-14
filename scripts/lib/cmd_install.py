@@ -15,7 +15,7 @@ from pathlib import Path
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
+from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, voice_file
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
