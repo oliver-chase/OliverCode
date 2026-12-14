@@ -13,4 +13,4 @@ Backlog config: `docs/backlog-config.json` names this repo's board. <Delete this
 Run `bash scripts/validate.sh` before every commit. It is this repo's canonical validation.
 
 Rules:
-- An owner request that changes files is filed as a story with Gherkin criteria under an epic before work starts, per the `backlog` skill and RULES.md "The backlog", which also says what a small change is, who builds, validates and lands it, and when QA runs
+- An owner request that changes files is filed as a story with Gherkin criteria under an epic before work starts, per the `backlog` skill and RULES.md "The backlog", which also says what a small change is and who builds, validates and lands it; RULES.md "Execution" says when QA runs
