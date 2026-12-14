@@ -107,7 +107,7 @@ def _check_release_age(root: Path = OC_ROOT) -> list[Problem]:
     # equal content is nothing to release, though a release cut by hand never holds staging's own commits
     if not (staging := setting("engineBranch")) or not gitfiles.run(root, "diff", "--quiet", f"origin/{main}", f"origin/{staging}", timeout=30).returncode:
         return []
-    # shortcut: after a hand-cut release the count and age include its commits until the next promote, which makes main staging's own commit
+    # shortcut: after a hand-cut release the count and age include its commits until the next promote, which makes main an ancestor of staging
     log = gitfiles.run(root, "log", "--no-merges", "--format=%ct", f"origin/{main}..origin/{staging}", timeout=30)
     times = [int(t) for t in log.stdout.split()]
     if log.returncode or not times or (age := time.time() - min(times)) <= RELEASE_DAYS * 86400:

@@ -1,7 +1,7 @@
 name: OliverCode Framework CI
 
 on:
-  # `olivercode promote` fast-forwards main to staging's head and refuses unless
+  # `olivercode promote` writes one commit of staging's files to main and refuses unless
   # CI passed on that commit, so a push to staging runs it too (#1305).
   push:
     branches: [main, staging]

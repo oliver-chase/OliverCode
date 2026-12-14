@@ -22,11 +22,7 @@ The CHANGELOG section for a MAJOR names the reason and holds an upgrade note for
 
 ## How a release to main is cut
 
-`olivercode promote` only fast-forwards main to staging's head, so it cannot move main to a release branch. Staging's own commits are never rewritten or force pushed. Build the release branch from main's head when no drain runs, so each commit holds one capability's share of the difference between main and staging's head, and work staging added then removed appears in none. The last tree equals staging's head tree.
-
-Run the repo's validation on each commit's tree, and again on the final tree with only that commit reverted. A commit that fails either run is joined with the commit it depends on, and the two are tested again as one. Show the owner each commit with its capability, files, stories and both results, and move main only after the owner approves the list in words.
-
-Then tag main's old head `archive/main-<date>`, the name `promote` uses, and push the release branch's head to main. Next, before any later `olivercode promote`, run `git merge -s ours <release branch>` on staging and push it: the tree stays staging's, and main becomes an ancestor of staging, which `promote` requires.
+See `docs/GATES.md` under "Before a release" for the checks a maintainer runs and what `olivercode promote` does. The key rule: main moves only after the owner approves the release in words.
 
 To undo one part for a main user, run `git revert <commit>` on main and then `olivercode update`.
 
