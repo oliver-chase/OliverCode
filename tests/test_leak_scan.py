@@ -60,6 +60,11 @@ class TestLeakScan(unittest.TestCase):
         self.assertIn(head, leak_scan.scan(self.repo)["commits"])
         self.assertIn(head, leak_scan.report(leak_scan.scan(self.repo)))  # the command names the commit
 
+    def test_an_identifier_in_a_commit_message_counts_as_a_commit_hit(self):  # F69: messages are read, not only the patch
+        (self.repo / "clean.md").write_text("nothing here, changed\n")
+        commit_as(self.repo, "Other Person", "other" + chr(64) + "elsewhere.test", "Thanks zebulon-quartz for the report")
+        self.assertIn(git(self.repo, "log", "-1", "--format=%h").stdout.strip(), leak_scan.scan(self.repo)["commits"])
+
     def test_the_release_is_one_commit_with_a_neutral_author(self):
         dest = temp_dir(self) / "out"
         leak_scan.release(self.repo, dest)

@@ -58,14 +58,15 @@ def scan(repo: Path) -> dict:
         (out["board"] if name in BOARD_FILES else out["files"]).append(name)
     out["authors"] = len({l for l in gitfiles.out(repo, "log", "--all", "--format=%an\t%ae").splitlines()
                           if pat.search(l)})
-    for entry in gitfiles.out(repo, "-c", "core.quotepath=false", "log", "--all", "-p", "--no-renames", "--format=%x01%h", "--no-color").split("\x01")[1:]:
-        head, _, body = entry.partition("\n")
+    for entry in gitfiles.out(repo, "-c", "core.quotepath=false", "log", "--all", "-p", "--no-renames", "--format=%x01%h%x02%B%x02", "--no-color").split("\x01")[1:]:
+        head, msg, body = entry.split("\x02", 2)
         added = "\n".join(l for l in body.splitlines() if l.startswith("+") and not l.startswith("+++"))
         files = re.findall(r"^diff --git a/(.+) b/\1$", body, re.M)
-        if pat.search(added):
+        diff_hit = pat.search(added)
+        if diff_hit:
             out["unreadable"] += not files
-            if not files or not all(f in BOARD_FILES for f in files):
-                out["commits"].append(head)
+        if pat.search(msg) or (diff_hit and (not files or not all(f in BOARD_FILES for f in files))):
+            out["commits"].append(head)
     return out
 
 
