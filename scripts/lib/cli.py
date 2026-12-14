@@ -66,10 +66,10 @@ COMMANDS = [
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
     ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
     ("olivercode install [--show-allow|--maintainer]",
-     "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to "
-     "settings.json (backs up anything it replaces). --show-allow prints the permission rules it "
+     "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks and the status band mod "
+     "(env.CLAUDE_CODE_PLUGIN_DIRS) to settings.json (backs up anything it replaces). --show-allow prints the permission rules it "
      "adds and changes nothing. --maintainer makes this owner computer a maintainer"),
-    ("olivercode uninstall", "Remove the links and settings.json hooks install wrote, restoring what it backed up"),
+    ("olivercode uninstall", "Remove the links and settings.json hooks and status band mod install wrote, restoring what it backed up"),
     ("olivercode place", "Check that every repo, worktree and backup on this machine lives under repoRoot (olivercode.local.json). Exits non-zero on any stray and names the fix"),
     ("olivercode commit-check FILE_OR_TEXT", "Run the commit-msg gate on a draft message in this repo and print every finding at once: each blocking one and each voice warning. It exits non-zero on a blocking finding, commits nothing, queues no card and logs no refusal. Run it before git commit"),
     ("olivercode worktree add N | fix [PATH]", "add creates story N's worktree from the default branch under _worktrees.noindex, sets core.hooksPath for that worktree, builds the hooks and links the virtualenv, so its first commit passes. fix does the same for a worktree made with git worktree add. A builder subagent needs no config step"),
