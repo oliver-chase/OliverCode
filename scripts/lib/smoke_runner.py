@@ -414,7 +414,8 @@ def main(argv: list[str]) -> int:
     code = run(root, folders=named or None)
     if code == 0:  # the closing line: the three slowest modules beside their earlier seconds
         now = load_timings(root)
-        scope = {p.stem for p in named if p.is_file()}  # a run that names files reports only those
+        files = [p for p in named if p.is_file()]
+        scope = {n for n, _, _ in modules(root, files)} if files else set()  # a run that names files reports only those, under the keys the timings use
         slow = sorted((n for n in now if not scope or n in scope), key=lambda n: -now[n])[:3]
         parts = [f"{n} {now[n]:.0f}s" + (f" ({before[n]:.0f}s earlier)" if n in before else "")
                  for n in slow]
