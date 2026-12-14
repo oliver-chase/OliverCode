@@ -15,6 +15,7 @@ Daily maintenance closes its own lines once it no longer reports them.
 from __future__ import annotations
 
 import re
+import shlex
 import time
 from datetime import datetime, timedelta
 
@@ -57,7 +58,7 @@ def summary() -> str:
     groups: dict[str, list[dict]] = {}
     for i in open_now:
         groups.setdefault(kind(i), []).append(i)
-    blocks = [f"{k}: {len(v)} open. One answer closes them all: olivercode owner done {k} --answer \"WORD\"\n" + "\n".join(_show(i) for i in v)
+    blocks = [f"{k}: {len(v)} open. One answer closes them all: olivercode owner done {shlex.quote(k)} --answer \"WORD\"\n" + "\n".join(_show(i) for i in v)
               for k, v in groups.items()]
     return "\n".join([head, *blocks])
 

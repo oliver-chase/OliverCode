@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -575,7 +576,7 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
             step_text = _sentence(safe(oldest.get('step'), 120))
             group_line = (f"- {q_count} open questions of kind {kind}, the oldest #{oldest_id}"
                           f"{date_text}: {step_text} "
-                          f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
+                          f"Answer them all: `olivercode owner done {shlex.quote(kind)} --answer \"WORD\"`.")
             questions.append(group_line)
             continue
         item = group[0]
