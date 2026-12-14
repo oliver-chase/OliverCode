@@ -1,9 +1,11 @@
 """`olivercode land` pushes a worktree to main and keeps the main checkout level with it (#608)."""
 
 import contextlib
+import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +20,7 @@ from _support import REPO_ROOT, access, git, git_env, load_script, quiet, record
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
-from lib import land_gate, land_steps, placement, run_scope  # noqa: E402
+from lib import land_gate, land_steps, placement, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = land_steps.story_body, cmd_land._story_comment, land_steps.story_slug  # the Base class patches these, so keep the real ones (#1073)
@@ -201,6 +203,17 @@ class TestLandStack(Base):
         record.assert_not_called()
 
 class TestLand(Base):
+    def test_a_second_land_for_a_story_in_flight_refuses_and_names_the_log(self):
+        lock = cmd_land.saved_state.path(f"land/land-{cmd_land._repo_name(self.wt)}-9.lock")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.write("4242"); held.flush()
+            code, out = self.land()
+        self.assertEqual(1, code)
+        self.assertIn("A land for story #9 is already running (pid 4242)", out)
+        self.assertIn(".log", out)
+
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
@@ -628,7 +641,6 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
 
 # Built from pieces so this file never holds the literal the check looks for: the check reads this file's own added lines (#1073).
 SKIP_LINE = "@" + "unittest.skip" + "('later')"
-OR_TRUE_LINE = "make " + "|" + "| true"
 
 
 class TestLandStaysInStory(Base):
@@ -733,6 +745,14 @@ class TestMovedTests(Base):
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
         return land_gate.weakening(self.wt, "origin/main")
 
+    def test_a_skip_moves_with_its_deleted_file_and_an_extra_copy_is_refused(self):
+        self.lane(_suite())
+        self.assertEqual("", self.move({MOVE_TO: _suite()}))
+        git(self.wt, "reset", "-q", "--hard", "HEAD~1")
+        refused = self.move({MOVE_TO: _suite(gate=_gated("old") * 2)})
+        self.assertRegex(refused, rf"{MOVE_TO}:\d+ {standard.SKIP_ADDED}")
+        self.assertEqual(1, refused.count(standard.SKIP_ADDED))  # the deleted copy pays for one
+
 class CommitCheck(Base):
     def commits(self, before, after):
         """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
@@ -811,14 +831,22 @@ class TestStopGuards(CommitCheck):
     def script(self, after, before="exit 0\n", path=SCRIPT):
         return self.commits({path: before}, {path: after})
 
-    def assertEachRefused(self, cases):
-        """One commit writes each case to its own validation script, and each must be refused."""
-        paths = {name: f"case{n}/validate.sh" for n, name in enumerate(cases)}
-        refused = self.commits(dict.fromkeys(paths.values(), "exit 0\n"),
-                               {paths[name]: text for name, text in cases.items()})
-        for name, path in paths.items():
+    def test_each_way_of_weakening_a_test_is_refused_and_a_moved_or_shared_skip_lands(self):
+        lost = SHELL + END + STOP  # stop_tree keeps its guard line, but freeze is gone, so it no longer qualifies
+        stray = SHELL + f'stop() {{ frob "$1"; kill -KILL "$1" {QUIET}; }}\n'
+        cases = (("true in a test", {SUITE: _suite()}, {SUITE: _suite(body=f"x = 1  # {OR}")}, f"{SUITE}:\\d+ {re.escape(standard.OR_TRUE_ADDED)}"),
+                 ("true in a validation file", {SCRIPT: "exit 0\n"}, {SCRIPT: f"make {OR}\n"}, f"{SCRIPT}:\\d+ {re.escape(standard.OR_TRUE_ADDED)}"),
+                 ("a guard that stops qualifying", {SCRIPT: GUARDS}, {SCRIPT: lost}, f"{SCRIPT}:\\d+ keeps"),
+                 ("a stop function that calls an unknown name", {SCRIPT: "exit 0\n"}, {SCRIPT: stray}, f"{SCRIPT}:\\d+ {re.escape(standard.OR_TRUE_ADDED)}"),
+                 ("a shared name for a different skip", {SUITE: GATED}, {SUITE: _shared(call=GATE.replace("node", "go"))}, f"{SUITE}:\\d+ {standard.SKIP_ADDED}"),
+                 ("a shared name for the same skip", {SUITE: GATED}, {SUITE: _shared()}, ""))
+        for name, before, after, said in cases:
             with self.subTest(name):
-                self.assertRegex(refused, rf"{path}:\d+ adds ")
+                refused = self.commits(before, after)
+                self.assertRegex(refused, said) if said else self.assertEqual("", refused)
+        self.put(".olivercode/policy.json", json.dumps({"tests": {"allow": ["tests/test_ok.py"]}}))
+        self.assertEqual("", self.commits({}, {"tests/test_ok.py": "import unittest\n"}))
+        self.assertIn(f"tests/test_new.py {land_gate.NOT_ALLOWED}", self.commits({}, {"tests/test_new.py": "import unittest\n"}))
 
     def test_three_stop_functions_land(self):
         self.assertEqual("", self.script(GUARDS))
@@ -1053,6 +1081,13 @@ class TestPromote(PromoteBase):
         self.assertEqual(1, code)
         self.assertIn(said, out)
         self.assertEqual((main, validations, []), (self.sha("origin/main"), len(self.runs), self.labels))
+
+    def test_a_running_drain_or_an_unread_or_unreadable_audit_refuses_before_any_validation(self):
+        for name, unread, drain, said in (("drain", 0, {"pid": 1}, "a drain is running"), ("unread", 3, {}, "3 files changed since the audit read them"),
+                                          ("unreadable", None, {}, "audit ledger could not be read")):
+            with self.subTest(name), mock.patch.object(cmd_land.run_lock, "active", return_value=drain):
+                self.unread = unread
+                self.assert_refused(said)
 
     def test_ci_that_is_running_failed_or_absent_pushes_nothing_and_names_why(self):
         for name, ci, said in (("running", [{"name": "unit", "status": "in_progress", "conclusion": None}], "unit is in_progress"),

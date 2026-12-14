@@ -28,7 +28,7 @@ from pathlib import Path
 
 from load_guard import advice
 
-HARM = re.compile(r"secret|token|credential|leak|spend|budget|cost|limit|lost|loss|unmerged|uncommitted|keep|kept|never|restores|left_alone|saved|cap|nothing", re.I)
+HARM = re.compile(r"secret|token|credential|leak|spend|budget|cost|limit|refus|lost|loss|unmerged|uncommitted|keep|kept|never|restores|left_alone|saved|cap|nothing", re.I)
 BREAK_SECONDS = 300
 
 
