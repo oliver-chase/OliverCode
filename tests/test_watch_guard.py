@@ -16,6 +16,7 @@ class TestWatchGuard(unittest.TestCase):
     #1614: a wait loop on pgrep with no time limit or attempt count is refused with the bounded form."""
 
     LOG = "~/.olivercode/run-log.jsonl"
+    DRAIN_LOG = "~/.olivercode/logs/drain-oc-staging.log"
     LOOP = "until ! pgrep -f scripts/validate.sh >/dev/null; do sleep 10; done"
 
     def decision(self, tool, command, background=False):
@@ -28,16 +29,23 @@ class TestWatchGuard(unittest.TestCase):
                         f"until grep -q run-end {self.LOG}; do sleep 5; done", f"bash -c 'tail -f {self.LOG}'", "olivercode watch oc-staging",
                         "cd /tmp && python3 /oc/scripts/olivercode watch", "while true; do olivercode watch r; done",
                         "if true; then olivercode watch r; fi", "function f { olivercode watch r; }; f", f"{{ tail -f {self.LOG}; }}",
-                        f"function f {{ until grep -q run-end {self.LOG}; do sleep 5; done; }}"):
+                        f"function f {{ until grep -q run-end {self.LOG}; do sleep 5; done; }}", f"tail -f {self.DRAIN_LOG}",
+                        f"while true; do grep landed {self.DRAIN_LOG}; sleep 30; done"):
             for tool, background in (("Monitor", False), ("Bash", True)):
                 self.assertIn("olivercode watch REPO --until-exit", self.decision(tool, command, background), command)
 
     def test_one_off_reads_a_foreground_watch_and_the_quiet_watch_pass(self):
         for command in (f"cat {self.LOG}", f"grep landed {self.LOG}", f"jq . {self.LOG}", f"tail -n 5 {self.LOG}", "tail -f server.log",
-                        "olivercode watch oc-staging --until-exit", "for f in a b; do echo $f; done", "git log --grep 'olivercode watch'"):
+                        "olivercode watch oc-staging --until-exit", "for f in a b; do echo $f; done", "git log --grep 'olivercode watch'",
+                        f"tail -n 5 {self.DRAIN_LOG}", f"cat {self.DRAIN_LOG}"):
             self.assertEqual("", self.decision("Bash", command, True), command)
         for command in (f"tail -f {self.LOG}", "olivercode watch oc-staging"):
             self.assertEqual("", self.decision("Bash", command), command)
+
+    def test_a_monitor_waiting_on_a_command_that_already_returns_is_refused(self):
+        for command in ("olivercode watch oc-staging --until-exit", "python3 -m lib.cmd_headsdown follow"):
+            self.assertIn("as a background Bash call", self.decision("Monitor", command), command)
+            self.assertEqual("", self.decision("Bash", command, True), command)
 
     def test_an_unbounded_process_wait_is_refused_with_the_bounded_form(self):
         LOOP = self.LOOP
