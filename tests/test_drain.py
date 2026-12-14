@@ -1594,6 +1594,14 @@ class LandingDrought(DrainStubs):
                     self.assertIn("Scenario:", body)
                     self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
 
+    def test_validate_failed_is_the_stories_own_result_so_two_refusals_file_no_p0(self):
+        with mock.patch.object(drain_io.board_api, "file_story") as file_story:
+            io = self.io()
+            io.comment, io.send_cards = lambda n, body: None, lambda: None
+            quiet(io.stopped, 1, Stop("refused-landing", "builder", "Landing refused: validate-failed"))
+            quiet(io.stopped, 2, Stop("refused-landing", "builder", "Landing refused: validate-failed"))
+        self.assertEqual(0, file_story.call_count)
+
     def test_the_filed_story_names_the_files_of_both_refused_stories(self):
         stories = [{**issue(n, f"Story {n}\n\nFiles area: a{n}.py, shared.py"), "author_association": "OWNER"} for n in (1, 2)]
         with mock.patch.object(drain_io.board_api, "file_story", return_value=9) as file_story, mock.patch.object(drain_io, "fetch_open", return_value=stories), \

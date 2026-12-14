@@ -852,7 +852,6 @@ class Io:
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
             parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
-            self.stopped(n, Stop("refused-landing", "reader" if word in parked else "builder", f"Landing refused: {word}"))
             text = ""
             if log := re.search(r"\(log: (.+?)\)", out.stdout):
                 try:  # land prints only the result, so the validation's tail and the gate's refusal are read from its log
@@ -860,8 +859,10 @@ class Io:
                 except OSError:
                     pass
             if word == "validate-failed" and text:
-                self.blame(agent_loop.gate_tail(text), n)
+                self.blame(agent_loop.gate_tail(text), n)  # raises before the stopped row, so a blameless failure logs no refusal
+                self.stopped(n, Stop("refused-landing", "builder", f"Landing refused: {word}"))
                 return False, f"RESULT {word}: {failing_line(agent_loop.gate_tail(text))[:300]}"
+            self.stopped(n, Stop("refused-landing", "reader" if word in parked else "builder", f"Landing refused: {word}"))
             if word in parked:  # a rebuild meets these again, so after one fix round: Backlog
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if line.startswith("Refused:")]
@@ -945,7 +946,8 @@ class Io:
         """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""
         reason = stop.text
         agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason, code=stop.reason, next=stop.next)
-        word = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
+        found = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
+        word = "" if found == "validate-failed" else found  # the story's own result, so it files no P0
         others = [s for s, k in self.holds(REPEAT).items() if s != n and f"refused for {word}" in k]
         named = re.compile(rf"RESULT {re.escape(word)}\b")  # the form this story's body and title carry, so an open story that only uses the word does not count
         if not word or not others or (issues := fetch_open(self.slug)) is None or any(

@@ -1478,8 +1478,10 @@ class StaleCode(DrainStubs):
         for text, gone in ((f"{GONE_LINE}\nRESULT validate-failed", True), (f"FAIL: test_x\n{'=' * 70}\nRESULT validate-failed", False)):
             log.write_text(text)
             ran = subprocess.CompletedProcess([], 1, f"RESULT validate-failed (log: {log})\n", "")
-            with mock.patch.object(cmd_drain.agent_loop, "log_stage"), mock.patch.object(cmd_drain.subprocess, "run", return_value=ran):
+            with mock.patch.object(cmd_drain.agent_loop, "log_stage") as log_stage, mock.patch.object(cmd_drain.subprocess, "run", return_value=ran):
                 if gone:
                     self.assertRaises(drain_io.CommandGone, io.land, Path("/wt/5"), 5)
+                    self.assertNotIn("stopped", [c.args[2] for c in log_stage.call_args_list])  # blame raised first, so no refusal is logged
                 else:
                     self.assertEqual((False, "RESULT validate-failed: FAIL: test_x"), io.land(Path("/wt/5"), 5))  # the check, never a rule line
+                    self.assertIn("stopped", [c.args[2] for c in log_stage.call_args_list])
