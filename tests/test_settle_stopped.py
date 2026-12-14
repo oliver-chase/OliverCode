@@ -572,15 +572,21 @@ class TestGroom(unittest.TestCase):
         self.assertEqual([], self.said)
 
     def test_a_story_that_fits_or_is_marked_unsplittable_gets_no_stage_0(self):  # #2966
-        cases = {"XS": "Size: XS.", "S": "Size: S.", "M": "Size: M.",
-                 "unsplittable": "Size: XL.\nUnsplittable: one builder must hold the whole migration."}
-        for label, size_line in cases.items():
+        head, files = "Epic: #9\n", "\nFiles area: scripts/a.py"
+        cases = {"XS": (f"{head}Blocked by: none.\nPriority: P1. Size: XS. Work type: Story.{files}", 1),
+                 "S": (f"{head}Blocked by: none.\nPriority: P1. Size: S. Work type: Story.{files}", 1),
+                 "M": (f"{head}Blocked by: none.\nPriority: P1. Size: M. Work type: Story.{files}", 1),
+                 "unsplittable": (f"{head}Blocked by: none.\nPriority: P1. Size: XL. Work type: Story.\nUnsplittable: one builder must hold the whole migration.{files}", 1),
+                 "no Blocked by line": (f"{head}Priority: P1. Size: L. Work type: Story.{files}", 2)}  # the probe finds no line to hold stage 0 behind
+        for label, (body, reads_wanted) in cases.items():
             with self.subTest(label):
-                io = GroomIo(_drain_case.issue(1, f"Epic: #9\nBlocked by: none.\nPriority: P1. {size_line} Work type: Story.\nFiles area: scripts/a.py"))
-                with mock.patch.object(settle_groom.board_api, "file_story") as filed:
+                io = GroomIo(_drain_case.issue(1, body))
+                with mock.patch.object(settle_groom.board_api, "file_story") as filed, \
+                        mock.patch.object(settle_groom, "read_open", wraps=settle_groom.read_open) as reads:
                     self.groom(io)
                 filed.assert_not_called()
                 self.assertEqual(([], []), (io.writes, io.cards))
+                self.assertEqual(reads_wanted, reads.call_count, "the board is read again only for a story that passes the first read")
 
     def plan(self, table, later=()):
         body = f"Epic: #9\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\n{table}\n"
@@ -593,22 +599,33 @@ class TestGroom(unittest.TestCase):
                   "| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |\n"
                   "| 2 Docs | scripts/lib/intake.py | file_story | add two | tests/test_settle_stopped.py |")
         io = GroomIo(_drain_case.issue(7, "Priority: P1."))
-        filed = []
+        filed, refuse = [], [True]
 
         def file_story(slug, root, title, body, gh, **kw):
+            if refuse[0] and title.startswith("Stage 2 "):
+                return None
             filed.append((title, body, kw))
             return 60 + len(filed)
 
         with mock.patch.object(settle_groom.board_api, "file_story", side_effect=file_story), \
-                mock.patch.object(settle_groom, "check_body", return_value=[]):
-            self.groom(io)
+                mock.patch.object(settle_groom, "check_body", return_value=[]) as check, \
+                mock.patch.object(settle_groom, "home_for", return_value="Home: new job, because no job lists scripts/lib/intake.py.") as home:
+            self.groom(io)  # GitHub refuses stage 2: stage 1 stands, and the refusal is said
+            self.assertEqual(["Stage 1 of #1: Big job"], [t for t, _, _ in filed])
+            self.assertTrue(any("Stage 2 of #1" in said for said in self.said))
+            self.assertIn("Epic: #9\nBlocked by: none.", filed[0][1])
+            self.history.append({**_drain_case.OWN, "number": 61, "state": "open", "title": "Stage 1 of #1: Big job", "body": "from stage 0 #50"})
+            refuse[0] = False
+            self.groom(io)  # stage 1 exists and is skipped; the refused stage 2 is filed, blocked by stage 1
             self.assertEqual(["Stage 1 of #1: Big job", "Stage 2 of #1: Big job"], [t for t, _, _ in filed])
             self.assertEqual({"Backlog"}, {kw["status"] for _, _, kw in filed})
-            self.assertIn("Epic: #9\nBlocked by: none.", filed[0][1])
             self.assertIn("Blocked by: #61.", filed[1][1])
             self.assertIn("#50", filed[1][1])
-            self.history.append({**_drain_case.OWN, "number": 61, "state": "open", "title": "Stage 1", "body": "from stage 0 #50"})
-            self.groom(io)
+            self.assertIn("Home: new job", filed[1][1])
+            self.assertTrue(all(c.kwargs["home"] for c in check.call_args_list))
+            self.assertEqual("scripts/lib/intake.py", home.call_args.args[0])
+            self.history.append({**_drain_case.OWN, "number": 62, "state": "open", "title": "Stage 2 of #1: Big job", "body": "from stage 0 #50"})
+            self.groom(io)  # every stage exists: nothing is filed again
         self.assertEqual(2, len(filed))
 
     def test_a_table_under_stage_headings_with_no_stage_column_files_each_stage(self):  # #3115

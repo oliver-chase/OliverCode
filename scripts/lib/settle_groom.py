@@ -60,10 +60,24 @@ def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: st
             f"Files area: {joined}\n")
 
 
+def unstaged(body: str) -> str:
+    """Why no stage 0 may be filed for a story with this body, or ''. The groom checks it on the first read, before the board is read again."""
+    size = size_match({"body": body})
+    if not size or size.group(1).upper() not in STAGE_SIZES:
+        return "is not sized L or XL"
+    if UNSPLITTABLE_LINE.search(body):
+        return "names Unsplittable, so it is accepted whole"
+    if not EPIC_NUMBER.search(body):
+        return "names no same-repo Epic line"
+    if not intake.files_area(body):
+        return "has no Files area to table"
+    return ""
+
+
 def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
     """File stage 0 of #n, an open story sized L or XL with no Unsplittable line, and hold #n behind it in Backlog (#2966). The size, the
-    Unsplittable line, the Epic line and the Files area are checked here before anything is filed or written. An open Blocked by story already titled
-    "Stage 0 of #n:" is read as its stage 0 and stops a second one."""
+    Unsplittable line, the Epic line and the Files area are checked here before anything is filed or written. An open story titled
+    "Stage 0 of #n:" is the existing stage 0 and stops a second one, whether or not #n's Blocked by line names it yet."""
     issue = fresh.get(n)
     if issue is None:
         return f"Not staged: #{n} is not open."
@@ -71,19 +85,12 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
         return f"#{n} is left alone, since {why}."
     body = issue.get("body") or ""
     stage_title = f"Stage 0 of #{n}:"
-    if any((fresh.get(m) or {}).get("title", "").startswith(stage_title) for m in intake.named_blockers(body, io.slug)):
+    if any(i.get("title", "").startswith(stage_title) for i in fresh.values()):
         return f"Not staged: #{n} already waits on an open stage 0."
-    size = size_match({"body": body})
-    if not size or size.group(1).upper() not in STAGE_SIZES:
-        return f"Not staged: #{n} is not sized L or XL."
-    if UNSPLITTABLE_LINE.search(body):
-        return f"Not staged: #{n} names Unsplittable, so it is accepted whole."
+    if why := unstaged(body):
+        return f"Not staged: #{n} {why}."
     epic = EPIC_NUMBER.search(body)
-    if not epic:
-        return f"Not staged: #{n} names no same-repo Epic line."
     files = intake.files_area(body)
-    if not files:
-        return f"Not staged: #{n} has no Files area to table."
     title = f"Stage 0 of #{n}: {issue.get('title', '')}"[:80]
     joined = ", ".join(files)
     coverage = (f"Existing coverage checked: #{n} already names {joined} in its own Files area; the backlog groom's own "
@@ -92,6 +99,8 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
                              f"#{n} is sized L or XL with no Unsplittable line", coverage, home_for(files[0], io.repo))
     if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True, home=True):
         return f"Not staged: stage 0's own body fails its format check: {'; '.join(part for part, _ in problems)}."
+    if not intake.blocker_edit(body, io.slug, add=n)[0]:  # a probe; #n stands in for the stage 0's number, unknown until it is filed
+        return f"Not staged: #{n} has no Blocked by line to add its stage 0 to."
     number = board_api.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))
     if number is None:
         return f"Not staged: GitHub refused to file #{n}'s stage 0."
@@ -103,7 +112,7 @@ def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
     record_change(repo, n, "Blocked by", old, new)
     if (old_status := issue.get("status")) != "Backlog":
         record_change(repo, n, "Status", old_status, "Backlog")
-    why = f"its size is {size.group(1).upper()} with no Unsplittable line"
+    why = "it is sized L or XL with no Unsplittable line"
     io.comment(n, f"The backlog groom filed #{number} as its stage 0, since {why}. This story now waits on #{number} "
                   f"and its card is in Backlog; the later stages are filed from #{number}'s table once it closes, and "
                   f"this story then closes as split.")
@@ -144,8 +153,8 @@ def plan_stages(body: str) -> dict[int, list[dict]]:
     return stages
 
 
-def plan_body(plan: dict, k: int, rows: list[dict], waits: int) -> str:
-    """Stage k's story, from its table rows: each row's Change cell verbatim, blocked by the stage before it."""
+def plan_body(plan: dict, k: int, rows: list[dict], waits: int, home: str) -> str:
+    """Stage k's story, from its table rows: each row's Change cell verbatim, blocked by the stage before it. `home` is its Home line, "" for a repo with no system map."""
     files = list(dict.fromkeys(r["file"] for r in rows))
     tests = list(dict.fromkeys(t for r in rows for t in re.split(r"[ ,]+", r["test"]) if t.endswith(".py")))
     joined = ", ".join(files)
@@ -157,7 +166,7 @@ def plan_body(plan: dict, k: int, rows: list[dict], waits: int) -> str:
             f"    Then each row's change is in place\n```\n\n"
             f"Epic: #{plan['epic']}\nBlocked by: {'#' + str(waits) + '.' if waits else 'none.'}\nPriority: {plan['pri']}. Size: M. Work type: Story.\n\n"
             f"Existing coverage checked: stage 0 #{plan['stage0']} tabled the code, tests and docs of this stage. Second opinion skipped: "
-            f"stage 0's table is the reading.\n\n"
+            f"stage 0's table is the reading.\n\n{home and home + chr(10) * 2}"
             f"Fit: extends {joined}, as stage 0 #{plan['stage0']} tabled. Nothing runs only for the maintainer.\n\n"
             f"Repeatable: no: one stage of one plan.\n\n"
             f"Left out: the other stages of the plan, filed as their own stories.\n\n"
@@ -167,7 +176,8 @@ def plan_body(plan: dict, k: int, rows: list[dict], waits: int) -> str:
 def groom_plans(io, repo: dict, say) -> None:
     """File the stages of each closed stage 0 whose table has stages and which no later story names, once each, in Backlog under the
     stage 0's epic, each blocked by the stage before it (#3079). A table it cannot read, or a stage whose body fails its format check,
-    files none and queues one owner line naming the plan. Nothing is made Ready: starting the spend is the owner's.
+    files none and queues one owner line naming the plan. A stage whose "Stage k of #n:" title already exists is skipped, and the stage after
+    it is blocked by that one; a refused stage stops the plan, which the next groom files on from there. Nothing is made Ready: starting the spend is the owner's.
     shortcut: one read of every issue each groom, upgrade to a `since` read when a repo's history grows large."""
     rows = outsiders.rest_rows(f"repos/{io.slug}/issues?state=all&per_page=100")
     if rows is None or io.write_refusal():
@@ -178,32 +188,37 @@ def groom_plans(io, repo: dict, say) -> None:
         s = issue["number"]
         if not found or issue.get("state") != "closed" or issue.get("state_reason") == "not_planned" or not claims.own_people(issue):
             continue
-        parent = int(found.group(1))  # groom_stage's own write names the stage 0 in the parent's Blocked by line, which is no filed stage
-        if any(r["number"] not in (s, parent) and re.search(rf"#{s}(?!\d)", r.get("body") or "") for r in rows):
-            continue
+        parent = int(found.group(1))
         body = issue.get("body") or ""
         epic = EPIC_NUMBER.search(body)
         stages = plan_stages(body)
-        plan = {"n": int(found.group(1)), "stage0": s, "title": found.group(2), "epic": epic and epic.group(1), "pri": priority(issue) or "P2"}
-        waits, filed = 0, []
+        existing = {k: next((r["number"] for r in rows if (r.get("title") or "").startswith(f"Stage {k} of #{parent}:")), None) for k in stages}
+        if stages and all(existing.values()):
+            continue  # every stage of the plan is filed already
+        plan = {"n": parent, "stage0": s, "title": found.group(2), "epic": epic and epic.group(1), "pri": priority(issue) or "P2"}
+        homes = {k: home_for(stage[0]["file"], io.repo) for k, stage in stages.items()}
         problem = "" if epic and stages else "its table gives no stages, or no Epic line is on it"
-        bodies = {k: plan_body(plan, k, stages[k], 0) for k in sorted(stages)} if not problem else {}
+        bodies = {k: plan_body(plan, k, stages[k], 0, homes[k]) for k in sorted(stages) if not existing[k]} if not problem else {}
         for k, text in bodies.items():
-            if bad := check_body(text, line_numbers=True, root=io.repo, files=True, fit=True, new=True):
+            if bad := check_body(text, line_numbers=True, root=io.repo, files=True, fit=True, new=True, home=True):
                 problem = f"stage {k} fails its format check: {'; '.join(part for part, _ in bad)}"
         if problem:
             say(ask(io, repo, s, f"Stage 0 #{s} of #{plan['n']} is closed but {problem}, so no stage is filed.",
                     f"Read #{s}'s table and file its stages by hand."))
             continue
+        waits, filed = 0, []
         for k in sorted(stages):
-            number = board_api.file_story(io.slug, io.repo, f"Stage {k} of #{plan['n']}: {plan['title']}"[:80], plan_body(plan, k, stages[k], waits),
+            if existing[k]:  # a stage already filed is skipped, and the stage after it is blocked by that one
+                waits = existing[k]
+                continue
+            number = board_api.file_story(io.slug, io.repo, f"Stage {k} of #{parent}: {plan['title']}"[:80], plan_body(plan, k, stages[k], waits, homes[k]),
                                        gh=lambda args: io.write(["api", *args]), status="Backlog")
             if number is None:
-                say(f"Stage {k} of #{plan['n']} was not filed: GitHub refused it" + (f", and #{', #'.join(map(str, filed))} stand." if filed else "."))
+                say(f"Stage {k} of #{parent} was not filed: GitHub refused it" + (f", and #{', #'.join(map(str, filed))} stand." if filed else "."))
                 break
             filed.append(number)
             waits = number
-            say(f"Filed #{number} as stage {k} of #{plan['n']}, from stage 0 #{s}, in Backlog.")
+            say(f"Filed #{number} as stage {k} of #{parent}, from stage 0 #{s}, in Backlog.")
 
 
 def groom(repo: dict, io, say=print) -> None:
@@ -217,7 +232,8 @@ def groom(repo: dict, io, say=print) -> None:
     groom_plans(io, repo, say)
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     changes = len(repo.get("changes", []))
-    for n in sorted(n for n, issue in issues.items() if not intake.is_epic(issue) and claims.own_people(issue)):
+    for n in sorted(n for n, issue in issues.items()
+                    if not intake.is_epic(issue) and claims.own_people(issue) and not unstaged(issue.get("body") or "")):
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
             break
