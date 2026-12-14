@@ -1220,8 +1220,7 @@ class SpendCap(DrainStubs):
                 self.assertIn(f"No new story starts. {reached}", out)
                 self.assertEqual(reached, rows[-1]["reason"])
                 self.assertEqual(f"{reached} 2 stories landed. Run under a minute: 2 landed, 0 stopped, 0 left.", self.notify.call_args.args[0])
-                for text in (cmd_status.exit_line("r", cmd_status.run_rows(rows, "r")), cmd_status.watch_line(rows[-1], rows),
-                             cmd_status.last_run(rows, "o/r")[0]):
+                for text in (cmd_status.exit_line("r", cmd_status.run_rows(rows, "r")), cmd_status.last_run(rows, "o/r")[0]):
                     self.assertIn(reached, text)
                     self.assertTrue(text.endswith(cmd_status.CAP_NEXT), text)
 

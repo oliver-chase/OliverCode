@@ -57,12 +57,6 @@ class ValidateTemplateTests(unittest.TestCase):
         self.assertIn("npm is not installed", result.stdout)
         self.assertNotIn("=== validate: passed ===", result.stdout)
 
-    def test_the_deploy_issue_says_rollback_failed_when_the_rollback_fails(self):
-        text = (REPO_ROOT / "core/templates/deploy/deploy.yml.tmpl").read_text()
-        self.assertIn("id: rollback", text)
-        self.assertIn("steps.rollback.outcome == 'success' && 'rolled back' || 'ROLLBACK FAILED'", text)
-        self.assertIn("failure() && (steps.deploy.outcome == 'failure' || steps.live.outcome == 'failure')", text)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -216,20 +216,6 @@ def skip_text(row: dict) -> str:
     return "".join(f" Skipped #{n}: {why}." for n, why in row.get("skipped", {}).items())
 
 
-def watch_line(row: dict, log: list[dict]) -> str:
-    """One plain line for a new stage row, stamped with the row's time in the owner's zone: '14:40 EST #7 in repo: validating', '14:40 EST #7 in repo:
-    landed. Building took ...', '14:40 EST #7 in repo: stopped (Landing refused: weakened-test)'. A run-end row already carries its time,
-    counts the runs in LOG that restarted into it and is followed by the stories its run skipped. LOG ends at a run-end ROW."""
-    if row["stage"] == "run-end":
-        return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
-    stamp = local_config.local_time(figures.epoch(row.get("at")) or time.time(), "%H:%M %Z")
-    n = _number(row)
-    if row["stage"] == "landed":
-        done = next((f for f in landings(log) if f["story"] == row["story"] and f["repo"] == row.get("repo")), None)
-        return f"{stamp} #{n} in {row.get('repo')}: landed" + (f". {landing_detail(done)}" if done else ".")
-    return f"{stamp} #{n} in {row.get('repo')}: {row['stage']}" + (f" ({row['reason']})" if row.get("reason") else "")
-
-
 def _restarting(rows: list[dict]) -> bool:
     """True when ROWS end in the run-end row of a drain that starts itself again."""
     return [r["stage"] for r in rows[-2:]] == ["restarting", "run-end"]
@@ -445,27 +431,6 @@ def run_log() -> list[dict]:
     """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty.
     The daily check's row is left out, since it records no story or run."""
     return story_rows(agent_loop.run_log_lines())
-
-
-def grow_log(log: list[dict], state: dict) -> None:
-    """Bring LOG, the run-log rows so far, up to date. STATE remembers the live file's inode and the byte offset read, so a pass reads only the bytes
-    added since the last one. A roll (a new inode) or a shorter file reads the whole log again. The stat comes before the read, so a row written during
-    a roll is read twice rather than missed."""
-    path = failure_log.home() / "run-log.jsonl"
-    try:
-        st = path.stat()
-    except OSError:
-        st = None
-    if st is None or state.get("ino") != st.st_ino or st.st_size < state.get("at", 0):
-        log[:] = run_log()
-        state.update(ino=st.st_ino if st else None, at=st.st_size if st else 0)
-        return
-    with path.open("rb") as fh:
-        fh.seek(state["at"])
-        text = fh.read()
-    end = text.rfind(b"\n") + 1  # a line still being written waits for its newline
-    log.extend(story_rows(text[:end].decode("utf-8", errors="ignore").splitlines()))
-    state["at"] += end
 
 
 def _number(row: dict) -> str:
