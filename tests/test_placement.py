@@ -160,6 +160,12 @@ class TestClean(unittest.TestCase):
             os.utime(stamped, (old, old))
         return path
 
+    def ignore(self, path, *patterns):
+        """Add `patterns` to path's own info/exclude, so git treats those paths as ignored without a tracked .gitignore."""
+        exclude = path / git(path, "rev-parse", "--git-path", "info/exclude").stdout.strip()
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("\n".join(patterns) + "\n")
+
     def test_a_fresh_worktree_and_one_whose_builder_ran_git_lately_are_kept_by_apply(self):
         fresh, active = self.add("fresh", age_hours=0), self.add("active")
         os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
@@ -175,10 +181,7 @@ class TestClean(unittest.TestCase):
         self.assertIn(f"REMOVE {path}", " ".join(placement.clean(set(), self.cfg)))
         self.assertTrue(path.exists())
         # An ignored .env exists nowhere else, so a worktree holding one is kept.
-        common = Path(subprocess.run(["git", "-C", str(path), "rev-parse", "--git-common-dir"], capture_output=True, text=True).stdout.strip())
-        exclude = (common if common.is_absolute() else path / common) / "info" / "exclude"
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text(".env\n")
+        self.ignore(path, ".env")
         (path / ".env").write_text("TOKEN=local\n")
         self.assertIn(f"KEEP   {path}", " ".join(placement.clean(set(), self.cfg)))
         self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(set(), self.cfg)))
@@ -228,9 +231,7 @@ class TestClean(unittest.TestCase):
     def test_a_worktree_with_an_ignored_env_or_secrets_file_is_kept_whole_and_one_git_cannot_read_is_too(self):
         path = self.add("secret", branch="story/79")
         (path / "new.txt").write_text("content\n")
-        exclude = path / git(path, "rev-parse", "--git-path", "info/exclude").stdout.strip()
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text(".env\n.secrets/\n")
+        self.ignore(path, ".env", ".secrets/")
         (path / ".env").write_text("TOKEN=local\n")
         (path / ".secrets").mkdir()
         (path / ".secrets" / "key").write_text("k")
@@ -243,6 +244,16 @@ class TestClean(unittest.TestCase):
         self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
         with mock.patch.object(placement.gitfiles, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
             self.assertTrue(placement._holds_local_files(path))
+
+    def test_an_ignored_file_inside_a_folder_with_no_tracked_file_is_kept_too(self):  # #3127
+        path = self.add("untracked-local", branch="story/81")
+        (path / "config").mkdir()
+        self.ignore(path, "config/.env", "config/settings.local.json")
+        (path / "config" / ".env").write_text("TOKEN=local\n")
+        (path / "config" / "settings.local.json").write_text("{}\n")
+        self.assertIn("KEEP", placement.remove_checkout(path))
+        self.assertEqual("TOKEN=local\n", (path / "config" / ".env").read_text())
+        self.assertEqual("{}\n", (path / "config" / "settings.local.json").read_text())
 
     def test_a_patch_that_cannot_be_written_leaves_the_worktree_in_place(self):  # #2952
         path = self.add("stuck", branch="story/78")

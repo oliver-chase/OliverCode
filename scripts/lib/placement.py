@@ -156,22 +156,28 @@ class Worktree:
 
 
 def _status(path: Path) -> list[str] | None:
-    """The lines of `git status --short --ignored`, or None when git cannot say."""
-    status = gitfiles.run(path, "status", "--short", "--ignored", timeout=30)
+    """The lines of `git status --short --ignored=matching --untracked-files=all`, or None when git cannot say. `matching` plus `all` lists an
+    ignored file on its own line even inside an untracked folder, without descending into a folder (like node_modules) that is itself ignored."""
+    status = gitfiles.run(path, "status", "--short", "--ignored=matching", "--untracked-files=all", timeout=30)
     return None if status.returncode else [line for line in status.stdout.splitlines() if line.strip()]
+
+
+def _local_only(lines: list[str]) -> bool:
+    """True when a line names an ignored env, secrets or local-settings file: no patch carries those, so removing a worktree would lose them."""
+    return any(line.startswith("!!") and LOCAL_ONLY.search(line[3:]) for line in lines)
 
 
 def uncommitted(path: Path) -> bool | None:
     """True when the checkout holds a change, an untracked file or an ignored file with local secrets or settings, which removing a worktree would
     delete. None when git cannot say."""
     lines = _status(path)
-    return None if lines is None else any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in lines)
+    return None if lines is None else any(not line.startswith("!!") for line in lines) or _local_only(lines)
 
 
 def _holds_local_files(path: Path) -> bool:
-    """True when an ignored env, secrets or local-settings file is in `path`, or git cannot say. No patch carries those, so removing the worktree would lose them."""
+    """True when an ignored env, secrets or local-settings file is in `path`, or git cannot say."""
     lines = _status(path)
-    return lines is None or any(line.startswith("!!") and LOCAL_ONLY.search(line[3:]) for line in lines)
+    return lines is None or _local_only(lines)
 
 
 def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
