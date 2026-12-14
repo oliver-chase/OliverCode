@@ -22,6 +22,10 @@ def _gh_count(slugs: list[str], query: str) -> int | None:
     q = f"is:issue {' '.join(f'repo:{s}' for s in slugs)} {query}"
     out = gh_budget.run(["api", "-X", "GET", "search/issues", "--jq", ".total_count", "-f", f"q={q}"])
     return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
+def _utc_range(first: float) -> str:
+    stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              for at in (first, first + 86399)]
+    return f"{stamps[0]}..{stamps[1]}"
 def repair_issues(slug: str, since: str) -> list[dict] | None:
     """SLUG's issues made on or after the day SINCE, as {number, made, repairs}: repairs are the stories their Repairs line names. None when gh cannot answer."""
     got = claims.gh(["api", "-X", "GET", "search/issues", "--paginate", "--jq", ".items[] | [.number, .created_at[:10], .body // \"\"] | @json",
@@ -66,9 +70,10 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
     stops = [figures.stop_kind(str(r.get("reason") or ""), str(r.get("code") or ""))
              for r in mine if r.get("stage") == "stopped"]
     costed = [r for r in figures.priced(mine) if "round" in r]
-    values = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{day}"),
-               "added": _gh_count(slugs, f"created:{day}"),
-               "not_planned": _gh_count(slugs, f"is:closed reason:not_planned closed:{day}"),
+    utc_range = _utc_range(start)
+    values = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{utc_range}"),
+               "added": _gh_count(slugs, f"created:{utc_range}"),
+               "not_planned": _gh_count(slugs, f"is:closed reason:not_planned closed:{utc_range}"),
                "builder_tokens": _sum((total.get("builders") or {}).get("tokens", [])),
                "chat_tokens": _sum((total.get("chats") or {}).get("tokens", [])),
                "model_tokens": models or None,
@@ -81,6 +86,7 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
                "cost": figures.row_cost(mine) if costed else None}
     found = saved_state.read(path())
     found[day] = {k: merged(found.get(day, {}).get(k), v) for k, v in values.items()}
+    found[day]["saved_at"] = time.time()
     saved_state.write(path(), found)
     return found[day]
 def _or_unknown(value, words=str) -> str:
@@ -119,7 +125,12 @@ def command_report(argv: list[str]) -> int:
     saved = saved_state.read(path())
     lines = ["# Daily report figures", ""]
     for day in wanted:
-        if day not in saved or any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")):  # a day saved while GitHub was unreadable
+        day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
+        day_end = day_start + 86400
+        should_recompute = (day not in saved or
+                           any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")) or
+                           (now < day_end and saved[day].get("saved_at", 0) < day_end))
+        if should_recompute:
             with contextlib.suppress(Exception):  # unread stays unknown; the rest still prints
                 saved[day] = save_day(day)
         lines += ["", f"## {day}", *day_lines(saved.get(day))]
@@ -186,9 +197,7 @@ def speed_lines(repo: str, days: int, now: float) -> list[str]:
 
 
 def _closed(slug: str, first: float) -> str:
-    stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-              for at in (first, first + 86399)]
-    found = _gh_count([slug], f"is:closed reason:completed closed:{stamps[0]}..{stamps[1]}")
+    found = _gh_count([slug], f"is:closed reason:completed closed:{_utc_range(first)}")
     return "unknown" if found is None else str(found)
 
 
