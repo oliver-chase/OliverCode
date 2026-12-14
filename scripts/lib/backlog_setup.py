@@ -496,7 +496,7 @@ def _run_setup(target, apply, api, oc_root, out, restore=None) -> int:
         for line in workflow_steps(board_api.project_url(board["ownerType"], board["owner"] or owner, board["number"])):
             out(line)
     if not apply and changes:
-        out(f"Next: run `olivercode backlog-setup {target} --apply` to make these changes.")
+        out(f"Next: run `{wall_restore_command(target)}` to make these changes.")
     return verdict
 
 
