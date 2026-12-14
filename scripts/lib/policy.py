@@ -565,6 +565,18 @@ def after_cd(here: str, name: str, rest: list[str]) -> str:
     return here
 
 
+# git's global options whose value is the next word; read as a subcommand, the value hid the push.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+
+
+def after_git_options(rest: list[str]) -> list[str]:
+    """The words of a git command from its subcommand on, past the global options and their values."""
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        i += 2 if rest[i] in GIT_VALUE_OPTIONS else 1
+    return rest[i:]
+
+
 def commands_by_folder(command: str, here: str = "."):
     """(folder, environment assignments, command name, words after it) for each simple command, with the folder it runs in:
     each `cd` and `pushd` moves the folders after it, and `git -C DIR` moves its own command.
@@ -576,7 +588,7 @@ def commands_by_folder(command: str, here: str = "."):
             for w in words:
                 if w == "-C":
                     folder = _moved(folder, next(words, ""))
-                elif w == "-c":
+                elif w in GIT_VALUE_OPTIONS:
                     next(words, None)
                 elif not w.startswith("-"):
                     break
@@ -918,23 +930,15 @@ def _headless_worktree_rm(rest: list[str]) -> bool:
     """True for `git rm` in a headless session whose paths all stay inside the working folder, since git restores
     every tracked file it removes. -C or -c, an absolute, home or parent path and a variable keep the ask. Only the
     process environment counts, so a prefix on the command cannot grant itself the exemption."""
-    if not failure_log.headless() or any(w in ("-C", "-c") for w in rest):
+    if not failure_log.headless() or any(w in GIT_VALUE_OPTIONS for w in rest):
         return False
     paths = [w for w in rest[rest.index("rm") + 1:] if not w.startswith("-")]
     return all(not (p.startswith(("/", "~")) or "$" in p or ".." in Path(p).parts) for p in paths)
 
 
 def _subcommand(name: str, rest: list[str]) -> str:
-    """The first word after the command that is not a flag, skipping the values of git's -C and -c."""
-    skip = False
-    for w in rest:
-        if skip:
-            skip = False
-        elif name == "git" and w in ("-C", "-c"):
-            skip = True
-        elif not w.startswith("-"):
-            return w
-    return ""
+    """The first word after the command that is not a flag, skipping the values of git's global options."""
+    return next((w for w in (after_git_options(rest) if name == "git" else rest) if not w.startswith("-")), "")
 
 
 def log_block(decision: Decision, repo: str, command: str = "") -> None:

@@ -62,7 +62,7 @@ def violation(command_words: list[str], cwd: Path, cfg: Config | None = None) ->
     while rest and rest[0].startswith("-"):
         if rest[0] == "-C" and len(rest) > 1:
             cwd = cwd / _p(rest[1])  # git resolves every relative path from the -C folder
-        rest = rest[2:] if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else rest[1:]
+        rest = rest[2:] if rest[0] in policy.GIT_VALUE_OPTIONS else rest[1:]
     if rest[:2] == ["worktree", "add"]:
         positional = _positional(rest[2:], _VALUE_OPTIONS_ADD)
         if not positional:

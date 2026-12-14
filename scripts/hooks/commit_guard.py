@@ -24,9 +24,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import policy, repo_gates  # noqa: E402
 
-# git's global options whose value is the next word; read as a subcommand, the value hid the commit.
-GLOBAL_VALUE_OPTIONS = {"--git-dir", "--work-tree", "--namespace", "--super-prefix"}
-
 
 def _located(where: Path, option: str, value: str) -> Path:
     """The directory a commit runs against once `--git-dir` or `--work-tree` names one."""
@@ -93,7 +90,7 @@ def commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int 
                 keys.append(w.split("=", 1)[1].split("=", 1)[0].lower())
                 _alias(_from_env(w.split("=", 1)[1], exported + env), aliases)
                 i += 1
-            elif w.split("=", 1)[0] in GLOBAL_VALUE_OPTIONS and ("=" in w or nxt):
+            elif w.split("=", 1)[0] in policy.GIT_VALUE_OPTIONS and ("=" in w or nxt):
                 option, value = w.split("=", 1) if "=" in w else (w, nxt)
                 where = _located(where, option, value)
                 i += 1 if "=" in w else 2

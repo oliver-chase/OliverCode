@@ -87,7 +87,9 @@ class TestEvaluate(unittest.TestCase):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command, repo, Path("/repo")), command)
 
     def test_a_force_push_is_denied_in_every_spelling_and_a_lease_is_not(self):
-        for command in ("git push --force origin main", "git push -f origin main", "git push origin main -f", "git push -fu origin main"):
+        for command in ("git push --force origin main", "git push -f origin main", "git push origin main -f", "git push -fu origin main",
+                        "git --git-dir .git push --force origin main", "git --work-tree . push -f origin main",
+                        "git --namespace x push --force origin main"):
             self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
         d = policy.evaluate_bash(
             policy.DEFAULT, "git push --force-with-lease", self.on_branch("main"))

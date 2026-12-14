@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lib import gh_budget, gh_cost  # noqa: E402
+from lib import gh_budget, gh_cost, policy  # noqa: E402
 from gh_guard import count_writes, gh_steps, uses_gh  # noqa: E402
 from session_check import failed_open  # noqa: E402
 
@@ -41,9 +41,7 @@ def _reads(words: list[str]) -> bool:
     head = os.path.basename(words[0])
     if head != "git":
         return head in READERS
-    rest = words[1:]
-    while rest and rest[0].startswith("-"):
-        rest = rest[2 if rest[0] in ("-C", "-c") else 1:]
+    rest = policy.after_git_options(words[1:])
     return bool(rest) and rest[0] in GIT_READERS
 
 
