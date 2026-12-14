@@ -1670,8 +1670,9 @@ class LandingDrought(DrainStubs):
 class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
-        io = FakeIo([a, b, c, d])
-        io.on_main = {1, 4}
+        e = dict(issue(5), on_board=False)  # #3135: an issue never put on the board stays open
+        io = FakeIo([a, b, c, d, e])
+        io.on_main = {1, 4, 5}
         cmd_drain.close_waiting_in_qa(io, io.list_open(), lambda _: None)
         self.assertEqual([], io.closed)  # a repo with no engine branch
         io.staged = lambda: True
@@ -1683,8 +1684,9 @@ class CloseByScript(Patched):
         lines.clear()
         cmd_drain.close_waiting_in_qa(io, io.list_open(), lines.append, counted)
         self.assertEqual(([1, 4], [1, 4]), (io.closed, counted))  # the Ready story counts as landed
-        self.assertEqual(1, len(lines))
+        self.assertEqual(2, len(lines))
         self.assertIn("#2", lines[0])
+        self.assertIn("#5", lines[1])
 
     def test_qa_close_leaves_a_reopened_or_owner_gated_story_open(self):
         reopened, gated = {**issue(1), "status": "QA", "state_reason": "reopened"}, issue(2, labels=("owner",), status="QA")

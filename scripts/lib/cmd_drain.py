@@ -111,13 +111,16 @@ def run_end_reason(io, state: dict, code: int) -> str:
 
 def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None) -> None:
     """On an engine repo, close each of the open `issues` whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
-    a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named. While the installed checkout is
+    a fresh landing gets, and add each to `closed`. A QA story with no commit there, or an issue not on the board, stays open and is named. While the installed checkout is
     blocked nothing closes, since the close would be refused."""
     if not io.staged():
         return
     for issue in issues:
         n = issue["number"]
         if issue.get("status") not in ("QA", "Ready") or issue.get("state_reason") == "reopened" or owner_gated(issue):  # a reopen or an owner gate is the owner's hold
+            continue
+        if not issue.get("on_board", True):
+            say(f"Left open #{n}: it is not on the project board.")
             continue
         if not io.landed(n):
             if issue["status"] == "QA":

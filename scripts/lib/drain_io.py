@@ -372,6 +372,7 @@ class Io:
             return None
         for issue in issues:
             card = cards.get(issue["number"], {})
+            issue["on_board"] = issue["number"] in cards
             issue["status"], issue["size"] = card.get("status") or "", card.get("size") or ""
             fill = {k: v for k, v in (("status", "Ready"), ("size", intake.size_of(issue)))
                     if not issue[k]}  # a card field lost at filing is set from the story's text
