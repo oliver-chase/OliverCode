@@ -214,6 +214,12 @@ class TestLand(Base):
         self.assertIn("A land for story #9 is already running (pid 4242)", out)
         self.assertIn(".log", out)
 
+    def test_a_created_file_whose_name_git_quotes_lands_with_its_creates_line(self):  # git escapes an accented name unless -z is given, so it never matched its Creates line
+        self.body = "Files area: lib/café.py\nCreates: lib/café.py, b.txt"  # b.txt is the fixture's own new file
+        self.put("lib/café.py", "x = 1\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
+        self.landed()
+
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
@@ -356,7 +362,8 @@ class TestLandReusesAPass(Base):
         for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 0),
                                  ("lines.txt", lines.replace("7", "seven"), 1),
                                  ("dep.py", "x = 1\n", 1),
-                                 ("tests/test_new.py", "import b\n", 1)):
+                                 ("tests/test_new.py", "import b\n", 1),
+                                 ("café.py", "x = 1\n", 1)):  # git quotes this name unless -z is given
             with self.subTest(name):
                 self.setUp()
                 self.body = "Adds: about 100 lines"
@@ -367,7 +374,7 @@ class TestLandReusesAPass(Base):
                 git(self.wt, "pull", "-q", "--rebase", "origin", "main")
                 self.put("lines.txt", lines.replace("1", "one"))
                 self.put("b.py", "y = 1\n")
-                self.put("tests/test_b.py", "from lib import (b,\n                 dep)\n")
+                self.put("tests/test_b.py", "from lib import (b,\n                 dep, café)\n")
                 git(self.wt, "add", ".")
                 git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
                 validated.record(self.wt)

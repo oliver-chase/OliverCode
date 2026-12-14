@@ -282,8 +282,8 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
     area, since = intake.files_area(body), f"origin/{base}"
     # a file outside the Files area is named and still lands: refusing it made every restart
     # repeat the edit, and the reader judges it
-    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", since, "HEAD").stdout
-    outside = [p for p in changed.splitlines() if area and not intake.in_area(p, area)]
+    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", "-z", since, "HEAD").stdout
+    outside = [p for p in changed.split("\0") if p and area and not intake.in_area(p, area)]
     if outside:
         names = ", ".join(outside)
         log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area "
@@ -303,10 +303,11 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
     # only a validate.sh repo has its tests mapped to the files they import
     if not prior or agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
         return False
-    diff = ("diff", "--name-only", "--no-renames")
+    def names(a: str, b: str) -> set[str]:  # -z: git quotes an accented name otherwise, and it would never match the module it imports
+        return {p for p in gitfiles.out(wt, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
     # every landing moves the ceiling, so its file would tie any two stories together
-    own = set(gitfiles.out(wt, *diff, since, "HEAD").splitlines()) - {limits.LIMITS_FILE}
-    gained = set(gitfiles.out(wt, *diff, prior, since).splitlines())
+    own = names(since, "HEAD") - {limits.LIMITS_FILE}
+    gained = names(prior, since)
     tests = set(land_steps.validate_tests(wt, since))
     texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
                       for t in tests if (wt / t).is_file())
