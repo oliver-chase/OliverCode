@@ -3,7 +3,7 @@
 FILES has one row per file or folder, keyed by its path under the home: its form, writer, version and limit. A JSON
 object carries `"v"` and a rows line carries `"v"`; a file with no `v` is version 0, read as it is and written back with
 its `v`. A `v` above the one the row knows is read and never written. A file that cannot be parsed is moved to
-`backups/NAME.bad-TIME` before the read returns empty. See docs/SYSTEM-MAP.md, "Saved state".
+`backups/NAME.bad-TIME` before the read returns empty.
 """
 
 from __future__ import annotations

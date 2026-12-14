@@ -1,4 +1,4 @@
-"""Where a story is and who acts next: the state names, the moves between them, and the one function that writes a move's places (docs/SYSTEM-MAP.md, "Story states")."""
+"""Where a story is and who acts next: the state names, the moves between them, and the one function that writes a move's places."""
 
 from __future__ import annotations
 
