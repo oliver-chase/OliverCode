@@ -230,12 +230,12 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
 def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
     """Stop a story that is struggling: spending too much, held twice by the reader, stuck or at the hard backstop. Saves what the
     builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
-    split story itself, queues one owner item naming the story, the reason and the command that resumes it, unless `ask` is False because the run's second reviewer settles the story.
+    split story itself, queues one owner item naming the story, the reason and what to ask for in chat to resume it, unless `ask` is False because the run's second reviewer settles the story.
     REASON is the stop's, unless saved work makes it saved-work."""
     saved = io.save_work(worktree, n)
     comment = f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}" if saved else plain
     next = "owner" if ask and io.agent != "headsdown" else "reader" if saved or not ask else "builder"  # a story that timed out has its card in Backlog for the drain's end to settle
-    return io.keep_open(n, "saved-work" if saved else reason, next, comment, {"why": f"{note} Resume it with `olivercode drain {io.repo.name}`."})
+    return io.keep_open(n, "saved-work" if saved else reason, next, comment, {"why": f"{note} Ask Claude in chat to resume story #{n}."})
 
 
 def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:

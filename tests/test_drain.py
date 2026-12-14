@@ -390,7 +390,7 @@ class DrainCase(Patched):
             _, _, st = self.run_drain(io)
             self.assertEqual(([1], [1], [1], 1), (io.started, io.kept, list(st["stops"]), st["sessions"]), flag)
             self.assertEqual([(1, f"Drain stopped: {reason}")], io.comments)
-            self.assertEqual([(1, {"why": f"{reason} Resume it with `olivercode drain repo`."})], io.owner)
+            self.assertEqual([(1, {"why": f"{reason} Ask Claude in chat to resume story #1."})], io.owner)
         io = FakeIo([issue(1)])
         with mock.patch.object(agent_loop, "logged_spend", return_value=agent_loop.BACKSTOP):
             out = self.run_drain(io)[1]

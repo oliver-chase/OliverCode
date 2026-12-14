@@ -252,7 +252,7 @@ class Io:
         elif state == "edited" or behind:
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
-            owner_queue.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", key="checkout-blocked")
+            owner_queue.add(self.agent, f"Drain waits on you: {why}. Ask Claude in chat to commit or discard the edits to {files}, then update OliverCode.", key="checkout-blocked")
             return why
         owner_queue.close_key("checkout-blocked", "the installed checkout can take a landing again")  # the check passes, so the owner's line on it closes (#2589)
         return ""
