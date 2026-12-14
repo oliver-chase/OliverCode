@@ -271,7 +271,6 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
     # the base HEAD passed on, when it did, read before the reset drops that commit
     passed = validated.recorded_pass(gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
     prior = gitfiles.out(wt, "merge-base", "HEAD", f"origin/{base}").strip() if passed else ""
-    # an earlier try's LIMITS.json amend would conflict with the one main now holds
     gitfiles.run(wt, "reset", "-q", "--keep", head)
     if not land_steps.squash(wt, story, log):
         raise _Stop("squash-failed")
@@ -305,8 +304,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
         return False
     def names(a: str, b: str) -> set[str]:  # -z: git quotes an accented name otherwise, and it would never match the module it imports
         return {p for p in gitfiles.out(wt, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
-    # every landing moves the ceiling, so its file would tie any two stories together
-    own = names(since, "HEAD") - {limits.LIMITS_FILE}
+    own = names(since, "HEAD")
     gained = names(prior, since)
     tests = set(land_steps.validate_tests(wt, since))
     texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
