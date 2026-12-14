@@ -45,7 +45,7 @@ EXAMPLE = (
     "2. You ask Claude to fix it. Claude files the story on the repo's board and names its number, say 42.",
     "3. olivercode drain REPO: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
     "4. where are we shows it building, then landed. A step only you can take appears in olivercode owner list.",
-    "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is back on Ready.",
+    "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is on Backlog.",
 )
 
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
@@ -139,8 +139,12 @@ def guard_rows(oc_root: Path) -> list[tuple[str, str]]:
     return rows
 
 
+LIVES_AS = {"board": "intake"}  # `board fit` is the launcher's call to intake.command_fit, so no cmd_board.py or command_board exists
+
+
 def _lives(oc_root: Path, name: str) -> str:
-    stem = name.split()[0].replace("-", "_")
+    word = name.split()[0]
+    stem = LIVES_AS.get(word, word.replace("-", "_"))
     for cand in (f"cmd_{stem}.py", f"cmd_{stem.replace('_', '')}.py", f"{stem}.py"):
         if (oc_root / "scripts" / "lib" / cand).is_file():
             return f"scripts/lib/{cand}"

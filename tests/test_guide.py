@@ -29,7 +29,7 @@ class TestTour(unittest.TestCase):
         rows = cmd_guide.gate_rows(REPO_ROOT)
         self.assertTrue(rows)
         self.assertFalse({"Check", "Validation", "Daily record"} & {name for name, _ in rows})
-        for cmd, path in (("sync-hooks", "cmd_fleet.py"), ("update", "update_state.py"), ("uninstall", "cmd_install.py"), ("gh-limit", "cmd_repo.py")):
+        for cmd, path in (("sync-hooks", "cmd_fleet.py"), ("update", "update_state.py"), ("uninstall", "cmd_install.py"), ("gh-limit", "cmd_repo.py"), ("board", "intake.py")):
             self.assertEqual(f"scripts/lib/{path}", cmd_guide._lives(REPO_ROOT, cmd), cmd)
 
     def test_every_listed_command_exists_and_every_listed_guard_and_job_is_explained(self):

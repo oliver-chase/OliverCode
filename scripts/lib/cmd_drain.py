@@ -197,7 +197,7 @@ def wait_seconds(n: int, now: float, end: float = 0) -> float:
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended and 1 when the run stops early: OliverCode's
     checkout is blocked, GitHub's hold is still on after its reset, or the open stories could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
-    the claims of the stories it was building and returns to Ready without waiting for their builders. No new story starts once OliverCode's
+    the claims of the stories it was building and puts their cards on Backlog without waiting for their builders. No new story starts once OliverCode's
     checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone, once the
     end time has passed, or once the spend reached the cap. None starts while the disk is nearly full, and `state['disk']` then holds the free space."""
     if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing
@@ -546,7 +546,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 break
             step()
-    except BaseException:  # Ctrl-C, SIGTERM or SIGHUP: the stories in flight go back to Ready and their claims go, then the stop goes on
+    except BaseException:  # Ctrl-C, SIGTERM or SIGHUP: the stories in flight go to Backlog and their claims go, then the stop goes on
         stopped = True
         unfinished = {i["number"]: i for i in [*running.values(), *committed.values()]}
         reasons = {}

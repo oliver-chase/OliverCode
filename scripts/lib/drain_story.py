@@ -171,7 +171,7 @@ def restart_hold(io, state: dict, say) -> str:
 
 
 def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
-    """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
+    """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open with its card on Backlog, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
     try:
@@ -193,7 +193,7 @@ def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
 
 
 def put_back(io, state: dict, n: int, exc: NotTheStorys) -> None:
-    """Record a story whose failed validation it did not cause, comment the reason and the line and put the story back on Ready. No builder restarts for it, and this run does not take it again."""
+    """Record a story whose failed validation it did not cause, comment the reason and the line and put the story on Backlog. No builder restarts for it, and this run does not take it again."""
     state.setdefault(exc.key, {})[n] = str(exc)
     io.keep_open(n, "not-the-story", "builder", f"Drain stopped: {exc.cause}, so this story counts no failure. Line: {exc}")
 
@@ -202,7 +202,7 @@ def held_comment(worktree: Path, finding: str, earlier: str = "") -> str:
     """The one comment a held story gets: that nothing was pushed, where the branch is kept, and the finding itself. An earlier finding
     goes ahead of FINDING, so the next build reads back only the latest."""
     before = f"\n\nEarlier finding:\n{earlier[:2000]}" if earlier else ""
-    return f"{HELD}, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready.{before}{FINDING}{finding[:2000]}"
+    return f"{HELD}, so nothing was pushed. The branch is kept in {worktree} and the story goes to Backlog.{before}{FINDING}{finding[:2000]}"
 
 
 def policy_stop_comment(stop: dict) -> str:
@@ -311,14 +311,14 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             held = held_comment(worktree, out["held"], out.get("earlier", ""))
             return struggling_stop(io, n, worktree, out["reason"], held, "reader-held"), tokens
         if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts
-            return io.keep_open(n, "end-or-cap", "builder", f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}"), tokens
+            return io.keep_open(n, "end-or-cap", "builder", f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes to Backlog. {out['reader_failed']}"), tokens
         if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress
             word, _, text = out["refused"].partition("\n\n")  # the gate names the check that refused
             fixed, tries, note = True, restart, f"{WAYS_OUT if word == 'weakened-test' else AGAIN}\n\n{text}"
             continue
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
             return io.keep_open(n, "refused-landing", "reader", f"Drain blocked: Landing failed: {REFUSED} {out['refused']}"), tokens
-        if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder
+        if out.get("usage_limit"):  # the story goes to Backlog, and the drain starts no new builder
             if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
                 state["reset"] = max(out["reset"], state.get("reset", 0))
             stopped = io.keep_open(n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")
