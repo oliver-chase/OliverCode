@@ -17,7 +17,7 @@ A pushed story whose body has a section headed `After landing` or `Machine step`
 
 A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
 stays in its worktree, and no branch is pushed for it.
-`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story, unread audit files or tracked lines over the size goal. `promote --rollback` gives main the previous release's content again in a new commit.
+`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story or unread audit files. `promote --rollback` gives main the previous release's content again in a new commit.
 """
 
 from __future__ import annotations

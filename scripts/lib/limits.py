@@ -19,7 +19,7 @@ LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
 USAGE = "Usage: olivercode limits check [--root DIR]"
 def line_totals(root: Path) -> tuple[int, int]:
-    """The text lines at HEAD outside test files, then the test lines: the count limits check prints and promote's size gate measures (#2472).
+    """The text lines at HEAD outside test files, then the test lines: the count limits check prints, and promote prints in its audit-coverage line (#2472).
     The limits file and the generated changelog are left out: they are not the weight."""
     counts: dict[str, int] = {}
     for row in gitfiles.out(root, "grep", "-I", "-c", "", "HEAD", timeout=120).splitlines():
