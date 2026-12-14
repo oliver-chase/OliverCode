@@ -503,7 +503,7 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
             continue
         problem = Problem("retiredjob", f"{label} is still installed and its command is gone", fixable=True)
         if fix:
-            subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+            launchd.unload(label)
             plist.unlink(missing_ok=True)
             problem.fixed = not plist.exists()
             problem.removed = f"the job {label}" if problem.fixed else ""

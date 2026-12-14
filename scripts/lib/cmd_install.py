@@ -289,7 +289,7 @@ def _boot_out(folder: Path, labels) -> list[str]:
         plist = folder / f"{label}.plist"
         if not plist.is_file():
             continue
-        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+        launchd.unload(label)
         plist.unlink(missing_ok=True)
         print(f"  [JOB] removed {label}")
         gone.append(label)
