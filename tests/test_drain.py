@@ -19,7 +19,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, claims, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
-from lib import failure_log, limits  # noqa: E402
+from lib import limits, saved_state  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -1389,7 +1389,7 @@ class StaleCode(DrainStubs):
         io.code_head = lambda: f"head{int(len(claimed) >= 2)}"  # the head moves while both builders still run
 
         def spawn(cmd, **kw):  # what the new drain finds when it starts
-            seen.append((len(io.closed), failure_log.read_json(run_lock.path("o/r"))))
+            seen.append((len(io.closed), saved_state.read(run_lock.path("o/r"))))
             io.gate.set()  # the builders finish only once the new drain has started
 
         with mock.patch.object(cmd_drain, "RECHECK", 0.02):

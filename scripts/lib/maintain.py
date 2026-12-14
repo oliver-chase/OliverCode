@@ -361,7 +361,7 @@ def _building() -> list[str]:
     """The repos a live drain run holds on this computer."""
     now = time.time()
     return [r.stem.replace("__", "/") for r in sorted((gh_budget.home() / "runs").glob("*.json"))
-            if not run_lock.dead_reason(failure_log.read_json(r), now)]
+            if not run_lock.dead_reason(saved_state.read(r), now)]
 
 
 def check_update(start: str) -> list[Problem]:

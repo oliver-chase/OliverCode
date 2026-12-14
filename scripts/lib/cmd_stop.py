@@ -9,7 +9,7 @@ import os
 import signal
 import time
 
-from lib import cmd_headsdown, failure_log, launchd, run_lock
+from lib import cmd_headsdown, failure_log, launchd, run_lock, saved_state
 
 WAIT_SECONDS = 20
 
@@ -22,7 +22,7 @@ def command_stop(wait: float = WAIT_SECONDS, sleep=time.sleep, labels=None) -> i
     """Mark the computer stopped, end each drain as Ctrl-C does (SIGTERM releases its claims), tell the heads down run to stop, unload the loaded jobs.
     A run still alive after `wait` seconds is named with its process id, and nothing is killed."""
     marker = run_lock.stopped_path()
-    kept = failure_log.read_json(marker).get("jobs", []) if marker.exists() else []  # a second stop keeps the first one's list
+    kept = saved_state.read(marker).get("jobs", []) if marker.exists() else []  # a second stop keeps the first one's list
     jobs = list(kept)
     if launchd.supported():
         jobs += [label for label in (labels if labels is not None else _labels()) if label not in jobs and launchd.loaded(label)]
@@ -55,7 +55,7 @@ def command_resume() -> int:
     if not marker.exists():
         print("This computer is not stopped.")
         return 1
-    jobs = failure_log.read_json(marker).get("jobs", [])
+    jobs = saved_state.read(marker).get("jobs", [])
     failed = [label for label in jobs if not launchd.load(label)]
     marker.unlink()
     print(f"Resumed. Runs may start. Jobs loaded: {len(jobs) - len(failed)}.")

@@ -34,7 +34,7 @@ class TestFailureLog(Base):
     def test_a_file_from_before_the_version_reads_and_is_written_back_with_it(self):
         path = self.home / "bug-seen.json"
         path.write_text('{"a": 1}')
-        self.assertEqual({"a": 1}, failure_log.read_json(path))  # read_json is saved_state.read
+        self.assertEqual({"a": 1}, saved_state.read(path))
         self.assertTrue(saved_state.write(path, {"a": 2}))
         self.assertEqual({"a": 2, "v": 1}, json.loads(path.read_text()))
 
@@ -49,13 +49,13 @@ class TestFailureLog(Base):
         path, outside = self.home / "dispatch-claims.json", self.root / "settings.json"
         for each in (path, outside):
             each.write_text("{broken")
-            self.assertEqual({}, failure_log.read_json(each))
+            self.assertEqual({}, saved_state.read(each))
         self.assertFalse(path.exists())
         self.assertEqual(["{broken"], [p.read_text() for p in (self.home / "backups").glob("dispatch-claims.json.bad-*")])
         self.assertEqual("{broken", outside.read_text())
         not_utf8 = self.home / "gh-calls.json"
         not_utf8.write_bytes(b"\xff\xfe{")
-        self.assertEqual({}, failure_log.read_json(not_utf8))
+        self.assertEqual({}, saved_state.read(not_utf8))
         self.assertFalse(not_utf8.exists())
         self.assertEqual([b"\xff\xfe{"], [p.read_bytes() for p in (self.home / "backups").glob("gh-calls.json.bad-*")])
 

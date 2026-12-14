@@ -54,11 +54,6 @@ def _saved_state():
     return saved_state
 
 
-def read_json(path: Path) -> dict:
-    """The JSON object in `path`, or {} when it is absent, unreadable or not an object (saved_state.read)."""
-    return _saved_state().read(path)
-
-
 def privatize(path: Path) -> None:
     """Set a folder to mode 700 and every file and folder under it to 600 and 700."""
     os.chmod(path, 0o700)

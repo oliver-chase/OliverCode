@@ -12,7 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config
+from lib import failure_log, gitfiles, local_config, saved_state
 from lib.local_config import setting
 
 LIMITS_FILE = "docs/LIMITS.json"
@@ -32,7 +32,7 @@ def line_totals(root: Path) -> tuple[int, int]:
 
 def read_limits(root: Path) -> dict:
     """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
-    return failure_log.read_json(root / LIMITS_FILE)
+    return saved_state.read(root / LIMITS_FILE)
 
 
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
@@ -121,7 +121,7 @@ def limit(name: str) -> int:
     start = start_of(name)
     if is_fixed(name):
         return start
-    row = failure_log.read_json(state_file()).get(name)
+    row = saved_state.read(state_file()).get(name)
     seen = isinstance(row, dict) and row.get("start") == start and isinstance(row.get("level"), int)
     return max(1, min(row["level"] if seen else start, max(ceiling(name), start)))
 
@@ -134,7 +134,7 @@ def limit_note(name: str) -> str:
         return ""
     if is_fixed(name):
         return f"{name} is pinned at {pin} and fixed, so {pin} is used."
-    why = (failure_log.read_json(state_file()).get(name) or {}).get("why") or "the room"
+    why = (saved_state.read(state_file()).get(name) or {}).get("why") or "the room"
     return (f"{name} is pinned at {pin} and {used} is used this run because of {why}; "
             f'the saved setting is unchanged. To keep {pin}, add "{name}" to fixedLimits '
             "in olivercode.local.json.")

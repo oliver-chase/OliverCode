@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import failure_log, gitfiles, model, repo_gates, repo_state
+from lib import gitfiles, model, repo_gates, repo_state, saved_state
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, launcher_problem, setting
@@ -29,7 +29,7 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> list[Pro
     A user cannot lift the lock, so this is a WARN that names the fix. No managed file, an unreadable
     one or a lock that is off says nothing.
     """
-    if failure_log.read_json(managed_path).get("allowManagedHooksOnly") is not True:
+    if saved_state.read(managed_path).get("allowManagedHooksOnly") is not True:
         return []
     lacking = _claude_settings.missing(managed_path)
     if not lacking:

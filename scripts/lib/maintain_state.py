@@ -97,7 +97,7 @@ def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
         days = sorted({figures.day(figures.epoch(r["at"])) for r in rows_of(old) if figures.epoch(r.get("at"))})
         for day in days:
             saved = report_days.save_day(day, rows)
-            if failure_log.read_json(report_days.path()).get(day) != saved:
+            if saved_state.read(report_days.path()).get(day) != saved:
                 raise OSError(f"{report_days.path()} does not read back {day}")
         for path in old:
             path.unlink()

@@ -501,7 +501,7 @@ class Io:
         if held and self.slot_since is None:
             self.slot_since = now
             self.slot_who = ", ".join(sorted({str(rec.get("who")) for f in run_lock.path(self.slug).parent.glob("*.json")
-                                              if f.name != run_lock.path(self.slug).name and (rec := failure_log.read_json(f)).get("building")}))
+                                              if f.name != run_lock.path(self.slug).name and (rec := saved_state.read(f)).get("building")}))
         elif not held and self.slot_since is not None:
             self.slot_total, self.slot_since = self.slot_total + now - self.slot_since, None
 

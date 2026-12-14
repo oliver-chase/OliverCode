@@ -42,7 +42,7 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     the managed settings and the environment. `user` is settings.json already read. Raises OSError or ValueError for user settings
     that cannot be read."""
     user = _claude_settings._read(claude_dir / "settings.json") if user is None else user
-    both = (user, failure_log.read_json(MANAGED_SETTINGS))
+    both = (user, saved_state.read(MANAGED_SETTINGS))
     found = []
     for settings in both:
         if AUTO_COMPACT_KEY in settings:
@@ -57,7 +57,7 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     found += [name for name in ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")
               if any(str(e.get(name, "")).lower() not in ("", "0", "false", "no", "off") for e in envs)]
     # Claude Code still reads the switch from ~/.claude.json when the settings do not name it.
-    legacy = {} if "autoCompactEnabled" in user else failure_log.read_json(claude_dir.parent / ".claude.json")
+    legacy = {} if "autoCompactEnabled" in user else saved_state.read(claude_dir.parent / ".claude.json")
     if any(s.get("autoCompactEnabled") is False for s in (*both, legacy)):
         found.append("autoCompactEnabled false")
     return found
@@ -163,12 +163,12 @@ def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
         found = data.get("mcpServers") if isinstance(data, dict) else None
         return found if isinstance(found, dict) else {}
 
-    config = failure_log.read_json(claude_dir.parent / ".claude.json")
+    config = saved_state.read(claude_dir.parent / ".claude.json")
     projects = config.get("projects") if isinstance(config.get("projects"), dict) else {}
     names = set(servers(config))
     for cwd in cwds:
         names |= set(servers(projects.get(cwd)))
-        names |= set(servers(failure_log.read_json(Path(cwd) / ".mcp.json")))
+        names |= set(servers(saved_state.read(Path(cwd) / ".mcp.json")))
     return sorted(names)
 
 
@@ -182,7 +182,7 @@ def _check_chat_start(claude_dir: Path, since: float | None = None) -> list[Prob
     found = [row("INFO", f"the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")]
     if early:
         found.append(row("INFO", f"{early} chat(s) summarized within their first {EARLY_CALLS} calls"))
-    set_now = failure_log.read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)  # the window that applies, else the one install set
+    set_now = saved_state.read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)  # the window that applies, else the one install set
     point = set_now if isinstance(set_now, int) and set_now > 0 else auto_compact_record().get("window")
     if point is None:
         return found
