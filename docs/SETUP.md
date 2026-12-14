@@ -63,7 +63,7 @@ git -C <repo> remote add origin https://github.com/<owner>/<name>.git
 
 ### 4.2 Rules
 
-Start from `core/templates/project/CLAUDE.md`. Keep only repo-specific rules and verify pointers. Merge `AGENTS.md` or `.cursorrules` into `CLAUDE.md` and delete the original unless another tool reads it.
+Start from `core/templates/project/CLAUDE.md`. Keep only repo-specific rules and verify pointers. Merge `AGENTS.md` or `.cursorrules` into `CLAUDE.md`. Keep the original unless the user confirms they want it deleted.
 
 ### 4.3 Bootstrap
 
