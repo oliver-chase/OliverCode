@@ -83,19 +83,15 @@ class CheckRepo(ScratchCheck):
                           "HOME_BASELINE lists unscheduled, which is now listed or unused; remove it"],
                          quality_checks.home_files(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
 
-    def test_a_direct_gh_call_fails_unless_listed_and_a_stale_baseline_entry_fails_too(self):
+    def test_a_direct_gh_call_outside_the_door_fails(self):
         self.add("scripts/lib/gh_budget.py", 'subprocess.run(["gh", "api", "x"])\n')  # the door itself
         self.add("scripts/lib/new.py", 'done = subprocess.run(["gh", "api", "x"])\n')
         self.add("scripts/lib/queued.py", 'gh_budget.enqueue(["gh", "api", "x"])\n')
-        self.add("skills/audit/scripts/done_check.py", 'run(["gh", "--version"])\n')  # in the baseline
         self.add("core/hooks/gates/new.sh", 'gh api "repos/$repo"\n')
         self.add("core/hooks/gates/through_door.sh", 'olivercode gh-limit run -- gh api "repos/$repo"\n')
         self.add("scripts/first_run_check.sh", 'newuser gh api user\n')  # exempt for good
-        listed = {"skills/audit/scripts/done_check.py", "scripts/lib/gone.py"}
-        with unittest.mock.patch.object(quality_checks, "DIRECT_GH_BASELINE", listed):
-            found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
-        self.assertEqual(["core/hooks/gates/new.sh", "scripts/lib/new.py"], [line.split(" ")[0] for line in found[:2]])
-        self.assertEqual(3, len(found))  # gone.py no longer runs gh, so its entry is stale
+        found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
+        self.assertEqual(["core/hooks/gates/new.sh", "scripts/lib/new.py"], [line.split(" ")[0] for line in found])
 
     def test_a_temp_worktree_whose_add_failed_removes_nothing(self):
         held = temp_dir(self, "olivercode-held-")

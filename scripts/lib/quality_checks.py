@@ -86,8 +86,6 @@ def home_files(dir_: str, files: list[str]) -> list[str]:
 GH_LIST = re.compile(r'\[\s*"gh"\s*(?:,|\]\s*\+)')
 GH_NOT_A_CALL = ("enqueue(", "sends_a_write(", "record_if_write(")
 GH_SHELL = re.compile(r"(?:^|[\s($`|&;])gh\s+(?:api|pr|issue|auth|repo|project|run|release|search|--version)\b")
-# The files that still call gh themselves; each stage that moves a caller to gh_budget.run removes its files.
-DIRECT_GH_BASELINE: set[str] = set()
 # It runs gh as a new user in a new HOME to test the real tool, so it stays.
 DIRECT_GH_EXEMPT = {"scripts/first_run_check.sh"}
 
@@ -103,7 +101,7 @@ def _runs_gh(rel: str, text: str) -> bool:
 
 # shortcut: a `.py` list that starts with "gh" on one line and a `.sh` line that starts with `gh`, so a command built in a variable passes, upgrade when one does
 def direct_gh_calls(dir_: str, files: list[str]) -> list[str]:
-    """Each file outside gh_budget.py that runs gh itself and DIRECT_GH_BASELINE does not list, and each baseline file that no longer does."""
+    """Each file outside gh_budget.py that runs gh itself."""
     if "scripts/lib/gh_budget.py" not in files:
         return []
     direct = set()
@@ -113,5 +111,4 @@ def direct_gh_calls(dir_: str, files: list[str]) -> list[str]:
             continue
         if _runs_gh(rel, (Path(dir_) / rel).read_text(encoding="utf-8", errors="replace")):
             direct.add(rel)
-    found = [f"{rel} runs gh itself; call gh_budget.run, or `olivercode gh-limit run -- gh ...` from a shell file" for rel in sorted(direct - DIRECT_GH_BASELINE)]
-    return found + [f"DIRECT_GH_BASELINE lists {rel}, which no longer runs gh itself; remove it" for rel in sorted(DIRECT_GH_BASELINE - direct)]
+    return [f"{rel} runs gh itself; call gh_budget.run, or `olivercode gh-limit run -- gh ...` from a shell file" for rel in sorted(direct)]
