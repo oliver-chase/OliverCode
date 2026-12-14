@@ -654,7 +654,7 @@ class Pipeline(Base):
             self.assertEqual(1, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
         code, out = self.run_cli(*full, run=fake_run([], issues, big))
         self.assertIn("report: complete.", out)
-        [record] = (Path(self.path).parent / "runs").glob("*-record.json")
+        *_, record = sorted((Path(self.path).parent / "runs").glob("*-record.json"))  # the last run's record; each run writes one
         self.assertLessEqual({"date", "commit", "counts"}, json.loads(record.read_text(encoding="utf-8")).keys())
         self.assertTrue(Path(self.path).exists(), "the report keeps the ledger")
 
