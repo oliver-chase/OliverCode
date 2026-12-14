@@ -302,6 +302,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
+            if running.get("answers_closed"):
+                print("Refused: the run is closing and takes no more repos.")
+                return 1
             running_slugs = {r["slug"] for r in running["repos"]}
             new_slugs = {slug for slug in scope if slug not in running_slugs}
             if not new_slugs:
@@ -429,7 +432,10 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
+        old_count = len(record["repos"])
         take_written(record)  # the lock is held here
+        if len(record["repos"]) > old_count and any(repo["state"] != "done" for repo in record["repos"][old_count:]):
+            return False
         record["answers_closed"] = True
         write(record)
     return True
@@ -643,10 +649,6 @@ def run(io=None) -> int:
     counted = {key for key, _ in spend_record.run_rows(record)}  # the spend of the rows since the start is in the record already, so a restarted run counts nothing twice
     offered: set[int] = set(record.pop("offered", []))  # the answered questions a look between drains has passed to `settle`, kept over a restart
     seen = loaded_code()  # the engine's code this process runs on, to see a change on disk (#3110)
-    if not record.get("restarts"):  # a restarted run was groomed and promoted before its restart
-        for repo in record["repos"]:  # each repo's stages are filed before the first drain starts (#1667), and its Backlog stories a drain can build go to Ready (#2040)
-            io.groom(repo)
-            io.promote(repo)
     while True:
         record["beat"] = io.now()
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
@@ -696,6 +698,9 @@ def run(io=None) -> int:
                 if repo["state"] != "held":
                     repo_outcome(repo, HELD, "held")
             else:
+                if repo["starts"] == 0:
+                    io.groom(repo)
+                    io.promote(repo)
                 io.send_cards(repo)  # the drain's first read sees every story set to Ready before it (#2096)
                 drain = {"before": end_rows(repo), "landings": landed_rows(repo), "started": io.now(), "after_hold": repo.pop("resume", None) is not None}
                 drains[slug] = {**drain, "process": start_drain(io, repo, ("--parallel", "1") if limit else ())}
