@@ -203,7 +203,7 @@ class FullValidationConditions(unittest.TestCase):
 
 class Record(unittest.TestCase):
     def setUp(self):
-        self.tmp = temp_dir(self, "validated-rec-")
+        self.tmp = temp_dir(self, "validated-rec-", resolve=True)
         self.home = self.tmp / "home"
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.repo = scratch_repo(self.tmp / "repo", branch="main")
@@ -236,6 +236,19 @@ class Record(unittest.TestCase):
         self.assertEqual(text.count("validated record"), 1)
         self.assertRegex(text, r"run_gates\s+python3 \S+ validated record")
         self.assertLess(text.index("validated snapshot"), text.index("run_build_hooks\n      run_gates"))
+
+    def test_a_run_from_another_repo_snapshots_and_records_only_its_own_checkout(self):
+        checkout = self.tmp / "checkout"
+        (checkout / "scripts" / "lib").mkdir(parents=True)
+        shutil.copy(REPO_ROOT / "scripts" / "validate.sh", checkout / "scripts" / "validate.sh")
+        log = self.tmp / "ran.log"
+        stubs = {"olivercode": f"import os, sys\nopen({str(log)!r}, 'a').write(sys.argv[2] + ' ' + os.getcwd() + '\\n')\nprint('tree')\n",
+                 "build-hooks.py": "", "lib/validate_gates.py": ""}
+        for name, text in stubs.items():
+            (checkout / "scripts" / name).write_text(text)
+        run = subprocess.run(["bash", str(checkout / "scripts" / "validate.sh")], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(log.read_text().splitlines(), [f"snapshot {checkout}", f"record {checkout}"])
 
     def test_an_edit_during_a_run_leaves_the_stamp_on_the_tree_that_started(self):
         before = validated.working_tree(self.repo)

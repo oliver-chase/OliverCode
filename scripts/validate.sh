@@ -135,7 +135,10 @@ run_gates() {
 }
 
 main() {
-  local mode="${1:-all}"
+  local mode="${1:-all}" dir=""
+  # --check-repo may be relative to the shell's repo, so it is resolved before the cd; everything else runs in this checkout.
+  [[ "$mode" == "--check-repo" && -d "${2:-}" ]] && dir="$(cd "$2" && pwd)"
+  cd "$REPO_ROOT" || exit 1
 
   case "$mode" in
     --help|-h)
@@ -146,8 +149,7 @@ main() {
       ;;
     --check-repo)
       # The downstream governance gate: bloat and code quality for another checkout.
-      local dir="${2:-}"
-      if [[ -z "$dir" || ! -d "$dir" ]]; then
+      if [[ -z "$dir" ]]; then
         echo "Usage: bash scripts/validate.sh --check-repo <dir>"
         exit 1
       fi
