@@ -149,7 +149,6 @@ class TestSyncHooksCommit(CommitCase):
                 self.assertIn(f'To discard it, run `git -C "{repo}" checkout HEAD -- .githooks/pre-push`', out)
                 self.assertEqual(edited, path.read_text())
                 self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
-        (repo / "scripts" / "smoke_runner.py").unlink()  # bootstrap added it, and this scratch OliverCode ships none
         path.rename(repo / "mine")
         path.symlink_to(repo / "mine")
         commit_paths(repo, "Link the hook", ".githooks/pre-push", "mine")
@@ -402,10 +401,12 @@ class TestSyncHooksKeepsChecks(CommitCase):
     def test_nothing_is_written_through_a_link_that_leaves_the_repo(self):
         self.ship_runner()
         older = (TEMPLATES / "pre-push").read_bytes() + b"# an older build\n"
-        # The path that links out, what the target holds (None for no file, "dir" for an empty folder) and whether sync-hooks writes the path.
-        for number, (rel, held, synced) in enumerate(((".githooks/pre-push", older, True),
-                                                      ("scripts/smoke_runner.py", RUNNER.read_bytes(), True), (".githooks", "dir", True),
-                                                      ("QUALITY_BASELINE.md", b"theirs\n", False), ("CLAUDE.md", None, False))):
+        # The path that links out, what the target holds (None for no file, "dir" for an empty folder), whether sync-hooks writes the path
+        # and whether bootstrap stamps it. The runner is held by the repo, not stamped, so only sync-hooks reaches it.
+        for number, (rel, held, synced, stamped) in enumerate(((".githooks/pre-push", older, True, True),
+                                                               ("scripts/smoke_runner.py", RUNNER.read_bytes(), True, False),
+                                                               (".githooks", "dir", True, True),
+                                                               ("QUALITY_BASELINE.md", b"theirs\n", False, True), ("CLAUDE.md", None, False, True))):
             with self.subTest(rel):
                 shutil.rmtree(self.fleet / "alpha", ignore_errors=True)
                 repo = self.repo()
@@ -416,7 +417,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
                     target.write_bytes(held)
                 (repo / rel).parent.mkdir(exist_ok=True)
                 (repo / rel).symlink_to(target)
-                runs = [lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)]
+                runs = [lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)] if stamped else []
                 if synced:
                     runs.insert(0, lambda: self.sync(commit=False))
                     self.assertFalse(cmd_fleet.repo_gates.hook_plan(self.oc, repo, True, cmd_fleet.repo_gates.hook_templates(self.oc)).hooks)  # the daily repair

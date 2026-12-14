@@ -21,11 +21,6 @@
       "requires": ["scripts/lib/cli.py", "docs/GATES.md", "skills/INDEX.md", "core/hooks/gates"]
     },
     {
-      "source": "scripts/lib/smoke_runner.py",
-      "target": "scripts/smoke_runner.py",
-      "mode": "presence"
-    },
-    {
       "source": "core/templates/project/CLAUDE.md",
       "target": "CLAUDE.md",
       "mode": "presence"

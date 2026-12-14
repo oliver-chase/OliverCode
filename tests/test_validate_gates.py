@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -117,15 +118,14 @@ class SmokeRunner(unittest.TestCase):
             f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        {body}\n", encoding="utf-8")
         return root
 
-    def test_a_bootstrapped_repo_runs_its_copy_on_every_module(self):
+    def test_a_repo_holding_its_copy_runs_it_on_every_module(self):
         root = self.make("self.fail('boom')")
         scratch_repo(root)
         (root / "tests" / "test_b.py").write_text((root / "tests" / "test_a.py").read_text().replace("self.fail('boom')", "pass"))
         env = git_env(OLIVERCODE_HOME=str(root / "home"))
-        subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "bootstrap", str(root)], env=env, check=True,
-                       capture_output=True)
         copy = root / "scripts" / "smoke_runner.py"
-        self.assertEqual((REPO_ROOT / "scripts" / "lib" / "smoke_runner.py").read_bytes(), copy.read_bytes())
+        copy.parent.mkdir()
+        shutil.copy(REPO_ROOT / "scripts" / "lib" / "smoke_runner.py", copy)  # a repo opts in by holding the file
         # No argument and another working folder: the copy finds the repo that holds it.
         done = subprocess.run([sys.executable, str(copy)], cwd=temp_dir(self), env=env, capture_output=True, text=True)
         self.assertEqual(1, done.returncode, done.stdout + done.stderr)
