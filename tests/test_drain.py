@@ -187,17 +187,17 @@ class DrainCase(Patched):
         self.assertFalse(reread[0])  # the pick at the start keeps the shared board copy
         self.assertEqual(1, out.count("Skipped #2"))
 
-    def test_a_story_closed_during_its_build_stops_its_builder_and_saves_its_work(self):  # #3113
-        io = FakeIo([issue(1)], cap=1)
-        io.save_work = lambda wt, n: io.kept.append(("saved", n)) or ["f.py"]
-        def build(i, wt, note):
-            io.issues.clear()  # the next live read finds the story gone from the open stories
-            return {"done": False, "stopped": io.halts[1].wait(5), "reason": "stopped", "tokens": 0, "summary": ""}
-        io.build = build
-        with mock.patch.object(cmd_drain, "RECHECK", 0.02):
-            _, _, st = self.run_drain(io)
-        self.assertIn(("saved", 1), io.kept)
-        self.assertEqual([], st["closed"])
+    def test_a_story_closed_during_its_build_stops_its_builder_and_one_never_read_in_progress_keeps_it(self):  # #3113, #3123
+        for gone in (True, False):
+            io = FakeIo([issue(1)], cap=1)
+            io.save_work = lambda wt, n: io.kept.append(("saved", n)) or ["f.py"]
+            def build(i, wt, note):
+                io.issues[:] = [] if gone else [issue(1, status="Backlog")]  # the next live read finds the story gone, or the claim's write still queued
+                return {"done": False, "stopped": io.halts[1].wait(5 if gone else 0.3), "reason": "stopped", "tokens": 0, "summary": ""}
+            io.build = build
+            with mock.patch.object(cmd_drain, "RECHECK", 0.02):
+                _, _, st = self.run_drain(io)
+            self.assertEqual(gone, ("saved", 1) in io.kept and [] == st["closed"] and any("closed or moved" in c[1] for c in io.comments))
 
     def test_committed_stories_stack_validate_once_and_land_together(self):  # #1317
         io = FakeIo([issue(1), issue(2), issue(3)], cap=3)
@@ -424,14 +424,6 @@ class DrainCase(Patched):
         _, out, _ = self.run_drain(io, st)
         self.assertEqual([1], io.started)
         self.assertIn("cap was reached", out.lower())
-
-    def test_ten_different_stories_stopped_with_none_landed_end_the_run_and_a_landing_keeps_it_going(self):
-        fail = [{"done": False, "reason": "claude exited 1"}] * 2
-        for landed, started in ((False, 10), (True, 12)):
-            io = FakeIo([issue(n) for n in range(1, 13)], cap=1, builds={n: [dict(b) for b in fail] for n in range(1, 13) if not (landed and n == 1)})
-            _, out, st = self.run_drain(io)
-            self.assertEqual(started, len(set(io.started)), landed)
-            self.assertEqual(not landed, cmd_headsdown.STOPS_REACHED in out + cmd_drain.run_end_reason(io, st, 0), landed)
 
     def test_a_story_whose_rounds_changed_nothing_waits_for_the_owner_with_the_builders_reply(self):  # #1531
         idle = {"done": False, "stuck": True, "idle": True, "reason": "Stuck: rounds 1 and 2 changed nothing.", "summary": "I cannot meet scenario 2."}

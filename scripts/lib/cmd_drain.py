@@ -217,6 +217,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
     io.halts = {}
+    seen_building: set[int] = set()
     io.stop_rows = state["stops"]  # a stop through move records its story in the run's state
     io.waiting = state.setdefault("waiting", {})  # a move to close-waits files the landed story here
     hold_waited = False
@@ -420,7 +421,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             issues = io.list_open()
             if fresh and issues is not None:  # a live read only: the shared copy can be ten minutes old and still show a card this run just moved
                 on_board = {i["number"]: i.get("status") for i in issues}
-                for n in [i["number"] for i in running.values() if on_board.get(i["number"], "closed") != "In Progress"]:
+                seen_building.update(n for n, s in on_board.items() if s == "In Progress")
+                for n in [i["number"] for i in running.values() if on_board.get(i["number"], "closed") != "In Progress" and (i["number"] in seen_building or i["number"] not in on_board)]:  # a card never read In Progress may still wait on the claim's queued write
                     io.halts[n].set()  # its builder's call ends and no round follows, and work_story saves the work
             if issues is None:
                 if running or landing:  # builders and the batch in flight settle first, so no committed story is left claimed

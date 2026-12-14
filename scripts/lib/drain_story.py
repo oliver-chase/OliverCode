@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, brief, drain_io, figures, gh_budget, local_config, placement, run_scope, spend_record, standard
+from lib import agent_loop, brief, drain_io, figures, gitfiles, gh_budget, local_config, placement, run_scope, spend_record, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
 
@@ -282,8 +282,12 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
         if out.get("stopped"):  # the board closed or moved the story, so its card stays as it is and its work is kept on its branch
-            io.save_work(worktree, n)
+            io.comment(n, f"Builder stopped: its story was closed or moved on the board. The card is left as it is. Saved to story/{n}: {', '.join(io.save_work(worktree, n)) or 'nothing'}.")
             return False, tokens
+        if out.get("no_commit") and not io.policy_stop(n, worktree) and io.pending(n):  # saved partial work is the branch's newest commit, and the builder found it complete: one empty commit names the story so the landing queue validates and reads the diff
+            gitfiles.run(worktree, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"{issue['title']} (#{n})")
+            queue(issue, worktree)
+            return None, tokens
         if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report
             report = out.get("summary", "").strip()
             verdict = io.read_report(issue, worktree, report)
