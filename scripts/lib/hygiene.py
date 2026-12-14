@@ -271,16 +271,35 @@ def dead_weight(repo: Path, now: float) -> list[str]:
         name = Path(rel).name
         if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
             continue
+        if name.startswith("test_") and name.endswith(".py"):
+            continue
         if now - max(times[rel], (repo / rel).stat().st_mtime) < STALE_DAYS * 86400:
             continue
         old.append(rel)
-    wanted = {Path(rel).name.encode() for rel in old}
-    readers: dict[bytes, set[str]] = {}  # name -> the files whose body names it, built in one pass over the bodies
-    for other, body in text.items():
-        for name in wanted:
-            if name in body:
-                readers.setdefault(name, set()).add(other)
+    wanted: set[bytes] = set()
+    file_patterns: dict[str, list[bytes]] = {}
     for rel in old:
-        if not readers.get(Path(rel).name.encode(), set()) - {rel}:
+        name = Path(rel).name
+        pattern = name.encode()
+        wanted.add(pattern)
+        if rel not in file_patterns:
+            file_patterns[rel] = []
+        file_patterns[rel].append(pattern)
+        if name.endswith(".py"):
+            stem_pattern = Path(rel).stem.encode()
+            wanted.add(stem_pattern)
+            file_patterns[rel].append(stem_pattern)
+    readers: dict[bytes, set[str]] = {}  # pattern -> the files whose body names it, built in one pass over the bodies
+    for other, body in text.items():
+        for pattern in wanted:
+            if pattern in body:
+                readers.setdefault(pattern, set()).add(other)
+    for rel in old:
+        has_reader = False
+        for pattern in file_patterns[rel]:
+            if readers.get(pattern, set()) - {rel}:
+                has_reader = True
+                break
+        if not has_reader:
             out.append(f"{rel}: no reader and no edit for {STALE_DAYS} days, recommend archive")
     return out
