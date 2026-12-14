@@ -53,6 +53,11 @@ class TestFailureLog(Base):
         self.assertFalse(path.exists())
         self.assertEqual(["{broken"], [p.read_text() for p in (self.home / "backups").glob("dispatch-claims.json.bad-*")])
         self.assertEqual("{broken", outside.read_text())
+        not_utf8 = self.home / "gh-calls.json"
+        not_utf8.write_bytes(b"\xff\xfe{")
+        self.assertEqual({}, failure_log.read_json(not_utf8))
+        self.assertFalse(not_utf8.exists())
+        self.assertEqual([b"\xff\xfe{"], [p.read_bytes() for p in (self.home / "backups").glob("gh-calls.json.bad-*")])
 
     def test_an_appended_row_carries_its_version(self):
         path = self.home / "owner-queue.jsonl"

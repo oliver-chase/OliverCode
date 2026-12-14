@@ -116,6 +116,8 @@ def read(path: Path) -> dict:
     holds text and no object is set aside first."""
     try:
         text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = "�"  # bytes that are not UTF-8 hold no object: non-empty, so set aside below
     except OSError:
         return {}
     try:
