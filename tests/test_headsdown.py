@@ -559,11 +559,13 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         return self.run_it(io, repos=self.repos[:1], **kwargs)
 
     def test_points_under_the_reserve_start_the_drain_again_once_at_the_reset(self):
-        io = FakeDrains(ticks=[both(low(1800), ending(a={})), passes(1700), sees(self, "a"), both(recovered, passes(100)), sees(self, "a", "a")])
-        record = self.one(io, hours=2)
-        self.assertEqual((["a", "a", "a"], cmd_headsdown.NO_PROGRESS), (io.started(), record["repos"][0]["why"]))
-        self.assertEqual([cmd_headsdown.HOLD], [w["cause"] for w in record["waits"]])
-        self.assertIn("GitHub is held until", record["repos"][0]["waited"][0])
+        for floor in ("", "abc"):  # a floor that is not a number falls back to the default, so the run goes on (#3194)
+            with self.subTest(floor=floor), mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": floor}):
+                io = FakeDrains(ticks=[both(low(1800), ending(a={})), passes(1700), sees(self, "a"), both(recovered, passes(100)), sees(self, "a", "a")])
+                record = self.one(io, hours=2)
+                self.assertEqual((["a", "a", "a"], cmd_headsdown.NO_PROGRESS), (io.started(), record["repos"][0]["why"]))
+                self.assertEqual([cmd_headsdown.HOLD], [w["cause"] for w in record["waits"]])
+                self.assertIn("GitHub is held until", record["repos"][0]["waited"][0])
 
     def test_a_recorded_hold_is_waited_for_and_other_repos_go_on(self):
         def hold(io):

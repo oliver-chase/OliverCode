@@ -571,7 +571,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     check_end(io, record, counted)  # a cap, a stop or the time met by now stays the run's reason ahead of the limit's
     limited = check_limit(io, record, repo, ends, drain)
     # the epoch time GitHub is held until: the later of gh_budget's recorded hold and the reset of a fresh points reading under the reserve, or 0
-    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or gh_budget.POINTS_FLOOR)
+    floor = gh_budget._floor()
     points = io.points() if floor > 0 else {}
     low = points.get("remaining", floor) < floor and points.get("reset", 0) > io.now()
     if reset := max(gh_budget.blocked_until(), points["reset"] if low else 0):
