@@ -483,7 +483,8 @@ def buildable(io, repo: dict) -> list[int]:
         stories, _ = io.open_stories(repo)
     except Exception:  # noqa: BLE001 -- an unreadable board never holds a repo
         return []
-    return [s["number"] for s in stories or [] if not s.get("held") and not s.get("blocked_by")]
+    return [s["number"] for s in stories or []
+            if not s.get("held") and not s.get("blocked_by") and not agent_loop.capped(s["number"], repo["slug"])]
 
 
 def refused_waiting(io, record: dict) -> list[str]:

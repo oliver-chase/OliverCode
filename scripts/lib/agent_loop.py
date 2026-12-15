@@ -732,6 +732,11 @@ def logged_spend(story: str, slug: str) -> float:
     return total
 
 
+def capped(n: int, slug: str) -> bool:
+    """True when story `n` of repo `slug` has logged spend at or above BACKSTOP, so neither a drain nor a run starts it again."""
+    return logged_spend(f"story-{n}", slug) >= BACKSTOP
+
+
 def log_review(story: str, verdict: str, text: str, **extra) -> None:
     """Append the reader's pass or findings for a story to the run log, with `extra` such as the hash of the diff it read. A log that cannot be written never stops a loop."""
     append_run_log({"story": story, "review": verdict, "findings": "" if verdict == "pass" else text[:2000],

@@ -235,6 +235,12 @@ class FakeCaffeinate:
         raise AssertionError("caffeinate was never run")
 
 
+class WithStory9(FakeDrains):
+    """Fake drains whose repo always has one open Ready story, #9, so a run checking what is buildable is exercised."""
+    def open_stories(self, repo):
+        return ([{"number": 9, "held": "", "blocked_by": []}], "")
+
+
 class RealHold(FakeDrains):
     """Fake drains, but the real hold: `Io.keep_awake` runs the fake caffeinate."""
     keep_awake = cmd_headsdown.Io.keep_awake
@@ -358,6 +364,25 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.assertEqual([4], cmd_headsdown.buildable(io, {"slug": "o/r"}))
         io.open_stories.side_effect = OSError("no network")
         self.assertEqual([], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+
+    def test_a_story_that_spent_its_cap_is_not_buildable(self):  # #3325
+        cost_row(agent_loop.BACKSTOP, slug="o/r", story="story-4")
+        io = mock.Mock()
+        io.open_stories.return_value = ([{"number": 4, "held": "", "blocked_by": []}, {"number": 5, "held": "", "blocked_by": []}], "")
+        self.assertEqual([5], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+
+    def run_story9(self):
+        io = WithStory9()
+        return io, self.run_it(io, repos=self.repos[:1])["repos"][0]
+
+    def test_an_empty_drain_whose_only_ready_stories_are_capped_leaves_the_repo_done(self):  # #3325
+        cost_row(agent_loop.BACKSTOP, slug="o/a", story="story-9")
+        io, a = self.run_story9()
+        self.assertEqual((["a", "a"], "done", cmd_headsdown.NO_PROGRESS), (io.started(), a["state"], a["why"]))
+
+    def test_an_empty_drain_with_a_story_under_the_backstop_holds_the_repo_and_tries_again(self):  # #3325
+        io, a = self.run_story9()
+        self.assertEqual((["a", "a", "a"], cmd_headsdown.HOLDS), (io.started()[:3], a["holds"]))
 
     def test_each_try_at_the_limit_waits_longer_than_the_last_up_to_an_hour(self):
         gaps = []
