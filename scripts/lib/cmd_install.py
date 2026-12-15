@@ -417,7 +417,7 @@ def _set_auto_compact(settings_path: Path) -> None:
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
     saved_state.write(saved_state.path(AUTO_COMPACT_RECORD), {"window": AUTO_COMPACT_WINDOW, "at": time.time()})
     earlier = f", replacing {recorded} that install set earlier" if choices and recorded != AUTO_COMPACT_WINDOW else ""
-    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json{earlier}: a long chat is summarized near 250,000 tokens. "
+    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json{earlier}: a long chat is summarized near 117,000 tokens. "
           "To change it, set another number there, 100000 or more. A chat already running may need a restart.")
 
 

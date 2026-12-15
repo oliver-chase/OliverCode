@@ -20,7 +20,7 @@ from lib.usage_sessions import TOKENS
 
 
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
-AUTO_COMPACT_WINDOW = 283_000  # Claude Code summarizes about 33,000 tokens under the window, so near 250,000 (#1749, #1758)
+AUTO_COMPACT_WINDOW = 150_000  # Claude Code summarizes about 33,000 tokens under the window, so near 117,000 (#1749, #1758)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
 START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
