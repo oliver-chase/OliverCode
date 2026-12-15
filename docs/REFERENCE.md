@@ -50,7 +50,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **copies**: a byte-identical numbered sync copy is deleted, and an older one moves to `_archive/stray-copies`. A newer copy stays for you
 - **gitsync**: a plain `.git` folder inside a synced `repoRoot` moves to `.git.nosync`, with `.git` linked back to it
 - **hookspath**: an absolute `core.hooksPath` is reset to `.githooks`
-- **retiredjob**: the launchd job of a removed command is unloaded and its plist deleted
 - **state**: lock files that no process holds are removed, and logs over the size limit are cut
 - **run folders**: folders a crashed run left are removed
 - **temporary**: the undo command of each `temporary` record whose condition is met runs from the OliverCode root, and the record is removed. A failed undo keeps the record and adds one owner queue line

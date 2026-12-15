@@ -40,7 +40,7 @@ IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
-STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "tidy", "synced",
+STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "tidy", "synced",
          "placement", "docs", "hooks")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
@@ -493,24 +493,6 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     return found
 
 
-def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
-    """A launchd job whose command no longer exists fails every run, and removing its plist loses nothing."""
-    agents = agents or launchd.agents_dir()
-    found = []
-    for label in launchd.REMOVED_JOBS:
-        plist = agents / f"{label}.plist"
-        if not plist.exists():
-            continue
-        problem = Problem("retiredjob", f"{label} is still installed and its command is gone", fixable=True)
-        if fix:
-            launchd.unload(label)
-            plist.unlink(missing_ok=True)
-            problem.fixed = not plist.exists()
-            problem.removed = f"the job {label}" if problem.fixed else ""
-        found.append(problem)
-    return found
-
-
 def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
     """Health's memory warnings. With `before`, the pressure read before the fixes, at warning or worse, also what `steps` ended or removed
     and the pressure and swap before and after them."""
@@ -815,7 +797,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
         start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix),
+              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_outsiders(fix),
