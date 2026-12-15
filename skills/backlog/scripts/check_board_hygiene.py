@@ -52,14 +52,8 @@ def run_gh(args):
 
 
 def load_items(config, use_cache=True):
-    """The board's items from the shared local copy (`scripts/lib/board_mirror.py`), else one live read behind the
-    shared budget check."""
-    def live():
-        refusal = gh_budget.points_refusal()
-        if refusal:
-            sys.exit(f"The sweep did not run. {refusal} A skipped sweep is not a clean board.")
-        return fetch_items(config)
-    return board_mirror.read(config["projectOwner"], config["projectNumber"], live, use_cache=use_cache)
+    """The board's items from the shared local copy (`scripts/lib/board_mirror.py`), else one live REST read."""
+    return board_mirror.read(config["projectOwner"], config["projectNumber"], lambda: fetch_items(config), use_cache=use_cache)
 
 
 def fetch_items(config):

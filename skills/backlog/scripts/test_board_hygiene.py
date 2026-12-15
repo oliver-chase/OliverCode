@@ -5,7 +5,6 @@ import contextlib
 import copy
 import json
 import os
-import re
 import subprocess
 import tempfile
 import io
@@ -220,7 +219,6 @@ class RestOnly(unittest.TestCase):
     def test_a_board_rest_cannot_read_stops_the_run_with_no_graphql_call(self):
         with tempfile.TemporaryDirectory() as home, \
                 mock.patch.dict("os.environ", {"OLIVERCODE_HOME": home}), \
-                mock.patch.object(bh.gh_budget, "points_refusal", return_value=""), \
                 mock.patch.object(bh, "run_gh_soft", return_value=None), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")), \
                 self.assertRaises(SystemExit) as raised:
@@ -381,8 +379,7 @@ class BudgetAndCache(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_a_fresh_shared_copy_is_reused_without_a_gh_call(self):
-        with mock.patch.object(bh, "fetch_items", return_value=[{"id": 1}]) as fetch, \
-                mock.patch.object(bh.gh_budget, "points_refusal", return_value=""):
+        with mock.patch.object(bh, "fetch_items", return_value=[{"id": 1}]) as fetch:
             self.assertEqual(bh.load_items(self.CFG), [{"id": 1}])
             self.assertEqual(bh.load_items(self.CFG), [{"id": 1}])
             self.assertEqual(fetch.call_count, 1)
@@ -393,14 +390,6 @@ class BudgetAndCache(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bh.live_status_names({"fields": {"status": {"id": "F"}}})
             gh.assert_not_called()
-
-    def test_a_low_budget_stops_the_sweep_and_says_it_did_not_run(self):
-        with mock.patch.object(bh, "fetch_items") as fetch, \
-                mock.patch.object(bh.gh_budget, "points_refusal", return_value="GitHub has 100 GraphQL points left."):
-            with self.assertRaises(SystemExit) as cm:
-                bh.load_items(self.CFG)
-            self.assertIn("did not run", str(cm.exception))
-            fetch.assert_not_called()
 
 
 class FixtureBoardConfig(unittest.TestCase):

@@ -100,10 +100,9 @@ class TestBoardMirror(unittest.TestCase):
 
         def reader():
             for _ in range(60):
-                try:
-                    board_mirror.read("o", 1, lambda: board)
-                except ValueError as exc:
-                    errors.append(exc)
+                got = board_mirror.read("o", 1, lambda: board)
+                if got != board:  # a truncated copy reads as [] with no exception, so compare the result
+                    errors.append(len(got))
 
         threads = [threading.Thread(target=reader) for _ in range(3)]
         for t in threads:
