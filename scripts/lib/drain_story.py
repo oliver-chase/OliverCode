@@ -228,7 +228,7 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
 
 
 def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
-    """Stop a story that is struggling: spending too much, held twice by the reader, stuck or at the hard backstop. Saves what the
+    """Stop a story that is struggling: spending too much, held twice by the reader, out of turns twice, stuck or at the hard backstop. Saves what the
     builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
     split story itself, queues one owner item naming the story, the reason and what to ask for in chat to resume it, unless `ask` is False because the run's second reviewer settles the story.
     REASON is the stop's, unless saved work makes it saved-work."""
@@ -270,7 +270,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
             findings[n] = note
         note = findings[n]
     fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
-    asked = False
+    asked, turn_stops = False, 0
     tries, fixed, note = 0, bool(fix), "\n\n".join(t for t in (fix, note) if t)  # one restart, and only after a crash or a timeout, and one fix round after a refusal
     while tries < 2:
         restart, tries = tries, tries + 1
@@ -344,6 +344,11 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 return True, tokens
         else:
             note = out["reason"]
+            if out.get("max_turns") and not io.commits(worktree):
+                turn_stops += 1
+                if turn_stops == 2:  # a story too large for one builder is split once, not resumed again
+                    note = f"The builder ran out of turns twice without a commit, so the story needs a split. {note}"
+                    return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap"), tokens
         if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides
             return io.keep_open(n, "idle", "owner", f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}",
                          {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."}), tokens

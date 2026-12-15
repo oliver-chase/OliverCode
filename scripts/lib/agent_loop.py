@@ -873,7 +873,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
         if reply["code"] == 0:
             return {"claude_session": claude_session, "tokens": tokens, "summary": summary}
         if reply.get("stop") not in RESUMABLE or resumes == RESUME_LIMIT or not claude_session:
-            return failed(exit_reason(reply, n, resumes))
+            return failed(exit_reason(reply, n, resumes), max_turns=reply.get("stop") == "max_turns")
         tell(f"Round {n}: claude stopped on {reply['stop']}. Resuming the same session.")
         prompt = CONTINUE.format(why=f"the CLI stopped on {reply['stop']}")
         earlier, resumes = total, resumes + 1

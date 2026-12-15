@@ -49,6 +49,19 @@ class DrainCase(Patched):
         self.assertFalse(drain_story.land_and_close(io, Path("/wt/1"), 1)[0])
 
 
+    def test_a_builder_out_of_turns_twice_with_no_commit_stops_for_a_split_but_one_that_then_commits_goes_on(self):
+        turns = {"done": False, "reason": "claude exited 1, stop reason max_turns", "max_turns": True}
+        io = FakeIo([issue(1)], builds={1: [dict(turns), dict(turns)]})
+        io.commit_count = 0
+        self.assertEqual((False, 20), drain_story.work_story(io, issue(1), state(), mock.Mock()))
+        self.assertEqual(([1, 1], [1]), (io.started, io.kept))
+        self.assertIn("needs a split", io.comments[0][1])
+        io = FakeIo([issue(2)], builds={2: [dict(turns)]})
+        queued = mock.Mock()
+        self.assertEqual((None, 20), drain_story.work_story(io, issue(2), state(), queued))
+        queued.assert_called_once()
+
+
 class EndTime(DrainStubs):
     def setUp(self):
         super().setUp()
