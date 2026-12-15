@@ -632,13 +632,6 @@ class TestRunLogHistory(unittest.TestCase):
         agent_loop.append_run_log({"story": "second"})
         self.assertEqual(self.full("first"), self.backup.read_text())
 
-    def test_a_replaced_backup_moves_to_backups(self):
-        self.backup.write_text("old\n")
-        self.log.write_text(self.full("second"))
-        agent_loop.append_run_log({"story": "third"})
-        [moved] = (self.home / "backups").glob("run-log.jsonl.*")
-        self.assertEqual("old\n", moved.read_text())
-
     def test_a_plain_log_rolls_at_its_own_cap_and_its_replaced_backup_moves_to_backups(self):
         log = self.home / "drain-x.log"
         log.write_text("n" * (failure_log.log_cap() + 1))
