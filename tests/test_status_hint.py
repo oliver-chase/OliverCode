@@ -280,6 +280,11 @@ class HandedBack(unittest.TestCase):
             self.assertEqual("", self.added())
         self.assertEqual(self.line(7), self.added())
 
+    def test_a_chat_prompt_with_no_session_id_shows_an_unshown_item_once(self):
+        self.hand_back(7)
+        self.assertEqual(self.line(7), self.added(session=""))
+        self.assertEqual("", self.added(session=""))
+
     def test_a_title_that_cannot_be_read_still_names_the_story(self):
         (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         self.hand_back(7)

@@ -69,8 +69,8 @@ def audit_trigger_note(data: dict) -> str:
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
-    """(marker, item) for each open owner-queue story no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode chat (#1532)."""
-    if not owner_typed(data):
+    """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
+    if failure_log.headless() or not from_owner(str(data.get("prompt") or "")):
         return []
     marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
