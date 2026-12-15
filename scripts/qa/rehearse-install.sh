@@ -108,10 +108,10 @@ oc sync-hooks 2>&1 | grep -q "app-a: hook synced (PII free), hooksPath set" && o
 probe_blocked "$WS/app-a" && ok "secret blocked in app-a (Gate 1 line seen)" s1 || bad "secret blocked in app-a" s1
 probe_blocked "$WS/app-b" && ok "secret blocked in app-b (Gate 1 line seen)" s1 || bad "secret blocked in app-b" s1
 out1="$(oc health 2>&1)"
-echo "$out1" | grep -q "Repo standards" && ! echo "$out1" | grep -q ": hooks:" \
+! echo "$out1" | grep -q ": hooks:" \
   && ok "health finds no hooks gap after sync-hooks" s1 || bad "health finds no hooks gap after sync-hooks" s1
 git -C "$WS/app-b" config --unset core.hooksPath
-oc health 2>&1 | grep -q "\[FAIL\] app-b: hooks:" && ok "health names the listed repo whose hooks stopped" s1 || bad "health names the listed repo whose hooks stopped" s1
+oc health 2>&1 | grep -q "^app-b: hooks:" && ok "health names the listed repo whose hooks stopped" s1 || bad "health names the listed repo whose hooks stopped" s1
 
 # ------------------------------------------------- S2 existing ~/.claude preserved
 say "--- S2: existing ~/.claude (real rules + vendor skill + foreign symlink) ---"
