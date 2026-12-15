@@ -209,7 +209,14 @@ def temp_folder(base: str) -> tuple[int, int, list[tuple[str, int]]]:
 
 def make_folder() -> str:
     """A run folder made ahead of its run, for a caller that must name it before the command starts, as the fence does (#2933)."""
-    return tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=BASE)
+    for base in [BASE, "/tmp/claude", os.environ.get("TMPDIR")]:
+        if not base:
+            continue
+        try:
+            return tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=base)
+        except (PermissionError, FileNotFoundError, OSError):
+            continue
+    raise OSError("Could not create temp folder")
 
 
 class _Run:
