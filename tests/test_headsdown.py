@@ -223,17 +223,25 @@ class TestHeadsDown(HeadsDownCase):
         cmd_headsdown.adopt_cap(running)  # the run's next look keeps the added repo
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in running["repos"]])
 
-    def test_stop_now_signals_only_the_drains_the_run_recorded(self):
+    def test_stop_now_ends_every_live_drain_and_a_plain_drain_with_no_run_is_marked_to_stop(self):  # #3239
         io = FakeDrains()
         self.assertEqual(0, self.start(io)[0])
-        record = cmd_headsdown.read()
-        record["repos"][0]["pid"] = 1111
-        cmd_headsdown.write(record)
-        foreign = {"pid": 4242, "beat": io.now(), "who": "another drain"}  # another drain holds the second repo
-        failure_log.write_private(run_lock.path("o/b"), json.dumps(foreign))
+        for slug, pid in (("o/a", 1111), ("o/b", 4242)):  # two drains hold the repos, one of them with no run around it
+            failure_log.write_private(run_lock.path(slug), json.dumps({"pid": pid, "beat": io.now(), "who": "drain"}))
         with mock.patch.object(run_lock, "pid_alive", return_value=True), mock.patch.object(cmd_headsdown.os, "kill") as kill:
             self.assertEqual(0, quiet(cmd_headsdown.stop, io, True)[0])
-        self.assertEqual([mock.call(1111, cmd_headsdown.signal.SIGTERM)], kill.call_args_list)
+        self.assertEqual([mock.call(1111, cmd_headsdown.signal.SIGTERM), mock.call(4242, cmd_headsdown.signal.SIGTERM)], kill.call_args_list)
+        self.assertTrue(run_lock.stopping("o/b", 4242))
+
+    def test_stop_with_nothing_running_says_so_and_a_plain_drain_is_marked_to_stop_after_its_work(self):  # #3239
+        io = FakeDrains()
+        failure_log.write_private(run_lock.path("o/a"), json.dumps({"pid": 5555, "beat": io.now(), "who": "drain a"}))
+        with mock.patch.object(run_lock, "pid_alive", return_value=True):
+            self.assertEqual((0, "The run was told to stop. No new story starts, and it ends after the work in progress.\n"),
+                             quiet(cmd_headsdown.stop, io))
+        self.assertTrue(run_lock.stopping("o/a", 5555))
+        run_lock.release("o/a", 5555)
+        self.assertEqual((1, "Nothing is running.\n"), quiet(cmd_headsdown.stop, io))
 
     def test_a_start_on_a_repo_the_live_run_already_holds_is_refused(self):
         io = FakeDrains()

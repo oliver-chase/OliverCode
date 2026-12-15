@@ -250,7 +250,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if ended and not state.get("end_told"):
             state["end_told"] = True
             say(f"No new story starts. {END_REACHED}")
-        return bool(at_cap(state, say) or stops_out(state, say) or ended or state.get("moved") or state.get("gone"))
+        stopped = run_lock.stopping(io.slug, os.getpid())  # `stop` marked this drain's lock
+        if stopped and not state.get("stop_told"):
+            state["stop_told"] = True
+            say("No new story starts. The drain was stopped.")
+        return bool(at_cap(state, say) or stops_out(state, say) or ended or stopped or state.get("moved") or state.get("gone"))
 
     def skip_once(n: int, key, why: str, kind: str = "") -> None:
         """Record why the run did not start story `n`, under `kind` for its run-end row, and say the reason once per drain, keyed so a changed cause, such as new blockers, says it again."""
@@ -753,7 +757,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             # a new run would only meet the usage limit again or start nothing, and a handed run
             # started its own
             restart = (code == 0 and bool(state.get("moved")) and not limited(state)
-                       and not past_end(io, state) and not at_cap(state)
+                       and not past_end(io, state) and not at_cap(state) and not run_lock.stopping(slug, pid)
                        and not state.get("handed"))
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below
         code = 130
@@ -818,7 +822,7 @@ def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spaw
     """Let the drain on the new code take the lock and the free slots now, while this run
     finishes its builders. False while an earlier drain still finishes, since the lock
     counts one finishing drain's builders."""
-    if run_lock.finisher(slug):
+    if run_lock.finisher(slug) or run_lock.stopping(slug, pid):  # a stopped drain hands nothing on
         return False
     run_lock.hand_off(slug, pid, held)
     agent_loop.log_stage(f"run-{repo.name}", repo.name, "handing-off",

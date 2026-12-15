@@ -41,13 +41,13 @@ describe('the strip on the mobile surface', () => {
     expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', '--stop']])
   })
 
-  test('a plain drain building shows figures but no Stop button', async ($, on) => {
+  test('a plain drain building shows figures and Stop too', async ($, on) => {
     const calls = cli(on, { ...WHERE, building: 2, heads_down: false })
     mock.clock(on)
     await $.session.start(SESSION)
     const text = await drawn($)
     expect(text).toContain('2 building')
-    expect(text).not.toContain('Stop')
+    expect(text).toContain('Stop')
   })
 
   test('no run is one line, and an unreadable status says so', async ($, on) => {

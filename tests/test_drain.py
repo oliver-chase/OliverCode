@@ -405,6 +405,15 @@ class DrainCase(Patched):
         self.assertEqual(([1], 1), (list(st["stuck"]), settle.call_count))
         self.assertEqual([2], io.closed)
 
+    def test_a_drain_whose_lock_a_stop_marked_starts_no_story(self):  # #3239
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        io = FakeIo([issue(1), issue(2)])
+        run_lock.acquire(io.slug, "drain r", time.time())
+        run_lock.mark_stopping(io.slug, os.getpid())
+        _, out, _ = self.run_drain(io)
+        self.assertEqual([], io.started)
+        self.assertIn("No new story starts. The drain was stopped.", out)
+
     def test_spend_cap_stops_starting_new_stories(self):  # #2907
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)

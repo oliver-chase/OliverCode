@@ -86,6 +86,31 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
     return ""
 
 
+def live_locks(now: float | None = None, alive=None) -> list[tuple[str, dict]]:
+    """Each live run lock as (slug, record). The slug comes from the file name, whose owner never holds a double underscore."""
+    now = time.time() if now is None else now
+    found = []
+    for file in sorted((gh_budget.home() / "runs").glob("*.json")):
+        rec = saved_state.read(file)
+        if not dead_reason(rec, now, alive):
+            found.append((file.stem.replace("__", "/", 1), rec))
+    return found
+
+
+def mark_stopping(slug: str, pid: int) -> None:
+    """Mark the run holding the lock as stopping: its drain starts no new story and ends after the work in progress."""
+    with _exclusive(slug) as target:
+        rec = saved_state.read(target)
+        if rec.get("pid") == pid:
+            _write(target, {**rec, "stopping": True})
+
+
+def stopping(slug: str, pid: int) -> bool:
+    """True when `mark_stopping` marked the run that holds the lock for `slug` as `pid`."""
+    rec = saved_state.read(path(slug))
+    return rec.get("pid") == pid and bool(rec.get("stopping"))
+
+
 def active(slug: str, now: float | None = None, alive=None) -> dict:
     """The live run's record for a repo, or {} when none holds it. It reads and changes nothing."""
     rec = saved_state.read(path(slug))

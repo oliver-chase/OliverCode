@@ -351,22 +351,20 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
 
 
 def stop(io=None, now: bool = False) -> int:
-    """Tell the run in progress to stop: no new story starts, and the run ends after the work in
-    progress.
-    With `now`, each drain the run started is ended at once, which releases the stories it was
-    building, and no other drain is signaled.
-    shortcut: a drain that restarted on new code has a pid the run never recorded, so it ends with the run's time,
-    upgrade by having the drain write its run into the lock row."""
+    """Tell every drain to stop, a heads down run's or a plain one: no new story starts, and each drain ends after the work in progress.
+    A heads down run's end time is set too. With `now`, each live drain is ended at once, which releases the stories it was building."""
     io = io or Io()
-    if not (record := active(io.now())):
-        print("No heads down run is in progress.")
+    drains = run_lock.live_locks(io.now())
+    if not (record := active(io.now())) and not drains:
+        print("Nothing is running.")
         return 1
-    failure_log.write_private(stop_path(), "")  # before the end time, so the run never reads this stop as its time being reached
-    failure_log.write_private(end_path(), _stamp(io.now()))
-    if now:
-        for repo in record["repos"]:
-            if (pid := repo.get("pid")) and run_lock.pid_alive(pid):
-                os.kill(pid, signal.SIGTERM)  # the drain releases its claims on the way out
+    if record:
+        failure_log.write_private(stop_path(), "")  # before the end time, so the run never reads this stop as its time being reached
+        failure_log.write_private(end_path(), _stamp(io.now()))
+    for slug, rec in drains:
+        run_lock.mark_stopping(slug, rec["pid"])
+        if now:
+            os.kill(rec["pid"], signal.SIGTERM)  # the drain releases its claims on the way out
     print("The run was told to stop. No new story starts, and "
           + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0
