@@ -61,7 +61,6 @@ class CheckRepo(ScratchCheck):
             with self.subTest(rel=rel):
                 self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
                 self.add(rel, text)
-                self.add("tests/test_other.py", "import unittest\norphan = 1\n")
                 result = self.run_check()
                 self.assertEqual(1, result.returncode)
                 self.assertIn(named, result.stdout)
