@@ -88,7 +88,6 @@ class CheckRepo(ScratchCheck):
         self.add("scripts/lib/queued.py", 'gh_budget.enqueue(["gh", "api", "x"])\n')
         self.add("core/hooks/gates/new.sh", 'gh api "repos/$repo"\n')
         self.add("core/hooks/gates/through_door.sh", 'olivercode gh-limit run -- gh api "repos/$repo"\n')
-        self.add("scripts/first_run_check.sh", 'newuser gh api user\n')  # exempt for good
         found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
         self.assertEqual(["core/hooks/gates/new.sh", "scripts/lib/new.py"], [line.split(" ")[0] for line in found])
 

@@ -60,7 +60,6 @@ d6aae544caf411240800d77c4490d0e990c1969f docs/SYSTEM-MAP.md
 1cc7e372721fe28cd2090013f938295d1ab4c183 docs/backlog-config.json
 ffddb16e29fc29cbb15fca6f9619cc74c16fbee2 olivercode.local.example.json
 d8b319d490930d1aef8da036fdf1b9e5069d39c5 scripts/build-hooks.py
-e6cd11e0398b82d7e5c386c4aee0f409267e8e12 scripts/first_run_check.sh
 3d9973ba55b1d58c9ef72d9a6e2edba5b35f5034 scripts/hooks/archived_guard.py
 71596a971894f95b5fac54068391ff25ca8b2e05 scripts/hooks/commit_guard.py
 174000047f06d9b4b879560ca5e00d2e75771281 scripts/hooks/early-stop-guard.py

@@ -86,8 +86,6 @@ def home_files(dir_: str, files: list[str]) -> list[str]:
 GH_LIST = re.compile(r'\[\s*"gh"\s*(?:,|\]\s*\+)')
 GH_NOT_A_CALL = ("enqueue(", "sends_a_write(", "record_if_write(")
 GH_SHELL = re.compile(r"(?:^|[\s($`|&;])gh\s+(?:api|pr|issue|auth|repo|project|run|release|search|--version)\b")
-# It runs gh as a new user in a new HOME to test the real tool, so it stays.
-DIRECT_GH_EXEMPT = {"scripts/first_run_check.sh"}
 
 
 def _runs_gh(rel: str, text: str) -> bool:
@@ -107,7 +105,7 @@ def direct_gh_calls(dir_: str, files: list[str]) -> list[str]:
     direct = set()
     for rel in files:
         name = rel.rsplit("/", 1)[-1]
-        if not rel.endswith((".py", ".sh")) or rel in DIRECT_GH_EXEMPT or rel.startswith("tests/") or name.startswith("test_") or name == "gh_budget.py":
+        if not rel.endswith((".py", ".sh")) or rel.startswith("tests/") or name.startswith("test_") or name == "gh_budget.py":
             continue
         if _runs_gh(rel, (Path(dir_) / rel).read_text(encoding="utf-8", errors="replace")):
             direct.add(rel)
