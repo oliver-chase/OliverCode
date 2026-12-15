@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -120,22 +121,38 @@ def failing(run, ids):
     return {i for i in ids if any(i == f or i.startswith(f + ".") for f in failed)}
 
 
-def run_tests(scratch, root, test_file, names):
+def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
     """The finished unittest run of `names` in the scratch copy's folder for test_file, or None when it hangs."""
     try:
-        return subprocess.run([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                              capture_output=True, text=True, timeout=BREAK_SECONDS)
+        proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=os.setsid)
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:
+        pgid = os.getpgid(proc.pid)
+        try:
+            os.killpg(pgid, 15)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(pgid, 9)
+                proc.wait()
+        except (ProcessLookupError, OSError):
+            pass
         return None
 
 
 def unbroken(scratch, root, test_file, ids):
-    """The ids that fail in the unbroken scratch copy, which the screen keeps without judging."""
+    """The (ids that fail in the unbroken scratch copy, duration in seconds). Keeps all ids if it hangs."""
+    start = time.time()
     run = run_tests(scratch, root, test_file, [Path(test_file).stem])
-    return set(ids) if run is None else failing(run, ids)  # shortcut: a file that hangs unbroken keeps every test, upgrade when a real file hangs
+    duration = time.time() - start
+    if run is None:
+        return set(ids), duration  # shortcut: a file that hangs unbroken keeps every test, upgrade when a real file hangs
+    return failing(run, ids), duration
 
 
-def run_break(scratch, root, test_file, cut, ids):
+def run_break(scratch, root, test_file, cut, ids, timeout=BREAK_SECONDS):
     """The ids of the tests that fail while the function `cut` is emptied in the scratch copy."""
     path, first, last, indent = cut
     target = Path(scratch, Path(path).relative_to(root))
@@ -143,7 +160,7 @@ def run_break(scratch, root, test_file, cut, ids):
     lines = original.splitlines(keepends=True)
     target.write_text("".join(lines[:first - 1]) + " " * indent + 'raise RuntimeError("overlap break")\n' + "".join(lines[last:]))
     try:
-        run = run_tests(scratch, root, test_file, ids)
+        run = run_tests(scratch, root, test_file, ids, timeout=timeout)
     finally:
         target.write_text(original)
     if run is None:
@@ -151,7 +168,7 @@ def run_break(scratch, root, test_file, cut, ids):
     return failing(run, ids)
 
 
-def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks_to_run, every, results_lock, results_file):
+def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks_to_run, every, results_lock, results_file, timeout):
     """Worker function to run breaks in parallel. Returns list of (cut, hit_ids) tuples."""
     worker_scratch = scratch_base / f"w{worker_id}"
     worker_scratch.mkdir(parents=True, exist_ok=True)
@@ -165,7 +182,7 @@ def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks
     results_local = []
     for cut in breaks_to_run:
         ids = [i for i, seen in every.items() if any(f == cut[0] and cut[1] <= n <= cut[2] for f, n in seen)]
-        hit = sorted(run_break(str(worker_scratch), root, path, cut, ids))
+        hit = sorted(run_break(str(worker_scratch), root, path, cut, ids, timeout=timeout))
         results_local.append((cut, hit))
         with results_lock:
             with open(results_file, "a") as out:
@@ -208,10 +225,13 @@ def screen(path):
             shutil.copy2(Path(root, f), scratch / f)
 
         seen_ids = [i for i in reached if reached[i]]
-        broken = unbroken(scratch, root, path, seen_ids)
+        broken, unbroken_time = unbroken(scratch, root, path, seen_ids)
+        break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
         every = {i: reached[i] for i in seen_ids if i not in broken}
 
-        all_breaks = sorted(breaks(set().union(*every.values())))
+        candidate_every = {i: lines for i, lines in every.items() if any(lines <= every[o] for o in every if o != i)}
+        breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
+        all_breaks = sorted(breaks(breaks_to_cover))
         breaks_to_run = [cut for cut in all_breaks if cut not in done]
 
         results_lock = threading.Lock()
@@ -222,7 +242,7 @@ def screen(path):
                 end = (worker_id + 1) * len(breaks_to_run) // available_cores
                 work = breaks_to_run[start:end]
                 if work:
-                    future = executor.submit(_run_break_worker, worker_id, scratch, root, path, files_to_copy, work, every, results_lock, str(results))
+                    future = executor.submit(_run_break_worker, worker_id, scratch, root, path, files_to_copy, work, every, results_lock, str(results), break_timeout)
                     futures[future] = worker_id
 
             for future in concurrent.futures.as_completed(futures):

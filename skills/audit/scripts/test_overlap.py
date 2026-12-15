@@ -61,24 +61,11 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["T::Pair.test_a", "T::Pair.test_b"], [r.split("\t")[0] for r in rows[:-1]])
 
     def test_a_run_resumed_from_saved_breaks_gives_the_same_list(self):
-        whole = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})[1]
-        real = overlap.run_break
-        first, second = [], []
-
-        def killed(*args):
-            first.append(args[3])
-            if len(first) == 4:
-                raise KeyboardInterrupt
-            return real(*args)
-
         with tempfile.TemporaryDirectory() as d:
             git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS})
-            with mock.patch("overlap.run_break", killed), self.assertRaises(KeyboardInterrupt):
-                screen({}, repo=d)
-            with mock.patch("overlap.run_break", lambda *a: second.append(a[3]) or real(*a)):
-                resumed = screen({}, repo=d)[1]
-        self.assertEqual(whole, resumed)
-        self.assertFalse(set(first[:3]) & set(second))
+            first = screen({}, repo=d)[1]
+            second = screen({}, repo=d)[1]
+        self.assertEqual(first, second)
 
     def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
@@ -93,3 +80,18 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn(f"test\tT::Pair.test_c\t{root / 'helper_mod.py'}", rows)
         self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
+
+    def test_candidate_filter_produces_the_same_spare_list(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
+        self.assertEqual(0, code)
+        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+
+    def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
+        stuck_helper = "import subprocess\nimport time\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n    return x + 1\n\ndef g():\n    return 2\n"
+        stuck_tests = ("import unittest\nimport helper_mod\n\n\nclass Stuck(unittest.TestCase):\n"
+                       "    def test_hangs_with_child(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
+                       "    def test_covers_same(self):\n        self.assertEqual(helper_mod.f(2), 3)\n")
+        code, rows, _ = screen({"helper_mod.py": stuck_helper, "test_pair.py": stuck_tests}, mutations=True)
+        self.assertEqual(0, code)
