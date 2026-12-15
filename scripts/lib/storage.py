@@ -31,8 +31,8 @@ LOG_SECONDS = 14 * 86400  # a land log or a backup is unchanged this long before
 BASE_SECONDS = 3 * 86400  # and a base worktree this long
 # land-REPO-STORY.log, and landSTORY.log. Its .lock goes with it unless a land holds it.
 LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
-# the other files lands and drains leave in the land folder: locks, handovers and lead outputs
-LAND_LEFT = re.compile(r"land(-.+-)?\d+\.lock|(handover|lead|out|rerun)[\w-]*\.(md|out|txt)")
+# the other files lands and drains leave in the land folder: locks and outputs
+LAND_LEFT = re.compile(r"land(-.+-)?\d+\.lock|(out|rerun)[\w-]*\.(md|out|txt)")
 # `name.<stamp>` in the backups folder is one copy of the file `name`
 ROLLED = re.compile(r"(.+?\.(?:log|json|jsonl))\.\d[\d-]*\D*")
 CUT_BACKUP = re.compile(r".+\.\d{15,}")  # the lines a log cut, named by failure_log.cut with nanoseconds: each holds lines no other copy has
@@ -228,7 +228,7 @@ def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> l
     def drop(p: Path) -> None:  # a lock a land holds stays
         _free_lock(p, remove=True) if p.suffix == ".lock" else p.unlink()
 
-    found += sweep(fix, [land], "old land lock, handover or lead file(s)", left, drop, step, size)
+    found += sweep(fix, [land], "old land lock or output file(s)", left, drop, step, size)
     home, kept = land.parent, local_config.setting("rescuedDays")
     old = {}
     for key, saved in saved_state.FILES.items():

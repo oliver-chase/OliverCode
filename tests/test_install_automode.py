@@ -19,7 +19,7 @@ class TestAutoModeSettings(unittest.TestCase):
         self.path = self.dir / "settings.json"
 
     def test_owner_run_writes_rules_beside_existing_keys_and_backs_up(self):
-        before = {"theme": "dark", "autoMode": {"allow": ["$defaults", "mine", *cs.RETIRED_AUTOMODE]}}
+        before = {"theme": "dark", "autoMode": {"allow": ["$defaults", "mine"]}}
         self.path.write_text(json.dumps(before))
         self.path.chmod(0o600)
         old_umask = os.umask(0o022)
@@ -30,7 +30,7 @@ class TestAutoModeSettings(unittest.TestCase):
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)  # the backup keeps the private mode (#1859)
         now = json.loads(self.path.read_text())
         self.assertEqual(now["theme"], "dark")
-        self.assertEqual(now["autoMode"]["allow"], ["$defaults", "mine"])  # the retired session strings come out (#2463)
+        self.assertEqual(now["autoMode"]["allow"], ["$defaults", "mine"])
         for key, rules in cs.AUTOMODE.items():
             for rule in rules:
                 self.assertIn(rule, now["autoMode"][key])

@@ -67,7 +67,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 Beside its other repairs, `olivercode maintain --fix` handles what OliverCode's runs leave on the disk. Without `--fix` it names what it could remove, with the count and size, and removes none. An entry a process holds open or works in stays, as does a link, and when that check fails nothing is removed and the report says why.
 
 - **Removed: land logs.** `land-REPO-STORY.log` and `landSTORY.log` in the `land` folder of the OliverCode home, unchanged for 14 days. A story comment can name a log that is gone. A removed log's `.lock` file goes with it unless a land holds it. Other names stay
-- **Removed: land leftovers.** Land lock files, handover files and lead outputs in that folder, unchanged for 14 days. A lock a land holds stays
+- **Removed: land leftovers.** Land lock files and outputs in that folder, unchanged for 14 days. A lock a land holds stays
 - **Removed: backups.** In `backups` of the OliverCode home, a copy that a newer copy of the same file replaces, and any copy unchanged for 14 days. Rolled run logs are left, and so is each backup of a cut failure log, which holds lines no other copy has, until it is 14 days old
 - **Removed: closed owner questions.** The owner queue is rewritten with one line per question, without those closed over 30 days ago
 - **Removed: base worktrees.** A detached `REPO-base-` worktree in `_worktrees.noindex`, on a commit an origin branch holds and unchanged for 3 days, which git removes without force. One with any change, untracked file or local file, such as an env file, stays and is listed

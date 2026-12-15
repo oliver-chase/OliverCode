@@ -143,7 +143,8 @@ class LongChat(unittest.TestCase):
 
     def test_handoff_note_answers_a_request_for_a_handoff_and_nothing_else_in_a_young_chat(self):
         self.write(0, 1)
-        for prompt, asked in (("write me a handoff", True), ("hand-off please", True), ("fix the parser", False)):
+        for prompt, asked in (("write me a handoff", True), ("hand-off please", True),
+                              ("there are no remnants of the handoff, right?", False),("fix the parser", False)):
             data = {"prompt": prompt, "session_id": "s3", "transcript_path": str(self.transcript)}
             self.assertEqual(asked, "Copy this, run /clear, then paste it" in hint.handoff_note(data, self.now), prompt)
 

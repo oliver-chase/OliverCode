@@ -51,14 +51,6 @@ ALLOW = (
     "Bash(olivercode clean*)",
     "Bash(git worktree prune*)",
 )
-# Rules an earlier install added for a session handoff that #1778 and #1944 removed. Install takes them out of an older file (#2463).
-RETIRED_ALLOW = (
-    "mcp__ccd_session__start_session",
-    "mcp__ccd_session__dismiss_task",
-    "mcp__ccd_session_mgmt__stop_session",
-    "mcp__ccd_session_mgmt__send_message",
-    "mcp__ccd_session_mgmt__detach_session",
-)
 
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
@@ -86,15 +78,6 @@ AUTOMODE = {  # names the checkout they were written for (#719)
         "run on the exact tree being pushed.",
     ),
 }
-# The two autoMode "allow" strings an earlier install wrote for the retired session handoff (#2463). The owner's terminal
-# install takes them out of an older file.
-RETIRED_AUTOMODE = (
-    "Starting, messaging, titling, pinning, detaching or stopping Claude Code desktop sessions "
-    "(mcp__ccd_session__start_session, mcp__ccd_session_mgmt__*) to run a builder for a backlog story, "
-    "when the prompt names that story",
-    "Listing Claude Code desktop sessions (mcp__ccd_session_mgmt__list_sessions) to find the session that runs "
-    "a story's builder",
-)
 
 
 DEFAULTS = "$defaults"
@@ -208,7 +191,7 @@ def _write(settings_path: Path, settings: dict) -> None:
 
 def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True, auto_memory: bool = False) -> dict:
     """Return settings with OliverCode's hooks current and every other key and hook unchanged.
-    `allow_rules` False adds no ALLOW entry (the owner's no, #1704). Retired allow rules (RETIRED_ALLOW) are removed from the owner's list.
+    `allow_rules` False adds no ALLOW entry (the owner's no, #1704).
     `auto_memory` adds AUTO_MEMORY false when the checkout keeps its memory and the settings name no value for it (#1686).
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
@@ -225,8 +208,6 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
     perms = out.get("permissions", {})
     if not isinstance(perms, dict) or not isinstance(perms.get("allow", []), list):
         raise ValueError('"permissions.allow" is not a list')
-    if "allow" in perms:
-        out["permissions"]["allow"] = [a for a in perms["allow"] if a not in RETIRED_ALLOW]
     if allow_rules:  # a no to the rules writes no permissions block at all (#2266)
         allow = out.setdefault("permissions", {}).setdefault("allow", [])
         allow.extend(a for a in ALLOW if a not in allow)
@@ -394,15 +375,11 @@ def install_automode(settings_path: Path) -> tuple[str, Path | None]:
     am = current.get("autoMode", {})
     if not isinstance(am, dict) or any(not isinstance(am.get(k, []), list) for k in AUTOMODE):
         raise ValueError('"autoMode" is not an object of lists')
-    retired = any(e in RETIRED_AUTOMODE for lst in am.values() if isinstance(lst, list) for e in lst)
-    if not automode_missing(current) and not retired:
+    if not automode_missing(current):
         return "already", None
     backup = _backup_settings(settings_path)
     out = json.loads(json.dumps(current))
     am = out.setdefault("autoMode", {})
-    for key in am:  # the retired session-handoff strings come out of every list (#2463)
-        if isinstance(am[key], list):
-            am[key] = [e for e in am[key] if e not in RETIRED_AUTOMODE]
     for key, rules in AUTOMODE.items():
         lst = am.setdefault(key, [DEFAULTS])
         gone = _stale_rules(rules, lst)

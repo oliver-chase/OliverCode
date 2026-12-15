@@ -487,12 +487,11 @@ class Retention(Case):
                 problems = self.retain(True)
                 self.assertTrue(any("not a folder of the repo" in p.text for p in problems))
 
-    def test_old_locks_and_handover_files_in_land_are_removed(self):
-        left = [self.file(self.land / "land-shop-1.lock", "x"), self.file(self.land / "handover-123.md", "data"),
-                self.file(self.land / "lead-out-1.txt", "output")]
+    def test_old_locks_and_outputs_in_land_are_removed(self):
+        left = [self.file(self.land / "land-shop-1.lock", "x"), self.file(self.land / "out-1.txt", "output")]
         self.later(15)
         problems = storage.prune(True, self.land, self.tmp / "trees")
-        self.assertTrue(any("lock, handover or lead" in p.text for p in problems))
+        self.assertTrue(any("lock or output" in p.text for p in problems))
         self.assertFalse(any(p.exists() for p in left))
 
 
