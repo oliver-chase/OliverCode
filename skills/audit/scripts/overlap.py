@@ -7,7 +7,8 @@ Usage:
 Each test runs alone under sys.settrace to find the functions of non-test files in the module's git repo it reaches.
 Each such function is then emptied in a scratch copy and the tests that reach it run against it. A test that
 catches no break, errors before any break, or is named for lost work, a secret or spend is kept. Breaks run only
-while load_guard.py allows mutations. Above a tenth of the file erroring it reports no result (exit 1).
+while load_guard.py allows mutations. Each file's tests first run once unbroken in the scratch copy, and a test that fails there is kept and catches no break.
+Above a tenth of the file erroring it reports no result (exit 1).
 It edits nothing in the repo and exits 0 on a finished run.
 """
 
@@ -109,6 +110,29 @@ def breaks(seen):
     return found
 
 
+def failing(run, ids):
+    """The ids that fail or error in a finished unittest run, every one when the module no longer loads."""
+    failed = set(re.findall(r"^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", run.stderr, re.M))
+    if run.returncode and not failed:
+        return set(ids)
+    return {i for i in ids if any(i == f or i.startswith(f + ".") for f in failed)}
+
+
+def run_tests(scratch, root, test_file, names):
+    """The finished unittest run of `names` in the scratch copy's folder for test_file, or None when it hangs."""
+    try:
+        return subprocess.run([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
+                              capture_output=True, text=True, timeout=BREAK_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def unbroken(scratch, root, test_file, ids):
+    """The ids that fail in the unbroken scratch copy, which the screen keeps without judging."""
+    run = run_tests(scratch, root, test_file, [Path(test_file).stem])
+    return set(ids) if run is None else failing(run, ids)  # shortcut: a file that hangs unbroken keeps every test, upgrade when a real file hangs
+
+
 def run_break(scratch, root, test_file, cut, ids):
     """The ids of the tests that fail while the function `cut` is emptied in the scratch copy."""
     path, first, last, indent = cut
@@ -117,16 +141,12 @@ def run_break(scratch, root, test_file, cut, ids):
     lines = original.splitlines(keepends=True)
     target.write_text("".join(lines[:first - 1]) + " " * indent + 'raise RuntimeError("overlap break")\n' + "".join(lines[last:]))
     try:
-        run = subprocess.run([sys.executable, "-m", "unittest", *ids], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                             capture_output=True, text=True, timeout=BREAK_SECONDS)
-    except subprocess.TimeoutExpired:
-        return set()  # shortcut: a break that hangs counts as caught by none, upgrade when hangs show up in real runs
+        run = run_tests(scratch, root, test_file, ids)
     finally:
         target.write_text(original)
-    failed = set(re.findall(r"^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", run.stderr, re.M))
-    if run.returncode and not failed:
-        return set(ids)  # the module no longer loads, so every test caught it
-    return {i for i in ids if any(i == f or i.startswith(f + ".") for f in failed)}
+    if run is None:
+        return set()  # shortcut: a break that hangs counts as caught by none, upgrade when hangs show up in real runs
+    return failing(run, ids)
 
 
 def screen(path):
@@ -154,7 +174,9 @@ def screen(path):
             if Path(root, f).is_file():  # copied afresh, since a kill mid-break leaves one function emptied
                 (scratch / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(Path(root, f), scratch / f)
-        every = {i: seen for i, seen in reached.items() if seen}
+        seen_ids = [i for i in reached if reached[i]]
+        broken = unbroken(scratch, root, path, seen_ids)  # a test that fails unbroken is kept and catches no break
+        every = {i: reached[i] for i in seen_ids if i not in broken}
         for cut in sorted(breaks(set().union(*every.values()))):
             if cut not in done:
                 ids = [i for i, seen in every.items() if any(f == cut[0] and cut[1] <= n <= cut[2] for f, n in seen)]
@@ -181,7 +203,7 @@ def screen(path):
     lines = sum(sizes.values())
     after = lines - sum(sizes[i] for i in spare)
     rows.append(f"tests {len(tests)} to {len(tests) - len(spare)}, test lines {lines} to {after}, {100 * (lines - after) // max(lines, 1)}% removed; "
-                f"{len(errored)} erroring tests kept")
+                f"{len(errored)} erroring tests kept, {len(broken)} failing unbroken")
     return rows, None
 
 

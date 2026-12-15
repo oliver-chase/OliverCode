@@ -23,14 +23,19 @@ TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):
          + "".join(f"\n    def test_k{n}(self):\n        self.assertEqual(helper_mod.k{n}(), {n})\n" for n in range(7)))
 
 
+def git_repo(d, files):
+    """Writes files into the folder d and stages them in a new git repo there."""
+    for name, text in files.items():
+        (Path(d) / name).write_text(text)
+    subprocess.run(["git", "init", "-q", d], check=True)
+    subprocess.run(["git", "-C", d, "add", "."], check=True)
+
+
 def screen(files, args=("overlap",), mutations=True, repo=None):
     with tempfile.TemporaryDirectory() as d:
         root = Path(repo or d).resolve()
         if not repo:
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
-            for name, text in files.items():
-                (root / name).write_text(text)
-            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            git_repo(root, files)
         path = str(root / "test_pair.py")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(sys.modules), mock.patch.object(sys, "path", list(sys.path)), mock.patch("overlap.advice", return_value=(1, mutations)):
@@ -45,7 +50,15 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
                           "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept"], rows)
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+
+    def test_a_test_that_fails_in_the_unbroken_copy_is_kept_and_catches_no_break(self):
+        needs_file = "\n    def test_reads_a_file_git_does_not_track(self):\n        import pathlib\n        pathlib.Path(__file__).with_name('data.txt').read_text()\n        self.assertEqual(helper_mod.f(1), 2)\n"
+        with tempfile.TemporaryDirectory() as d:
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS + needs_file})
+            Path(d, "data.txt").write_text("x")  # written after git add, so the scratch copy lacks it
+            _, rows, _ = screen({}, repo=d)
+        self.assertEqual(["T::Pair.test_a", "T::Pair.test_b"], [r.split("\t")[0] for r in rows[:-1]])
 
     def test_a_run_resumed_from_saved_breaks_gives_the_same_list(self):
         whole = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})[1]
@@ -59,11 +72,7 @@ class ScreenTest(unittest.TestCase):
             return real(*args)
 
         with tempfile.TemporaryDirectory() as d:
-            repo = Path(d)
-            subprocess.run(["git", "init", "-q", d], check=True)
-            for name, text in {"helper_mod.py": HELPER, "test_pair.py": TESTS}.items():
-                (repo / name).write_text(text)
-            subprocess.run(["git", "-C", d, "add", "."], check=True)
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS})
             with mock.patch("overlap.run_break", killed), self.assertRaises(KeyboardInterrupt):
                 screen({}, repo=d)
             with mock.patch("overlap.run_break", lambda *a: second.append(a[3]) or real(*a)):
