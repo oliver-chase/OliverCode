@@ -466,8 +466,7 @@ def drain_running(io, repo: dict, process, before: list[dict]) -> bool:
     last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i]["stage"] == "run-end" and rows[i] not in before), None)
     if last is None or not cmd_status._restarting(rows[:last + 1]):
         return False
-    # shortcut: any drain process counts as the new one before it takes the lock, as in `watch`; match this repo's process if another drain ever holds a run open.
-    return bool(run_lock.active(repo["slug"], io.now())) or io.runner_alive()
+    return bool(run_lock.active(repo["slug"], io.now())) or io.runner_alive(repo["name"])
 
 
 def start_drain(io, repo: dict, flags: tuple = ()):

@@ -37,12 +37,13 @@ def claims(now: float, slug: str = "") -> dict:
             and (not slug or key.rsplit("#", 1)[0] == slug)}
 
 
-def runner_alive() -> bool:
-    """True when a drain process runs on this machine, read from the process table. No model call."""
+def runner_alive(repo: str = "") -> bool:
+    """True when a drain process runs on this machine, read from the process table: REPO's drain when named (its name or a path ending in it), else any. No model call."""
+    # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself.
+    # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain
+    pattern = f"(^|/)olivercode drain (\\S*/)?{re.escape(repo)}( |$)" if repo else "(^|/)olivercode (drain)( |$)"
     try:
-        # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself.
-        # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain
-        return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain)( |$)"], capture_output=True).returncode == 0
+        return subprocess.run(["pgrep", "-fa", pattern], capture_output=True).returncode == 0
     except OSError:
         return False
 
@@ -228,10 +229,9 @@ def _restarting(rows: list[dict]) -> bool:
     return [r["stage"] for r in rows[-2:]] == ["restarting", "run-end"]
 
 
-def _drain_holds(rows: list[dict], alive) -> bool:
-    """True while a drain holds the repo: its run lock, or a drain process between a restart's two runs."""
-    # shortcut: between a restart's two runs any drain process counts as alive, so match this repo's process if another repo's drain ever holds a watch open.
-    return alive() or (_restarting(rows) and runner_alive())
+def _drain_holds(repo: str, rows: list[dict], alive) -> bool:
+    """True while a drain holds REPO: its run lock, or its drain process between a restart's two runs."""
+    return alive() or (_restarting(rows) and runner_alive(repo))
 
 
 def run_rows(log: list[dict], repo: str) -> list[dict]:
@@ -299,7 +299,7 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
         rows = run_rows(log, repo)
         if rows and rows[-1]["stage"] == "run-end" and ends(log)[-1:] != before and not _restarting(rows):
             break
-        idle = 0 if _drain_holds(rows, alive) else idle + 1
+        idle = 0 if _drain_holds(repo, rows, alive) else idle + 1
         sleep(2)
     out(exit_line(repo, run_rows(run_log(), repo)))
     return 0
@@ -349,7 +349,7 @@ def day_spend(today: list[dict], stamp: float) -> str:
 
 def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[dict]:
     """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}. `state` is
-    building, waiting (for a free builder), stuck (nothing landed for STALL_MINUTES) or died, which stays until a new run starts for the repo. `left` comes
+    building, stopping (told to stop, ends after its work in progress), waiting (for a free builder), stuck (nothing landed for STALL_MINUTES) or died, which stays until a new run starts for the repo. `left` comes
     from the repo's last queue row, so it reads no board."""
     # shortcut: how long a run waits for a builder is counted from its last log row, since the lock holds no time for it, upgrade when it records one.
     named = {r["slug"]: r for r in heads.get("repos", [])}
@@ -365,6 +365,8 @@ def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[
         state, detail = "building", ""
         if why:
             state, detail = "died", f"at {clock(float(rec.get('beat', since)), stamp)}"
+        elif rec.get("stopping"):
+            state, detail = "stopping", "after its work in progress"
         elif rec.get("waiting"):
             state, detail = "waiting", f"for a free builder, {int((stamp - idle) // 60)} min"
         elif (stamp - quiet) / 60 > STALL_MINUTES:

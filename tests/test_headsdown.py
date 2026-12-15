@@ -92,6 +92,15 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(["a", "a", "a"], io.started())  # once more after the chain, since it landed, and once more when that drain lands nothing
         self.assertEqual(3, record["repos"][0]["landed"])
 
+    def test_a_restarted_drain_reads_as_ended_while_another_repos_drain_is_alive(self):
+        agent_loop.log_stage("run-a", "a", "restarting")
+        run_end("a", landed=1)
+        repo = {"name": "a", "slug": "o/a"}
+        seen = lambda mine: type("Io", (), {"now": lambda self: 0.0, "runner_alive": lambda self, name="": mine == name})()
+        done = mock.Mock(poll=lambda: 0)
+        self.assertFalse(cmd_headsdown.drain_running(seen("b"), repo, done, []))  # only repo b's drain lives
+        self.assertTrue(cmd_headsdown.drain_running(seen("a"), repo, done, []))
+
     def test_a_landed_engine_change_restarts_the_run_once_on_its_record_and_no_change_does_not(self):  # #3110
         revision = {"engine.py": 1}  # what loaded_code reads: the run loaded engine.py at revision 1
         with mock.patch.object(cmd_headsdown, "loaded_code", lambda: dict(revision)):

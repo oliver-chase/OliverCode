@@ -78,7 +78,7 @@ class FakeDrains(cmd_headsdown.Io):
             self.runs.append((argv, kwargs))
         return process
 
-    def runner_alive(self):
+    def runner_alive(self, repo=""):
         return self.successor
 
     def settle(self, record, repo, may_review):

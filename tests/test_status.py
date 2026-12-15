@@ -72,6 +72,15 @@ class TestRunnerAlive(unittest.TestCase):
             with self.subTest(name), mock.patch.object(cmd_status.subprocess, "run", **kwargs):
                 self.assertFalse(cmd_status.runner_alive())
 
+    def test_a_named_repo_matches_only_its_own_drain_by_name_or_path(self):
+        with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            cmd_status.runner_alive("app")
+        pattern = run.call_args.args[0][2]
+        for line, mine in (("python3 /x/olivercode drain app --foreground", True), ("/x/olivercode drain /r/app", True),
+                           ("/x/olivercode drain app2", False), ("/x/olivercode drain OliverCode", False)):
+            with self.subTest(line=line):
+                self.assertEqual(mine, bool(re.search(pattern, line)))
+
 
 class TestWindowSplit(unittest.TestCase):
     def test_a_session_in_a_story_worktree_in_either_folder_counts_for_its_repo(self):  # #2423
@@ -177,6 +186,10 @@ class TestWhere(unittest.TestCase):
                          tuple(waiting[k] for k in ("state", "detail", "landed", "left", "heads_down")))
         self.assertEqual(("died", 0, 2), (died["state"], died["landed"], died["left"]))
         self.assertRegex(died["detail"], r"^at \d+:\d\d [ap]\.m\. \S+$|^at 2026-")
+        locks = [("o/a", {"pid": 1, "since": now - 7200, "waiting": True, "stopping": True}, "")]
+        with mock.patch.object(cmd_status.run_lock, "locks", return_value=locks):
+            [stopping] = cmd_status.run_entries(now, [], {}, {})
+        self.assertEqual(("stopping", "after its work in progress"), (stopping["state"], stopping["detail"]))
 
     def test_a_days_spend_never_goes_down_when_rows_roll_away(self):  # #3240
         row = {"story": "story-1", "round": 1, "cost_usd": 2.0, "input": 10, "output": 0, "cache_read": 0, "cache_write": 0, "slug": "o/r"}

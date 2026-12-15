@@ -2,7 +2,7 @@
 export type Run = {
   repo: string
   slug: string
-  state: 'building' | 'waiting' | 'stuck' | 'died'
+  state: 'building' | 'stopping' | 'waiting' | 'stuck' | 'died'
   /** What a waiting run waits for, why a run is stuck, or when a run died. */
   detail: string
   /** The stories in work, each with its stage. */
