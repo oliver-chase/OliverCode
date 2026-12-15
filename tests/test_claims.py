@@ -52,7 +52,7 @@ class SharedState(StateCase):
 
     def test_an_unreadable_claims_file_is_set_aside_not_read_as_no_claims(self):
         (self.home / "dispatch-claims.json").write_text('{"o/r#1": {"agent": "a"')
-        self.assertEqual({}, gh_budget.read_claims())
+        self.assertEqual({}, claims.read_claims())
         (saved,) = (self.home / "backups").glob("dispatch-claims.json.bad-*")
         self.assertEqual('{"o/r#1": {"agent": "a"', saved.read_text())
 

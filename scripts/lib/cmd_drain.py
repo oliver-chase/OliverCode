@@ -18,7 +18,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
 from lib import gh_budget, intake, limits, run_lock, run_scope, spend_record, storage
 from lib.drain_io import NO_AREA, REFUSED, START_GAP, Io, resolve_repo, skip_reason
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
@@ -598,7 +598,7 @@ def local_claims(slug: str) -> list[int]:
     behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
     only ages out."""
     prefix = f"{slug}#"
-    return sorted(int(key[len(prefix):]) for key, mine in gh_budget.read_claims().items()
+    return sorted(int(key[len(prefix):]) for key, mine in claims.read_claims().items()
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 

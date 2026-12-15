@@ -17,7 +17,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, figures, gh_budget, intake, local_config, open_issues, owner_queue, run_lock, saved_state
+from lib import agent_loop, cmd_owner, failure_log, figures, intake, local_config, open_issues, owner_queue, run_lock, saved_state
+from lib.claims import read_claims
 from lib.local_config import OC_ROOT
 from lib.status_rows import CLEAN_STOPS, kept_file_lines, kept_rows, safe, story_rows, tag_repos
 
@@ -30,7 +31,7 @@ STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-
 def claims(now: float, slug: str = "") -> dict:
     """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time, of SLUG's repo or of every repo
     with no slug."""
-    held = gh_budget.read_claims()
+    held = read_claims()
     limit = log_action.CLAIM_HOURS * 3600
     return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit
             and (not slug or key.rsplit("#", 1)[0] == slug)}

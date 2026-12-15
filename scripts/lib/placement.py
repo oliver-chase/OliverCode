@@ -337,9 +337,10 @@ def held_reason(wt: Worktree) -> str:
 
 def _claimed(number: str) -> bool:
     """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by cmd_dispatch."""
-    from log_action import CLAIM_HOURS  # noqa: PLC0415 -- log_action reaches this module at import, so a top import is circular
+    from lib import claims  # noqa: PLC0415 -- claims loads log_action, which reaches this module at import, so a top import is circular
+    from log_action import CLAIM_HOURS  # noqa: PLC0415
     now = time.time()
-    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in gh_budget.read_claims().items())
+    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in claims.read_claims().items())
 
 
 def runs_olivercode(path: Path) -> bool:

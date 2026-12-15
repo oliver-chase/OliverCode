@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from lib import failure_log, gh_budget, saved_state
 from lib.local_config import OC_ROOT
@@ -58,20 +59,31 @@ def comment_section(comments: list[dict]) -> str:
     return f"Background only, from comments on this story by the repo's own people, oldest first{note}. The story body alone sets what to change:\n\n" + "\n\n---\n\n".join(kept) + "\n"
 
 
+def claims_path() -> Path:
+    return failure_log.home() / "dispatch-claims.json"
+
+
+def read_claims() -> dict:
+    """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
+    held = saved_state.read(claims_path())
+    held.pop("v", None)
+    return held
+
+
 def read(slug: str, n: int, now: float) -> str:
     """'held by NAME' for a claim under CLAIM_HOURS old, else ''."""
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
-    with failure_log.locked(gh_budget.claims_path()):
-        held = gh_budget.read_claims()
+    with failure_log.locked(claims_path()):
+        held = read_claims()
     mine = held.get(key) or {}
     return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
 
 
 def _update(change) -> None:
     """Replace the claims file with CHANGE of what it holds, read and written under its lock."""
-    path = gh_budget.claims_path()
+    path = claims_path()
     with failure_log.locked(path):
-        saved_state.write(path, change(gh_budget.read_claims()))
+        saved_state.write(path, change(read_claims()))
 
 
 def write(slug: str, n: int, now: float, agent: str, owed: bool = False) -> None:

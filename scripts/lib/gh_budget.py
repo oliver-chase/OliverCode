@@ -69,17 +69,6 @@ LIMIT_TEXT = re.compile(
     re.IGNORECASE)
 
 
-def claims_path() -> Path:
-    return home() / "dispatch-claims.json"
-
-
-def read_claims() -> dict:
-    """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
-    claims = saved_state.read(claims_path())
-    claims.pop("v", None)
-    return claims
-
-
 def saved_list(path: Path, key: str) -> list:
     """The list a window file or board copy holds under KEY. A file from before the version is a bare list and reads as it is."""
     try:
