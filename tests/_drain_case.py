@@ -194,6 +194,7 @@ class DrainStubs(unittest.TestCase):
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         self.notify = mock.patch.object(drain_io, "notify").start()
         mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)).start()  # #2579: as in Patched
+        mock.patch("lib.health_machine.memory_report", return_value=([], [])).start()  # #3247: a machine due for a restart must not hold the drain
         self.addCleanup(mock.patch.stopall)
 
     def rows(self):
