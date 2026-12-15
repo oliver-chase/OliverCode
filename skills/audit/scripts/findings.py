@@ -2,11 +2,11 @@
 """The findings ledger of a chunked audit: every chunk writes here, and one coordinator files and reports.
 
 Usage:
-    findings.py LEDGER start --target T --coordinator S --chunks a,b,c
+    findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole, skills, docs, ...
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER step --session S --step map|read|file|report   # record a step; report --full records report itself
+    findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
@@ -22,7 +22,8 @@ LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit"
 coordinator named at start runs verdict, file, verdicts, stories and report, and a finding is added at any
 point. Filing and the report merge duplicates and rules broken in more than one chunk first. A test cut
 names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence.
-`report --full` also prints the driver's steps line first, held once in `audit.py`, and exits 1 while a file is unread.
+Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
+whole-target route cannot file before its cut pass. `report --full` prints the steps line first and exits 1 while a file is unread.
 
 For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
 (its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
@@ -111,12 +112,14 @@ def save(path, led):
             raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
 
 
-def start(path, target, coordinator, chunks):
+def start(path, target, coordinator, chunks, route="whole"):
     if Path(path).exists():
         raise Refused(f"{path} already holds an audit. Fix: every chunk adds to that ledger")
     if not chunks:
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
-    led = {"target": target, "coordinator": coordinator, "next": 1,
+    if route not in audit.ROUTES:
+        raise Refused(f"route {route!r} is not one of {', '.join(audit.ROUTES)}. Fix: pass --route with one of them")
+    led = {"target": target, "coordinator": coordinator, "route": route, "steps": [], "next": 1,
            "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}}
     save(path, led)
     return led
@@ -135,9 +138,34 @@ def _audit(call, *args):
         raise Refused(str(e)) from e
 
 
-def _driven(session, through):
-    """Refused until audit.py's driver has recorded SESSION's THROUGH step. A session with no open audit is not gated."""
-    _audit(audit.require, session, through)
+def _driven(led, before):
+    """Refused until the ledger records every step of its route before BEFORE, the cut pass included on the whole-target route."""
+    _audit(audit.require, led.get("steps", []), before, led.get("route", "whole"))
+
+
+def _target_lines(target):
+    """The line total of the target's tracked files."""
+    return sum(audit_ledger.line_count(target, p) for p in tracked(target))
+
+
+def _saved(f):
+    """The lines a finding's fix or evidence says it saves, 0 when it names none."""
+    m = LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])
+    return int(m.group(1) or m.group(2)) if m else 0
+
+
+def _record_step(led, session, step):
+    """Records STEP as the ledger's next step, and mirrors it into the session's driver when that driver is due it.
+    The cut pass records the target's line count first, the start the report compares against."""
+    done = led.setdefault("steps", [])
+    due_step = next((s for s in audit.route_steps(led.get("route", "whole")) if s not in done), None)
+    if step != due_step:
+        raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
+    if step == "cut":
+        led["start_lines"] = _target_lines(led["target"])
+    done.append(step)
+    if _audit(audit.due, session) == step:
+        _audit(audit.mark, session, step)
 
 
 def _find(led, fid):
@@ -286,7 +314,7 @@ def verdict(led, session, fid, reader, status, priority="", blocker="", evidence
 
 def file_issue(led, session, fid, issue, reason=""):
     """Records the story that holds a confirmed finding, or the reason it is dropped."""
-    _driven(session, "read")
+    _driven(led, "file")
     _merge(led, session)
     row = _find(led, fid)
     fid = row["id"]
@@ -479,6 +507,16 @@ def _removed_and_cut(led):
     return rows
 
 
+def _cut_text(led, removed):
+    """The removed-and-cut table, led by the cut pass's line count at its start and the count once the confirmed cuts land."""
+    head = ""
+    if "start_lines" in led:
+        saved = sum(_saved(f) for f in led["findings"] if _confirmed(f) and f["lens"] in CUT_LENSES)
+        head = (f"Lines at the start: {led['start_lines']}. Expected once the confirmed cuts land: "
+                f"{led['start_lines'] - saved}.\n\n")
+    return head + ("\n".join(removed) if len(removed) > 2 else "None.")
+
+
 def _large_tests(target):
     """Test files the size measure flags, as `path: lines, repeated`: cut_measure.py's rows of AREA_LINES or more lines
     where a fifth repeat."""
@@ -533,7 +571,7 @@ def report_full(led, session, target):
                     + (" Map: docs/SYSTEM-MAP.md." if (Path(target) / "docs/SYSTEM-MAP.md").exists() else "")),
         ("Stories", "\n".join(_stories(by_issue, state)) if by_issue else "None filed."),
         ("Dropped and unproven", "\n".join([*FINDING_HEAD, *map(_finding_row, open_rows)]) if open_rows else "None."),
-        ("Removed and cut", "\n".join(removed) if len(removed) > 2 else "None."),
+        ("Removed and cut", _cut_text(led, removed)),
         ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
                    if unread else "None, every file was read."),
@@ -549,12 +587,8 @@ def _save_record(path, led, target):
         commit = r.stdout.strip() if r.returncode == 0 else "unknown"
     except OSError:
         commit = "unknown"
-    try:
-        tracked = run(["git", "ls-files"], cwd=target).stdout.splitlines()
-    except OSError:
-        tracked = []
     record = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit,
-              "line_count": sum(audit_ledger.line_count(target, p) for p in tracked),
+              "line_count": _target_lines(target),
               "counts": collections.Counter(f"{f['lens']}:{f['priority']}" for f in led["findings"])}
     save(Path(path).parent / "runs" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-record.json", record)
 
@@ -620,7 +654,7 @@ def _do_list(fix):
 
 def _size(fs):
     """XS, S or M from the lines saved that the fixes or evidence name, summed; XS with none named."""
-    n = sum(int(m.group(1) or m.group(2)) for f in fs if (m := LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])))
+    n = sum(_saved(f) for f in fs)
     return "XS" if n < 20 else "S" if n < 100 else "M"
 
 
@@ -841,7 +875,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
     are filed from stage 0's table once it closes, by the usual filing procedure. A finding on one of the row's
     files is then held under the rewrite story or stage 0 and files no patch story of its own, except a P0 there,
     which gets one story saying its patch is temporary."""
-    _driven(session, "read")
+    _driven(led, "file")
     _merge(led, session)
     _epic_number(epic)
     config, repo = _slug(led["target"])
@@ -930,13 +964,15 @@ def _report_cli(path, led, opts, flags):
         print(brief(led, session, opts.get("epic", "")))
         return 0
     if "--full" in flags:
-        _driven(session, "file")
+        _driven(led, "report")
         t0 = time.perf_counter()
         target = opts.get("target") or led["target"]
         text, unread = report_full(led, session, target)
-        if not unread and audit.is_open(session):
-            audit.mark(session, "report")
-        print(audit.steps_line(session))
+        if not unread:
+            if "report" not in led.get("steps", []):
+                _record_step(led, session, "report")
+            save(path, led)
+        print(audit.steps_line(led.get("steps", []), led.get("route", "whole")))
         print(text)
         _save_record(path, led, target)
         issues = {f["issue"] for f in led["findings"] if f["issue"]}
@@ -962,7 +998,7 @@ def _ledger_cmd(path, led, cmd, opts, flags):
         done(led, opts.get("chunk", ""))
         print(f"chunk {opts.get('chunk')} done")
     elif cmd == "step":
-        _audit(audit.mark, opts.get("session", ""), opts.get("step", ""))
+        _record_step(led, opts.get("session", ""), opts.get("step", ""))
         print(f"{opts['step']} done")
     elif cmd == "verdict":
         fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
@@ -996,7 +1032,8 @@ def main(argv):
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
         if cmd == "start":
-            start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c])
+            start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c],
+                  opts.get("route", "whole"))
             print(f"ledger started at {path}")
             return 0
         led = load(path)

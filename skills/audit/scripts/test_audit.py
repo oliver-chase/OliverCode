@@ -36,26 +36,25 @@ class AuditDriver(unittest.TestCase):
         with self.assertRaises(audit.Refused):
             audit.mark("s1", "map")
 
-    def test_require_refuses_the_first_missing_step_passes_once_it_ran_and_is_a_no_op_unopened(self):
-        audit.require("never-opened", "report")  # does not raise
-        audit.open_audit("s1")
-        audit.mark("s1", "map")
-        with self.assertRaises(audit.Refused) as ctx:
-            audit.require("s1", "file")
-        self.assertIn("read", str(ctx.exception))
-        audit.mark("s1", "read")
-        audit.mark("s1", "file")
-        audit.require("s1", "file")  # no longer refused
+    def test_require_refuses_the_first_missing_step_and_names_the_cut_pass_on_the_whole_route(self):
+        with self.assertRaisesRegex(audit.Refused, "'read'"):
+            audit.require(["map"], "file")
+        with self.assertRaisesRegex(audit.Refused, "cut pass"):
+            audit.require(["map", "read"], "file")
+        audit.require(["map", "read", "cut"], "file")  # passes once the cut pass is recorded
+
+    def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
+        audit.require(["map", "read"], "file", "docs")
+        self.assertEqual(audit.route_steps("docs"), ("map", "read", "file", "report"))
 
     def test_missing_names_the_steps_left(self):
         audit.open_audit("s1")
         audit.mark("s1", "map")
         self.assertEqual(audit.missing("s1"), ["read", "file", "report"])
 
-    def test_steps_line_lists_each_step_and_whether_it_ran(self):
-        audit.open_audit("s1")
-        audit.mark("s1", "map")
-        self.assertEqual(audit.steps_line("s1"), "steps: map ok, read pending, file pending, report pending")
+    def test_steps_line_lists_each_step_of_the_route_and_whether_it_ran(self):
+        self.assertEqual(audit.steps_line(["map"]), "steps: map ok, read pending, cut pending, file pending, report pending")
+        self.assertEqual(audit.steps_line(["map"], "docs"), "steps: map ok, read pending, file pending, report pending")
 
     def test_close_stops_mark_and_leaves_the_audit_recorded_closed(self):
         audit.open_audit("s1")

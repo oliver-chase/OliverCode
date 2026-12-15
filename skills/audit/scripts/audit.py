@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The audit session's pointer: which of the four steps ran, held once, so no session tracks its own progress.
+"""The audit's steps, in the order SKILL.md's procedure runs them, and the chat's pointer to them.
 
-No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `missing` and
-`close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the one order every
-route runs (SKILL.md's procedure): map, read, file, report. `map` is the purpose, journeys, history and measures
-`references/system.md` describes, and `read` includes verification. `report --full` records `report` itself and
-closes the audit. `require` is what findings.py calls before it files or delivers the report, and `steps_line` is
-the line the full report prints first. A session with no open audit is not gated.
+No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `due`, `missing` and
+`close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the session driver's
+order, which the hooks nag from: map, read, file, report. `map` is the purpose, journeys, history and measures
+`references/system.md` describes, and `read` includes verification. LEDGER_STEPS adds the cut pass, which only the
+whole-target route runs (`route_steps`). The ledger holds the steps that were recorded, and `require` checks them
+before any filing or report, so a resumed chat with no open audit is gated too. `steps_line` is the line the full
+report prints first.
 Tests: python3 -m unittest test_audit
 """
 import re
@@ -18,6 +19,13 @@ import failure_log  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
+LEDGER_STEPS = ("map", "read", "cut", "file", "report")
+ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers")
+
+
+def route_steps(route):
+    """The steps ROUTE owes, in order: the cut pass only on the whole-target route."""
+    return tuple(s for s in LEDGER_STEPS if s != "cut" or route == "whole")
 
 
 class Refused(Exception):
@@ -83,20 +91,18 @@ def mark(session, step):
     _save(session, state)
 
 
-def require(session, through):
-    """Refused unless every step up to and including THROUGH has run. Not gated with no open audit."""
-    done = _done(session)
-    if done is None:
-        return
-    left = [s for s in STEPS[:STEPS.index(through) + 1] if s not in done]
+def require(done, before, route="whole"):
+    """Refused unless every step of ROUTE before BEFORE is in DONE, the steps the ledger recorded."""
+    order = route_steps(route)
+    left = [s for s in order[:order.index(before)] if s not in done]
     if left:
-        raise Refused(f"step {left[0]!r} has not run. Fix: do it, then run findings.py LEDGER step --session {session} --step {left[0]}")
+        fix = "run the cut pass (references/cut.md), then" if left[0] == "cut" else "do it, then"
+        raise Refused(f"step {left[0]!r} has not run. Fix: {fix} run findings.py LEDGER step --step {left[0]} --session S")
 
 
-def steps_line(session):
-    """One line naming every step and its result, for the full report's first line."""
-    done = load(session).get("steps", [])
-    return "steps: " + ", ".join(f"{s} {'ok' if s in done else 'pending'}" for s in STEPS)
+def steps_line(done, route="whole"):
+    """One line naming every step of ROUTE and its result, for the full report's first line."""
+    return "steps: " + ", ".join(f"{s} {'ok' if s in done else 'pending'}" for s in route_steps(route))
 
 
 def close(session):

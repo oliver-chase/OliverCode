@@ -83,6 +83,8 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.tmp.name) / "audits" / "owner__repo" / "AUDIT-FINDINGS.json")
         self.led = findings.start(self.path, "repo", "lead", ["skills", "scripts"])
+        self.led["steps"] = list(audit.route_steps("whole"))  # every step ran, so a test of filing starts past the gate
+        findings.save(self.path, self.led)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -601,43 +603,79 @@ class Pipeline(Base):
         self.assertEqual(len(posted), 2)
         self.assertTrue(all("Epic: #500\n" in t for t in posted))
 
-    def test_stories_and_report_full_refuse_until_the_driver_records_the_steps(self):
+    def set_steps(self, *steps):
+        self.led["steps"] = list(steps)
+        findings.save(self.path, self.led)
+
+    def test_stories_and_report_full_refuse_until_the_ledger_records_the_steps_cut_pass_included(self):
         self.judged("skills/a.md:1")
         findings.file_issue(self.led, "lead", "F1", 900)
-        findings.save(self.path, self.led)
-        home = Path(self.tmp.name) / "home"
+        self.set_steps()
         step = lambda name: self.run_cli("step", "--session", "lead", "--step", name)
-        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
-            audit.open_audit("lead")
-            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
-            self.assertEqual((code, "map" in out), (1, True))
-            self.assertEqual(step("read")[0], 1)  # out of order
-            self.assertEqual(step("map")[0], 0)
-            code, out = self.run_cli("report", "--full", "--session", "lead")
-            self.assertEqual((code, "read" in out), (1, True))
-            step("read")
-            code, out = self.run_cli("report", "--full", "--session", "lead")
-            self.assertEqual((code, "file" in out), (1, True))
-            step("file")
-            code, out = self.run_cli("report", "--full", "--session", "lead",
-                                     run=fake_run([], [{"number": 900, "state": "OPEN", "stateReason": None}]))
-            self.assertEqual(code, 0, out)
-            self.assertTrue(out.startswith("steps: map ok, read ok, file ok, report ok"))
-            self.assertFalse(audit.is_open("lead"))
+        stories = lambda: self.run_cli("stories", "--epic", "1", "--session", "lead")
+        report = lambda **kw: self.run_cli("report", "--full", "--session", "lead", **kw)
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
+        code, out = stories()
+        self.assertEqual((code, "map" in out), (1, True))
+        self.assertEqual(step("read")[0], 1)  # out of order
+        self.assertEqual(step("map")[0], 0)
+        code, out = stories()
+        self.assertEqual((code, "read" in out), (1, True))
+        step("read")
+        code, out = stories()
+        self.assertEqual((code, "cut" in out), (1, True))  # filing before the cut pass is refused
+        self.assertEqual(step("cut")[0], 0)
+        self.assertIsInstance(findings.load(self.path)["start_lines"], int)
+        code, out = report()
+        self.assertEqual((code, "file" in out), (1, True))
+        step("file")
+        code, out = report(run=fake_run([], issues))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("steps: map ok, read ok, cut ok, file ok, report ok"))
 
-    def test_the_raw_file_command_also_refuses_until_the_driver_records_read(self):
+    def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_and_the_cut_pass(self):
         self.judged("skills/a.md:1")
         fid = self.led["findings"][0]["id"]
-        home = Path(self.tmp.name) / "home"
-        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
-            audit.open_audit("lead")
-            audit.mark("lead", "map")  # read not run yet
-            code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
-            self.assertEqual(code, 1)
-            self.assertIn("read", out)
-            audit.mark("lead", "read")
-            code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
-            self.assertEqual(code, 0, out)
+        self.set_steps("map")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
+        self.assertEqual(code, 1)
+        self.assertIn("read", out)
+        self.set_steps("map", "read")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
+        self.assertEqual((code, "cut" in out), (1, True))
+        self.set_steps("map", "read", "cut")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
+        self.assertEqual(code, 0, out)
+
+    def test_a_resumed_chat_with_no_open_audit_is_gated_the_same_way(self):
+        self.judged("skills/a.md:1")
+        self.set_steps("map")
+        self.assertFalse(audit.is_open("resumed"))
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "resumed")
+        self.assertEqual((code, "read" in out), (1, True))
+
+    def test_a_docs_route_files_with_no_cut_pass(self):
+        self.judged("skills/a.md:1")
+        self.led["route"] = "docs"
+        self.set_steps("map", "read")
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([]))
+        self.assertEqual(code, 0, out)
+
+    def test_the_report_states_the_cut_pass_start_expected_count_and_each_cut_with_its_story(self):
+        findings.add(self.led, "skills", item(where="skills/a.md:1", lens="leftovers", defect="old copy",
+                                              fix="removes 30 lines of it", evidence="sweep.py finds the copy"))
+        self.cross_all()
+        confirm(self.led, "F1")
+        findings.file_issue(self.led, "lead", "F1", 900)
+        self.set_steps("map", "read")
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut")[0], 0)
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
+        code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
+        self.assertEqual(code, 0, out)
+        start = findings.load(self.path)["start_lines"]
+        self.assertIn(f"Lines at the start: {start}. Expected once the confirmed cuts land: {start - 30}.", out)
+        self.assertIn("| Cut old copy | sweep.py finds the copy | removes 30 lines of it | #900 |", out)
 
     def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
