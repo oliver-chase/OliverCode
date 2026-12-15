@@ -90,7 +90,7 @@ Walk through the rest of setup: say "set up OliverCode" in Claude Code, and the 
 
 def _managed_links(oc_root: Path) -> dict[str, Path]:
     """Each link install makes, as its path under ~/.claude -> its source relative to the checkout."""
-    links = dict(launchd.RULE_LINKS)
+    links = {**launchd.RULE_LINKS, **launchd.AGENT_LINKS}
     for skill in skill_dirs(oc_root / "skills"):
         links[f"skills/{skill.name}"] = Path("skills") / skill.name
     return links
@@ -671,6 +671,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             print("         Move or remove it, then re-run `olivercode install`.")
             return 1
     skills_dir.mkdir(parents=True, exist_ok=True)
+    (claude_dir / "agents").mkdir(exist_ok=True)
     # The hooks are built here, since a fresh clone holds only their sources (HOOK-OUTPUTS-1)
     # and this checkout's .githooks links point at the built files.
     at[0] = "hook-build"
@@ -711,6 +712,9 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     for name, source in (("VOICE.md", voice_file(oc_root)), ("DESIGN.md", design_file(oc_root))):
         print(f"  [{_link(claude_dir / name, source, keep_own=True).upper()}] ~/.claude/{name}")
 
+    for name, rel in launchd.AGENT_LINKS.items():
+        if (oc_root / rel).is_file():
+            print(f"  [{_link(claude_dir / name, oc_root / rel, keep_own=True).upper()}] ~/.claude/{name}")
     linked = already = 0
     wanted = wanted_skills(oc_root)
     for name, source in wanted.items():
@@ -737,7 +741,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             failed.append("config")
     print(f"  [INFO] {role_line()}")
     _check_install_settings()
-    expected = {k: oc_root / rel for k, rel in launchd.RULE_LINKS.items()}
+    expected = {k: oc_root / rel for k, rel in {**launchd.RULE_LINKS, **launchd.AGENT_LINKS}.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
     written = {k: os.readlink(claude_dir / k) for k, src in expected.items()
                if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()}
@@ -927,6 +931,12 @@ def command_uninstall(oc_root: Path) -> int:
         else:
             status = "absent"
         print(f"  [{status.upper()}] ~/.claude/{name}{note}")
+
+    for name, rel in launchd.AGENT_LINKS.items():
+        path = claude_dir / name
+        if path.is_symlink() and _points_into(path, (root / rel).resolve()):
+            path.unlink()
+            print(f"  [REMOVED] ~/.claude/{name}")
 
     removed = dangling = restored = 0
     if skills_dir.is_dir():

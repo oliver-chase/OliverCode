@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from lib import failure_log, gh_budget, gitfiles, placement, run_scope, saved_state
+from lib import failure_log, gh_budget, gitfiles, launchd, placement, run_scope, saved_state
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
 from lib.local_config import OC_ROOT, design_file, is_maintainer, setting, temporary
@@ -156,12 +156,15 @@ def _check_activation_links(claude_dir: Path) -> list[Problem]:
     A machine where install never ran has no links, which is a skip.
     """
     links = [claude_dir / "CLAUDE.md", claude_dir / "VOICE.md", claude_dir / "DESIGN.md"]
+    agents = [claude_dir / name for name in launchd.AGENT_LINKS]
+    links += agents
     skills = claude_dir / "skills"
     if skills.is_dir():
         links += sorted(p for p in skills.iterdir() if p.is_symlink())
     if not any(p.is_symlink() for p in links[:2]):
         return [row("WARN", "no activation links in ~/.claude, so install has not run here")]
-    found = []
+    found = [row("FAIL", f"{a} is missing, so audit readers start with every tool. Run `olivercode install` from the OliverCode checkout to restore it")
+             for a in agents if not a.exists() and not a.is_symlink()]
     for link in filter(Path.is_symlink, links):
         if not link.exists():
             found.append(row("FAIL", f"{link} points at {os.readlink(link)}, which does not exist. "

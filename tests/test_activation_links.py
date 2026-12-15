@@ -9,6 +9,8 @@ health_checks = load_script("scripts/lib/health_checks.py")
 
 class TestActivationLinks(unittest.TestCase):
     def run_check(self, claude):
+        (claude / "agents").mkdir(exist_ok=True)
+        (claude / "agents" / "audit-reader.md").write_text("x")
         return looked(health_checks._check_activation_links, claude)
 
     def test_broken_rules_link_fails_and_prints_the_fix(self):
@@ -36,6 +38,14 @@ class TestActivationLinks(unittest.TestCase):
         (claude / "skills").mkdir()
         (claude / "skills" / "audit").symlink_to(claude / "nowhere")
         self.assertEqual(self.run_check(claude)[0][1], 1)
+
+    def test_a_missing_reader_definition_fails_and_names_the_install_command(self):
+        claude = temp_dir(self)
+        (claude / "CLAUDE.md").symlink_to(claude)
+        (result, text) = looked(health_checks._check_activation_links, claude)
+        self.assertEqual(result[1], 1)
+        self.assertIn("agents/audit-reader.md", text)
+        self.assertIn("olivercode install", text)
 
     def test_no_install_is_a_warning_and_not_a_failure(self):
         self.assertEqual(self.run_check(temp_dir(self))[0], (0, 0, 0, 1))

@@ -566,6 +566,22 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
                 self.assertEqual(cmd_install.command_install(self.root), 0)
                 self.assertEqual([backup] if status == "backed-up" else [], list(claude_dir.glob("CLAUDE.md.pre-olivercode*")))
 
+    def test_the_reader_definition_is_linked_a_users_own_file_stays_and_uninstall_removes_only_the_link(self):
+        source = self.root / "core" / "agents" / "audit-reader.md"
+        source.parent.mkdir(parents=True)
+        source.write_text("reader")
+        claude_dir = self._claude()
+        self.assertEqual(cmd_install.command_install(self.root), 0)
+        link = claude_dir / "agents" / "audit-reader.md"
+        self.assertEqual(link.resolve(), source.resolve())
+        cmd_install.command_uninstall(self.root)
+        self.assertFalse(link.is_symlink())
+        link.write_text("mine")
+        self.assertEqual(cmd_install.command_install(self.root), 0)
+        self.assertEqual("mine", link.read_text())
+        cmd_install.command_uninstall(self.root)
+        self.assertEqual("mine", link.read_text())
+
     def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
         git(self.root, "config", "core.hooksPath", ".git/hooks")
         self._install(self.root)

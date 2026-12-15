@@ -858,6 +858,8 @@ class PlacementDrift(ScratchHome):
         self.link("beta", self.tmp / "moved")
         self.assertEqual(0, self.drift()[0][1])
         (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
+        (self.home / ".claude" / "agents").mkdir()
+        (self.home / ".claude" / "agents" / "audit-reader.md").write_text("x")
         failed, out = looked(health._check_activation_links, self.home / ".claude")
         self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
         self.assertIn("olivercode install", out)
