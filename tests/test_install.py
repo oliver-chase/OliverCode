@@ -74,9 +74,8 @@ class InstallAsksNothing(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.root = root
 
-    def install(self, terminal: bool = True) -> str:
-        self.board = mock.Mock()
-        return run_install(self.claude, terminal, board_step=self.board)[1]
+    def install(self) -> str:
+        return run_install(self.claude, True)[1]
 
     def test_the_maintainer_setup_moves_to_staging_and_keeps_a_main_checkout(self):
         repo = scratch_repo(self.root / "engine", branch="main")

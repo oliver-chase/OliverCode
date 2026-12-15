@@ -19,7 +19,7 @@ from _fleet_case import ScratchHome
 from _support import clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
+from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
 from lib import limits, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402

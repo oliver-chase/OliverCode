@@ -16,7 +16,7 @@ from _support import REPO_ROOT, git, load_script, looked, quiet, scratch_repo, t
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
 from lib import gitfiles, health_machine, health_standards, launchd, placement  # noqa: E402
 
