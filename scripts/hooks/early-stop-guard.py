@@ -10,6 +10,10 @@ no tool call in the session ran and saw refused (HANDOFF_REASON), and a turn tha
 while this session's audit is still open and has not reported "report: complete."
 (AUDIT_OPEN_REASON). Each of these allows a turn that ends by asking the owner a question.
 
+Speed rule: the Stop hook reads the transcript newest first, only to the owner's last message, and a change must
+keep it within 0.05 s of 0.04 s on a 21.6 MB transcript (30,000 assistant lines, 300 owner messages), measured with
+`time -p python3 scripts/hooks/early-stop-guard.py < INPUT.json`.
+
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
 because of its own bug is worse than a missed catch.
 """

@@ -1,4 +1,17 @@
-"""Where a story is and who acts next: the state names, the moves between them, and the one function that writes a move's places."""
+"""Where a story is and who acts next: the state names, the moves between them, and the one function that writes a move's places.
+
+What each state means, and where it is saved:
+open: Backlog or Ready, no live claim, nothing in flight (the card's Status).
+claimed: one session holds it, no builder started (claims.json, a Claim comment, the card In Progress, a `claimed` run-log row).
+building: a builder runs in `story/N`'s worktree (the claim, the worktree, `running` and `claim_start` in memory).
+checking: a fresh reader judges a report, or a refused commit is back with the builder (the claim; `held`, `fixed`, `refused`, `fix` in memory).
+landing: committed and queued, validation and the push run (the claim; `waiting` and `committed` in `drain`, a `queued` row).
+close-waits: landed, and GitHub's write limit holds the close (the claim; `waiting` in memory only).
+closed: on the default branch and the issue closed (the issue, the card Done, a `landed` or `closed` row).
+stopped: the run ended it without landing (a `stopped` row, the story comment, the card, `stops` and `again`, STOPPED_ENV for a restarted drain).
+settled: a reader judged a stopped story (`seen` and `judgements` in the run record, a `Judged` comment, the card).
+owner-waits: only the owner can decide (a line in `owner-queue.jsonl` under a `kind:slug#N` key).
+"""
 
 from __future__ import annotations
 
