@@ -639,6 +639,10 @@ def run_named_checks(cwd: str | Path, checks: list[tuple[str, bool]]) -> list[tu
     return results
 
 
+def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the default `run` seam: `session` names the call for an injected fake, and model.run_cli takes no label
+    return model.run_cli(prompt, cwd, **kw)
+
+
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
            attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "") -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
@@ -653,7 +657,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     and output, so the builder fixes it with no reader started and no model call spent. Passing checks are listed in `tail` as passing, so the reader
     reads them and never reruns them. Only `test` and a grep that expects a match are judged by exit status; any other check's exit code and output go to the reader as evidence.
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
-    run, tell = run or model.run_cli, story_say(say, session)
+    run, tell = run or _run_cli, story_say(say, session)
     kind = "read" if brief in (REVIEW_BRIEF, REREAD_BRIEF) else "overhead"  # any other question is the drain's own, not a read of the story's commit
     if kind == "read" and (checks := named_checks(task)):
         ran = run_named_checks(cwd, checks)
@@ -959,7 +963,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     was already read, start with the build. `post(text)` publishes the plan. `warn()` is called at a builder call's second timeout of the story, and a third
     ends the loop with 'stuck' and 'timed_out'.
     `stop` is an event the drain sets when the story is closed or moved: the call in flight ends and no further round starts, and the result has 'stopped'."""
-    run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
+    run, check, tell = run or _run_cli, check or (validate), story_say(say, session)
     if stop:
         run = functools.partial(run, stop=stop)
     size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round

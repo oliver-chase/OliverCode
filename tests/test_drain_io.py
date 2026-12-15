@@ -33,6 +33,10 @@ ONE_TEST = "def test_one():\n    assert 1\n"
 TWO_TESTS = ONE_TEST + "\n\ndef test_two():\n    assert 2\n"
 
 
+def is_reader(kw: dict) -> bool:  # a reader's call passes its system prompt, since model.run_cli takes no session label
+    return kw.get("system") == agent_loop.READER_SYSTEM
+
+
 class TestRealIo(unittest.TestCase):
     """How a headless builder finishes a story (docs/REFERENCE.md), #877: the real Io builds the real brief, makes a prepared worktree and reads the landing from git."""
 
@@ -149,8 +153,8 @@ class TestRealIo(unittest.TestCase):
         sessions = []
 
         def run(prompt, cwd, **kw):
-            sessions.append(kw["session"])
-            if not kw["session"].endswith("-review"):
+            sessions.append("review" if is_reader(kw) else "build")
+            if sessions[-1] == "build":
                 (repo / "tests" / "test_a.py").write_text(tests)
                 (repo / code).parent.mkdir(parents=True, exist_ok=True)
                 (repo / code).write_text("x = 1\ny = 2\nz = 3\n")
@@ -172,7 +176,7 @@ class TestRealIo(unittest.TestCase):
         ):
             with self.subTest(refused.partition("\n")[0]):
                 sessions, out = self.read_commit(tests, code=code, body=(body or [''])[0])
-                self.assertEqual((["story-7"], False, refused), (sessions, out["done"], out["refused"]))
+                self.assertEqual((["build"], False, refused), (sessions, out["done"], out["refused"]))
 
     def test_a_clean_commit_or_one_that_deletes_a_test_starts_the_reader(self):  # #1551, #2929
         for name, tests, kwargs in (
@@ -181,13 +185,13 @@ class TestRealIo(unittest.TestCase):
         ):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
-                self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
+                self.assertEqual((["build", "review"], True), (sessions, out["done"]))
 
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
             with self.subTest(labels=labels, code=code):
                 sessions, out = self.read_commit(TWO_TESTS, size="S", labels=labels, code=code)
-                self.assertEqual((["story-7", "story-7-review"][:1 + read], True), (sessions, out["done"]))
+                self.assertEqual((["build", "review"][:1 + read], True), (sessions, out["done"]))
 
     def test_the_brief_carries_the_resume_note_and_names_no_other_story(self):
         lead = issue(7, "Do it.\nSize: XS")
@@ -843,7 +847,7 @@ class CurrentBase(unittest.TestCase):
         prompts, reads_, before = [], [], []
 
         def run(prompt, cwd, **kw):
-            if kw["session"].endswith("-review"):
+            if is_reader(kw):
                 reads_.append(prompt)
             else:
                 before.append(validations.call_count)
@@ -939,7 +943,7 @@ class CurrentBase(unittest.TestCase):
         seen = {}
 
         def run(prompt, cwd, **kw):
-            if kw["session"].endswith("-review"):
+            if is_reader(kw):
                 seen["prompt"] = prompt
             else:
                 self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")

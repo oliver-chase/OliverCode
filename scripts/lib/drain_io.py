@@ -648,7 +648,7 @@ class Io:
                       f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it.\n\n{standard.text('audit')}\n\n"
                       "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
             try:
-                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, session=f"audit-{worktree.name}", model="sonnet")
+                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, model="sonnet")
             except (model.ModelError, OSError, subprocess.SubprocessError):
                 return "", files
             text = (reply.get("text") or "").strip()

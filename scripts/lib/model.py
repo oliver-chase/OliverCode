@@ -103,12 +103,12 @@ def builder_env() -> dict:
     return env
 
 
-def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
+def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT,
             system: str = "", model: str = "", resume: str = "", schema: dict | None = None, stop: threading.Event | None = None) -> dict:
-    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings', 'structured'}. `resume` continues an earlier Claude Code session.
+    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'structured'}. `resume` continues an earlier Claude Code session.
     `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
-    The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016); `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
+    The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016). The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
     The call runs inside FENCE with the environment builder_env gives it.
     `schema` is a JSON Schema the reply must fit, and `structured` is the object the CLI returns for it, None when it returns none.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
@@ -146,8 +146,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     if stop and stop.is_set():
         raise ModelStopped("The story was closed or moved, so its session was stopped.")
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],
-           "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": None,
-           "settings": "project" if project else "current", "structured": None}
+           "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": None, "structured": None}
     try:
         data = json.loads(ran.stdout)
         out["text"] = str(data.get("result") or "")

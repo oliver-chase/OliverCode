@@ -25,7 +25,7 @@ class TestRunCli(unittest.TestCase):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")
         with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run, \
                 mock.patch.object(model.run_scope, "make_folder", return_value=str(self.home / "run")):
-            out = model.run_cli("task", kw.pop("cwd", str(self.home)), session="s1", **kw)
+            out = model.run_cli("task", kw.pop("cwd", str(self.home)), **kw)
         return run, out
 
     def test_the_reply_session_and_tokens_come_back_in_the_result(self):
@@ -134,12 +134,11 @@ class TestRunCli(unittest.TestCase):
         path.write_text(json.dumps(settings))
         home = mock.patch.object(model, "claude_dir", return_value=path.parent)
         with home, mock.patch.dict(os.environ, {"OLIVERCODE_PROJECT_SETTINGS": "1"}):
-            run, out = self.call()
+            run, _ = self.call()
         argv = run.call_args_list[0][0][0]
         self.assertEqual("project,local", argv[argv.index("--setting-sources") + 1])
         hooks = json.loads(argv[argv.index("--settings") + 1])["hooks"]
         self.assertEqual({"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": 'python3 "/oc/scripts/hooks/pretool_guard.py"'}]}]}, hooks)
-        self.assertEqual("project", out["settings"])
 
     def test_a_headless_run_turns_auto_memory_off_where_the_checkout_keeps_its_memory_unless_the_owner_set_it(self):
         # #1686: the owner's ~/.claude settings are left out of a project-only run, so the setting it passes is the one that counts.
@@ -175,12 +174,12 @@ class TestRunCli(unittest.TestCase):
         home = mock.patch.object(model, "claude_dir", return_value=path.parent)
         with home, mock.patch.dict(os.environ):
             os.environ.pop("OLIVERCODE_PROJECT_SETTINGS", None)
-            run, out = self.call()
+            run, _ = self.call()
             self.assertIn("--setting-sources", run.call_args_list[0][0][0])
-            self.assertEqual(("project", "1"), (out["settings"], run.call_args_list[0][1]["env"]["OLIVERCODE_HEADLESS"]))
+            first = run.call_args_list[0][1]["env"]["OLIVERCODE_HEADLESS"]
             with mock.patch.dict(os.environ, {"OLIVERCODE_PROJECT_SETTINGS": "0"}):
-                run, out = self.call()
-            self.assertEqual(("current", "1"), (out["settings"], run.call_args_list[0][1]["env"]["OLIVERCODE_HEADLESS"]))
+                run, _ = self.call()
+            self.assertEqual(("1", "1"), (first, run.call_args_list[0][1]["env"]["OLIVERCODE_HEADLESS"]))
             self.assertNotIn("--setting-sources", run.call_args_list[0][0][0])
 
     def test_every_owner_sign_in_and_credential_path_stays_out_of_a_headless_call(self):
