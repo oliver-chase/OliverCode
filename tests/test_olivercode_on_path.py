@@ -91,14 +91,14 @@ class TestInstall(PathCase):
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
             for f in files:
                 f.write_bytes(raw)
-            out = "\n".join(launcher.install_launcher(REPO_ROOT, []))
+            out = "\n".join(launcher.install_launcher(REPO_ROOT, [], cmd_install.set_aside))
             for f in files:
                 self.assertEqual(raw, f.read_bytes())
                 self.assertIn(f"[SKIPPED] {f.name}", out)
             for f in files:
                 f.unlink()
             files[0].write_text("export A=1\n", encoding="utf-8")
-            launcher.install_launcher(REPO_ROOT, [])
+            launcher.install_launcher(REPO_ROOT, [], cmd_install.set_aside)
         text = files[0].read_text(encoding="utf-8")
         self.assertTrue(text.startswith("export A=1\n") and launcher.BLOCK_START in text)
 

@@ -746,7 +746,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
 
     at[0] = "launcher"
     try:
-        for line in _launcher.install_launcher(oc_root, backups):
+        for line in _launcher.install_launcher(oc_root, backups, set_aside):
             print(line)
     except OSError as exc:
         print(f"  [FAIL] `olivercode` could not be put on the PATH ({exc}); run `olivercode install` again once it is fixed")

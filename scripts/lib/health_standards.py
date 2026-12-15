@@ -16,7 +16,8 @@ from lib import claude_settings as _claude_settings
 from lib import gitfiles, model, repo_gates, repo_state, saved_state
 from lib.health_report import row
 from lib.repo_state import Problem
-from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, launcher_problem, setting
+from lib.launcher import launcher_problem
+from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, setting
 
 
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
