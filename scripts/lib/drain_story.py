@@ -24,6 +24,7 @@ WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
+BLOCKED = re.compile(r"^Blocked: (.+)$", re.M)  # the line a builder ends its report with when one file or command stops it
 STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
 STOPS_REACHED = f"{STOP_LIMIT} stories stopped and none landed."
 SPEND_LOCK = threading.Lock()  # builder threads and the drain's loop each read the spend, and no row may count twice
@@ -354,6 +355,11 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                          {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."}), tokens
         if policy_stopped(io, n, worktree):
             return False, tokens
+        said = f"{note}\n{out.get('summary', '')}"
+        if not out["done"] and io.commits(worktree) > 0 and len(BLOCKED.findall(said)) == 1:  # the commit meets the other scenarios, so it lands through the gates and the owner gets the blocked remainder
+            io.file_remainder(n, said[said.index("Blocked: "):][:2000])
+            queue(issue, worktree)
+            return None, tokens
         if out["done"]:  # a failed landing is neither a crash nor a timeout
             report = f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"  # only a builder that committed nothing lands here, and the drain may build it once more

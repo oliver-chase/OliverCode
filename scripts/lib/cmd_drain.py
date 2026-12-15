@@ -524,8 +524,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     skip_once(issue["number"], (issue["number"], "capped"), "it spent its cap", "capped")
                     continue
                 if settle_stopped.stalls(rows := settle_stopped.unedited(stops.get(issue["number"], []), settle_stopped.text_mark(issue))) >= 2:  # its latest two stops added nothing new, so another claim would stop the same way
-                    if (issue["number"], "stalled") not in reported and (number := io.file_gap(issue, rows, issues)):  # filed once per drain
-                        say(f"Filed #{number}: #{issue['number']} stopped twice without progress.")
+                    if (issue["number"], "stalled") not in reported:  # once per drain
+                        if number := io.file_gap(issue, rows, issues):
+                            say(f"Filed #{number}: #{issue['number']} stopped twice without progress.")
+                        if settle_stopped.owner_lack(rows[-1]):  # no other way grants it, so the owner's list holds the exact stop until they answer
+                            io.queue_owner(issue["number"], {"why": f"its latest two stops added nothing new and name a lack only you can grant: {rows[-1].get('reason')} Grant it, then edit the story so the drain builds it again."})
                     skip_once(issue["number"], (issue["number"], "stalled"), "its latest two stops added nothing new", "stalled")
                     continue
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end

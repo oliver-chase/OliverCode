@@ -419,6 +419,23 @@ class DrainCase(Patched):
             self.assertEqual(([2] if not claimed else [1, 2], 0 if claimed else 1), (sorted(io.started), filed.call_count))
             self.assertEqual(not claimed, "Filed #9: #1 stopped twice without progress." in out)
 
+    def test_a_stall_on_a_permission_or_credential_queues_the_owner_and_any_other_stall_does_not(self):
+        row = lambda reason: {"code": "end-or-cap", "reason": reason, "head": "a", "text": settle_stopped.text_mark(issue(1))}  # noqa: E731
+        for reason, asked in (("Operation not permitted writing .git/config", True), ("the model lost the thread", False)):
+            io = FakeIo([issue(1), issue(2)])
+            with mock.patch.object(settle_stopped, "stopped_stories", return_value={1: [row(reason)] * 3}), mock.patch.object(FakeIo, "file_gap", create=True, return_value=9):
+                self.run_drain(io)
+            self.assertEqual(([2], asked), (sorted(io.started), bool(io.owner) and reason in io.owner[0][1]["why"]))
+
+    def test_a_stopped_builder_with_a_commit_and_one_blocked_line_lands_it_and_files_the_remainder(self):
+        for report, filed in (("Done but\nBlocked: `.git/config`\nadd [x] to it", True), ("Blocked: a\nBlocked: b", False), ("no block", False)):
+            io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "stopped", "summary": report}]})
+            with mock.patch.object(FakeIo, "file_remainder", create=True) as remainder:
+                self.run_drain(io)
+            self.assertEqual(filed, remainder.call_count == 1, report)
+            if filed:
+                self.assertIn("Blocked: `.git/config`\nadd [x] to it", remainder.call_args.args[1])
+
     def test_a_third_timeout_notifies_saves_to_backlog_asks_no_owner_and_the_run_settles_it_and_goes_on(self):
         io = FakeIo([issue(1), issue(2)], builds={1: [{"done": False, "stuck": True, "timed_out": True, "reason": "ran past the limit 3 times"}]})
         with mock.patch("lib.settle_stopped.settle") as settle:

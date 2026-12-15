@@ -130,6 +130,14 @@ def causes(row: dict) -> set[tuple[str, str]]:
     return {(row.get("code") or "", t.lower()) for t in CAUSE_TOKENS.findall(row.get("reason") or "")} or {(row.get("code") or "", "")}
 
 
+OWNER_LACK = {".git/config", ".git/hooks", "operation not permitted", "permission denied", "read-only", "not logged in", "credential", "token"}  # the causes only the owner can grant, a permission or a credential
+
+
+def owner_lack(row: dict) -> bool:
+    """True when the stop's cause is a permission or a credential, which no rewrite of the story grants."""
+    return any(t in OWNER_LACK for _, t in causes(row))
+
+
 def unedited(rows: list[dict], mark: str) -> list[dict]:
     """The stops made on the story's current text, since an edited story is built anew. shortcut: closing its gap story without an edit does not reset the count, so the owner edits the story, until a closed gap story is read."""
     return [r for r in rows if r.get("text") == mark]

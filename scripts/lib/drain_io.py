@@ -1004,6 +1004,21 @@ class Io:
             self.comment(n, f"Not claimed again: its latest two stops added nothing new. Filed #{number}.")
         return number
 
+    def file_remainder(self, n: int, lines: str) -> int | None:
+        """File one P0 owner-action story with the exact LINES a builder could not apply to story n, which landed without them. Returns its number, or None when it is not filed.
+        shortcut: a rebuilt story files it again, since no check reads the open stories; add one when a duplicate is seen."""
+        epic = backlog_config(self.repo).get("errorEpic")
+        body = "\n".join([
+            f"Story #{n} landed without this part, which only the owner can apply:", "", lines, "",
+            f"**As the owner**, I want the blocked part of #{n} applied, so that its change is whole.", "",
+            "```gherkin", f"Feature: Finishing #{n}", "  Scenario: The blocked part is applied",
+            f"    Given #{n} landed without the part above", "    When the owner applies it", f"    Then the change of #{n} is whole", "```", "",
+            "Priority: P0. Size: S. Work type: Story.", *([f"Epic: #{epic}"] if epic else [])])
+        if number := board_api.file_story(self.slug, self.repo, f"Apply the blocked part of story #{n}", body, lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
+            self.send_cards()
+            self.comment(n, f"Landed without a blocked part: filed #{number} for the owner to apply.")
+        return number
+
     def set_card(self, n: int, fields: dict) -> None:
         """Queue a board write of `fields` on story n's card."""
         cfg = backlog_config(self.repo)

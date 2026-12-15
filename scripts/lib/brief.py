@@ -39,7 +39,8 @@ def check_rule(body: str, repo=None) -> str:
     return rule + (WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE)
 
 
-STOPS_ASK = "Do not repeat these; if the blocker is something you cannot read, run or write, say exactly which and stop."
+STOPS_ASK = ("Do not repeat these. Find at least two other ways to meet the scenarios, such as doing the allowed part, using another command, or narrowing the scope, and try the cheapest. "
+             "When one file or command is blocked, commit the rest and end your report with a line `Blocked: <it>` and the exact lines to apply. If no way exists, say exactly which you cannot read, run or write and stop.")
 
 
 def stops_block(rows) -> str:
