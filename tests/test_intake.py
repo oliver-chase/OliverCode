@@ -12,9 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
+from _support import access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import backlog_setup, board_api, bug_intake, failure_log, intake, owner_queue, slowdowns  # noqa: E402
 import batch_project  # noqa: E402
 from check_story_format import check_body  # noqa: E402
@@ -41,9 +40,7 @@ def _own_origin(case):
 
 
 def _commit(repo, files, message):
-    for rel in files:
-        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-        (repo / rel).write_text("x\n", encoding="utf-8")
+    write_files(repo, {rel: "x\n" for rel in files})
     commit_paths(repo, message)
 
 

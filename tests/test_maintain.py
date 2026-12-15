@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
+from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 from lib import board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -24,14 +24,6 @@ def setUpModule():
     patch = mock.patch.object(process_table, "_ps", lambda *args: "")
     patch.start()
     unittest.addModuleCleanup(patch.stop)
-
-
-def committed_repo(path):
-    """A scratch repo at PATH whose one commit holds a.txt."""
-    repo = scratch_repo(path)
-    (repo / "a.txt").write_text("a")
-    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
-    return repo
 
 
 class TestEpics(Base):
@@ -247,7 +239,7 @@ class TestHooksPath(Base):
 
 class TestWorktrees(Base):
     def make(self):
-        repo = committed_repo(self.root / "app")
+        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
         wt = temp_dir(self) / "wt"
         git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
         shutil.rmtree(wt)
@@ -261,7 +253,7 @@ class TestWorktrees(Base):
         self.assertTrue(repo.exists())
 
     def test_fix_moves_an_idle_worktree_out_of_the_older_folder_only_when_no_run_holds_the_repo(self):  # #2423
-        repo = committed_repo(self.root / "app")
+        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
         cfg = placement.Config(root=self.root, worktrees=self.root / placement.WORKTREES, archive=self.root / "_archive", watch=[], allow=[])
         old = self.root / "_worktrees" / "app-1"
         git(repo, "worktree", "add", "-q", "-b", "story/1", str(old))
@@ -276,7 +268,7 @@ class TestWorktrees(Base):
 
 
     def test_a_stray_work_checkout_is_saved_as_a_patch_before_it_goes(self):
-        repo = committed_repo(self.root / "app")
+        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
         work = temp_dir(self) / "work"
         work.mkdir()
         wt = work / "wip"
@@ -292,7 +284,7 @@ class TestWorktrees(Base):
 
 class TestBranches(Base):
     def make(self):
-        repo = committed_repo(self.root / "app")
+        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
         git(repo, "branch", "-M", "main")
         origin = temp_dir(self) / "origin.git"  # remove_branch asks origin's main to hold a branch
         git(repo, "init", "-q", "--bare", str(origin))
@@ -536,7 +528,7 @@ class TestClosedStorySweep(Base):
 
 class TestStashes(Base):
     def test_a_landed_stash_is_bundled_and_dropped_and_one_with_other_work_is_named_once(self):
-        repo = committed_repo(self.root / "app")
+        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
         git(repo, "branch", "-M", "main")
         (repo / "a.txt").write_text("landed")
         git(repo, "stash", "push", "-q", "-m", "done")
@@ -582,7 +574,7 @@ class TestIcloud(Base):
 
 class TestCopies(Base):
     def make(self):
-        return committed_repo(self.root / "app")
+        return scratch_repo(self.root / "app", files={"a.txt": "a"})
 
     def test_identical_copy_is_deleted_and_older_copy_is_archived_and_checking_only_changes_nothing(self):
         repo = self.make()
@@ -763,7 +755,6 @@ class RepoRepairCase(Base):
             "private": mock.patch.object(local_config, "private_repos", return_value={}),
             "device": mock.patch.object(placement, "belongs_to_other_device", return_value=False),
             "backlog": mock.patch.object(local_config, "has_backlog_config", return_value=True),
-            "archived": mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}),
         }
         for name, patch in patches.items():
             setattr(self, name, started(self, patch))
@@ -928,16 +919,11 @@ class TestSetupRepair(RepoRepairCase):
         self.publish({".gitignore": ".env\n"})
 
     def ship(self, files):
-        self.write(self.oc, files)
+        write_files(self.oc, files)
         git(self.oc, "add", "."); git(self.oc, "commit", "-q", "-m", "ship")
 
-    def write(self, repo, files):
-        for name, text in files.items():
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_text(text)
-
     def publish(self, files):
-        self.write(self.work, files)
+        write_files(self.work, files)
         git(self.work, "add", "."); git(self.work, "commit", "-q", "-m", "more"); git(self.work, "push", "-q", "origin", "main")
         git(self.mine, "pull", "-q")
 
@@ -997,7 +983,7 @@ class TestSetupRepair(RepoRepairCase):
 
     def test_a_refused_commit_puts_the_files_back_and_says_why(self):
         hook = self.mine / ".git" / "hooks" / "pre-commit"
-        self.write(self.mine, {".git/hooks/pre-commit": "#!/bin/sh\necho no entry >&2\nexit 1\n"})
+        write_files(self.mine, {".git/hooks/pre-commit": "#!/bin/sh\necho no entry >&2\nexit 1\n"})
         hook.chmod(0o755)
         self.run_untouched("gates refused it")
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)

@@ -125,36 +125,29 @@ class TestLandResumes(Base):
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
 
-    def conflicting_commits(self):
-        """The story's first commit and main both rewrite a.txt."""
-        (self.wt / "a.txt").write_text("story")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
-        self.move_main("a.txt", "main")
-        git(self.wt, "fetch", "-q", "origin")
+    def test_a_branch_that_conflicts_with_main_pushes_nothing_and_keeps_its_commits(self):  # #1585
+        for during in (False, True):  # main moved before the land, or during its validation
+            with self.subTest(during=during):
+                self.setUp()
+                (self.wt / "a.txt").write_text("story")
+                git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
+                head, real = git(self.wt, "rev-parse", "HEAD").stdout, cmd_land._validates
+                if not during:
+                    self.move_main("a.txt", "main")
+                    git(self.wt, "fetch", "-q", "origin")
 
-    def test_a_branch_that_still_conflicts_pushes_nothing_and_keeps_its_commits(self):  # #1585
-        self.conflicting_commits()
-        head, pushed = git(self.wt, "rev-parse", "HEAD").stdout, git(self.main, "rev-parse", "origin/main").stdout
-        out = self.blocked()
-        self.assertIn("RESULT rebase-conflict", out)
-        self.assertEqual(pushed, git(self.root / "origin.git", "rev-parse", "main").stdout)
-        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
-        self.assertEqual("story/9", git(self.wt, "branch", "--show-current").stdout.strip())
-        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
-
-    def test_a_conflict_after_main_moved_during_a_land_restores_the_branchs_commits(self):  # #1585
-        (self.wt / "a.txt").write_text("story")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
-        head, real = git(self.wt, "rev-parse", "HEAD").stdout, cmd_land._validates
-        def moving(wt, log, **kw):
-            passed = real(wt, log, **kw)
-            self.move_main("a.txt", "main")
-            return passed
-        with mock.patch.object(cmd_land, "_validates", moving):
-            _, out = self.land()
-        self.assertIn("RESULT rebase-conflict", out)
-        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
-        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
+                def moving(wt, log, **kw):
+                    passed = real(wt, log, **kw)
+                    if during:
+                        self.move_main("a.txt", "main")
+                    return passed
+                with mock.patch.object(cmd_land, "_validates", moving):
+                    out = self.blocked()
+                self.assertIn("RESULT rebase-conflict", out)
+                self.assertEqual(git(self.main, "rev-parse", "HEAD").stdout, git(self.root / "origin.git", "rev-parse", "main").stdout)
+                self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
+                self.assertEqual("story/9", git(self.wt, "branch", "--show-current").stdout.strip())
+                self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
 
 class TestLandStack(Base):
     """Committed stories stack in a scratch worktree and validate once (#1317)."""
@@ -270,12 +263,18 @@ class TestLand(Base):
         self.assertIn("left alone: 1 commit(s) behind origin/main and edited", out)
         self.assertEqual("local edit", (self.main / "a.txt").read_text())
 
-    def test_a_validation_that_litters_an_untracked_folder_never_dirties_the_worktree_for_a_later_land(self):  # #2931
+    def test_work_that_fails_validation_keeps_its_worktree_pushes_no_branch_and_is_never_dirtied_by_its_litter(self):  # #2931
         (self.wt / "scripts" / "validate.sh").write_text("mkdir -p debris-leftover && touch debris-leftover/f 'stray file.txt'\nexit 1\n")
         git(self.wt, "commit", "-qam", "a validation that litters and fails")
+        head = git(self.wt, "rev-parse", "HEAD").stdout
         for _ in range(2):  # a stale dirty-worktree refusal would replace validate-failed on the second land
             out = self.blocked()
             self.assertIn("RESULT validate-failed", out)
+            self.assertIn("No branch was pushed", out)
+            self.assertTrue(self.wt.exists())
+            self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout, "the branch keeps its own commits (#1901)")
+            self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
+            self.assertNotIn("story/9", git(self.main, "ls-remote", "--heads", "origin").stdout)
             self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
             self.assertFalse((self.wt / "debris-leftover").exists() or (self.wt / "stray file.txt").exists())
 
@@ -285,7 +284,6 @@ class TestLandChatTelemetry(Base):
 
     def setUp(self):
         super().setUp()
-        self.home = self.root / "home"
         self.body = "Size: S"
         projects = self.root / "projects" / "p"
         (projects / "sess" / "subagents").mkdir(parents=True)
@@ -297,13 +295,6 @@ class TestLandChatTelemetry(Base):
         (projects / "sess" / "subagents" / "workflows" / "wf_1").mkdir(parents=True)
         (projects / "sess" / "subagents" / "workflows" / "wf_1" / "agent-1.jsonl").write_text(line("b", "sub-model", 7) + "\n")
         p = mock.patch.object(usage_sessions, "transcript", return_value=projects / "sess.jsonl"); p.start(); self.addCleanup(p.stop)
-        self.projects = projects
-
-    def say(self, name: str, *messages):
-        """Write the transcript NAME with one assistant line per (id, epoch second, input tokens)."""
-        lines = [json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
-                             "message": {"id": mid, "model": "m", "usage": {"input_tokens": n}}}) for mid, at, n in messages]
-        (self.projects / name).write_text("\n".join(lines) + "\n")
 
     def chat(self, story: str, began: int, end: int):
         with mock.patch.object(cmd_land.time, "time", return_value=end):
@@ -465,21 +456,6 @@ class TestCleanup(Base):
         out = self.blocked()
         self.assertIn("RESULT no-validate", out)
         self.assertIn("scripts/validate.sh", out)
-
-
-class TestUnfinishedWork(Base):
-    def test_work_that_fails_validation_keeps_its_worktree_and_pushes_no_branch(self):
-        (self.wt / "scripts" / "validate.sh").write_text("exit 1\n")
-        git(self.wt, "commit", "-qam", "break validation")
-        head = git(self.wt, "rev-parse", "HEAD").stdout
-        out = self.blocked()
-        self.assertIn("RESULT validate-failed", out)
-        self.assertIn("No branch was pushed", out)
-        self.assertTrue(self.wt.exists())
-        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout, "the branch keeps its own commits (#1901)")
-        self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
-        remote = git(self.main, "ls-remote", "--heads", "origin").stdout
-        self.assertNotIn("story/9", remote)
 
 
 class TestCleanRebasesOntoTheLandingBranch(Base):
@@ -648,9 +624,6 @@ class TestAfterLandingStep(Base):
     def lines(self):
         return [i for i in owner_queue.open_items() if str(i.get("key", "")).startswith("after-landing:")]
 
-    def assertNoneQueued(self):
-        self.assertEqual([], owner_queue.items())
-
     def test_a_drain_landing_names_the_step_in_the_owner_queue_one_notification_and_one_log_line(self):
         self.body = self.BODY
 
@@ -698,29 +671,10 @@ class TestAfterLandingStep(Base):
         self.assertIn("no owner line was written: disk full", out)
 
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
-MOVE_TESTS = """import unittest
-
-
-class TestLane(unittest.TestCase):
-    def test_the_lane_opens(self):
-        self.assertTrue(True)
-        self.assertEqual(
-            1,
-            1)
-
-    def test_the_lane_closes(self):
-        with self.assertRaises(ValueError):
-            int("x")
-        self.assertIsNone(None)
-"""
 
 
 class TestMovedTests(Base):
     """A test file that moves with its code, or is deleted outright with no Removes line, lands; only an added skip or a trailing true guard refuses (#1577, #2929)."""
-
-    def setUp(self):
-        super().setUp()
-        self.lane(MOVE_TESTS)
 
     def lane(self, tests):
         """The lane's test file and module on main, where each move starts."""
@@ -818,9 +772,6 @@ GUARDS = SHELL + FREEZE + END + STOP
 class TestStopGuards(CommitCheck):
     """A signal guard in a stop function of a shell validation script is no weakened test (#1665)."""
 
-    def script(self, after, before="exit 0\n", path=SCRIPT):
-        return self.commits({path: before}, {path: after})
-
     def test_each_way_of_weakening_a_test_is_refused_and_a_moved_or_shared_skip_lands(self):
         lost = SHELL + END + STOP  # stop_tree keeps its guard line, but freeze is gone, so it no longer qualifies
         stray = SHELL + f'stop() {{ frob "$1"; kill -KILL "$1" {QUIET}; }}\n'
@@ -829,6 +780,7 @@ class TestStopGuards(CommitCheck):
                  ("a guard that stops qualifying", {SCRIPT: GUARDS}, {SCRIPT: lost}, f"{SCRIPT}:\\d+ keeps"),
                  ("a stop function that calls an unknown name", {SCRIPT: "exit 0\n"}, {SCRIPT: stray}, f"{SCRIPT}:\\d+ {re.escape(standard.OR_TRUE_ADDED)}"),
                  ("a shared name for a different skip", {SUITE: GATED}, {SUITE: _shared(call=GATE.replace("node", "go"))}, f"{SUITE}:\\d+ {standard.SKIP_ADDED}"),
+                 ("three stop functions", {SCRIPT: "exit 0\n"}, {SCRIPT: GUARDS}, ""),
                  ("a shared name for the same skip", {SUITE: GATED}, {SUITE: _shared()}, ""))
         for name, before, after, said in cases:
             with self.subTest(name):
@@ -846,9 +798,6 @@ class TestStopGuards(CommitCheck):
         self.assertEqual([], land_gate.weakened([skip], approved={SUITE}))
         self.assertEqual(2, len(land_gate.weakened([skip, other, again], approved={SUITE})))
         self.assertEqual(1, len(land_gate.weakened([(SUITE, 4, "+", f"x = 1  # {OR}", 0)], approved={SUITE})))
-
-    def test_three_stop_functions_land(self):
-        self.assertEqual("", self.script(GUARDS))
 
 GATE = "unittest.skip" + 'Unless(shutil.which("node"), "needs node")'
 IMPORTS = "import shutil\nimport unittest\n\n"

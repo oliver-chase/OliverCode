@@ -32,6 +32,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual([], io.grooms, "a start grooms nothing; the run does, before any drain")
         quiet(cmd_headsdown.run, io)
         self.assertEqual(["b", "a", "b", "a"], io.started())
+        self.assertEqual([("b", 0), ("a", 1)], io.grooms, "every repo is groomed once, at its first drain, and before it (#1667)")
         self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 3), ("b", 4), ("a", 4)], io.sent)  # a send before each of the four drains, and one before each repo's reread at its end (#2096)
         # a promote before each repo's first drain, and again at each drain that builds nothing
         self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 2), ("b", 4), ("a", 4)], io.promoted)
@@ -207,7 +208,7 @@ class TestHeadsDown(HeadsDownCase):
             self.assertEqual(1, self.start(FakeDrains(), **kwargs)[0])
         self.assertEqual({}, cmd_headsdown.read())
 
-    def test_a_start_while_a_run_is_live_adds_new_repos_to_that_run(self):
+    def test_a_start_while_a_run_is_live_adds_new_repos_to_that_run_and_refuses_one_it_holds(self):
         io = FakeDrains()
         code, out = self.start(io, repos=self.repos[:1])  # start on a only
         self.assertEqual(0, code)
@@ -222,6 +223,10 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
         cmd_headsdown.adopt_cap(running)  # the run's next look keeps the added repo
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in running["repos"]])
+        code, out = self.start(io, repos=self.repos[:1])  # a again while the run holds both
+        self.assertEqual(1, code)
+        self.assertIn("already holds o/a, o/b", out)
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
 
     def test_stop_now_ends_every_live_drain_and_a_plain_drain_with_no_run_is_marked_to_stop(self):  # #3239
         io = FakeDrains()
@@ -242,16 +247,6 @@ class TestHeadsDown(HeadsDownCase):
         self.assertTrue(run_lock.stopping("o/a", 5555))
         run_lock.release("o/a", 5555)
         self.assertEqual((1, "Nothing is running.\n"), quiet(cmd_headsdown.stop, io))
-
-    def test_a_start_on_a_repo_the_live_run_already_holds_is_refused(self):
-        io = FakeDrains()
-        code, _ = self.start(io, repos=self.repos)  # start on both
-        self.assertEqual(0, code)
-        code, out = self.start(io, repos=self.repos[:1])  # start on a again while run holds both
-        self.assertEqual(1, code)
-        self.assertIn("already holds o/a, o/b", out)
-        record = cmd_headsdown.read()
-        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
 
 
 class TestHeadsDownReport(HeadsDownCase):
@@ -766,13 +761,6 @@ class TestHeadsDownCap(HeadsDownCase):
         cost_row(None, story="story-2")
         cmd_headsdown.read_spend(record, counted)
         self.assertEqual((5.0, True), (record["spent"], record["partial"]))
-
-
-class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain
-    def test_each_repo_is_groomed_before_any_drain_starts_and_never_again(self):
-        io = FakeDrains(plan={"a": [(1, 0)], "b": [(0, 0)]})
-        self.run_it(io)
-        self.assertEqual([("a", 0), ("b", 1)], io.grooms, "every repo is groomed once, at its first drain")
 
 
 class TestHeadsDownPhrase(HeadsDownCase):

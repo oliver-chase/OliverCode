@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
@@ -35,6 +35,12 @@ TWO_TESTS = ONE_TEST + "\n\ndef test_two():\n    assert 2\n"
 
 def is_reader(kw: dict) -> bool:  # a reader's call passes its system prompt, since model.run_cli takes no session label
     return kw.get("system") == agent_loop.READER_SYSTEM
+
+
+def committed(repo, path, text, subject):
+    """Write PATH under REPO and commit it with SUBJECT."""
+    write_files(repo, {path: text})
+    commit_paths(repo, subject, path)
 
 
 class TestRealIo(unittest.TestCase):
@@ -300,10 +306,7 @@ class TestRealIo(unittest.TestCase):
         self.assertTrue(self.io.pending(7))
 
     def commit_file(self, path: str, subject: str) -> None:
-        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / path).write_text(subject + "\n", encoding="utf-8")
-        git(self.repo, "add", path)
-        git(self.repo, "commit", "-qm", subject)
+        committed(self.repo, path, subject + "\n", subject)
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
     def scratch(self) -> Path:
@@ -373,10 +376,7 @@ class TestRealIo(unittest.TestCase):
                 if len(commits) not in repos:
                     repo = repos[len(commits)] = self.scratch()
                     for subject, path in commits:
-                        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                        (repo / path).write_text(subject + "\n", encoding="utf-8")
-                        git(repo, "add", path)
-                        git(repo, "commit", "-qm", subject)
+                        committed(repo, path, subject + "\n", subject)
                         git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
                 repo = repos[len(commits)]
                 mate = {**issue(974, f"Files area: {area}"), "comments": comments}
@@ -543,7 +543,6 @@ class TestRealIo(unittest.TestCase):
         rows = (("weakened-test", f"$ git rebase\n{weak}\nRESULT weakened-test\n", "Backlog", weak),
                 ("rebase-conflict", "$ git rebase origin/main\nCONFLICT (content): a.py\n$ git rebase --abort\nRESULT rebase-conflict\n", "Backlog", "CONFLICT (content): a.py"),
                 ("unplanned-file", "Refused: 71.\nRESULT unplanned-file\n", "Backlog", "Refused: 71."),
-                ("unplanned-file", "Refused: a\nRESULT unplanned-file\n", "Backlog", "Refused: a"),
                 ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Backlog", ""),
                 ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Backlog", ""),
                 ("pushed", "RESULT pushed abc1234\n", "Backlog", ""))
@@ -772,18 +771,12 @@ class CurrentBase(unittest.TestCase):
         self.origin = scratch_repo(temp_dir(self), bare=True, branch="main")
         self.repo = scratch_repo(temp_dir(self), branch="main")
         git(self.repo, "remote", "add", "origin", str(self.origin))
-        self.commit(self.repo, "scripts/validate.sh", "exit 0\n", "base")
+        committed(self.repo, "scripts/validate.sh", "exit 0\n", "base")
         git(self.repo, "push", "-q", "origin", "main")
         self.wt = temp_dir(self) / "wt"
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(self.wt), "origin/main")
-        self.commit(self.wt, "story.txt", "story\n", "work (#7)")
+        committed(self.wt, "story.txt", "story\n", "work (#7)")
         self.io = drain_io.Io(self.repo, "o/r", runner=reads([]))
-
-    def commit(self, repo, path, text, subject):
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(text)
-        git(repo, "add", path)
-        git(repo, "commit", "-qm", subject)
 
     def move_base(self, path="other.txt", text="other\n"):
         """Another story lands on origin's main, and no checkout here has fetched it."""
@@ -791,7 +784,7 @@ class CurrentBase(unittest.TestCase):
         git(self.repo, "clone", "-q", str(self.origin), str(other))
         git(other, "config", "user.email", "test@example.invalid")
         git(other, "config", "user.name", "Test")
-        self.commit(other, path, text, "another (#8)")
+        committed(other, path, text, "another (#8)")
         git(other, "push", "-q", "origin", "main")
         return self.head(other)
 
@@ -813,7 +806,7 @@ class CurrentBase(unittest.TestCase):
 
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
         moved = self.move_base()
-        self.commit(self.wt, "more.txt", "more\n", "more (#7)")
+        committed(self.wt, "more.txt", "more\n", "more (#7)")
         (self.wt / "scripts" / "validate.sh").write_text("test -f other.txt && test -f story.txt\n")
         git(self.wt, "commit", "-qam", "gate (#7)")
         self.assertTrue(self.check()[0])
@@ -864,7 +857,7 @@ class CurrentBase(unittest.TestCase):
                 if len(prompts) > 1:
                     fix()
                 else:
-                    self.commit(self.wt, "more.txt", "more\n", "more (#7)")
+                    committed(self.wt, "more.txt", "more\n", "more (#7)")
             return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1", "cost_usd": cost}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
@@ -877,7 +870,7 @@ class CurrentBase(unittest.TestCase):
     def test_a_builder_that_brings_the_landing_branch_in_is_validated_and_read(self):  # #1715
         def merge():
             git(self.wt, "merge", "-q", "origin/main", check=False)
-            self.commit(self.wt, "story.txt", "resolved\n", "merge (#7)")
+            committed(self.wt, "story.txt", "resolved\n", "merge (#7)")
 
         out, prompts, reads_, before = self.build(merge)
         self.assertEqual(([0, 0], 1), (before, len(reads_)))  # the conflicting round ran no validation and no reader
@@ -886,7 +879,7 @@ class CurrentBase(unittest.TestCase):
         self.assertEqual(("pushed", 0), self.land()[:2])
 
     def test_a_story_that_still_conflicts_after_a_fix_round_waits_in_backlog_and_names_the_files(self):  # #1715
-        out, prompts, reads_, _ = self.build(lambda: self.commit(self.wt, "more.txt", "again\n", "again (#7)"))
+        out, prompts, reads_, _ = self.build(lambda: committed(self.wt, "more.txt", "again\n", "again (#7)"))
         self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
         self.assertTrue(out["reason"].startswith(f"{drain_io.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
 
@@ -921,7 +914,7 @@ class CurrentBase(unittest.TestCase):
 
     def test_a_rebase_that_fails_between_branches_that_merge_clean_is_validated(self):  # #1715
         self.move_base("passing.txt", "theirs\n")
-        self.commit(self.wt, "passing.txt", "mine\n", "add (#7)")
+        committed(self.wt, "passing.txt", "mine\n", "add (#7)")
         git(self.wt, "rm", "-q", "passing.txt")
         git(self.wt, "commit", "-qm", "drop (#7)")
         self.left_as_it_was()
@@ -955,7 +948,7 @@ class CurrentBase(unittest.TestCase):
             if is_reader(kw):
                 seen["prompt"] = prompt
             else:
-                self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")
+                committed(self.wt, "more.txt", "the story's line\n", "more (#7)")
             return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")

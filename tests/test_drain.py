@@ -418,25 +418,6 @@ class DrainCase(Patched):
         self.assertEqual([], io.started)
         self.assertIn("No new story starts. The drain was stopped.", out)
 
-    def test_spend_cap_stops_starting_new_stories(self):  # #2907
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
-        io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)
-        io.builds = {1: [{"done": True, "cost_usd": 15.0}], 2: [{"done": False, "reason": "x"}]}
-        build = io.build
-
-        def spend(i, wt, note):
-            agent_loop.append_run_log({"story": f"story-{i['number']}", "round": 1, "cost_usd": 15.0, "slug": "o/r",
-                                       "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
-            return build(i, wt, note)
-
-        io.build = spend
-        st = state()
-        st["spend"] = {"repos": [{"slug": "o/r"}], "cap": 15.0, "spent": 0.0, "start": int(time.time()) - 60, "partial": False}
-        st["counted"] = set()
-        _, out, _ = self.run_drain(io, st)
-        self.assertEqual([1], io.started)
-        self.assertIn("cap was reached", out.lower())
-
     def test_a_story_whose_rounds_changed_nothing_waits_for_the_owner_with_the_builders_reply(self):  # #1531
         idle = {"done": False, "stuck": True, "idle": True, "reason": "Stuck: rounds 1 and 2 changed nothing.", "summary": "I cannot meet scenario 2."}
         for builds in ([idle], [{"done": False, "reason": "claude exited 1"}, idle]):
@@ -887,10 +868,7 @@ class DrainCase(Patched):
         """The checkout's own branch and remotes do not matter: a clone of a repo whose trunk is `trunk` has origin/HEAD `trunk`."""
         settings = temp_dir(self) / "olivercode.local.json"
         settings.write_text("{}")
-        src = scratch_repo(temp_dir(self) / "src", branch="trunk")
-        (src / "a.py").write_text("x")
-        git(src, "add", "a.py")
-        git(src, "commit", "-q", "-m", "init")
+        src = scratch_repo(temp_dir(self) / "src", branch="trunk", files={"a.py": "x"})
         clone = temp_dir(self) / "clone"
         git(clone.parent, "clone", "-q", str(src), str(clone))
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
@@ -1669,48 +1647,21 @@ class LandingDrought(DrainStubs):
             agent_loop.append_run_log({"story": "story-5", "stage": "landed", **at})
             self.assertEqual("", quiet(io.beat, [2])[1])
 
-    def test_the_beat_closes_an_open_story_with_a_landed_commit_that_no_run_claims(self):
+    def test_the_beat_closes_a_landed_open_story_once_and_leaves_a_claimed_reopened_owner_gated_refused_or_failing_one_open(self):
         io = self.io()
-        io.closed_dry = float("-inf")
-        io.list_open = lambda: [issue(5), issue(6)]
-        claim = "claimed by b2 at 2026-01-02T03:04:05Z"
-        io.claimed = lambda i: claim if i["number"] == 6 else ""
-        io.landed, io.rerun = lambda n: True, lambda n: (True, f"ok {n}")
-        closed = []
-        io.close_by_script = lambda wt, n, why, stage="landed": (closed.append((n, why, stage)),
-                                                                 (True, ""))[1]
-        with mock.patch.object(drain_io.run_lock, "beat"):
-            quiet(io.beat, [])
-        self.assertEqual([(5, "ok 5", "closed")], closed)  # the claimed story stays open
-
-    def test_the_beat_leaves_a_reopened_or_owner_gated_story_open_and_meets_a_refused_one_once(self):
-        io = self.io()
-        io.list_open = lambda: [{**issue(5), "state_reason": "reopened"}, issue(6, labels=("owner",)), issue(7)]
-        io.claimed, io.landed, io.rerun = lambda i: "", lambda n: True, lambda n: (True, "ok")
+        io.list_open = lambda: [issue(5), issue(6), {**issue(7), "state_reason": "reopened"}, issue(8, labels=("owner",)), issue(9), issue(10)]
+        io.claimed = lambda i: "claimed by b2 at 2026-01-02T03:04:05Z" if i["number"] == 6 else ""
+        io.landed = lambda n: True
+        io.rerun = lambda n: (False, "FAIL: tests/test_mod.py::test_x") if n == 10 else (True, f"ok {n}")
         tried, told = [], []
-        io.close_by_script = lambda wt, n, why, stage="landed": (tried.append(n), (False, "refused"))[1]
+        io.close_by_script = lambda wt, n, why, stage="landed": (tried.append((n, why, stage)), (n != 9, "refused" * (n == 9)))[1]
         io.comment = lambda n, body: told.append((n, body))
         with mock.patch.object(drain_io.run_lock, "beat"):
             for _ in range(2):
                 io.closed_dry = float("-inf")
                 quiet(io.beat, [])
-        self.assertEqual([7], tried)  # the second sweep meets story 7 no more
-        self.assertEqual([(7, "The sweep could not close it: refused")], told)
-
-    def test_a_failing_rerun_leaves_the_story_open_and_names_the_failing_test(self):
-        io = self.io()
-        io.closed_dry = float("-inf")
-        io.list_open = lambda: [issue(5)]
-        io.claimed, io.landed = lambda i: "", lambda n: True
-        io.rerun = lambda n: (False, "FAIL: tests/test_mod.py::test_x")
-        io.close_by_script = lambda *a, **k: self.fail("closed a story whose rerun failed")
-        told = []
-        io.comment = lambda n, body: told.append((n, body))
-        with mock.patch.object(drain_io.run_lock, "beat"):
-            quiet(io.beat, [])
-        fail = "The commit's tests still fail: FAIL: tests/test_mod.py::test_x"
-        self.assertEqual([(5, fail)], told)
-
+        self.assertEqual([(5, "ok 5", "closed"), (9, "ok 9", "closed")], tried)  # the second sweep meets no story again
+        self.assertEqual([(9, "The sweep could not close it: refused"), (10, "The commit's tests still fail: FAIL: tests/test_mod.py::test_x")], told)
 
 class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):

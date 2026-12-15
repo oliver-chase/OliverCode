@@ -64,8 +64,7 @@ class TestValidateOnce(unittest.TestCase):
     def setUp(self):
         self.repo = temp_dir(self)
         (self.repo / "scripts").mkdir()
-        self.script = self.repo / "scripts" / "validate.sh"
-        self.script.write_text("exit 0\n")
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
 
     def argv(self, code=0, tests=()):
         ran = agent_loop.subprocess.CompletedProcess([], code, "ok", "")
@@ -118,13 +117,10 @@ class TestValidationRow(unittest.TestCase):
         with mock.patch.object(agent_loop.run_scope, "run", return_value=ran, side_effect=raises):
             return agent_loop.validate_code(self.repo)
 
-    def rows(self):
-        return [json.loads(line) for line in agent_loop.run_log_lines()]
-
     def test_a_holder_is_named_and_a_recorded_pass_takes_no_turn_unless_fresh(self):
         with agent_loop.holding("builder"):
             self.validate()
-        self.assertEqual("builder", self.rows()[0]["holder"])
+        self.assertEqual("builder", agent_loop.run_log_rows()[0]["holder"])
         with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}), mock.patch.object(agent_loop.run_scope, "run") as ran:
             git(self.repo, "add", "-A")
             git(self.repo, "commit", "-qm", "all")
@@ -148,7 +144,7 @@ class TestValidationRow(unittest.TestCase):
 
         before = read()
         self.validate(code=1)
-        self.assertEqual(4, len(self.rows()))
+        self.assertEqual(4, len(agent_loop.run_log_rows()))
         self.assertEqual(before, read())
 
     def test_a_run_log_that_cannot_be_written_leaves_the_result_unchanged(self):
@@ -387,7 +383,7 @@ class TestExitOne(unittest.TestCase):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", **kw)
 
     def rows(self):  # the builder's rounds only, since the reader writes its own rows
-        return [r for r in (json.loads(l) for l in agent_loop.run_log_lines()) if "round" in r and not r["story"].endswith("-review")]
+        return [r for r in agent_loop.run_log_rows() if "round" in r and not r["story"].endswith("-review")]
 
     def test_a_turn_cap_or_timeout_resumes_the_same_session_once_and_logs_both_calls(self):
         capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": ""}
@@ -757,21 +753,15 @@ class TestLoop(unittest.TestCase):
         git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
         self.assertTrue(agent_loop.changes_risky(self.repo))  # git cannot say, so it is read
 
-    def gated(self, refused):
-        """One committed round behind a gate that answers `refused`. Returns (outcome, the stubbed reader, sessions run)."""
-        run, calls = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
-            out = self.loop(run, [(True, "")], gate=lambda cwd: refused)
-        return out, read, calls
-
-    def test_a_refusal_from_the_gate_ends_the_loop_with_no_reader(self):  # #1551
-        out, read, calls = self.gated("Refused: weak.")
-        self.assertEqual((False, "Refused: weak.", 0, ["s1"]), (out["done"], out["refused"], read.call_count, calls))
-
-    def test_a_commit_the_gate_passes_starts_the_reader(self):  # #1551
-        out, read, calls = self.gated("")
-        self.assertEqual((True, 1, ["s1"]), (out["done"], read.call_count, calls))
+    def test_a_refusal_from_the_gate_ends_the_loop_with_no_reader_and_a_pass_starts_it(self):  # #1551
+        for refused, done, readers, calls in (("Refused: weak.", False, 0, ["s1"]), ("", True, 1, ["s1"])):
+            with self.subTest(refused=refused):
+                self.setUp()
+                run, ran = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
+                    out = self.loop(run, [(True, "")], gate=lambda cwd: refused)
+                self.assertEqual((done, refused, readers, calls), (out["done"], out.get("refused", ""), read.call_count, ran))
 
     def test_a_round_that_commits_edits_or_adds_a_file_is_progress_and_resets_the_count(self):  # #1531
         def commit():
@@ -910,7 +900,7 @@ class TestLoop(unittest.TestCase):
         self.assertNotIn("held", out)
         self.assertEqual("", run.resumes[2])  # a new session, never the builder's resumed one (#1064)
         self.assertIn("one commit", run.prompts[2])
-        rows = self.rows()
+        rows = agent_loop.run_log_rows()
         self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
 
     def test_a_second_findings_verdict_holds_the_story_in_any_wording_and_the_comment_names_both(self):  # #1548
@@ -981,9 +971,6 @@ class TestLoop(unittest.TestCase):
                     self.assertEqual("claude exited 1 in attempt 2.", out["reader_failed"])
                     self.assertNotIn("held", out)
 
-    def rows(self):
-        return [json.loads(l) for l in agent_loop.run_log_lines()]
-
     def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):  # #1489, #1550
         turns, capped = agent_loop.READER_TURNS, {**reply("", code=1), "stop": "max_turns"}
         cut, whole = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1)), agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
@@ -1028,7 +1015,7 @@ class TestLoop(unittest.TestCase):
         agent_loop.SPEND.pop("s1", None)
         failed = {**reply("", code=1), "stop": "api_error", "stderr": "rate limited", "cost_usd": 0.4}
         out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(failed, model.ModelTimeout("too slow", "sid")), say=lambda *_: None)
-        first, second = [r for r in self.rows() if r["story"] == "s1-review"]
+        first, second = [r for r in agent_loop.run_log_rows() if r["story"] == "s1-review"]
         self.assertEqual((1, "api_error", "rate limited", 0.4), tuple(first[k] for k in ("round", "stop", "stderr_tail", "cost_usd")))
         self.assertEqual((2, "timeout", "too slow"), tuple(second[k] for k in ("round", "stop", "stderr_tail")))
         self.assertEqual(0.0, agent_loop.SPEND.get("s1", 0.0))
@@ -1037,11 +1024,6 @@ class TestLoop(unittest.TestCase):
     def test_a_build_the_reader_failed_on_steps_no_later_build_up(self):  # #1489
         self.loop(Scripted(reply(), reply(), reply(), reply(code=1), reply(code=1)), [(False, "a"), (False, "b"), (True, "")], model_name="haiku")
         self.assertEqual("haiku", agent_loop.restart_model("s1", "haiku"))
-
-    def test_a_reader_failure_keeps_the_step_up_the_build_before_it_earned(self):  # #1489
-        rows = [{"story": "story-7", "round": r} for r in (1, 2, 3, 1)] + [{"story": "story-7", "round": 1, "resumed": True}, {"story": "story-7", "review": "none"}]
-        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-        self.assertEqual("sonnet", agent_loop.restart_model("story-7", "haiku"))
 
     def test_a_diff_over_the_limit_is_cut_and_the_marker_names_each_file_the_reader_did_not_see(self):
         full = ("diff --git a/scripts/a.py b/scripts/a.py\n+ok\n" "diff --git a/scripts/b.py b/scripts/b.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
@@ -1060,7 +1042,7 @@ class TestLoop(unittest.TestCase):
         run = Scripted(reply("built"), reply("PASS"))
         self.loop(run, [(True, "")], model_name="haiku")
         self.assertEqual(["haiku", "sonnet"], run.models)
-        rows = self.rows()
+        rows = agent_loop.run_log_rows()
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
     def test_the_reader_can_read_and_search_but_not_edit_and_gets_at_least_ten_turns(self):
@@ -1079,7 +1061,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("findings", out["verdict"])
         self.assertIn("`test -f ok.txt` fails", out["text"])
         run.assert_not_called()
-        self.assertEqual(["findings"], [r["review"] for r in self.rows() if r.get("story") == "s1"])
+        self.assertEqual(["findings"], [r["review"] for r in agent_loop.run_log_rows() if r.get("story") == "s1"])
 
     def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):  # #2972
         marker = self.repo / "pwned"
@@ -1154,7 +1136,7 @@ class TestLoop(unittest.TestCase):
         again = Scripted(reply("nothing to add"))
         out = self.loop(again, [(True, "")])
         self.assertEqual((True, 1), (out["done"], len(again.prompts)))  # the builder only
-        reviews = [r for r in self.rows() if "review" in r]
+        reviews = [r for r in agent_loop.run_log_rows() if "review" in r]
         self.assertEqual([("pass", False), ("pass", True)], [(r["review"], r.get("reused", False)) for r in reviews])
         self.assertEqual(reviews[0]["diff"], reviews[1]["diff"])
 
@@ -1175,7 +1157,7 @@ class TestLoop(unittest.TestCase):
         self.story_commit("x = 1\n")
         self.assertEqual(("findings", 1), self.read(reply("a.py: wrong")))
         self.assertEqual(("findings", 1), self.read(reply("a.py: still wrong")))
-        rows = [r for r in self.rows() if "review" in r]
+        rows = [r for r in agent_loop.run_log_rows() if "review" in r]
         agent_loop.append_run_log({**rows[0], "review": "pass"})
         agent_loop.append_run_log(rows[0])  # the last verdict for this diff is findings
         self.assertEqual(("pass", 1), self.read(reply("PASS")))
@@ -1197,17 +1179,18 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["haiku", "haiku", "sonnet"], run.models[:3])
         self.assertEqual("sonnet", agent_loop.restart_model("s1", "haiku"))
 
-    def test_a_build_that_stopped_before_its_third_round_does_not_escalate_a_restart(self):
-        rows = [{"story": "story-7", "round": r, "model": "haiku"} for r in (1, 2, 1)]
-        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-        self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
-        self.assertEqual("haiku", agent_loop.restart_model("story-8", "haiku"))
-        rows = [{"story": "story-12", "round": r, "slug": "o/a"} for r in (1, 2, 3)]  # #1860
-        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-        self.addCleanup(agent_loop.STORY_SLUG.pop, "story-12", None)
-        for slug, model in (("o/b", "haiku"), ("o/a", "sonnet")):
-            agent_loop.STORY_SLUG["story-12"] = slug
-            self.assertEqual(model, agent_loop.restart_model("story-12", "haiku"))
+    def test_a_restart_steps_up_only_after_three_rounds_of_the_same_story_and_repo(self):  # #1489, #1860
+        three = [{"story": "story-7", "round": r} for r in (1, 2, 3, 1)] + [{"story": "story-7", "round": 1, "resumed": True}, {"story": "story-7", "review": "none"}]
+        cases = (("a reader failure keeps the step the build earned", three, "story-7", None, "sonnet"),
+                 ("a build that stopped before its third round", [{"story": "story-7", "round": r, "model": "haiku"} for r in (1, 2, 1)], "story-7", None, "haiku"),
+                 ("another story", [{"story": "story-7", "round": r} for r in (1, 2, 3)], "story-8", None, "haiku"),
+                 ("another repo", [{"story": "story-12", "round": r, "slug": "o/a"} for r in (1, 2, 3)], "story-12", "o/b", "haiku"),
+                 ("the same repo", [{"story": "story-12", "round": r, "slug": "o/a"} for r in (1, 2, 3)], "story-12", "o/a", "sonnet"))
+        for name, rows, story, slug, expected in cases:
+            with self.subTest(name):
+                (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+                with mock.patch.dict(agent_loop.STORY_SLUG, {story: slug} if slug else {}):
+                    self.assertEqual(expected, agent_loop.restart_model(story, "haiku"))
 
     def test_a_builder_that_landed_and_removed_its_worktree_ends_the_loop_without_validation(self):
         def lands(prompt, cwd, **kw):
