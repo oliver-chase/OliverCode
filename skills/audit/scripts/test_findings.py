@@ -403,7 +403,14 @@ class Pipeline(Base):
         self.assertIn("Change: edit skills/audit/scripts/audit.py::due, "
                       "split due into two helpers; keep require unchanged\n", text)
         self.assertIn("**Do**\n- Split due into two helpers\n- Keep require unchanged", text)
-        self.assertIn("Tests: change, run `ran F9` before and after the fix", text)
+        self.assertIn("Tests: change the tests that cover these files, run the repo's validation command", text)
+        self.assertNotIn("ran F9`", text.split("Tests:")[1])
+        # A method call is no file, App.tsx is whole, a step keeps its case, and a figure counts only as saved lines.
+        g = dict(f, fix="call audit.close(session) in App.tsx; keep SKILL.md and repoOwner", evidence="the file is 1004 lines")
+        self.assertEqual(sorted({n for n in findings.FILE_NAME.findall(g["fix"])}), ["App.tsx", "SKILL.md"])
+        self.assertIn("- Keep SKILL.md and repoOwner", findings._do_list(g["fix"]))
+        self.assertEqual(findings._size([g]), "XS")
+        self.assertEqual(findings._size([dict(g, fix="removes 120 lines")]), "M")
         # No function named on the where line: the Change line names the file alone.
         self.assertIn("Change: edit skills/a.md, fix F1\n", findings.body(1, [fnd("F1", "skills/a.md:1")], ["skills/a.md"]))
 

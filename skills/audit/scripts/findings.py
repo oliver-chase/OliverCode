@@ -82,12 +82,13 @@ CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
 KEPT_TEST = re.compile(r"[\w./-]+\.py::[\w:]+")
 # a where entry's function, when the verifier wrote FILE:LINE::FUNCTION
 FUNC = re.compile(r"::([\w.]+)")
-# a lines-saved figure in a finding's fix or evidence, for the story's Size
-LINES_SAVED = re.compile(r"(\d+)\s*lines?\b", re.I)
+# a figure written as saved or removed lines in a finding's fix or evidence, for the story's Size
+LINES_SAVED = re.compile(r"(?:(?:saves?|saved|removes?|removed|cuts?|deletes?|deleted)\s+(?:about\s+)?(\d+)\s*lines?\b|"
+                         r"(\d+)\s*lines?\s+(?:saved|removed|cut|deleted)\b)", re.I)
 FINDING_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
 # a file name with a known extension, as a finding's fix writes it
 FILE_NAME = re.compile(r"[a-zA-Z_][\w\-./]*\.(?:py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|"
-                       r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)")
+                       r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)(?![\w-])")
 
 
 class Refused(Exception):
@@ -613,12 +614,13 @@ def _change_lines(fs, files, new):
 def _do_list(fix):
     """The fix's own steps, one bullet each, for the story's Do list."""
     steps = [s.strip() for s in re.split(r";\s+|\s+and then\s+", fix) if s.strip()]
-    return "\n".join(f"- {_clean(s).rstrip('.').capitalize()}" for s in steps) or f"- {_clean(fix)}"
+    cleaned = [_clean(s).rstrip(".") for s in steps]
+    return "\n".join(f"- {c[:1].upper() + c[1:]}" for c in cleaned) or f"- {_clean(fix)}"
 
 
 def _size(fs):
     """XS, S or M from the lines saved that the fixes or evidence name, summed; XS with none named."""
-    n = sum(int(m.group(1)) for f in fs if (m := LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])))
+    n = sum(int(m.group(1) or m.group(2)) for f in fs if (m := LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])))
     return "XS" if n < 20 else "S" if n < 100 else "M"
 
 
@@ -634,6 +636,13 @@ def _design_size(target, files):
         if total < ceiling:
             return size
     return "XL"
+
+
+def _tests(fs, files):
+    """The kept or changed tests: each finding's red test, else the test files in the Files area, else the files' own tests."""
+    named = dict.fromkeys(t for f in fs for t in f.get("red", "").split()) or dict.fromkeys(
+        n for n in files if re.search(r"(^|/)(tests?_[^/]*|[^/]*_tests?\.\w+)$", n))
+    return ", ".join(named) or "the tests that cover these files"
 
 
 def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None):
@@ -695,8 +704,8 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
             f"{fit}\n\n{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
             f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
-            f"Tests: change, run {'; '.join(f'`{_clean(f['evidence'])}`' for f in fs)} before and after the fix, which shows behavior "
-            f"unchanged except where the fix moves it\n"
+            f"Tests: change {_tests(fs, files)}, run the repo's validation command before and after the fix, which shows "
+            f"behavior unchanged except where the fix moves it\n"
             f"{removes}{creates}Files area: {', '.join(files)}\n")
 
 
