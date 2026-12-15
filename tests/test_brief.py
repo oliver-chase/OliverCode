@@ -157,7 +157,7 @@ class TestBriefRules(unittest.TestCase):
 
     def test_the_check_before_landing_is_left_to_the_runner_for_the_whole_suite_and_run_for_a_targeted_check(self):
         cases = (("`bash scripts/validate.sh`", "runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", "Before you commit, run the Check before landing command"),
-                 ("`python3 -m unittest tests.test_dispatch -q`", "Before you commit, run the Check before landing command the story names", "skip it"))
+                 ("`python3 -m unittest tests.test_brief -q`", "Before you commit, run the Check before landing command the story names", "skip it"))
         for check, line, absent in cases:
             with self.subTest(check=check):
                 story = dict(STORY, body=f"Do the fixture thing.\n\n**Check before landing**\n- {check}\n\n**Next**\nmore")

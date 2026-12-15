@@ -336,7 +336,7 @@ def held_reason(wt: Worktree) -> str:
 
 
 def _claimed(number: str) -> bool:
-    """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by cmd_dispatch."""
+    """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by claims."""
     from lib import claims  # noqa: PLC0415 -- claims loads log_action, which reaches this module at import, so a top import is circular
     from log_action import CLAIM_HOURS  # noqa: PLC0415
     now = time.time()

@@ -39,7 +39,7 @@ FILES: dict[str, Row] = {
     **_rows("rows", "owner_queue", "none", "owner-queue.jsonl"),
     **_rows("rows", "gh_budget, cmd_ghreplay", "none", "gh-queue.jsonl"),
     **_rows("object", "batch_project", "none", "gh-project-queue.json"),
-    **_rows("object", "cmd_dispatch, drain_io", "entries past CLAIM_HOURS", "dispatch-claims.json"),
+    **_rows("object", "claims, drain_io", "entries past CLAIM_HOURS", "dispatch-claims.json"),
     **_rows("object", "drain_io", "none", "drain-owner-told.json"),
     **_rows("object", "gh_budget", "a window of 60 or 3600 seconds", "gh-limit.json", "gh-calls.json", "gh-writes.json", "gh-points.json"),
     **_rows("object", "gh_cost", "24 hours", "gh-pending.json"),
