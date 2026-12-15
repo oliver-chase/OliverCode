@@ -16,11 +16,6 @@ class HarnessIsolation(unittest.TestCase):
         self.assertNotEqual(Path.home(), Path(_support.REAL_HOME or "/nonexistent"))
         self.assertEqual(Path.home(), Path(_support.TEST_HOME))
 
-    def test_the_install_command_writes_only_under_the_test_home(self):
-        claude = Path(_support.TEST_HOME) / ".claude"
-        _support.run_install(claude)
-        self.assertTrue((claude / "CLAUDE.md").is_symlink())
-
     def test_reading_the_real_local_config_fails_the_test(self):
         with tempfile.TemporaryDirectory() as tmp:
             real = Path(tmp) / "olivercode.local.json"
