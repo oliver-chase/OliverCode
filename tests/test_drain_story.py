@@ -1,7 +1,6 @@
 """drain_story: one story's work and the usage limit. Every effect is injected."""
 
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
