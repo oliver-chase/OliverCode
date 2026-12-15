@@ -147,6 +147,37 @@ class TestPassingOrFailingRun(Base):
         self.assertIn("not allowed", row)
 
 
+class TestLeftByARunner(Base):
+    """A run folder whose runner is gone is removed by the next drain, which ends the programs the folder marks first (#3238)."""
+
+    def started(self, owner: int) -> tuple[Path, subprocess.Popen]:
+        """A run folder named for `owner`, and a program that marks it, as a run's command does."""
+        folder = self.home / f"{run_scope.RUN_PREFIX}{owner}-run"
+        folder.mkdir()
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True, env={**os.environ, "TMPDIR": str(folder)})
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return folder, proc
+
+    def next_drain(self) -> None:
+        for path in run_scope.leftovers(str(self.home)):
+            run_scope.remove(path)
+
+    def test_a_program_of_a_dead_runner_ends_and_is_named_in_the_log_when_the_next_drain_removes_its_folder(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        folder, child = self.started(gone.pid)
+        self.next_drain()
+        self.assertFalse(alive(child.pid))
+        self.assertFalse(folder.exists())
+        self.assertTrue(any(str(child.pid) in row and "sleep(60)" in row for row in agent_loop.run_log_lines()))
+
+    def test_a_program_of_a_live_runner_is_left_alone_when_the_next_drain_passes_its_folder(self):
+        _, child = self.started(os.getpid())
+        self.next_drain()
+        self.assertTrue(alive(child.pid))
+
+
 class TestStoppedRun(Base):
     def setUp(self):
         super().setUp()

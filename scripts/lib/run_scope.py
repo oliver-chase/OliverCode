@@ -4,6 +4,7 @@
 runner is stopped, every process the run still holds is ended and the folder is removed. A run's processes are the ones in its session, the ones whose
 environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
 A folder is named for the runner's pid, so a folder a runner left behind when it was killed names a process that is gone, and `leftovers` finds it (#1617).
+`remove` ends the programs such a folder marks before it removes the folder, and names them in the run log (#3238).
 shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
 there ignores TMPDIR. A folder made before the pid was in its name has no owner, so `leftovers` never lists it and nothing removes it automatically (#1638).
 """
@@ -66,11 +67,14 @@ def _session(pid: int) -> int:
         return 0
 
 
-def _found(proc: subprocess.Popen, folder: str, seen: set[int]) -> set[int]:
-    """The run's live processes. `seen` keeps one that was found before its parent ended."""
+def _found(proc: subprocess.Popen | None, folder: str, seen: set[int]) -> set[int]:
+    """The run's live processes. `seen` keeps one that was found before its parent ended. With no `proc` (its runner is dead), the sessions are those
+    of the processes the folder marks."""
     rows = [(int(f[0]), int(f[1]), int(f[2]), f[3]) for f in (line.split() for line in _table("-o", "pid=,ppid=,pgid=,state=")) if len(f) == 4]
-    pids = seen | _marked(folder) | {pid for pid, *_ in rows if _session(pid) == proc.pid}
-    if proc.returncode is None:  # once the root is reaped, its number can belong to another process
+    marked = _marked(folder)
+    roots = {proc.pid} if proc else {_session(pid) for pid in marked} - {0}
+    pids = seen | marked | {pid for pid, *_ in rows if _session(pid) in roots}
+    if proc and proc.returncode is None:  # once the root is reaped, its number can belong to another process
         pids.add(proc.pid)
     size = -1
     while size != len(pids):
@@ -80,7 +84,8 @@ def _found(proc: subprocess.Popen, folder: str, seen: set[int]) -> set[int]:
     return {pid for pid, _, _, state in rows if pid in pids and not state.startswith("Z")} - {os.getpid()}
 
 
-def _end(proc: subprocess.Popen, folder: str) -> None:
+def _end(proc: subprocess.Popen | None, folder: str) -> set[int]:
+    """End the run's processes and return every pid it found."""
     seen: set[int] = set()
     for sig in (signal.SIGTERM, signal.SIGKILL):
         told: set[int] = set()
@@ -88,13 +93,30 @@ def _end(proc: subprocess.Popen, folder: str) -> None:
         while monotonic() < deadline:
             live = _found(proc, folder, seen)
             if not live:
-                return
+                return seen
             seen |= live
             for pid in live - told:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, sig)
             told |= live
             sleep(0.05)
+    return seen
+
+
+def _end_dead(folder: str) -> None:
+    """End the programs a dead runner's run started, which the folder marks, and name them in the run log (#3238). A folder whose runner is alive, or
+    whose name carries no pid, is left alone."""
+    owner = re.fullmatch(rf"{RUN_PREFIX}(\d+)-.*", os.path.basename(folder))
+    if not owner or run_lock.pid_alive(int(owner.group(1))):
+        return
+    names = {int(f[0]): f[1] for f in (line.split(None, 1) for line in _table("-ww", "-o", "pid=,command=")) if len(f) == 2 and f[0].isdigit()}
+    ended = _end(None, folder)
+    if not ended:
+        return
+    still = _found(None, folder, set())
+    named = [f"{pid} {names.get(pid, '?')}" for pid in sorted(ended)]
+    failure_log.append_run_log({"check": "run-folder", "folder": folder, "ended": named,
+                                "reason": f"still running: {sorted(still)}" if still else "", "at": failure_log.stamp()})
 
 
 def _orphans(proc: subprocess.Popen, folder: str) -> set[int]:
@@ -115,8 +137,9 @@ def leftovers(base: str | None = None) -> list[Path]:
 
 
 def remove(path: Path | str) -> None:
-    """Remove a run's own folder or a leftover one, the same way."""
+    """Remove a run's own folder or a leftover one, the same way. A leftover's programs end first, so they cannot hold the folder or keep running (#3238)."""
     folder = str(path)
+    _end_dead(folder)
     shutil.rmtree(folder, ignore_errors=True)
     if not os.path.lexists(folder):
         return

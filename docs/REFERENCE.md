@@ -51,7 +51,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **gitsync**: a plain `.git` folder inside a synced `repoRoot` moves to `.git.nosync`, with `.git` linked back to it
 - **hookspath**: an absolute `core.hooksPath` is reset to `.githooks`
 - **state**: lock files that no process holds are removed, and logs over the size limit are cut
-- **run folders**: folders a crashed run left are removed
+- **run folders**: folders a crashed run left are removed, and the programs each one marks are ended first and named in the run log
 - **temporary**: the undo command of each `temporary` record whose condition is met runs from the OliverCode root, and the record is removed. A failed undo keeps the record and adds one owner queue line
 - **checkout**: a clean OliverCode checkout is fast-forwarded to `origin/main`
 - **delete-on-merge**: an adopted repo with a GitHub origin that keeps merged branches has delete branch after merge turned on, whatever `dailyRepoChanges` says
