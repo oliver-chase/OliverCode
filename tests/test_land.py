@@ -1,6 +1,5 @@
 """`olivercode land` pushes a worktree to main and keeps the main checkout level with it (#608)."""
 
-import contextlib
 import fcntl
 import io
 import json
@@ -8,15 +7,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
@@ -470,9 +467,6 @@ class TestCleanup(Base):
         self.assertIn("scripts/validate.sh", out)
 
 
-class TestLandsOnAnyDefaultBranch(Base):
-    """#1012: land reads the repo's default branch and validation, and fast-forwards the story's own repo."""
-
 class TestUnfinishedWork(Base):
     def test_work_that_fails_validation_keeps_its_worktree_and_pushes_no_branch(self):
         (self.wt / "scripts" / "validate.sh").write_text("exit 1\n")
@@ -645,13 +639,6 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
         self.assertFalse((self.wt / ".githooks").exists())
         self.assertEqual(("hooks", "ran .githooks"), self.prepared(add=False))
 
-
-# Built from pieces so this file never holds the literal the check looks for: the check reads this file's own added lines (#1073).
-SKIP_LINE = "@" + "unittest.skip" + "('later')"
-
-
-class TestLandStaysInStory(Base):
-    """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
 
 class TestAfterLandingStep(Base):
     """A landed story that still has an after-landing step is put in front of the owner (#1566)."""
@@ -828,10 +815,6 @@ SHELL = "#!/usr/bin/env bash\n"
 GUARDS = SHELL + FREEZE + END + STOP
 
 
-def _stop(*body, opener="stop() {", closer="}"):
-    return "\n".join([opener, *(f"  {line}" for line in body), closer]) + "\n"
-
-
 class TestStopGuards(CommitCheck):
     """A signal guard in a stop function of a shell validation script is no weakened test (#1665)."""
 
@@ -867,12 +850,6 @@ def _shared(name="needs_node", call=GATE):
     return GATED.replace(f"\n@{GATE}\nclass TestA", f"{name} = {call}\n@{name}\nclass TestA").replace(f"    @{GATE}", f"    @{name}")
 
 
-class TestSharedSkip(CommitCheck):
-    """Identical skips that become one name are no new skip (#1665)."""
-
-    def gate(self, after=None, before=GATED, others=None):
-        return self.commits({SUITE: before}, {SUITE: _shared() if after is None else after, **(others or {})})
-
 class TestStoryReads(Base):
     """The repo slug, read from origin or the backlog config, runs for real here."""
 
@@ -884,9 +861,6 @@ class TestStoryReads(Base):
         (self.main / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "acme", "repoName": "gadgets"}))
         self.assertEqual("acme/gadgets", REAL_STORY_SLUG(self.wt))
 
-
-class TestLandDecisions(Plain):
-    """Decisions that read no repository: claims, the venv link, the REST read."""
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
     """A landing posts its story comment only in a repo the account can push to, and lands as before (#1744)."""
@@ -940,12 +914,6 @@ class TestLandingWritesAreCounted(Base):
                 self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
                 self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
 
-
-class TestWeakenedTests(unittest.TestCase):
-    """The weakening check reads a zero-context diff for a skip or a trailing true; a removed assertion is never refused (#1073, #2929)."""
-
-    def diff(self, path, hunk, *lines):
-        return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n" + "".join(f"{line}\n" for line in lines)
 
 class PromoteBase(Base):
     """The promote fixture: a staging branch with two stories ahead of main, and fake CI, validation and labels. Holds no tests."""
