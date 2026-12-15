@@ -74,6 +74,18 @@ class TestRealIo(unittest.TestCase):
         quiet(self.base, validate, fresh=True, story=3)
         self.assertEqual(2, len(runs))
 
+    def test_a_failure_under_load_is_validated_again_once_the_load_drops_and_a_quiet_one_is_not(self):
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        for name, ran_at, now, runs in (("loaded then calm", 9.0, 1.0, 2), ("loaded still", 9.0, 9.0, 1), ("quiet", 1.0, 1.0, 1)):
+            with self.subTest(name):
+                self.io.base_failed.clear()
+                seen = []
+                with mock.patch.object(drain_io.os, "cpu_count", return_value=8):
+                    for load in (ran_at, now):
+                        with mock.patch.object(drain_io.os, "getloadavg", return_value=(load, 0, 0)):
+                            quiet(self.base, lambda wt: seen.append(wt) or (1, "FAIL: gate"), fresh=True)
+                self.assertEqual(runs, len(seen))
+
     def test_a_base_moved_only_by_drain_landings_keeps_its_last_pass(self):
         git(self.repo, "remote", "add", "origin", str(self.repo))
         tree = git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip()
