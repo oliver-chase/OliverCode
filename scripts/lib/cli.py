@@ -94,7 +94,7 @@ COMMANDS = [
     ("olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]", "Show whether the shared GitHub rate-limit hold is on and until when. clear lifts the hold early, report shows what each session spent, queue holds a gh command for the reset and replay or --schedule runs the queue"),
     ("olivercode board fit BODY_FILE --title TITLE --config FILE", "Reads a story body for its fit, with no model call: adds a Related line to a story body for each open story whose Files area overlaps and names each Files area path that is not on the branch stories land on (origin's copy, fetched first; the engineBranch on an OliverCode checkout) and that no Creates line names, and it changes no issue"),
     ("olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | REPO... "
-     "[--hours H] [--cap DOLLARS] [--goal TEXT] | --stop [--now]",
+     "[--hours H] [--cap DOLLARS] [--goal TEXT] | [REPO] --stop [--now]",
      "Start a detached process, with its log under the OliverCode home, that works a "
      "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
      "gated skipped), P0 first, start builders one at a time while the computer has room, "
@@ -109,7 +109,7 @@ COMMANDS = [
      " works the named repos, the first named first, until the hours pass (no end time "
      "unless `--hours` names one), no repo has work left or the spending cap is reached "
      "(no cap unless `--cap` names one), and `--goal` names what the run is for, and one "
-     "reviewer judges it when the run ends. `--stop` tells the run to stop, so no new "
+     "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
      "story starts and it ends after the work in progress, or at once with `--now`. "
      "While a run is in progress, "
      "only the run starts a drain for a repo it names"),

@@ -129,10 +129,15 @@ def banner(now: float, began: float, counts: tuple[int, int, int], building: lis
     return f"{lead} Run {figures.minutes(now - began)}: {landed} landed, {stopped} stopped, {left} left.{now_on}"
 
 
-def where_banner(now: float, held: dict, log: list[dict], slug: str) -> str:
-    """The banner of SLUG's live run, from the log and the claims alone: the run's rows since it began, and for each story HELD its title (from its claimed row)
-    and its last log row."""
-    rows = run_rows(own_rows(log, slug), slug.rsplit("/", 1)[-1])
+def since_rows(log: list[dict], slug: str, since: float) -> list[dict]:
+    """SLUG's stage rows written since SINCE, when its run began."""
+    return [r for r in own_rows(log, slug) if r.get("stage") and figures.epoch(r.get("at")) >= since]
+
+
+def where_banner(now: float, held: dict, log: list[dict], slug: str, since: float) -> str:
+    """The banner of SLUG's live run, from the log and the claims alone: the rows since SINCE, when the run began, and for each story HELD its title
+    (from its claimed row) and its last log row."""
+    rows = since_rows(log, slug, since)
     building = []
     for key, mine in held.items():
         n = key.rpartition("#")[2]
@@ -325,11 +330,61 @@ def problem_line() -> str:
     return (f"Problem: {left[0]}" + (f" (and {len(left) - 1} more; see `olivercode health`)" if len(left) > 1 else "")) if left else ""
 
 
+def clock(at: float, now: float) -> str:
+    """'4:15 p.m. EST' for AT in this computer's local time and its own zone name, with the date ahead of it when AT is not today."""
+    then, today = datetime.fromtimestamp(at).astimezone(), datetime.fromtimestamp(now).astimezone()
+    text = f"{then.hour % 12 or 12}:{then:%M} {'a.m.' if then.hour < 12 else 'p.m.'} {then:%Z}"
+    return text if then.date() == today.date() else f"{then:%Y-%m-%d} {text}"
+
+
+def day_spend(today: list[dict], stamp: float) -> str:
+    """Today's spend in words. It is kept in the OliverCode home, and a day's figure never goes down when the log rolls rows away."""
+    kept = saved_state.read(file := saved_state.path("spend-today.json"))
+    same = kept.get("day") == figures.day(stamp)
+    tokens, cost = max(figures.row_tokens(today), kept.get("tokens", 0) * same), max(figures.row_cost(today), kept.get("cost", 0) * same)
+    with contextlib.suppress(OSError):  # a home that cannot be written still reads
+        saved_state.write(file, {"day": figures.day(stamp), "tokens": tokens, "cost": cost})
+    return figures.spend_words(tokens, cost) or "none recorded"
+
+
+def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[dict]:
+    """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}. `state` is
+    building, waiting (for a free builder), stuck (nothing landed for STALL_MINUTES) or died, which stays until a new run starts for the repo. `left` comes
+    from the repo's last queue row, so it reads no board."""
+    # shortcut: how long a run waits for a builder is counted from its last log row, since the lock holds no time for it, upgrade when it records one.
+    named = {r["slug"]: r for r in heads.get("repos", [])}
+    entries = []
+    for slug, rec, why in run_lock.locks(stamp):
+        since = float(rec.get("since", stamp))
+        rows = since_rows(log, slug, since)
+        quiet = max([since, *(figures.epoch(r.get("at")) for r in rows if r.get("stage") == "landed")])
+        idle = max([since, *(figures.epoch(r.get("at")) for r in rows)])
+        queued = next((r for r in reversed(own_rows(log, slug)) if r.get("stage") == "queue"), {})
+        done = {r.get("story") for r in own_rows(log, slug) if r.get("stage") in ("landed", "closed") and r.get("at", "") > queued.get("at", "")}
+        left = sum(f"story-{n}" not in done for n, _ in queued.get("ready", []))
+        state, detail = "building", ""
+        if why:
+            state, detail = "died", f"at {clock(float(rec.get('beat', since)), stamp)}"
+        elif rec.get("waiting"):
+            state, detail = "waiting", f"for a free builder, {int((stamp - idle) // 60)} min"
+        elif (stamp - quiet) / 60 > STALL_MINUTES:
+            state, detail = "stuck", f"nothing landed in {int((stamp - quiet) // 60)} min"
+        stories = [f"#{key.rpartition('#')[2]} {story_stage(key.rpartition('#')[2], float(mine.get('at', 0)), own_rows(log, slug, key.rpartition('#')[2]))[0]}"
+                   for key, mine in sorted(held.items()) if key.rpartition("#")[0] == slug] if not why else []
+        tag = ""
+        if slug in named:
+            until = f"until {clock(heads['until'], stamp)}" if heads.get("until") else "no end time"
+            tag = f"heads down, {until}, " + (f"${heads['cap']:.2f} cap" if heads.get("cap") else "no cap")
+        entries.append({"repo": slug.rsplit("/", 1)[-1], "slug": slug, "state": state, "detail": detail, "stories": stories,
+                        "landed": sum(r.get("stage") == "landed" for r in rows), "left": left, "heads_down": tag})
+    return sorted(entries, key=lambda e: e["repo"])
+
+
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
     and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
-    it prints {"lines", "needs", "spend", "problem", "building", "landed", "age", "heads_down"} for other surfaces to read: the stories building, the stories landed today,
-    the seconds since the newest log row (null with no log), and whether a heads down run is in progress."""
+    it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read: the stories building,
+    the stories landed today across every repo and by repo, the newest log row's local time (null with no log) and one row for each repo's run (see run_entries)."""
     from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
@@ -345,16 +400,20 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     held = claims(stamp, slug)
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
-        lines.insert(0, where_banner(stamp, held, log, slug))
+        lines.insert(0, where_banner(stamp, held, log, slug, float(run_lock.active(slug, stamp).get("since", stamp))))
     needs = [f"#{i['id']} {i['step']}" for i in owner_queue.open_items()]
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
-    spend = figures.spend_words(figures.row_tokens(today), figures.row_cost(today)) or "none recorded"
+    spend = day_spend(today, stamp)
     problem = problem_line()
     if as_json:
-        age = int(stamp - max(figures.epoch(r.get("at")) for r in log)) if log else None
-        heads_down = bool(cmd_headsdown.active(stamp))
-        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": len(held) * bool(alive()),
-                        "landed": sum(r.get("stage") == "landed" for r in today), "age": age, "heads_down": heads_down}))
+        landed_by: dict[str, list[str]] = {}
+        for r in today:
+            if r.get("stage") == "landed":
+                landed_by.setdefault(str(r.get("repo")), []).append(_number(r))
+        runs = run_entries(stamp, log, claims(stamp), cmd_headsdown.active(stamp))
+        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": sum(len(r["stories"]) for r in runs),
+                        "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
+                        "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
         return 0
     for line in [*lines, "Needs you: " + ("; ".join(needs[:3]) + (f" (and {len(needs) - 3} more; see `olivercode owner list`)" if len(needs) > 3 else "") if needs else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
         out(line)

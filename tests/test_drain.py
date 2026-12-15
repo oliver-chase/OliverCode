@@ -1310,6 +1310,23 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual(0, self.command(str(b))[0])
         self.assertEqual(3, len(self.spawned))
 
+    def test_stop_with_a_repo_tells_only_that_repos_drain_to_stop(self):  # #3240
+        a, b, _ = self.repos
+        slugs = [cmd_drain.slug_of(Path(r)) for r in (a, b)]
+        for slug in slugs:
+            run_lock.acquire(slug, "drain", time.time())
+        self.assertEqual(0, self.command(a, "--stop")[0])
+        self.assertEqual([True, False], [run_lock.stopping(slug, os.getpid()) for slug in slugs])
+        self.assertFalse(cmd_headsdown.stop_path().exists())
+        with self.subTest("a heads down run keeps the repo stopped"):
+            self.command(a, b, "--hours", "2")
+            self.assertEqual(0, self.command(a, "--stop")[0])
+            record = cmd_headsdown.read()
+            self.assertEqual([slugs[0]], record["stopped"])
+            stale = {"stopped": [], "repos": record["repos"]}
+            cmd_headsdown.take_written(stale)
+            self.assertEqual([slugs[0]], stale["stopped"])
+
     def test_stop_tells_the_run_in_progress_to_stop(self):
         self.command(self.repos[0], "--hours", "2")
         self.assertEqual(0, self.command("--stop")[0])
@@ -1319,7 +1336,7 @@ class HeadsDown(unittest.TestCase):
     def test_wrong_use_prints_the_use_and_starts_nothing(self):
         a, b, _ = self.repos
         wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"],
-                 [a, "--stop"], ["--stop", "now"], [a, "--hours"],
+                 [a, "--stop", "--stop"], [a, b, "--stop"], [a, "--hours"],
                  [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
                  [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"]]
         wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]

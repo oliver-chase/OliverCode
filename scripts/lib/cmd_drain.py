@@ -656,8 +656,10 @@ def parse_args(argv: list[str]) -> dict | None:
     repo, a heads down run of one or more repos with
     `--hours`, or `--stop` with an optional `--now`. `repos` holds the repos in the order named, and
     each option given sits under its name without the dashes."""
-    if argv in (["--stop"], ["--stop", "--now"]):
-        return {"repos": [], "stop": True, "now": "--now" in argv}
+    if argv.count("--stop") == 1:  # `--stop`, or `REPO --stop`, each with an optional `--now`
+        named = [a for a in argv if a not in ("--stop", "--now")]
+        if len(named) <= 1 and argv.count("--now") <= 1 and not any(a.startswith("-") for a in named):
+            return {"repos": named, "stop": True, "now": "--now" in argv}
     args, options = list(argv), {"repos": []}
     while args:
         arg = args.pop(0)
@@ -699,7 +701,11 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         run = cmd_headsdown.Io()
         run.spawn = spawn
         if "stop" in options:
-            return cmd_headsdown.stop(run, options["now"])
+            repo = resolve_repo(options["repos"][0]) if options["repos"] else None
+            if options["repos"] and not repo:
+                print(f"Refused: {options['repos'][0]} is not a repo with docs/backlog-config.json.")
+                return 1
+            return cmd_headsdown.stop(run, options["now"], slug_of(repo) if repo else "")
         return cmd_headsdown.start(options["repos"], options["hours"], options["cap"], options.get("goal", ""), io=run)
     name = options["repos"][0]
     repo = resolve_repo(name)

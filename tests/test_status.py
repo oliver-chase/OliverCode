@@ -140,9 +140,28 @@ class TestWhere(unittest.TestCase):
         self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
         self.assertEqual(["Needs you: #4 Pick a name", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
         _, [raw] = self.where(["r", "--json"], problem="Problem: hooks: stale")
-        self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "age", "heads_down"}, set(json.loads(raw)))
-        self.assertEqual((0, 0, None, False), tuple(json.loads(raw)[k] for k in ("building", "landed", "age", "heads_down")))
+        self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"}, set(json.loads(raw)))
+        self.assertEqual((0, 0, None, []), tuple(json.loads(raw)[k] for k in ("building", "landed", "updated", "runs")))
         self.assertEqual(["#4 Pick a name"], json.loads(raw)["needs"])
+
+    def test_a_waiting_run_and_a_died_run_are_listed_with_their_landed_and_left_counts(self):  # #3240
+        now = datetime(2026, 11, 22, 11, 0, tzinfo=timezone.utc).timestamp()
+        log = [queue([[1, "#1 a"], [2, "#2 b"], [3, "#3 c"]], slug="o/a", hhmm="08:00"), stage("story-1", "claimed", "09:00", repo="a"),
+               stage("story-1", "landed", "09:10", repo="a"), queue([[4, "#4 d"], [5, "#5 e"]], slug="o/b", hhmm="08:00")]
+        locks = [("o/a", {"pid": 1, "since": now - 7200, "beat": now - 600, "waiting": True}, ""),
+                 ("o/b", {"pid": 2, "since": now - 7200, "beat": now - 3600}, "its process 2 is gone")]
+        with mock.patch.object(cmd_status.run_lock, "locks", return_value=locks):
+            waiting, died = cmd_status.run_entries(now, log, {}, {"repos": [{"slug": "o/a"}], "until": None, "cap": None})
+        self.assertEqual(("waiting", "for a free builder, 110 min", 1, 2, "heads down, no end time, no cap"),
+                         tuple(waiting[k] for k in ("state", "detail", "landed", "left", "heads_down")))
+        self.assertEqual(("died", 0, 2), (died["state"], died["landed"], died["left"]))
+        self.assertRegex(died["detail"], r"^at \d+:\d\d [ap]\.m\. \S+$|^at 2026-")
+
+    def test_a_days_spend_never_goes_down_when_rows_roll_away(self):  # #3240
+        row = {"story": "story-1", "round": 1, "cost_usd": 2.0, "input": 10, "output": 0, "cache_read": 0, "cache_write": 0, "slug": "o/r"}
+        now = time.time()
+        first = cmd_status.day_spend([row], now)
+        self.assertEqual(first, cmd_status.day_spend([], now))
 
     def test_an_unknown_repo_and_a_watch_without_until_exit_print_usage(self):
         self.assertEqual(1, self.where(["nope"])[0])

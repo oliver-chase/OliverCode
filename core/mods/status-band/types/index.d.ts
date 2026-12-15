@@ -1,13 +1,29 @@
+/** One repo's run in `olivercode where --json`. */
+export type Run = {
+  repo: string
+  slug: string
+  state: 'building' | 'waiting' | 'stuck' | 'died'
+  /** What a waiting run waits for, why a run is stuck, or when a run died. */
+  detail: string
+  /** The stories in work, each with its stage. */
+  stories: string[]
+  landed: number
+  left: number
+  /** The heads down time and spending limits, or ''. */
+  heads_down: string
+}
+
 /** What `olivercode where --json` prints; the strip reads it and computes nothing. */
 export type Where = {
   needs: string[]
   spend: string
   building: number
+  /** Stories landed today in every repo, and their numbers by repo. */
   landed: number
-  /** Seconds since the newest log row; null with no log. */
-  age: number | null
-  /** True when a heads down run is in progress. */
-  heads_down: boolean
+  landed_by: Record<string, string[]>
+  /** The newest log row's local time, such as "4:15 p.m. EST"; null with no log. */
+  updated: string | null
+  runs: Run[]
 }
 
 export type Strip = {
@@ -16,9 +32,9 @@ export type Strip = {
   /** The last read failed: the strip says status is unavailable. */
   failed?: boolean
   /** The list the owner opened. */
-  view?: 'needs' | 'today'
-  /** A first press on Stop waits for a second one. */
-  confirmStop?: boolean
+  view?: 'runs' | 'needs' | 'today'
+  /** The repo whose Stop got a first press, or '*' for Stop all; a second press confirms. */
+  confirmStop?: string
 }
 
 declare module 'claude-code' {

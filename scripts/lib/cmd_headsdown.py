@@ -125,6 +125,7 @@ def take_written(record: dict) -> None:
     record.update({key: written[key] for key in ("cap", "caps") if key in written})
     held = {repo["slug"] for repo in record["repos"]}
     record["repos"].extend(repo for repo in written.get("repos", []) if repo["slug"] not in held)
+    record["stopped"] = sorted({*record.get("stopped", []), *written.get("stopped", [])})
 
 
 def adopt_cap(record: dict) -> None:
@@ -350,19 +351,26 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     return 0
 
 
-def stop(io=None, now: bool = False) -> int:
+def stop(io=None, now: bool = False, slug: str = "") -> int:
     """Tell every drain to stop, a heads down run's or a plain one: no new story starts, and each drain ends after the work in progress.
-    A heads down run's end time is set too. With `now`, each live drain is ended at once, which releases the stories it was building."""
+    A heads down run's end time is set too. With `now`, each live drain is ended at once, which releases the stories it was building.
+    With a SLUG only that repo's drain is told, and the run's record names the repo as stopped, so the run starts it no more and its end time stays."""
     io = io or Io()
-    drains = run_lock.live_locks(io.now())
-    if not (record := active(io.now())) and not drains:
+    drains = [d for d in run_lock.live_locks(io.now()) if not slug or d[0] == slug]
+    record = active(io.now())
+    named = bool(slug) and any(r["slug"] == slug for r in record.get("repos", []))
+    if not (record if not slug else named) and not drains:
         print("Nothing is running.")
         return 1
-    if record:
+    if named:
+        with failure_log.locked(record_path()):
+            written = read()
+            write({**written, "stopped": sorted({*written.get("stopped", []), slug})})
+    elif record and not slug:
         failure_log.write_private(stop_path(), "")  # before the end time, so the run never reads this stop as its time being reached
         failure_log.write_private(end_path(), _stamp(io.now()))
-    for slug, rec in drains:
-        run_lock.mark_stopping(slug, rec["pid"])
+    for held, rec in drains:
+        run_lock.mark_stopping(held, rec["pid"])
         if now:
             os.kill(rec["pid"], signal.SIGTERM)  # the drain releases its claims on the way out
     print("The run was told to stop. No new story starts, and "
@@ -690,6 +698,8 @@ def run(io=None) -> int:
             held = run_lock.active(slug, io.now())
             if record["why"]:
                 repo_outcome(repo, HELD if held else ENDING, final=True)
+            elif slug in record.get("stopped", []):
+                repo_outcome(repo, "the owner stopped this repo", final=True)
             elif io.now() < repo.get("resume", 0):
                 continue
             elif limit and (limit["reset"] or limit["try"] or io.now() < limit["next"]):

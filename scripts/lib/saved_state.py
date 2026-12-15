@@ -64,6 +64,7 @@ FILES: dict[str, Row] = {
     **_rows("object", "cmd_install, health_chat", "none", "auto-compact.json", "auto-memory.json"),
     **_rows("folder", "status_hint", "MARK_DAYS, by maintain_state", "marks/*"),
     **_rows("object", "cmd_headsdown", "none", "headsdown/run.json"),
+    **_rows("object", "cmd_status", "none", "spend-today.json"),
     **_rows("text", "cmd_headsdown, cmd_status", "none", "headsdown/end", "headsdown/stop", "headsdown/report.md"),
     **_rows("object", "run_lock", "removed by maintain when its run is gone", "runs/*.json"),
     **_rows("object", "cmd_stop, run_lock", "removed by resume", "stopped"),

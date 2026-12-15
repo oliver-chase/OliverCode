@@ -86,15 +86,20 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
     return ""
 
 
-def live_locks(now: float | None = None, alive=None) -> list[tuple[str, dict]]:
-    """Each live run lock as (slug, record). The slug comes from the file name, whose owner never holds a double underscore."""
-    now = time.time() if now is None else now
+def locks(now: float, alive=None) -> list[tuple[str, dict, str]]:
+    """Each run lock as (slug, record, why it is dead or ''). The slug comes from the file name, whose owner never holds a double underscore.
+    A record with no process, such as one that only keeps a finishing run, is left out."""
     found = []
     for file in sorted((gh_budget.home() / "runs").glob("*.json")):
         rec = saved_state.read(file)
-        if not dead_reason(rec, now, alive):
-            found.append((file.stem.replace("__", "/", 1), rec))
+        if rec.get("pid"):
+            found.append((file.stem.replace("__", "/", 1), rec, dead_reason(rec, now, alive)))
     return found
+
+
+def live_locks(now: float | None = None, alive=None) -> list[tuple[str, dict]]:
+    """Each live run lock as (slug, record)."""
+    return [(slug, rec) for slug, rec, why in locks(time.time() if now is None else now, alive) if not why]
 
 
 def mark_stopping(slug: str, pid: int) -> None:

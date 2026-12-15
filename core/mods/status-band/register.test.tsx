@@ -2,7 +2,9 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 
 const SESSION = { surface: 'mobile', isInteractive: true, cwd: '/work' } as const
 const DRAW = { component: 'AbovePrompt', surface: 'mobile', requestId: 'strip', viewport: { columns: 60, rows: 30 }, props: {} } as never
-const WHERE = { lines: [], needs: ['#4 Pick a name'], spend: '$1.20', problem: '', building: 2, landed: 3, age: 12, heads_down: true }
+const RUN = { slug: 'o/a', detail: '', stories: ['#3160 landing'], landed: 14, left: 76, heads_down: '' }
+const RUNS = [{ ...RUN, repo: 'OliverCode', state: 'building' }, { ...RUN, repo: 'SecondRepo', slug: 'o/b', state: 'waiting', detail: 'for a free builder, 40 min', stories: [], landed: 0, left: 9 }]
+const WHERE = { lines: [], needs: ['#4 Pick a name'], spend: '$1.20', problem: '', building: 1, landed: 3, landed_by: { OliverCode: ['3160'] }, updated: '4:15 p.m. EST', runs: RUNS }
 
 /** Seats `olivercode` under the strip: `where --json` answers `reply` (or fails with null), and every call is recorded. */
 function cli(on: any, reply: unknown) {
@@ -26,35 +28,43 @@ async function drawn($: any): Promise<string> {
 const press = ($: any, key: string) => $.ui.press({ plugin: 'status-band', key })
 
 describe('the strip on the mobile surface', () => {
-  test('a run building shows the figures and a first press on Stop only asks', async ($, on) => {
+  test('two runs are named and listed, and Stop on one repo asks twice before it stops only that repo', async ($, on) => {
     const calls = cli(on, WHERE)
     mock.clock(on)
     await $.session.start(SESSION)
     const text = await drawn($)
-    for (const part of ['2 building', '3 landed today', '$1.20', '1 waiting on you', '12s old']) {
+    for (const part of ['2 runs: OliverCode, SecondRepo', '3 landed today in every repo', '$1.20', '1 waiting on you', 'last updated 4:15 p.m. EST']) {
       expect(text).toContain(part)
     }
-    await press($, 'stop')
+    await press($, 'runs')
+    const list = await drawn($)
+    expect(list).toContain('SecondRepo   Waiting for a free builder, 40 min')
+    expect(list).toContain('OliverCode   Building   #3160 landing')
+    await press($, 'stop-SecondRepo')
     expect(calls.filter(argv => argv[1] === 'drain')).toEqual([])
     await drawn($)
-    await press($, 'stop')
-    expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', '--stop']])
+    await press($, 'stop-SecondRepo')
+    expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', 'SecondRepo', '--stop']])
   })
 
-  test('a plain drain building shows figures and Stop too', async ($, on) => {
-    const calls = cli(on, { ...WHERE, building: 2, heads_down: false })
+  test('Stop all stops every run, and a waiting or died run is never called no run', async ($, on) => {
+    const calls = cli(on, { ...WHERE, building: 0, runs: [{ ...RUNS[1], state: 'died', detail: 'at 4:15 p.m. EST' }] })
     mock.clock(on)
     await $.session.start(SESSION)
     const text = await drawn($)
-    expect(text).toContain('2 building')
-    expect(text).toContain('Stop')
+    expect(text).toContain('1 run: SecondRepo')
+    expect(text).not.toContain('No run')
+    await press($, 'stop-all')
+    await drawn($)
+    await press($, 'stop-all')
+    expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', '--stop']])
   })
 
   test('no run is one line, and an unreadable status says so', async ($, on) => {
-    cli(on, { ...WHERE, building: 0 })
+    cli(on, { ...WHERE, building: 0, runs: [] })
     mock.clock(on)
     await $.session.start(SESSION)
-    expect(await drawn($)).toContain('No run is building · 1 waiting on you')
+    expect(await drawn($)).toContain('No run · 3 landed today in every repo · 1 waiting on you')
   })
 
   test('a failing where shows status is unavailable', async ($, on) => {
