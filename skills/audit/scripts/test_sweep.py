@@ -145,6 +145,15 @@ class SweepTest(unittest.TestCase):
                 flagged = {r[1] for r in sweep.sweep(scratch_repo(temp_dir(self), files=files)) if r[0] in kinds and only in r[1]}
                 self.assertEqual(expected, flagged)
 
+    def test_main_names_each_language_it_does_not_parse_and_stays_silent_for_python(self):
+        java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n"})
+        python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/x.tsx": "x\n"})
+        for root, expected in [(java, ["2 .java file(s) not parsed", "1 .rb file(s) not parsed"]), (python, [])]:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                sweep.main(["sweep.py", str(root)])
+            self.assertEqual(expected, out.getvalue().splitlines())
+
     def test_a_shortcut_comment_is_debt_and_never_a_candidate(self):
         root = scratch_repo(temp_dir(self), files={"scripts/lib/a.py": "# shortcut: 500 rows, move to sqlite\ndef f():\n    pass\n",
                                                    "tests/test_a.py": "# shortcut: fixture only\n"})
