@@ -20,6 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 import board_mirror  # noqa: E402
 from check_story_format import PRIORITY, SIZE, WORK_TYPE, field  # noqa: E402  the format check's reader of a story's own fields line
 from lib import failure_log, gh_budget, saved_state  # noqa: E402

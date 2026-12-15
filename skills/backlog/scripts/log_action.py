@@ -21,6 +21,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 
 from lib import agent_loop, backlog_setup, gh_budget, gitfiles, repo_name_guard  # noqa: E402
 from live_check import patch_landed  # noqa: E402

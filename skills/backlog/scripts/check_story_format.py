@@ -18,6 +18,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
 from lib import agent_loop, gitfiles, repo_name_guard  # noqa: E402

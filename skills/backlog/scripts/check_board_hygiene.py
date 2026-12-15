@@ -20,6 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 import check_kanban_baseline as kanban  # noqa: E402
 import board_mirror  # noqa: E402
 import board_rest  # noqa: E402

@@ -15,6 +15,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 from lib import board_mirror  # noqa: E402  one name per module, so state is not split
 from lib import gh_budget, gitfiles  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
