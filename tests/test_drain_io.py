@@ -446,12 +446,21 @@ class TestRealIo(unittest.TestCase):
 
     def test_keep_open_reopens_a_closed_story_and_queues_its_card_to_backlog(self):
         owner_gated = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        for name, reply, status, reopened, who in (("closed", json.dumps({**OWN, "state": "closed"}), "Backlog", True, "builder"), ("owner-gated", owner_gated, "Backlog", False, "owner")):
+        for name, reply, status, reopened, who, landed in (("closed", json.dumps({**OWN, "state": "closed"}), "Backlog", True, "builder", False),
+                                                           ("owner-gated", owner_gated, "Backlog", False, "owner", False),
+                                                           ("closed and landed", json.dumps({**OWN, "state": "closed"}), "Backlog", False, None, True)):
             with self.subTest(name):
                 calls, cfg = [], {"repoOwner": "o"}
                 gh = lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, "")
-                with mock.patch.object(drain_io.claims, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged:
+                with mock.patch.object(drain_io.claims, "gh", gh), queued_stories(cfg) as queued, mock.patch.object(drain_io.agent_loop, "log_stage") as logged, \
+                        mock.patch.object(self.io, "fetch"), mock.patch.object(self.io, "branch", return_value="main"), \
+                        mock.patch.object(drain_io.placement, "landing_sha", return_value="abc" if landed else "") as sha:
                     self.io.keep_open(9, "end-or-cap", "builder", "claude exited 1")
+                if landed:  # a landed story stays closed, even for a commit older than this claim (no since filter): no reopen, no stop comment, no card move
+                    sha.assert_called_once_with(self.io.repo, "origin/main", 9)
+                    self.assertEqual(([], []), (queued, [c for c in calls if "PATCH" in c or "claude exited 1" in " ".join(c)]))
+                    logged.assert_not_called()
+                    continue
                 logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who)
                 self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
                 self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))

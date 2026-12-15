@@ -985,13 +985,16 @@ class Io:
         batch_project.replay(out=sys.stdout, err=sys.stderr)
 
     def keep_open(self, n: int, reason: str, next: str, text: str, owner: dict | None = None, note: str = "") -> bool:
-        """After a builder that did not land: reopen the story when something closed it, then stop it through move for REASON with NEXT acting, which puts its card on Backlog and never on Ready. An owner-gated story acts next as the owner. Returns False, the story's closed value."""
+        """After a builder that did not land: reopen the story when something closed it and no commit naming it is on the default branch (a landed story stays closed and nothing more is done), then stop it through move for REASON with NEXT acting, which puts its card on Backlog and never on Ready. An owner-gated story acts next as the owner. Returns False, the story's closed value."""
         done = self.gh(["api", f"repos/{self.slug}/issues/{n}"])
         try:
             story = json.loads(done.stdout) if done.returncode == 0 else {}
         except ValueError:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
+            self.fetch(n)
+            if placement.landing_sha(self.repo, f"origin/{self.branch()}", n):  # any commit naming it, even one older than this claim
+                return False  # it stays closed and is not rebuilt
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
         return move(Story(self, n, "building"), "stopped", "the drain", reason, "owner" if owner_gated(story) else next, text, note, owner)
 
