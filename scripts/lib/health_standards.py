@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import gitfiles, model, repo_gates, repo_state, saved_state
+from lib import gitfiles, model, repo_gates, repo_state, saved_state, standard
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.launcher import launcher_problem
@@ -227,6 +227,18 @@ class Gap(NamedTuple):
     lag: bool = False  # managed-files: copies that are only an earlier template. Printed as WARN, but the daily repair still refreshes them (#2559)
 
 
+def system_map_lack(repo: Path) -> str:
+    """What docs/SYSTEM-MAP.md lacks of a diagram and a feature list in a repo with code a person runs, or "" (it adds no Gap, so no repair story)."""
+    from lib import policy
+    from lib.repo_checks import CODE_SUFFIXES
+
+    if policy.repo_kind(policy.load(repo)) != "code" or not gitfiles.tracked_files(repo, "--", *(f"*{s}" for s in CODE_SUFFIXES)):
+        return ""
+    path = repo / standard.MAP_FILE
+    text = path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
+    return " and ".join(name for name, mark in standard.MAP_PARTS if mark not in text)
+
+
 def _branches_gap(repo: Path) -> Gap | None:
     """One gap naming each origin branch besides its default, and whether clean --apply may delete it. When origin cannot be read the
     check is skipped, a warning and not a pass (#1833, the check conform ran before #1286)."""
@@ -386,6 +398,8 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
                 continue
             if repo_state.skipped(name, path):
                 continue
+            if lack := system_map_lack(path):
+                problems.append(Problem("", f"{standard.MAP_FILE} is missing {lack}", level="INFO", repo=name))
         gaps = [] if engine else [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
             # The variant sync-hooks would deploy, by the repo's tag. A held run makes no GitHub call, so a tagged repo reads as public (#1834).

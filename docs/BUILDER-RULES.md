@@ -20,7 +20,7 @@ The working rules a builder follows. They are not CLAUDE.md, VOICE.md or DESIGN.
 - Change every place that does the job together
 - Delete the tests of code you remove
 - Reuse what is here, the standard library or an installed dependency before writing, and add no module, command, file or setting the story does not ask for
-- Give anything new a caller and remove what is now dead. A change to a feature or to how parts connect updates, in the same change, the README, the other documents and the architecture diagrams or system map that describe it; any other change updates only the documents it makes wrong. Add no new document, link or docstring the code does not need
+- Give anything new a caller and remove what is now dead. A change to a feature or to how parts connect updates, in the same change, the README, the other documents and the architecture diagrams or system map that describe it; any other change updates only the documents it makes wrong. When a feature changes in a repo with code a person runs and `docs/SYSTEM-MAP.md` lacks a mermaid diagram or a `## Features` table (what each feature does, how to use it), write them in the same change. Add no new document, link or docstring the code does not need
 - Never trim input validation, security or error handling that prevents data loss, and fix a bug in the shared code its callers use
 - Clean up scratch with a temporary directory the test removes itself, or `git rm` by named path, never `rm -rf`
 - The fence refuses every write to a `.git/config` or `.git/hooks`, so a test that makes a scratch git repo fails in it with `Operation not permitted`. Run the tests that can run and commit; the report names each test that could not run, and the landing validates the commit outside the fence

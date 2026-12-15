@@ -6,6 +6,11 @@ import sys
 from pathlib import Path
 
 RULES_FILE = "docs/BUILDER-RULES.md"
+# What docs/SYSTEM-MAP.md holds of a repo with code a person runs: the reader, the audit and health look for these marks
+MAP_FILE = "docs/SYSTEM-MAP.md"
+MAP_PARTS = (("a diagram", "```mermaid"), ("a feature list", "## Features"))
+MAP_RULE = (f"{MAP_FILE} of a repo with code a person runs holds a mermaid diagram of how it connects and a `## Features` table of what each feature does and how to use it. "
+            "A repo of only content or settings needs neither")
 OC_ROOT = Path(__file__).resolve().parents[2]
 
 RULES = """The standard, for every stage:
@@ -48,13 +53,14 @@ READ = f"""Your stage is the read. Check that the diff does what the story's sce
 - A finding too: each added line that is {"; ".join(BLOAT)}; a function, command, job, setting or state file that repeats an existing one and leaves it, unless a `Deletes:` line says why; and an edit outside the Files area whose commit message names no scenario only it can meet. Size alone is none, and neither is merging tests, moving or renaming files, removing uncalled code or updating a test or caller of changed code
 - A wording or removal scenario that a live command proves needs no test
 - A line added to docs/AUDIT-ACCEPTED.md accepts only a row already accepted in the function's old file, or a reason that holds against the code
+- A finding too: a change to a feature of a repo where it applies that leaves out the diagram or feature list. {MAP_RULE}
 - Never report style, ask to cut a safety check or ask for a document, link or docstring the code does not need
 - Open the file when the diff cannot settle a point, or was cut: a doubt you did not check is no finding"""
 
 AUDIT = f"""Your stage is the audit.
 - The system map lists each job with every place that does it
 - File one rewrite for each scattered job, holding its findings, with no patch story beside it
-- A missing document and a feature the goal only implies are notes
+- A missing document and a feature the goal only implies are notes, but a missing or stale diagram or feature list is a finding, and the audit writes both in the system map. {MAP_RULE}
 - A new file needs a written reason
 - A document or diagram that no longer matches the code is a finding
 - Tests: {TESTS}"""

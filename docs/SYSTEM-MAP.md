@@ -45,6 +45,36 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Bug diagnosis | Walks a hard bug through a loop before code changes | skills/diagnosing-bugs, docs/RULES.md, scripts/lib/drain_story.py | skills/diagnosing-bugs/scripts/test_hitl_loop.py, tests/test_drain_story.py |
 | Test isolation | Keeps tests off the owner's real settings, accounts and tools | tests/_support.py | tests/test_harness_isolation.py, tests/test_support_guard.py |
 
+## How a request travels
+
+```mermaid
+flowchart LR
+    Chat[Chat request] --> Backlog[backlog: story filed on the board]
+    Backlog --> Drain[olivercode drain: picks the story, opens a worktree]
+    Drain --> Build[Builder session: changes every place]
+    Build --> Read[Fresh reader: checks the diff]
+    Read --> Land[olivercode land: gates, validation, push]
+    Land --> Done[Story closed, change live]
+    Gates[Commit and tool guards] -.-> Build
+    Gates -.-> Land
+    Health[olivercode health and maintain] -.-> Drain
+    Audit[audit: maps jobs, files rewrites] --> Backlog
+```
+
+## Features
+
+| Feature | What it does and how to use it |
+|---|---|
+| Backlog | Turns a request into a story with Gherkin criteria on the repo's board. Say what you want in chat |
+| Drain and heads down | Works open stories in priority order unattended. Say "heads down" or run `olivercode drain REPO` |
+| Builder and reader | A fresh session builds each story and a second reads the diff before it lands. Runs inside a drain |
+| Landing | Validates, squashes and pushes a change, then closes its story. `olivercode land` |
+| Commit and tool guards | Refuse secrets, personal data, unsafe commands and pushes. Always on once `olivercode install` has run |
+| Health and maintenance | Checks the machine and each adopted repo and repairs setup gaps. `olivercode health`, `olivercode maintain --fix` |
+| Audit | Reads a repo end to end and files one rewrite for each scattered job. Ask for an audit by name |
+| Status | Shows what is building, what landed, what needs you and the spend. Say "where are we" or run `olivercode where` |
+| Setup | Installs OliverCode and adopts a repo. `olivercode install`, `olivercode bootstrap REPO` |
+
 ## Saved state
 
 The module `saved_state.py` in the basics layer holds the registry of saved files (`FILES`), and the calls `read`, `write` and `append`, built on the lock and the temp-file write in `failure_log`. A name not in `FILES` is refused.

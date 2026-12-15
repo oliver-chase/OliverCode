@@ -175,6 +175,8 @@ class TestRepoStandards(unittest.TestCase):
         (self.repo / "CLAUDE.md").write_text("Run `bash scripts/validate.sh` before every commit.\n")
         quiet(launcher.command_policy, ["init", str(self.repo)])
         cmd_fleet.repo_gates.install_hook_pair(self.repo, TEMPLATES, private_only=False)
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs" / "SYSTEM-MAP.md").write_text("```mermaid\n```\n## Features\n")  # the information line has its own test
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qn", "-m", "widgets")
         self.branch = git(self.repo, "branch", "--show-current").stdout.strip()

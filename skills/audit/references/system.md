@@ -102,6 +102,7 @@ so neither is written twice.
 - One table, one row per job the target does: `| Job | What it does | Places | Guarded by |`. Places names every file that does the job, code, tests, rules, guides and settings, so a job done in more than one place shows
 - The audit session writes the table from the readers' job rows. It rewrites only the rows with a file in `audit_ledger.py --pending` and keeps every other row as it was. A job that no longer exists loses its row
 - "What it does" is one sentence, with no line-by-line commentary
+- A repo with code a person runs also gets, in the same file, a mermaid diagram of how a request or a run travels through it and a `## Features` table (`| Feature | What it does and how to use it |`). Write them when missing and correct them when they no longer match the code; a miss the audit does not fix is a finding. A repo of only content or settings gets neither
 
 ## Filing
 

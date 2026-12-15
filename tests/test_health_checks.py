@@ -262,6 +262,18 @@ class StandardsTally(HealthBase):
         _, _, hook, seen = self.check(stopped=None)
         self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
 
+    def test_a_repo_with_code_and_no_diagram_or_feature_list_gets_one_information_line_and_no_gap(self):
+        path = self.repo / "docs" / "SYSTEM-MAP.md"
+        self.assertEqual("", health_standards.system_map_lack(self.repo))  # nothing a person runs
+        (self.repo / "app.py").write_text("print(1)\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "app.py"], check=True)
+        self.assertEqual("a diagram and a feature list", health_standards.system_map_lack(self.repo))
+        path.write_text("```mermaid\nflowchart LR\n```\n")
+        self.assertEqual("a feature list", health_standards.system_map_lack(self.repo))
+        self.assertIn("[INFO] adopted: docs/SYSTEM-MAP.md is missing a feature list", self.check()[1])
+        path.write_text("```mermaid\n```\n## Features\n")
+        self.assertEqual("", health_standards.system_map_lack(self.repo))
+
 
 class OneLinePerCause(HealthBase):
     """health_report.lines gives one line for each cause with its repos and fix, and every problem counts at its own level."""

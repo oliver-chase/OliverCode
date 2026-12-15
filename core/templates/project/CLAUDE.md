@@ -8,6 +8,8 @@
 Read before working here:
 - <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`.>
 
+`docs/SYSTEM-MAP.md` holds this repo's architecture diagram and feature list. Update them with any change to a feature.
+
 Backlog config: `docs/backlog-config.json` names this repo's board. <Delete this line when the repo has no GitHub Project.>
 
 Run `bash scripts/validate.sh` before every commit. It is this repo's canonical validation.
