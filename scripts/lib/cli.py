@@ -28,9 +28,9 @@ else:
     GH_FIX = "update gh from https://github.com/cli/cli/blob/trunk/docs/install_linux.md"
 
 
-def gh_problem(run=gh_budget.run) -> str | None:
+def gh_problem() -> str | None:
     """Why the installed gh is too old, or None when it is new enough, absent or unreadable (a missing gh has its own message)."""
-    found = re.search(r"gh version (\d+)\.(\d+)", run(["--version"], lane=None, timeout=10).stdout)
+    found = re.search(r"gh version (\d+)\.(\d+)", gh_budget.run(["--version"], lane=None, timeout=10).stdout)
     if not found or (found := (int(found.group(1)), int(found.group(2)))) >= MIN_GH:
         return None
     return f"gh is {found[0]}.{found[1]} and OliverCode needs {MIN_GH_TEXT} or newer for `--paginate --slurp`: {GH_FIX}"

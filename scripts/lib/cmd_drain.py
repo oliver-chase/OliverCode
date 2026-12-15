@@ -696,7 +696,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         run.spawn = spawn
         if "stop" in options:
             return cmd_headsdown.stop(run, options["now"])
-        return cmd_headsdown.start(options["repos"], options["hours"], options.get("cap", SPEND_CAP), options.get("goal", ""), io=run)
+        return cmd_headsdown.start(options["repos"], options["hours"], options["cap"], options.get("goal", ""), io=run)
     name = options["repos"][0]
     repo = resolve_repo(name)
     if repo is None:
