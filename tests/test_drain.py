@@ -1636,7 +1636,7 @@ class LandingDrought(DrainStubs):
                     body = file_story.call_args.args[3]
                     self.assertIn("RESULT unplanned-file refused #1 and #2", body)
                     self.assertEqual(bool(epic), "Epic:" in body)
-                    self.assertEqual([], drain_io.intake.files_area(body))  # neither refused story names a file, so none is named
+                    self.assertEqual(["scripts/lib/cmd_land.py", "tests/test_land.py"], drain_io.intake.files_area(body))  # neither refused story names a file, so the landing code is named
                     self.assertIn("Scenario:", body)
                     self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
 
