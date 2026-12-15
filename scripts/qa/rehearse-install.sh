@@ -68,7 +68,7 @@ register() { # $1 = oc dir, $2.. = names of repos under $WS that olivercode.loca
   HOME="$H" python3 - "$oc/olivercode.local.json" "$WS" "$@" <<'PY'
 import json, sys
 p, ws = sys.argv[1:3]
-json.dump({"privateRepos": {name: f"{ws}/{name}" for name in sys.argv[3:]}}, open(p, "w"))
+json.dump({"privateRepos": {name: f"{ws}/{name}" for name in sys.argv[3:]}, "includedRepos": sys.argv[3:]}, open(p, "w"))
 PY
 }
 
