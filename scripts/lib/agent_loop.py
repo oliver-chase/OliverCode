@@ -599,6 +599,7 @@ CHECK_TIMEOUT = 60  # seconds a story's named check gets before it counts as a f
 
 
 ABSENCE = re.compile(r"\b(?:no|not|none|nothing|never|absent|without|zero|empty|gone|removed)\b", re.I)  # a Then line that expects a grep to find nothing
+ZERO_COUNT = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) 0\b")  # a stated zero count, where grep -c exits 1
 
 
 def named_checks(task: str) -> list[tuple[str, int | None]]:
@@ -609,7 +610,7 @@ def named_checks(task: str) -> list[tuple[str, int | None]]:
     for line in CHECK_LINE.findall(task):
         for command in NAMED_CHECK.findall(line):
             found.setdefault(command, 0 if command.startswith("test ") else
-                             (1 if ABSENCE.search(NAMED_CHECK.sub("", line)) else 0) if command.startswith(("grep", "git grep")) else None)
+                             (1 if ABSENCE.search(NAMED_CHECK.sub("", line)) or (" -c " in command and ZERO_COUNT.search(NAMED_CHECK.sub("", line))) else 0) if command.startswith(("grep", "git grep")) else None)
     return list(found.items())
 
 
