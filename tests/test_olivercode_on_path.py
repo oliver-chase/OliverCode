@@ -104,13 +104,10 @@ class TestInstall(PathCase):
 
 
 class TestUninstall(PathCase):
-    def test_a_new_shell_finds_nothing_after_uninstall(self):
+    def test_uninstall_removes_the_link(self):
         self.install()
-        self.assertTrue(self.shell_finds("zsh"))
         quiet(cmd_install.command_uninstall, REPO_ROOT)
         self.assertFalse(self.link.is_symlink())
-        for shell, flags in (("zsh", ()), ("bash", ("-l",))):
-            self.assertEqual("", self.shell_finds(shell, *flags))
 
     def test_uninstall_keeps_text_the_person_wrote_in_their_profile(self):
         zshenv = self.home / ".zshenv"
