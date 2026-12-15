@@ -284,7 +284,7 @@ class TestNewRepo(SetupCase):
         self.assertFalse((self.repo / "docs" / "backlog-config.json").exists())
         self.assertFalse((self.repo / ".githooks" / "commit-msg").exists())
         self.assertIn("widgets", self.text)
-        self.assertIn("create the error epic 'Epic: Errors and repairs' in acme/widgets", self.text)
+        self.assertIn("create the error epic 'Repo health repairs' in acme/widgets", self.text)
         self.assertIn("--apply", self.text)
         self.assertIn("turn on delete branch after merge", self.text)
 
@@ -649,6 +649,14 @@ class TestErrorEpic(SetupCase):
         self.assertNotEqual(later, self.config()["errorEpic"])
         self.assertEqual(2, len(self.fake.issues))
         self.assertIsNone(self.queued_card(self.fake.issues[0]["number"]))
+
+    def test_an_epic_with_the_old_title_is_reused_and_maintain_writes_the_key(self):
+        old = self.fake.add_issue(backlog_setup.OLD_ERROR_EPIC_TITLE)
+        self.assertEqual(0, self.run_setup())
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({k: v for k, v in self.config().items() if k != "errorEpic"}))
+        self.assertEqual(("acme/widgets", old), backlog_setup.ensure_error_epic(self.repo, backlog_setup.Api(self.fake.runner), self.lines.append))
+        self.assertEqual(old, self.config()["errorEpic"])
+        self.assertEqual(1, len(self.fake.issues))
 
     def test_an_outsiders_issue_or_a_pull_request_with_the_title_is_not_reused(self):
         for name, extra in (("outsider", {"association": "NONE"}), ("pull request", {"pull_request": {}})):

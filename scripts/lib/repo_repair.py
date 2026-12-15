@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from lib import board_api, gitfiles, local_config, open_issues, placement, repo_gates, repo_state
+from lib import backlog_setup, board_api, gitfiles, local_config, open_issues, placement, repo_gates, repo_state
 
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
@@ -142,6 +142,13 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
     if found and found[2] == "refused":
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no repair story is filed: {asked[found[0], path]}"))
         return None
+    if not found and local_config.has_backlog_config(path) and fix:
+        notes: list[str] = []
+        made = backlog_setup.ensure_error_epic(path, backlog_setup.Api(), notes.append)
+        found = (*made, "open") if made else None
+        problems += [_problem(f"{path.name}: {note}") for note in notes]
+        if made:
+            problems.append(_problem(f"{path.name}: errorEpic #{made[1]} written to its backlog config", fixable=True, fixed=True))
     if not found or found[2] not in ("open", "closed"):
         config = path / (local_config.BACKLOG_CONFIG if (path / local_config.BACKLOG_CONFIG).is_file() else local_config.LOCAL_BACKLOG_CONFIG)
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no errorEpic to file a repair story under: "

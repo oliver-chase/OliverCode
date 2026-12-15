@@ -148,7 +148,8 @@ def commit_msg_problem(target: Path, templates: Path) -> str:
     return "" if hook.read_bytes() == template.read_bytes() else "commit-msg differs from the template"
 
 
-ERROR_EPIC_TITLE = "Epic: Errors and repairs"
+ERROR_EPIC_TITLE = "Repo health repairs"
+OLD_ERROR_EPIC_TITLE = "Epic: Errors and repairs"  # still reused, so a repo keeps one epic
 ERROR_WORDS = re.compile(r"\b(errors?|bugs?|defects?)\b", re.IGNORECASE)
 ERROR_EPIC_BODY = """**As a repo owner**, I want bugs and repairs filed under one epic, so that OliverCode can file them without a config edit by hand.
 
@@ -208,9 +209,9 @@ def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_
         repo = _rest(api, [f"repos/{slug}"])
         issues = [i for page in _rest(api, ["--paginate", "--slurp", f"repos/{slug}/issues?state=all&per_page=100"]) for i in page
                   if "pull_request" not in i]
-        same = [i["number"] for i in issues if i.get("title") == ERROR_EPIC_TITLE and claims.own_people(i)]
+        same = {i["number"]: i["title"] for i in issues if i.get("title") in (ERROR_EPIC_TITLE, OLD_ERROR_EPIC_TITLE) and claims.own_people(i)}
         if same:
-            changes.append(f"write {rel_cfg} with errorEpic #{min(same)}, the existing '{ERROR_EPIC_TITLE}' issue")
+            changes.append(f"write {rel_cfg} with errorEpic #{min(same)}, the existing '{same[min(same)]}' issue")
             return min(same)
         hand = sorted(i["number"] for i in issues if i.get("state") == "open" and claims.own_people(i) and intake.is_epic(i)
                       and ERROR_WORDS.search(i.get("title") or ""))
@@ -242,6 +243,25 @@ def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_
     except (SetupError, OSError) as exc:
         out(f"backlog-setup did not set up the error epic: {exc}. Run backlog-setup again to set errorEpic.")
         return None
+
+
+def ensure_error_epic(target: Path, api: Api, out) -> tuple[str, int] | None:
+    """(slug, errorEpic) for a repo whose configs name none, after its epic is reused or created and the key written to its backlog config,
+    or None when the repo has no usable config or the step names why in OUT and makes none."""
+    try:
+        cfg_path = config_path(target)
+        config = load_config(cfg_path)
+        if config is None:
+            return None
+        slug = f"{config['repoOwner']}/{config['repoName']}"
+        number = error_epic_step(api, target, slug, config, str(cfg_path.relative_to(target)), True, [], out)
+    except (SetupError, OSError, ValueError) as exc:
+        out(f"backlog-setup did not set up the error epic: {exc}")
+        return None
+    if not number:
+        return None
+    write_config(cfg_path, {**config, "errorEpic": number})
+    return slug, number
 
 
 def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out) -> None:

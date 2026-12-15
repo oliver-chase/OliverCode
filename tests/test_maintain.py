@@ -15,7 +15,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
-from lib import board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -694,6 +694,16 @@ class TestRepoRepair(RepoRepairCase):
                             self.assertIn(words, report)
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
+
+    def test_a_repo_with_no_errorEpic_gets_one_and_its_repair_story_is_filed_under_it(self):
+        self.gaps.return_value = self.GAP
+        self.epic.return_value = None
+        with mock.patch.object(backlog_setup, "ensure_error_epic", return_value=("owner/mine", 901)) as ensure:
+            repo_repair.check(self.cfg, False)
+            ensure.assert_not_called()
+            repo_repair.check(self.cfg, True)
+        ensure.assert_called_once()
+        self.assertIn("Epic: #901", self.file.call_args.args[3])
 
     def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
         def refused(where, root, asked):
