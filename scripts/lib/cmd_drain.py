@@ -211,7 +211,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     waiting: deque = deque()  # committed stories the queue has not taken yet
     committed: dict = {}  # number -> issue of each story committed and not yet settled by the landing queue
     landing: dict = {}  # the one batch in flight: its future -> its stories
-    waits, reported, filled, mismatched = 0, set(), set(), set()
+    waits, filled, mismatched = 0, set(), set()
+    reported = state.setdefault("reported", set())  # in the run's state, so a later pass of this run stays silent about a skip it already named
     skipped = state["skipped"]  # story number -> the kind of reason the run did not start it
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
@@ -461,7 +462,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     else:
                         why += " and none could be found"
                 if why:  # each skipped story is named once per drain, with the reason
-                    skip_once(issue["number"], issue["number"], why, "owner" if owner_gated(issue) else kind)
+                    skip_once(issue["number"], (issue["number"], why), why, "owner" if owner_gated(issue) else kind)
                     continue
                 if intake.SIZE_LINE.search(issue.get("body") or "") and (text_size := intake.size_of(issue)) != str(issue["size"]).strip().upper() and issue["number"] not in mismatched:
                     mismatched.add(issue["number"])
@@ -573,6 +574,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     if limited(state):
         say(f"Drain stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}, so no new builder started.")
     say(f"Drain done: {len(state['closed'])} stories closed, {len(state['stops'])} blocked, {state['sessions']} sessions, {state['tokens']:,} tokens.")
+    if not state["sessions"] and not state["closed"]:
+        waits_on = " ".join(filter(None, (run_end_reason(io, state, 0), skipped_summary({n: k for n, k in skipped.items() if n not in state["closed"]}, io.repo.name).strip())))
+        say(f"Idle pass: no session started. {waits_on or 'No open story is ready to build.'}")
     return 0
 
 
@@ -773,7 +777,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             why = run_end_reason(io, state, code)  # `watch --until-exit` prints it
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if limited(state) else {}
-            pace = slowdowns.run_pace(len(state["closed"]), began, slug)
+            pace = slowdowns.run_pace(len(state["closed"]), began, slug, state["sessions"])
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, **pace,
                                 landed=len(state["closed"]), stopped=len(blamed(state)),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),

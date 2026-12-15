@@ -19,7 +19,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, claims, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
-from lib import limits, saved_state, settle_stopped  # noqa: E402
+from lib import limits, saved_state, settle_stopped, slowdowns  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -354,6 +354,16 @@ class DrainCase(Patched):
         self.assertEqual([3], io.asked)  # only the Ready, sized story with no area is asked about (#1316)
         self.assertEqual(1, out.count("Skipped #1:"))
         self.assertEqual(code, 0)
+
+    def test_a_later_pass_stays_silent_about_a_skip_until_the_card_changes_and_an_idle_pass_names_its_wait(self):
+        io = FakeIo([issue(1, status="Backlog")], cap=4)
+        _, first, st = self.run_drain(io)
+        _, again, _ = self.run_drain(io, st)
+        io.issues[0]["status"] = "In Review"
+        _, changed, _ = self.run_drain(io, st)
+        self.assertEqual((1, 0, 1), (first.count("Skipped #1:"), again.count("Skipped #1:"), changed.count("Skipped #1:")))
+        self.assertIn("Idle pass: no session started. Not started: 1 not ready to build.", first)
+        self.assertEqual(" Idle: no session started.", slowdowns.pace_said(slowdowns.run_pace(0, time.time(), "o/r", 0)))
 
     def test_a_ready_story_with_no_files_area_gets_one_and_builds_in_the_same_run(self):
         io = FakeIo([{**issue(1), "body": "Priority: P1"}], cap=1)
