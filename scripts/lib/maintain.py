@@ -458,11 +458,19 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
     busy = []  # kept while in use: the report names them, the owner is never asked
+    unlanded = {}  # key -> owner line for each unmerged worktree not in use
+    stranded = set()  # keys of every unmerged worktree, in use or not, so a running drain's line stays open
     for wt in trees:
         if str(wt.path) in gone:
             continue
+        key = f"unlanded:{wt.common.name}:{wt.branch}"
+        if not wt.merged and wt.branch:
+            stranded.add(key)
         if placement.runs_olivercode(wt.path):
             continue
+        if key in stranded:
+            newest = gitfiles.run(wt.path, "log", "-1", "--format=%h %s", timeout=60).stdout.strip() or "no commits"
+            unlanded[key] = f"{placement._story_of(wt)} in {wt.common.name}: branch {wt.branch} holds commits not on the default branch, newest {newest}"
         if wt.dirty:
             why, owner = "uncommitted changes", True
         elif not wt.merged:
@@ -472,6 +480,8 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         if why:
             age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
             (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
+    if fix:
+        _sync_unlanded(unlanded, stranded)
     if removed:
         freed = storage.readable(sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed))
         what = f"{len(removed)} merged or landed and clean worktree(s), {freed} freed"
@@ -874,6 +884,18 @@ def sync_restart(text: str) -> None:
                           extra={"recommend": RECOMMEND["restart"]})
     for item in opened if not text else []:
         owner_queue.close(item["id"], GONE_REASON)
+
+
+def _sync_unlanded(lines: dict[str, str], held: set[str]) -> None:
+    """One owner line per story branch with commits not on the default branch, keyed by repo and branch; closed once the branch lands or goes."""
+    from lib import owner_queue
+    for key, text in lines.items():
+        with contextlib.suppress(ValueError):
+            owner_queue.add("maintain", f"unlanded work: {text}", key=key,
+                            extra={"recommend": "land it or delete the branch, since built work on a branch alone is never seen"})
+    for item in owner_queue.open_items():
+        if str(item.get("key", "")).startswith("unlanded:") and item["key"] not in held:
+            owner_queue.close(item["id"], GONE_REASON)
 
 
 def _queue_decision(step: str) -> None:

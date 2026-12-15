@@ -364,6 +364,23 @@ class TestClosedStorySweep(Base):
         placement.sweep(repo, done=10)  # a close does not wait out its builder's two hours
         self.assertEqual(["story/9"], self.left(repo)[0])
 
+    def test_unlanded_work_is_queued_once_per_story_and_closes_when_the_branch_goes(self):  # #3319
+        repo = self.make(branches=("story/7", "story/9"))
+        git(repo, "merge", "-q", "story/9")  # 9 landed, 7 did not
+        git(repo, "push", "-q", "origin", "main")
+        git(self.tree("app", "story/7"), "commit", "--allow-empty", "-q", "-m", "built (#7)")
+        for _ in range(2):
+            maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
+        rows = [i for i in owner_queue.open_items() if "unlanded" in i["step"]]
+        self.assertEqual(1, len(rows), rows)
+        for named in ("story #7", "story/7", "built (#7)"):
+            self.assertIn(named, rows[0]["step"])
+        self.assertNotIn("story/9", rows[0]["step"])
+        git(repo, "merge", "-q", "story/7")
+        git(repo, "push", "-q", "origin", "main")
+        maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
+        self.assertEqual([], [i for i in owner_queue.open_items() if "unlanded" in i["step"]])
+
     def test_a_dirty_closed_worktree_whose_patch_cannot_be_saved_stays_and_is_reported_failed(self):  # #2952
         repo = self.make(branches=("story/7",))
         tree7 = self.tree("app", "story/7")
