@@ -1330,6 +1330,33 @@ class TestStateFolder(Base):
         with mock.patch.object(Path, "is_file", lambda path: True), mock.patch.object(Path, "stat", stat):  # the file is listed, then gone
             self.assertIsInstance(maintain_state.check_state(False, self.home, self.LIMITS), list)
 
+    def test_an_oversized_work_state_file_moves_its_oldest_sections_to_the_archive_and_a_small_one_stays(self):
+        path = self.home / "state" / "current_state.md"
+        path.parent.mkdir()
+        text = "# State\n" + "".join(f"## Day {n}\n" + "x" * 900 + "\n" for n in range(12))
+        path.write_text(text)
+        found = maintain_state.cap_work_state(True, self.home)
+        archived = "".join(f.read_text() for f in sorted((path.parent / "archive").glob("*.md")))
+        self.assertIn("moved", found[0].removed)
+        self.assertLessEqual(len(path.read_text()), maintain_state.STATE_FILE_CHARS)
+        self.assertEqual(text, text[:len("# State\n")] + archived + path.read_text()[len("# State\n"):])
+        kept = path.read_text()
+        self.assertEqual([], maintain_state.cap_work_state(True, self.home))
+        self.assertEqual(kept, path.read_text())
+
+    def test_the_daily_run_caps_the_work_state_file_in_the_olivercode_checkout(self):
+        path = self.home / "state" / "current_state.md"
+        path.parent.mkdir()
+        path.write_text("".join(f"## Day {n}\n" + "x" * 900 + "\n" for n in range(12)))
+        with mock.patch.object(maintain_state, "OC_ROOT", self.home), mock.patch.object(maintain_state, "sweep_test_leftovers", return_value=[]), \
+                mock.patch.object(maintain_state.placement, "config"), mock.patch.object(maintain_state.owner_queue, "compact", return_value=0), \
+                mock.patch.object(maintain_state.storage, "prune", return_value=[]), mock.patch.object(maintain_state.storage, "clear_tool_caches", return_value=[]), \
+                mock.patch.object(maintain_state.storage, "sizes", return_value=[]), mock.patch.object(maintain_state.repo_state, "fleet_repos", return_value=[]), \
+                mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
+            found = maintain_state.check_state(True)
+        self.assertTrue(any("moved" in p.removed for p in found))
+        self.assertLessEqual(len(path.read_text()), maintain_state.STATE_FILE_CHARS)
+
     def test_the_slot_folder_the_test_runner_holds_is_left_in_place(self):
         """#1639: removing it would free the slots running validations hold."""
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_VALIDATE_JOBS": "2"}), smoke_runner.share():

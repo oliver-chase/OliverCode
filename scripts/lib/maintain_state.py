@@ -12,6 +12,7 @@ from pathlib import Path
 
 from lib import agent_loop, failure_log, launchd, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
+from lib.local_config import OC_ROOT
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
 
@@ -33,6 +34,7 @@ LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characte
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 UNREAD_STATE = ("owner-shown-*", "status-digest.md")  # root-level files no code reads: old markers from before status_hint moved them to marks/, and the digest a retired status command wrote
 MARK_DAYS = 30
+STATE_FILE_CHARS = 8000  # the work-state file a chat re-reads stays under this
 PREFIX = "com.olivercode."
 SUMMARY_AFTER_SECONDS = 30 * 86400  # a run-log backup this old has its days saved and is removed
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
@@ -51,6 +53,37 @@ def _free_lock(path: Path, remove: bool) -> bool:
             return True
     except OSError:
         return False
+
+
+def cap_work_state(fix: bool, root: Path) -> list[Problem]:
+    """state/current_state.md over STATE_FILE_CHARS characters moves its oldest `## ` sections, which are the first ones, whole to
+    state/archive/current_state-<date>.md until it fits. The newest section stays however large. Nothing is dropped, and the problem says what moved and where."""
+    path = root / "state" / "current_state.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if len(text) <= STATE_FILE_CHARS:
+        return []
+    head, *sections = re.split(r"(?m)^(?=## )", text)
+    keep = len(sections)
+    size = len(text)
+    moved = 0
+    while moved < keep - 1 and size > STATE_FILE_CHARS:
+        size -= len(sections[moved])
+        moved += 1
+    if not moved:
+        return [Problem(STATE_STEP, f"{path} holds {len(text)} characters over {STATE_FILE_CHARS} in one section, so nothing can move")]
+    where = path.parent / "archive" / f"current_state-{time.strftime('%Y-%m-%d')}.md"
+    text_moved = f"{moved} oldest section(s) of {path.name} ({len(text) - size} characters) to {where}"
+    problem = Problem(STATE_STEP, f"{path} holds {len(text)} characters, over {STATE_FILE_CHARS}", fixable=True)
+    if fix:
+        where.parent.mkdir(exist_ok=True)
+        with where.open("a", encoding="utf-8") as out:  # written and flushed before the file shrinks
+            out.write("".join(sections[:moved]))
+        path.write_text(head + "".join(sections[moved:]), encoding="utf-8")
+        problem.fixed, problem.removed = True, f"moved {text_moved}"
+    return [problem]
 
 
 def _size_mtime(path: Path) -> tuple[int, float]:
@@ -154,6 +187,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     if real:
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()
+        found += cap_work_state(fix, OC_ROOT)
         if fix and (dropped := owner_queue.compact()):
             text = f"{dropped} owner queue line(s) of closed questions dropped"
             found.append(Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text))
