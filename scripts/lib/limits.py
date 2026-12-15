@@ -18,16 +18,39 @@ from lib.local_config import setting
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)([Tt]ests?|spec|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$|\w(Tests?|Spec|IT)\.(java|kt|cs|php|swift)$")  # the landing check reads it too
 USAGE = "Usage: olivercode limits check [--root DIR]"
-def line_totals(root: Path) -> tuple[int, int]:
-    """The text lines at HEAD outside test files, then the test lines: the count limits check prints, and promote prints in its audit-coverage line (#2472).
-    The limits file and the generated changelog are left out: they are not the weight."""
+KINDS = (
+    ("tests", TEST_FILE),
+    ("docs", re.compile(r"\.(?:md|txt|rst)$|^docs/")),
+    ("config", re.compile(r"\.(?:json|yml|yaml|toml|ini|example)$")),
+    ("code", re.compile(r".")),
+)
+def _get_file_counts(root: Path) -> dict[str, int]:
+    """Get line counts for each file from git at HEAD."""
     counts: dict[str, int] = {}
     for row in gitfiles.out(root, "grep", "-I", "-c", "", "HEAD", timeout=120).splitlines():
         path, _, n = row[len("HEAD:"):].rpartition(":")
         if n.isdigit() and path not in (LIMITS_FILE, "CHANGELOG.md"):
             counts[path] = int(n)
-    tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
-    return sum(counts.values()) - tests, tests
+    return counts
+
+
+def _count_by_kind(counts: dict[str, int]) -> tuple[int, int, int, int]:
+    """Count lines by kind: (code, docs, config, tests)."""
+    kind_counts = {kind: 0 for kind, _ in KINDS}
+    for path, n in counts.items():
+        for kind, pattern in KINDS:
+            if pattern.search(path):
+                kind_counts[kind] += n
+                break
+    return kind_counts.get("code", 0), kind_counts.get("docs", 0), kind_counts.get("config", 0), kind_counts.get("tests", 0)
+
+
+def line_totals(root: Path) -> tuple[int, int]:
+    """The text lines at HEAD outside test files, then the test lines: the count limits check prints, and promote prints in its audit-coverage line (#2472).
+    The limits file and the generated changelog are left out: they are not the weight."""
+    counts = _get_file_counts(root)
+    code, docs, config, tests = _count_by_kind(counts)
+    return code + docs + config, tests
 
 
 def read_limits(root: Path) -> dict:
@@ -45,16 +68,19 @@ def state_limits(root: Path | None = None) -> dict:
 
 
 def check(root: Path) -> list[str]:
-    """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total. Nothing here fails a commit or a land."""
+    """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total, then the breakdown by kind. Nothing here fails a commit or a land."""
     (total, tests), cap = line_totals(root), read_limits(root).get("limit")
     cap = cap if isinstance(cap, int) else None  # the ceiling: None when the file is missing or has no number
     test_line = f"Test files hold {tests} lines, which are not in that count."
+    counts = _get_file_counts(root)
+    code, docs, config, tests_count = _count_by_kind(counts)
+    kind_line = f"By kind: code {code}, docs {docs}, config {config}, tests {tests_count}."
     if cap is None:
-        return [f"The repo holds {total} tracked lines and {LIMITS_FILE} has no readable ceiling.", test_line]
+        return [f"The repo holds {total} tracked lines and {LIMITS_FILE} has no readable ceiling.", test_line, kind_line]
     line = f"The repo holds {total} tracked lines against a ceiling of {cap}."
     if total > cap:
         line += f" It is {total - cap} over. This is a warning and blocks nothing: raise the number in {LIMITS_FILE} once the growth is accepted."
-    return [line, test_line]
+    return [line, test_line, kind_line]
 
 
 def command_limits(argv: list[str]) -> int:

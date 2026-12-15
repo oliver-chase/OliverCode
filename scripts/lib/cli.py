@@ -129,7 +129,7 @@ COMMANDS = [
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),
     ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
     ("olivercode never-ship", "Print each term listed under neverShip in olivercode.local.json, one per line. The owner-identifiers gate refuses a file that holds one"),
-    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
+    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json, then the test line total, then the breakdown by code, docs, config and test lines. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
     ("olivercode land WORKTREE STORY [--session SESSION_ID]",
      "Land a story's worktree on main: rebase on the default branch, validate (twice at most),"
