@@ -130,7 +130,20 @@ class BootstrapOutput(unittest.TestCase):
         done = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": f"{bin_dir}:{self.env['PATH']}"}, capture_output=True, text=True)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("=== validate: mvn -q test ===", done.stdout)
-        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+
+        tool_free_bin = self.tmp / "tool-free-bin"
+        tool_free_bin.mkdir()
+        for sys_bin_dir in [Path("/usr/bin"), Path("/bin")]:
+            if sys_bin_dir.exists():
+                for exe in sys_bin_dir.iterdir():
+                    if exe.is_file() or exe.is_symlink():
+                        if exe.name != "mvn":
+                            try:
+                                (tool_free_bin / exe.name).symlink_to(exe)
+                            except FileExistsError:
+                                pass
+
+        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": str(tool_free_bin)}, capture_output=True, text=True)
         self.assertNotEqual(0, missing.returncode)
         self.assertIn("mvn is not installed", missing.stdout)
 
