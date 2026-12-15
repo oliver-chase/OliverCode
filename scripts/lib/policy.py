@@ -20,8 +20,13 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import failure_log, gitfiles
-from lib.local_config import OC_ROOT
+try:
+    from lib import failure_log, gitfiles
+    from lib.local_config import OC_ROOT
+except ImportError:  # loaded bare, with scripts/lib on the path
+    import failure_log
+    import gitfiles
+    from local_config import OC_ROOT
 
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
@@ -945,3 +950,111 @@ def log_block(decision: Decision, repo: str, command: str = "") -> None:
     """Write the decision to the failure log, in the format failure_log.record writes: the rule, then ` | ` and the first 120 characters of the command (#1473)."""
     cmd = " ".join(command.split())[:120]
     failure_log.record("policy", f"{decision.kind} {decision.rule}" + (f" | {cmd}" if cmd else ""), repo)
+
+
+# OliverCode scripts that call gh themselves, which the hook cannot see inside.
+GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
+
+
+def gh_steps(command: str, repeated: bool = False):
+    """(words, words past an interpreter, repeated) for each command the shell would run, with leading shell words,
+    wrappers and variable assignments removed. `repeated` marks a command in a loop or run by xargs."""
+    for words, again in command_rows(command, spell=True, repeated=repeated):
+        while words and words[0] not in CLOSERS:
+            rest = unwrap(words)[1]  # past shell keywords, wrappers and assignments
+            if rest == words and re.fullmatch(r"-\S+|\d+[smh]?", words[0]):  # a wrapper option or duration unwrap left
+                rest = words[1:]
+            if rest == words:
+                break
+            words = rest
+        if not words or os.path.basename(words[0]) == "xargs":  # the command it runs is a row of its own
+            continue
+        raw = words
+        if os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in SHELLS:
+            if _script(words) is not None:
+                continue  # `bash -c "gh pr merge 1"`: its string is a row of its own
+            words = [w for w in words[1:] if not w.startswith("-")] or words
+            if len(words) == 1 and " " in words[0]:  # `python -c "gh pr merge 1"`
+                yield from gh_steps(words[0], again)
+                continue
+        yield raw, words, again
+
+
+def _launcher_backlog_setup(words: list[str]) -> bool:
+    """`olivercode backlog-setup`, which calls gh from inside the launcher."""
+    return os.path.basename(words[0]) == "olivercode" and words[1:2] == ["backlog-setup"]
+
+
+def gh_uses(steps) -> set[str]:
+    """What the steps of one command spend: "rest" for `gh api` on a REST path, which costs the core budget and no
+    GraphQL points, "points" for any other gh call or a script that makes one, both or neither."""
+    found = set()
+    for _, words, _ in steps:
+        head = os.path.basename(words[0])
+        if head == "gh" and words[1:3] != ["api", "rate_limit"]:
+            found.add("rest" if words[1:2] == ["api"] and "graphql" not in words else "points")
+        elif head.startswith(GH_SCRIPTS) or _launcher_backlog_setup(words):
+            found.add("points")
+    return found
+
+
+def uses_gh(command: str) -> bool:
+    """A command that runs gh or a script that calls gh. Naming one, as `sed` or `grep` on its file does, is not running it."""
+    return bool(gh_uses(gh_steps(command)))
+
+
+def spends_points(command: str) -> bool:
+    """A command that spends GraphQL points: a gh call that is not a REST `gh api`, or a script that calls gh."""
+    return "points" in gh_uses(gh_steps(command))
+
+
+WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("issue", "comment"), ("issue", "reopen"),
+               ("pr", "create"), ("pr", "merge"), ("pr", "comment"), ("pr", "close"), ("pr", "edit"),
+               ("project", "item-add"), ("project", "item-edit"), ("project", "item-create"), ("project", "item-delete"),
+               ("project", "create"), ("project", "edit"), ("project", "item-archive"), ("project", "link"), ("project", "field-create"),
+               ("pr", "review"), ("pr", "ready"), ("pr", "reopen"), ("issue", "delete"), ("issue", "lock"), ("issue", "transfer"),
+               ("release", "create"), ("release", "edit"), ("release", "delete"),
+               ("repo", "create"), ("repo", "delete"), ("repo", "edit"), ("repo", "archive"), ("repo", "rename"),
+               ("workflow", "run"), ("workflow", "enable"), ("workflow", "disable"), ("run", "rerun"), ("run", "cancel"),
+               ("label", "create"), ("label", "edit"), ("label", "delete"), ("secret", "set"), ("secret", "delete"),
+               ("variable", "set"), ("variable", "delete"),
+               ("project", "delete"), ("project", "close"), ("project", "field-delete"), ("project", "copy"), ("issue", "pin"),
+               ("issue", "unpin"), ("issue", "unlock"), ("issue", "develop"), ("pr", "lock"), ("pr", "update-branch"),
+               ("repo", "fork"), ("repo", "sync"), ("run", "delete")}
+WRITE_SCRIPTS = ("complete_story", "log_action", "backlog-setup")
+
+
+# gh's global flags whose value is the next word, which would otherwise read as the subcommand.
+GH_VALUE_FLAGS = {"-R", "--repo", "--hostname"}
+
+
+def gh_words(words: list[str]) -> list[str]:
+    """The subcommand words of a gh call, past its global flags."""
+    rest, skip = [], False
+    for x in words[1:8]:
+        if skip:
+            skip = False
+        elif x in GH_VALUE_FLAGS:
+            skip = True
+        elif not x.startswith("-"):
+            rest.append(x)
+    return rest
+
+
+def step_writes(words: list[str], every: list[str]) -> bool:
+    """One command that changes GitHub: a gh write subcommand, a gh api call that is not a GET, or a script that writes.
+    `every` is the words of every command in the line."""
+    if _launcher_backlog_setup(words):
+        return "--apply" in words
+    head = os.path.basename(words[0])
+    if head != "gh":
+        return head.startswith(WRITE_SCRIPTS)
+    rest = gh_words(words)
+    if tuple(rest[:2]) in WRITE_WORDS:
+        return True
+    graphql_read = rest[1:2] == ["graphql"] and not any("mutation" in w for w in every)  # a query sends its text with -f too
+    api_write_flags = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # a prefix, so -XPOST, -fk=v and --field=k=v count
+    if words[-1].endswith("$"):  # an unquoted $(...) cut the step, so its later flags are looked for in the whole command
+        words = every
+    explicit = any(x.startswith(api_write_flags) for x in words)
+    return rest[:1] == ["api"] and explicit and not any(m in words for m in ("GET", "--method=GET")) and not graphql_read

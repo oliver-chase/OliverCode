@@ -16,7 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import gh_budget, gh_cost, policy  # noqa: E402
-from gh_guard import count_writes, gh_steps, uses_gh  # noqa: E402
+from lib.policy import gh_steps, uses_gh  # noqa: E402
+from gh_guard import count_writes  # noqa: E402
 from session_check import failed_open  # noqa: E402
 
 

@@ -14,7 +14,7 @@ from unittest import mock
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_ghreplay, cmd_repo, failure_log, gh_budget, gh_cost  # noqa: E402
+from lib import cmd_ghreplay, cmd_repo, failure_log, gh_budget, gh_cost, policy  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -556,18 +556,18 @@ class TestGuardCheck(Isolated):
 
 class TestUsesGh(unittest.TestCase):
     def test_a_command_is_a_gh_call_when_it_runs_gh_or_a_script_that_does(self):
-        self.assertTrue(gh_guard.uses_gh("bash <<EOF\ngh pr merge 1\nEOF"))
-        self.assertTrue(gh_guard.uses_gh("gh issue create --body-file - <<'EOF'\nbody\nEOF"))  # a gh call before a heredoc is still seen
+        self.assertTrue(policy.uses_gh("bash <<EOF\ngh pr merge 1\nEOF"))
+        self.assertTrue(policy.uses_gh("gh issue create --body-file - <<'EOF'\nbody\nEOF"))  # a gh call before a heredoc is still seen
         for command in ("cat <<EOF\nplain text\nEOF\ngh issue list",
                         "cd x && python3 skills/backlog/scripts/complete_story.py --story 1", "timeout 30 gh issue list", "echo $(gh issue list)",
                         "python3 skills/backlog/scripts/batch_project.py --input w.json && gh issue close 1",
                         "gh -R o/r issue close 3", 'bash -c "gh pr merge 1"', "olivercode backlog-setup --apply"):
-            self.assertTrue(gh_guard.uses_gh(command), command)
+            self.assertTrue(policy.uses_gh(command), command)
 
     def test_text_that_only_names_gh_is_no_gh_call(self):
         for command in ("python3 - <<'EOF'\ngh issue list\ncheck_board_hygiene.py --config x\nEOF", "sed -n 1,20p skills/backlog/scripts/complete_story.py",
                         "grep -n def skills/backlog/scripts/check_board_hygiene.py && ls", "python3 skills/backlog/scripts/batch_project.py --input w.json"):
-            self.assertFalse(gh_guard.uses_gh(command), command)
+            self.assertFalse(policy.uses_gh(command), command)
 
 
 class TestIsWrite(unittest.TestCase):

@@ -28,10 +28,11 @@ from contextlib import suppress
 from pathlib import Path
 
 try:
-    from lib import failure_log, saved_state
+    from lib import failure_log, policy, saved_state
     from lib.failure_log import home
 except ImportError:  # loaded bare, with scripts/lib on the path
     import failure_log
+    import policy
     import saved_state
     from failure_log import home
 
@@ -109,16 +110,6 @@ def blocked_until(resource: str = "", state: dict | None = None) -> float:
     return until if until > time.time() else 0.0
 
 
-def _guard():
-    """The gh_guard module. The drain, the replay job and repo_state run as a script load this module without the hooks on the path."""
-    scripts = Path(__file__).resolve().parents[1]
-    for folder in (scripts / "hooks", scripts):  # the hook, and `lib` for a module run as a script from scripts/lib
-        if str(folder) not in sys.path:
-            sys.path.append(str(folder))
-    import gh_guard
-    return gh_guard
-
-
 def _rate_limit(jq: str) -> list[str]:
     """The fields JQ picks from `gh api rate_limit`, which costs nothing."""
     done = run(["api", "rate_limit", "--jq", jq], lane=None, timeout=5)
@@ -141,7 +132,7 @@ def limit_resources(command: str, output: str) -> tuple[str, ...]:
         return RESOURCES
     if "graphql" in low:
         return ("graphql",)
-    return ("graphql",) if _guard().spends_points(command) else ("rest",)
+    return ("graphql",) if policy.spends_points(command) else ("rest",)
 
 
 def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str, ...] = RESOURCES, fetch=None) -> float:
@@ -287,7 +278,7 @@ def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: i
 
 def sends_a_write(argv: list[str]) -> bool:
     """True when a gh command changes GitHub, by the rule the guard counts a session's writes with."""
-    return _guard()._step_writes(argv, argv)
+    return policy.step_writes(argv, argv)
 
 
 def replay(run=None) -> str:
@@ -319,7 +310,7 @@ def _replay(run) -> str:
     for row in rows:
         argv = row.get("argv", [])
         cmd = " ".join(argv)[:80]
-        if not _guard().spends_points(" ".join(argv)) and blocked_until("rest"):
+        if not policy.spends_points(" ".join(argv)) and blocked_until("rest"):
             lines.append(f"held: {cmd} (REST is held until about {_clock(blocked_until('rest'))}, so it stays queued)")
             continue
         if sends_a_write(argv):

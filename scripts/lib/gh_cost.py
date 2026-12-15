@@ -9,10 +9,11 @@ import json
 import time
 
 try:
-    from lib import failure_log, gh_budget, saved_state
+    from lib import failure_log, gh_budget, policy, saved_state
 except ImportError:  # loaded bare, with scripts/lib on the path
     import failure_log
     import gh_budget
+    import policy
     import saved_state
 
 
@@ -72,7 +73,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
             return
         # shortcut: a call whose two readings come from different counters is uncounted, upgrade when GitHub names the counter that answers
         same = before.get("reset") == left.get("reset")
-        points = max(0, before["remaining"] - left["remaining"]) if same and gh_budget._guard().spends_points(command) else 0
+        points = max(0, before["remaining"] - left["remaining"]) if same and policy.spends_points(command) else 0
         rest = max(0, before["rest"] - left["rest"]) if same and before.get("rest") is not None and left.get("rest") is not None else 0
         row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
         log = saved_state.path(COST_LOG)
