@@ -35,6 +35,8 @@ export type Strip = {
   view?: 'runs' | 'needs' | 'today'
   /** The repo whose Stop got a first press, or '*' for Stop all; a second press confirms. */
   confirmStop?: string
+  /** The Needs me line whose Details is open. */
+  detail?: string
 }
 
 declare module 'claude-code' {

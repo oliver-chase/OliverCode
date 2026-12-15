@@ -1053,10 +1053,11 @@ def queue(io, kind: str, n: int, step: str, **extra) -> None:
     """One open owner-queue line for story n under the key of `kind`. A step the queue refuses as a secret, such as story numbers that pass
     the card check, points at the story instead, so the question is never lost."""
     key = f"{kind}:{io.slug}#{n}"
+    extra = {"story": n, "repo": io.repo.name, **extra}  # the repo groups the Needs me list (scripts/lib/cmd_status.py needs_list)
     try:
-        owner_queue.add(io.agent, step, extra={"story": n, **extra}, key=key)
+        owner_queue.add(io.agent, step, extra=extra, key=key)
     except ValueError:
-        owner_queue.add(io.agent, f"Story #{n} waits on you: read it in the story", extra={"story": n, **extra}, key=key)
+        owner_queue.add(io.agent, f"Story #{n} waits on you: read it in the story", extra=extra, key=key)
 
 
 def policy_stop_in(repo: str, start: str) -> dict | None:

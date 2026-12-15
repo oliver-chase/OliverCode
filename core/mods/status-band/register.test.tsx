@@ -4,7 +4,7 @@ const SESSION = { surface: 'mobile', isInteractive: true, cwd: '/work' } as cons
 const DRAW = { component: 'AbovePrompt', surface: 'mobile', requestId: 'strip', viewport: { columns: 60, rows: 30 }, props: {} } as never
 const RUN = { slug: 'o/a', detail: '', stories: ['#3160 landing'], landed: 14, left: 76, heads_down: '' }
 const RUNS = [{ ...RUN, repo: 'OliverCode', state: 'building' }, { ...RUN, repo: 'SecondRepo', slug: 'o/b', state: 'waiting', detail: 'for a free builder, 40 min', stories: [], landed: 0, left: 9 }]
-const WHERE = { lines: [], needs: ['#4 Pick a name'], spend: '$1.20', problem: '', building: 1, landed: 3, landed_by: { OliverCode: ['3160'] }, updated: '4:15 p.m. EST', runs: RUNS }
+const WHERE = { lines: [], needs: [{ repo: 'SecondRepo', line: 'Pick a name. Your choice.', full: '#4 Pick a name' }], spend: '$1.20', problem: '', building: 1, landed: 3, landed_by: { OliverCode: ['3160'] }, updated: '4:15 p.m. EST', runs: RUNS }
 
 /** Seats `olivercode` under the strip: `where --json` answers `reply` (or fails with null), and every call is recorded. */
 function cli(on: any, reply: unknown) {

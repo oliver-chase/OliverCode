@@ -40,6 +40,9 @@ async function stop($: EngineInterface, target: string): Promise<void> {
 const show = ($: EngineInterface, view: Strip['view']) =>
   update($, strip, was => ({ ...was, view: was.view === view ? undefined : view }))
 
+const details = ($: EngineInterface, line: string) =>
+  update($, strip, was => ({ ...was, detail: was.detail === line ? undefined : line }))
+
 const ASK = 'Press again to stop after the work in progress'
 const noun = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -91,7 +94,19 @@ export const register: Register = on => {
           </Box>
         ))}
         {now.view === 'runs' && !runs.length && <Text key="no-runs">No run.</Text>}
-        {now.view === 'needs' && (where.needs.length ? where.needs : ['Nothing waits on you.']).map((n, i) => <Text key={`need-${i}`}>{n}</Text>)}
+        {now.view === 'needs' && <Text>{`Needs me: ${noun(where.needs.length, 'decision')}`}</Text>}
+        {now.view === 'needs' && !where.needs.length && <Text>Nothing waits on you.</Text>}
+        {now.view === 'needs' && where.needs.map((n, i) => (
+          <Box key={`need-${i}`} flexDirection="column">
+            {(i === 0 || where.needs[i - 1].repo !== n.repo) && n.repo && <Text>{n.repo}</Text>}
+            <Box flexDirection="row" columnGap="md">
+              <Text>{n.line}</Text>
+              <Button key={`details-${i}`} label="Details" onPress={() => details($, n.line)}>Details</Button>
+            </Box>
+            {now.detail === n.line && <Text>{n.full}</Text>}
+            {now.detail === n.line && <Text>{'Answer with: olivercode owner done ID --answer "TEXT"'}</Text>}
+          </Box>
+        ))}
         {now.view === 'today' && (Object.keys(where.landed_by).length
           ? Object.entries(where.landed_by).map(([repo, ns]) => <Text key={`landed-${repo}`}>{`${repo}: ${ns.map(n => `#${n}`).join(', ')}`}</Text>)
           : [<Text key="none">Nothing landed today.</Text>])}

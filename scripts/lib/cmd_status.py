@@ -380,11 +380,40 @@ def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[
     return sorted(entries, key=lambda e: e["repo"])
 
 
+_TOOL = re.compile(r"`[^`]*`|\S*[/\\]\S*")  # a command or a path: a Needs me line leaves it out
+
+
+def short_line(step: str) -> str:
+    """The first sentence of a step in plain words, with no path, command, output or `Fix:` trailer, cut at a word near 120 characters.
+    A step with no sentence to cut shows its first line."""
+    head = re.split(r"\s+Fix:|\n", str(step).strip(), maxsplit=1)[0]
+    first = re.split(r"(?<=[.?!])\s", head, maxsplit=1)[0]
+    flat = " ".join(_TOOL.sub("", first).split()) or head
+    return safe(flat[:120].rsplit(" ", 1)[0] + "..." if len(flat) > 120 else flat, None)
+
+
+def needs_list(items: list[dict]) -> list[dict]:
+    """The owner's open items as decisions, grouped by repo: the items about one story in one repo are one line. `line` is the question in
+    plain words and the recommendation or `Your choice.`; `full` is each item's whole text, which Details opens."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for i in items:
+        key = (str(i.get("repo") or ""), str(i["story"]) if i.get("story") else f"#{i['id']}")
+        groups.setdefault(key, []).append(i)
+    out = []
+    for (repo, _), group in sorted(groups.items(), key=lambda kv: (not kv[0][0], kv[0][0])):
+        rec = next((i["recommend"] for i in group if i.get("recommend")), "")
+        choice = f"Recommended: {_sentence(short_line(rec))}" if rec else "Your choice."
+        out.append({"repo": repo, "line": f"{_sentence(short_line(group[0]['step']))} {choice}",
+                    "full": "\n".join(f"#{i['id']} {i['step']}" for i in group)})
+    return out
+
+
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
     and the last check's problem. It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
     it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read: the stories building,
-    the stories landed today across every repo and by repo, the newest log row's local time (null with no log) and one row for each repo's run (see run_entries)."""
+    the stories landed today across every repo and by repo, the newest log row's local time (null with no log), one row for each repo's run (see
+    run_entries) and each open decision as {repo, line, full} (see needs_list)."""
     from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
@@ -401,7 +430,7 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
         lines.insert(0, where_banner(stamp, held, log, slug, float(run_lock.active(slug, stamp).get("since", stamp))))
-    needs = [f"#{i['id']} {i['step']}" for i in owner_queue.open_items()]
+    needs = needs_list(owner_queue.open_items())
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = day_spend(today, stamp)
     problem = problem_line()
@@ -415,7 +444,8 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
                         "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
                         "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
         return 0
-    for line in [*lines, "Needs you: " + ("; ".join(needs[:3]) + (f" (and {len(needs) - 3} more; see `olivercode owner list`)" if len(needs) > 3 else "") if needs else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
+    texts = [n["line"] for n in needs]
+    for line in [*lines, "Needs you: " + ("; ".join(texts[:3]) + (f" (and {len(texts) - 3} more; see `olivercode owner list`)" if len(texts) > 3 else "") if texts else "nothing."), f"Spend today: {spend}.", *([problem] if problem else [])]:
         out(line)
     return 0
 

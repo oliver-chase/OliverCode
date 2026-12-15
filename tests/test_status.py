@@ -138,11 +138,20 @@ class TestWhere(unittest.TestCase):
         code, lines = self.where(["r"], problem="Problem: hooks: stale")
         self.assertEqual(0, code)
         self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
-        self.assertEqual(["Needs you: #4 Pick a name", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
+        self.assertEqual(["Needs you: Pick a name. Your choice.", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
         _, [raw] = self.where(["r", "--json"], problem="Problem: hooks: stale")
         self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"}, set(json.loads(raw)))
         self.assertEqual((0, 0, None, []), tuple(json.loads(raw)[k] for k in ("building", "landed", "updated", "runs")))
-        self.assertEqual(["#4 Pick a name"], json.loads(raw)["needs"])
+        self.assertEqual([{"repo": "", "line": "Pick a name. Your choice.", "full": "#4 Pick a name"}], json.loads(raw)["needs"])
+
+    def test_needs_lines_carry_no_path_or_output_and_a_story_is_one_line(self):  # #3241
+        tool = {"id": 7, "repo": "ThirdRepo", "recommend": "Save or discard by hand",
+                "step": "Two folders could not be backed up (secret scan). The gate said: scripts/lib/x.py:12 `token=abc`"}
+        [line] = cmd_status.needs_list([tool])
+        self.assertEqual(("ThirdRepo", "Two folders could not be backed up (secret scan). Recommended: Save or discard by hand."), (line["repo"], line["line"]))
+        self.assertIn("scripts/lib/x.py:12", line["full"])  # Details still shows the whole text
+        [one] = cmd_status.needs_list([{"id": i, "repo": "SecondRepo", "story": 199, "step": f"Story 199 step {i}. More detail"} for i in (1, 2, 3)])
+        self.assertEqual(3, one["full"].count("\n") + 1)
 
     def test_a_waiting_run_and_a_died_run_are_listed_with_their_landed_and_left_counts(self):  # #3240
         now = datetime(2026, 11, 22, 11, 0, tzinfo=timezone.utc).timestamp()
