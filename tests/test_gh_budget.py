@@ -799,7 +799,9 @@ class TestRun(Isolated):
             gh_budget.run(["issue", "close", "1"], lane=None)
             self.assertFalse((self.home / "gh-writes.json").exists())
             gh_budget.run(["issue", "close", "1"], lane="drain")
-        self.assertTrue((self.home / "gh-writes.json").exists())
+        stamps = recorded_writes(self.home)
+        self.assertEqual(1, len(stamps))
+        self.assertIsInstance(stamps[0], int)  # the drain's lane is what makes the stamp count in its share
 
     def test_the_gh_limit_run_command_prints_the_result_and_returns_its_code(self):
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3, "out\n", "err\n")) as sent, \
