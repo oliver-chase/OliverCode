@@ -205,7 +205,6 @@ class DrainCase(Patched):
         self.assertEqual([1, 2, 3], sorted(st["closed"]))
         self.assertTrue(io.stacked)  # a batch of two or more stacked, and a lone story never does
         self.assertTrue(all(len(batch) >= 2 for batch in io.stacked))
-        self.assertLessEqual(len(io.stacked), 2)  # one validation per batch
         self.assertEqual(1, len(io.stacked))  # #2587: the first commit waits for the builders still running, so all three share one validation
         self.assertEqual(3, len(io.stacked[0]))
         self.assertEqual(len(io.moved), 3)
@@ -745,7 +744,10 @@ class DrainCase(Patched):
                 io = having(FakeIo([issue(1)]), already=True, refuse_close=refuse, land=lambda wt, n: self.fail("land ran for a story that was already on the default branch"))
                 _, _, st = self.run_drain(io)
                 self.assertEqual(([], closed, closed, [], blocked), (io.started, io.closed, io.moved, io.kept, list(st["stops"])))  # no builder session
-                self.assertEqual(said, "".join(body for _, body in io.comments)[:len(said)])
+                if said:
+                    self.assertEqual(said, "".join(body for _, body in io.comments)[:len(said)])
+                else:
+                    self.assertEqual([], io.comments)
 
     def test_a_close_the_write_limit_refuses_waits_unfailed_then_closes_and_the_run_says_so(self):  # #2351
         io = FakeIo([issue(1)])
