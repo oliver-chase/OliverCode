@@ -689,6 +689,10 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
         f"  Scenario: {f.get('scenario') or 'Finding ' + f['id'] + ' is fixed'}\n"
         f"    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
         f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n" for f in fs)
+    docs = [f for f in files if f.endswith((".md", ".rst", ".txt")) or f.startswith("docs/")]
+    if docs:  # the story format check wants a named check on a document change
+        gone = bool(row and not stage)  # a row story deletes its files, so the check holds after the deletion
+        scenarios += f"    And {' and '.join(f'`test {'! -e' if gone else '-s'} {d}`' for d in docs)} {'are gone' if gone else 'still hold their text'}\n"
     stages = ("**Stories, in order**\n1. Name the exact files, functions and tests the change touches\n\n"
               if stage else "")
     deletes = f"Deletes: {', '.join(files)}, because {row['evidence']}\n\n" if row and not stage else ""

@@ -378,6 +378,8 @@ class Pipeline(Base):
         for part in ("findings F2, F3", "Finding F2 is fixed", "Finding F3 is fixed", "ran F2", "ran F3",
                      "Priority: P1.", "Size goal: the same size or smaller"):
             self.assertIn(part, text)
+        self.assertIn("`test -s skills/a.md`", text)  # a document change names a check that holds
+        self.assertIn("`test ! -e skills/old.md`", findings.body(1, found[:1], ["skills/old.md"], row=design_row()))  # a deleted file is checked gone
         text = findings.body(1, [dict(found[0], defect="see <name> at Line 17")], ["skills/a.md"])
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)

@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
-from lib import gitfiles, repo_name_guard  # noqa: E402
+from lib import agent_loop, gitfiles, repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -208,7 +208,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
-    `new=True` requires a story's Repeatable and Left out lines; only the
+    `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; only the
     command's `--new` sets it, so a filed story is not judged.
     """
     problems = []
@@ -254,6 +254,9 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     if new and kind == "Story" and not LEFT_OUT_LINE.search(body):
         problems.append(("Left out line", "add `Left out: <what a larger version would add>, because <why it is left out>`, "
                                           "as in " + TEMPLATE))
+    if new and kind == "Story" and any(f.endswith((".md", ".rst", ".txt")) or f.startswith("docs/") for f in files_of(body)) and not agent_loop.named_checks(body):
+        problems.append(("Named check for a document change", "add a Then or And line naming a backticked `grep`, `git grep`, `wc -l` or `test` command "
+                                                               "that proves the change, such as `grep -c phrase FILE` with \"finds no match\" for removed text"))
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))

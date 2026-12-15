@@ -72,6 +72,9 @@ class CheckBody(unittest.TestCase):
             "no repeatable line": (FULL.replace("Repeatable: yes, every nightly job can use this alert.\n", ""), {"new": True}, ["Repeatable line"]),
             "a bare repeatable answer": (FULL.replace("Repeatable: yes, every nightly job can use this alert.\n", "Repeatable: yes\n"), {"new": True}, ["Repeatable line"]),
             "an epic needs no repeatable line": (body("epic-good.body"), {"new": True}, []),
+            "a document change names no check": (FULL.replace("Files area: skills/backlog/scripts/check_story_format.py", "Files area: docs/RULES.md"), {"new": True}, ["Named check for a document change"]),
+            "a document change names a grep": (FULL.replace("Files area: skills/backlog/scripts/check_story_format.py", "Files area: docs/RULES.md")
+                                               .replace("Then no message is sent", "Then `grep -c old docs/RULES.md` finds no match"), {"new": True}, []),
             "no left out line": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M), {"new": True}, ["Left out line"]),
             "a bare left out answer": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M) + "\nLeft out: none.\n", {"new": True}, ["Left out line"]),
             "without --new a missing left out line is not reported": (re.sub(r"^Left out:.*\n", "", GOOD, flags=re.M), {}, []),

@@ -1085,7 +1085,8 @@ class TestLoop(unittest.TestCase):
         marker = self.repo / "pwned"
         cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
                  ("Then `test -f nope.txt` exists", "findings", True),
-                 ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),  # an absence check is evidence only
+                 ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),
+                 ("Then `grep -c exit scripts/validate.sh` finds no match", "findings", True),  # an absence check that finds a match fails
                  ("Then `wc -l scripts/validate.sh` counts lines", "pass", True))
         for line, verdict, ran in cases:
             with self.subTest(line=line):
@@ -1097,8 +1098,21 @@ class TestLoop(unittest.TestCase):
                     self.assertIn("not run", seen["prompt"])
                 else:
                     self.assertEqual(verdict, out["verdict"])
-                    if verdict == "pass":
+                    if verdict == "pass" and "wc" in line:
                         self.assertIn("evidence only", seen["prompt"])
+
+    def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):  # #3140
+        for line, done in (("Then `grep -c exit scripts/validate.sh` finds no match", False), ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", True)):
+            with self.subTest(line=line):
+                run = mock.Mock()
+                with mock.patch.object(agent_loop, "changes_risky", return_value=False):
+                    out = agent_loop.after_pass(f"Scenario: x\n  {line}\n", str(self.repo), "s1", "gate", run, lambda *_: None, "haiku", "none", "1",
+                                                None, "", {})
+                self.assertEqual(done, out.get("done", False))
+                self.assertEqual(done, "finding" not in out)
+                if not done:
+                    self.assertIn("`grep -c exit scripts/validate.sh` fails", out["finding"])
+                run.assert_not_called()
 
     def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
         cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),

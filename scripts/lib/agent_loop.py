@@ -601,13 +601,15 @@ CHECK_TIMEOUT = 60  # seconds a story's named check gets before it counts as a f
 ABSENCE = re.compile(r"\b(?:no|not|none|nothing|never|absent|without|zero|empty|gone|removed)\b", re.I)  # a Then line that expects a grep to find nothing
 
 
-def named_checks(task: str) -> list[tuple[str, bool]]:
-    """(command, judged) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines name, each once, in the order they
-    first appear. `judged` is True where the exit status is the answer: `test`, and a grep on a line that expects a match."""
-    found: dict[str, bool] = {}
+def named_checks(task: str) -> list[tuple[str, int | None]]:
+    """(command, wanted exit code) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines name, each once, in the
+    order they first appear. The code is 0 for `test` and a grep on a line that expects a match, 1 for a grep on a line that expects none, and None
+    for a check that is evidence only."""
+    found: dict[str, int | None] = {}
     for line in CHECK_LINE.findall(task):
         for command in NAMED_CHECK.findall(line):
-            found.setdefault(command, command.startswith("test ") or (command.startswith(("grep", "git grep")) and not ABSENCE.search(line)))
+            found.setdefault(command, 0 if command.startswith("test ") else
+                             (1 if ABSENCE.search(line) else 0) if command.startswith(("grep", "git grep")) else None)
     return list(found.items())
 
 
@@ -622,21 +624,32 @@ def plain_argv(command: str) -> list[str] | None:
     return None if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words) else words
 
 
-def run_named_checks(cwd: str | Path, checks: list[tuple[str, bool]]) -> list[tuple[str, bool, int | None, str]]:
-    """(command, judged, exit code, output) for each of `checks` run without a shell in `cwd`. A command with a shell operator or substitution is not
-    run: it comes back unjudged with no code, left to the reader. A command that ran past CHECK_TIMEOUT has no code and the timeout's own message."""
+def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None]]) -> list[tuple[str, int | None, int | None, str]]:
+    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`. A command with a shell operator or substitution is not
+    run: it comes back with no wanted code and no code, left to the reader. A command that ran past CHECK_TIMEOUT has no code and the timeout's own message."""
     results = []
-    for command, judged in checks:
+    for command, want in checks:
         argv = plain_argv(command)
         if argv is None:
-            results.append((command, False, None, "not run: it holds a shell operator or substitution"))
+            results.append((command, None, None, "not run: it holds a shell operator or substitution"))
             continue
         try:
             ran = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, timeout=CHECK_TIMEOUT)
-            results.append((command, judged, ran.returncode, (ran.stdout + ran.stderr).strip()))
+            results.append((command, want, ran.returncode, (ran.stdout + ran.stderr).strip()))
         except (subprocess.SubprocessError, OSError) as exc:
-            results.append((command, judged, None, str(exc)))
+            results.append((command, want, None, str(exc)))
     return results
+
+
+def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
+    """(finding, listing) from running the story's named checks in `cwd`: the finding names the first check whose exit code is not the one wanted, with its
+    output, and is '' when none failed; the listing shows each check's result for a reader, and is '' when the story names none."""
+    ran = run_named_checks(cwd, named_checks(task))
+    for command, want, code, output in ran:
+        if want is not None and code != want:
+            return f"`{command}` fails:\n{(output or f'exited {code}')[:2000]}", ""
+    return "", "\n\nThe story's named checks:\n" + "\n".join(
+        f"`{c}` passes" if want is not None else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
 
 
 def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the default `run` seam: `session` names the call for an injected fake, and model.run_cli takes no label
@@ -655,20 +668,17 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse.
     Before a commit read, the story's own named checks (named_checks) run in `cwd`. A failing one holds the story as a finding, named with its command
     and output, so the builder fixes it with no reader started and no model call spent. Passing checks are listed in `tail` as passing, so the reader
-    reads them and never reruns them. Only `test` and a grep that expects a match are judged by exit status; any other check's exit code and output go to the reader as evidence.
+    reads them and never reruns them. Only `test` and a grep are judged by exit status, a grep on a line that expects none as failed when it finds one; any other check's exit code and output go to the reader as evidence.
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
     run, tell = run or _run_cli, story_say(say, session)
     kind = "read" if brief in (REVIEW_BRIEF, REREAD_BRIEF) else "overhead"  # any other question is the drain's own, not a read of the story's commit
-    if kind == "read" and (checks := named_checks(task)):
-        ran = run_named_checks(cwd, checks)
-        if failed := [(command, output or f"exited {code}") for command, judged, code, output in ran if judged and code != 0]:
-            command, output = failed[0]
-            text = f"`{command}` fails:\n{output[:2000]}"
+    if kind == "read":
+        text, listing = story_checks(task, cwd)
+        if text:
             log_review(session, "findings", text)
             tell(f"Review: a named check failed before the reader started. {text[:300]}")
             return {"verdict": "findings", "text": text}
-        tail = f"{tail}\n\nThe story's named checks:\n" + "\n".join(
-            f"`{c}` passes" if judged else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, judged, code, output in ran)
+        tail += listing
     full = branch_diff(cwd, cut=False, since=since) if "{diff}" in brief else ""
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
@@ -876,6 +886,8 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     for one, else a fresh reader of the commits. Returns the loop's result, with 'done', or
     {'finding'} when a fix session is due."""
     if review_mode == "none" and not changes_risky(cwd):
+        if finding := story_checks(task, cwd)[0]:  # the story's own checks hold a small story too, with no model call
+            return {"finding": finding, "check": True}
         return {"done": True, "reason": "The repo's validation passes; routine story review is "
                                         "covered by validation and commit gates.", **so_far}
     # the commit count, not an empty branch_diff: commits that cancel out would still land,
@@ -1044,12 +1056,12 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                 return halted(n, tokens, summary)
             if "done" in outcome:
                 return outcome
-            tell(f"Round {n}: the reader found a problem. "
-                 "A fix session, then the reader reads again.")
+            tell(f"Round {n}: " + ("a named check failed. A fix session, then validation runs again." if outcome.get("check")
+                                   else "the reader found a problem. A fix session, then the reader reads again."))
             first_finding, last = outcome["finding"], None  # validation passed in between
             finding_returns += 1
             held_at = gitfiles.out(cwd, "rev-parse", "HEAD").strip()
-            review_mode = "full"  # a fix round that undoes the risky change is still read again
+            review_mode = review_mode if outcome.get("check") else "full"  # a fix round that undoes the risky change is still read again
             prompt, claude_session = review_brief(task, cwd, first_finding), ""
             continue
         failures += 1
