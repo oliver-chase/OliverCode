@@ -142,6 +142,17 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             code = cmd_owner.command_owner(list(argv))
         return code, buf.getvalue()
 
+    def test_an_allowed_skip_is_kept_for_its_story_and_a_headless_session_cannot_approve_it(self):
+        owner_queue.add("s1", "Answer the question about story #7", extra={"story": 7})
+        owner_queue.add("s1", "Answer the question about story #8", extra={"story": 8})
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual(1, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])
+        self.assertEqual(set(), owner_queue.skip_allowed(7))
+        self.assertEqual(1, len(owner_queue.open_items()) - 1)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "0"}):
+            self.assertEqual(0, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])
+        self.assertEqual(({"tests/test_a.py"}, set()), (owner_queue.skip_allowed(7), owner_queue.skip_allowed(8)))
+
     def test_a_prepared_step_names_its_tab_and_what_happens_after_submit(self):
         code, _ = self.run_cmd("add", "--session", "s1", "--step", "Create the Kit account",
                                "--tab", "https://app.kit.com/signup", "--after", "queues the first newsletter",

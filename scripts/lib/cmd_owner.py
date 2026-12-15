@@ -7,6 +7,7 @@
 A step is queued with the command the session ran and the error it returned, marked a decision the session
 could not make, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
 remain, what happens after submit and how to check the result. A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
+With `--allow-skip FILE` that line also names the story and FILE, so the weakened-test gate passes one skip the story adds to FILE.
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
 Daily maintenance closes its own lines once it no longer reports them.
 `summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once.
@@ -19,6 +20,7 @@ import shlex
 import time
 from datetime import datetime, timedelta
 
+from lib import failure_log
 from lib.cli import flags as _flags
 from lib.owner_queue import add, close, holds_secret, items, now, open_items, path
 
@@ -27,6 +29,7 @@ USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
   olivercode owner list
   olivercode owner done ID|KIND [--answer "TEXT"]
+  olivercode owner done ID --answer "TEXT" --allow-skip FILE   (approves one added skip in FILE for that question's story)
   olivercode owner summary"""
 WEEK = timedelta(days=7)
 
@@ -91,10 +94,14 @@ def command_owner(argv: list[str]) -> int:
         waiting = open_items()
         print("\n".join(_show(i) for i in waiting) if waiting else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[1]) == 1:
+    if sub == "done" and (parsed := _flags(rest, {"--answer", "--allow-skip"})) and len(parsed[1]) == 1:
         target, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
         if "--answer" in parsed[0] and (not answer or holds_secret(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
+            return 1
+        skip = parsed[0].get("--allow-skip", "")
+        if "--allow-skip" in parsed[0] and (failure_log.headless() or not skip or not target.isdigit() or not answer):
+            print("Refused: --allow-skip takes a file, a question's number and an answer, and only the owner runs it. Nothing was written.")
             return 1
         if target.isdigit():
             found = [i for i in open_items() if i["id"] == int(target)]
@@ -103,8 +110,11 @@ def command_owner(argv: list[str]) -> int:
         if not found:
             print(f"No open owner step #{target}." if target.isdigit() else f"No open owner step of kind {target}.")
             return 1
+        if skip and not str(found[0].get("story", "")).isdigit():
+            print(f"Refused: owner step #{target} is about no story. Nothing was written.")
+            return 1
         for item in found:
-            close(item["id"], answer=answer)
+            close(item["id"], answer=answer, allow_skip={"story": item["story"], "allow_skip": skip} if skip else None)
             print(f"Closed owner step #{item['id']}")
             if item.get("tab"):  # what the agent does once the owner says a prepared step is done: check the result, then carry on
                 check = item.get("check") or "the page in the tab or the service's API"

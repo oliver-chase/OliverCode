@@ -728,7 +728,7 @@ class Io:
 
             for word, refusal in (
                     ("grew", grew),
-                    ("weakened-test", lambda: land_gate.weakening(worktree, since)),
+                    ("weakened-test", lambda: land_gate.weakening(worktree, since, n)),
                     ("unplanned-file", lambda: area and land_steps.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"

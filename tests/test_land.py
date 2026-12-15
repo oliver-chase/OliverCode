@@ -838,6 +838,15 @@ class TestStopGuards(CommitCheck):
         self.assertEqual("", self.commits({}, {"tests/test_ok.py": "import unittest\n"}))
         self.assertIn(f"tests/test_new.py {land_gate.NOT_ALLOWED}", self.commits({}, {"tests/test_new.py": "import unittest\n"}))
 
+    def test_an_owner_approved_skip_passes_once_and_only_in_its_file(self):
+        """An approved file passes its first added skip; a second skip, another file and an added always-true fallback are still refused (#3250)."""
+        skip = (SUITE, 3, "+", "    @" + "unittest.skip" + "('x')", 0)
+        other = ("tests/test_other.py", 3, "+", skip[3], 0)
+        again = (SUITE, 9, "+", skip[3], 0)
+        self.assertEqual([], land_gate.weakened([skip], approved={SUITE}))
+        self.assertEqual(2, len(land_gate.weakened([skip, other, again], approved={SUITE})))
+        self.assertEqual(1, len(land_gate.weakened([(SUITE, 4, "+", f"x = 1  # {OR}", 0)], approved={SUITE})))
+
     def test_three_stop_functions_land(self):
         self.assertEqual("", self.script(GUARDS))
 

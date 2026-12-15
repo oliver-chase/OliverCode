@@ -133,11 +133,17 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
     return item
 
 
-def close(item_id: int, reason: str = "", answer: str = "") -> None:
+def close(item_id: int, reason: str = "", answer: str = "", allow_skip: dict | None = None) -> None:
+    """Append the done line. `allow_skip` is {"story": N, "allow_skip": FILE}: the owner's approval of one added skip, kept with the answer."""
     line = {"id": item_id, "status": "done", "closed": now().isoformat(timespec="seconds"),
-            "reason": reason, **({"answer": answer} if answer else {})}
+            "reason": reason, **({"answer": answer} if answer else {}), **(allow_skip or {})}
     with failure_log.locked(path()):  # so compact never rewrites over it
         _append(line)
+
+
+def skip_allowed(story: int) -> set[str]:
+    """The files in which the owner approved one added skip for the story."""
+    return {i["allow_skip"] for i in items() if i["status"] == "done" and i.get("allow_skip") and i.get("story") == story}
 
 
 def close_key(key: str, reason: str) -> None:

@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, policy, standard
+from lib import gitfiles, owner_queue, policy, standard
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -348,17 +348,20 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
 
 def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str, int]] = frozenset(),
              guarded: set[tuple[str, int]] = frozenset(), added: frozenset[str] = frozenset(),
-             allowed: set[str] | None = None) -> list[str]:
+             allowed: set[str] | None = None, approved: set[str] = frozenset()) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` or `file reason`: a skip added to a test file, or `|| true` added to a test
     or validation file. `followed` holds the (file, line) of each added skip that only follows a removed re-export, names repeated skips once or
     moved with its file, and `guarded` that of each line whose every `|| true` ends a guard in a stop function. Neither is counted. `added` holds
     the path of each test file this commit adds, and `allowed` is None for a repo whose policy sets no `tests.allow`, else the paths it allows;
-    any other path in `added` is named and refused. A repo whose policy declares a "kind" of "skills" or "files" and sets no `tests.allow` of
+    any other path in `added` is named and refused. `approved` holds the files where the owner approved one added skip, and the first skip in each passes. A repo whose policy declares a "kind" of "skills" or "files" and sets no `tests.allow` of
     its own reaches this as `allowed=set()` (policy.load fills in that kind's default), so it refuses every added test file with no key to set."""
     found = []
     for path, line, sign, text, _ in rows:
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text) and (path, line) not in followed:
+            if path in approved:
+                approved = approved - {path}
+                continue
             found.append(f"{path}:{line} {standard.SKIP_ADDED}")
         if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded:
             found.append(f"{path}:{line} {standard.OR_TRUE_ADDED}")
@@ -367,9 +370,9 @@ def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str
     return found
 
 
-def weakening(wt: Path, since: str) -> str:
+def weakening(wt: Path, since: str, story: int = 0) -> str:
     """The refusal of the commit since `since` for a weakened test, or "". The drain's loop asks it of the merge base before the reader, and
-    land asks it of the base it rebased on."""
+    land asks it of the base it rebased on. The owner's approved skips for `story` pass."""
     fields = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--no-renames", "--name-status", "-z", since, "HEAD").stdout.split("\0")
     changed = [list(pair) for pair in zip(fields[0::2], fields[1::2])]
     diff = gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout
@@ -380,5 +383,5 @@ def weakening(wt: Path, since: str) -> str:
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     added = frozenset(path for status, path in changed if status == "A" and TEST_FILE.search(path))
     allowed = policy.tests_allow(policy.load(wt))
-    found = unguarded + weakened(rows, followed, guarded, added, allowed)
+    found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story))
     return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else ""
