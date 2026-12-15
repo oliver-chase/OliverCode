@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
+from lib import gh_budget, open_issues, repo_gates
 from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir
 from lib import gitfiles, repo_state, saved_state
 from lib.gitfiles import is_worktree

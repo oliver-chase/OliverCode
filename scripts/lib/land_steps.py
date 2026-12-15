@@ -127,7 +127,6 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
     first = add_worktree(repo, wt, n, base)
     if not first or "already" not in first[0]:
         return first, ""
-    branch = f"story/{n}"
     if not (wt / ".git").exists():
         gitfiles.run(repo, "worktree", "prune")
         made = gitfiles.run(repo, "worktree", "add", str(wt), branch)
