@@ -222,22 +222,3 @@ The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone f
 ## Rename check
 
 A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly", "renamed from", "was renamed" or "previously named", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
-
-
-## Before a release
-
-A maintainer releases with `olivercode promote`, which puts one commit of staging's files on main's head, tags the released staging head `released/staging-SHA`, and merges main into staging with the ours strategy, so main is an ancestor of staging again and the next release labels only the stories since that tag. Main's old head keeps its `archive/main-DATE` tag. Before a release the maintainer runs each check below, and promote runs only the checks marked yes. The others depend on the maintainer reading this list and running each one.
-
-| Check | How to run it | Promote runs it |
-|-------|---------------|:---:|
-| Removed capability | Read each commit since the last release that removes a command, file, gate or config key, and name its replacement | — |
-| Validation | `bash scripts/validate.sh` | yes |
-| Install rehearsal | `bash scripts/qa/rehearse-install.sh`. CI runs it on staging's head, and promote requires CI to pass | yes (through CI) |
-| Upgrade rehearsal | `bash scripts/qa/rehearse-upgrade.sh REPO REF`, where REPO is a clone with origin/main fetched and REF is staging's head. It tests the update a main user runs | yes |
-| Update | Run `olivercode update` on a user install and on a maintainer install, and confirm each finishes with no error | — |
-| Live run | Run `olivercode drain REPO`, `olivercode land` and `olivercode watch REPO` on a real story | — |
-| Daily record | Seven daily rows in a row with the suite passing and no OliverCode health failure or warning | — |
-
-If a check in this list stops working or is missing, file a P0 story for it. That story holds the release until it lands.
-
-`olivercode promote` moves nothing unless all of these hold: no drain is running in the repo, no P0 story is open, the audit has read every file changed since its last read, main is an ancestor of staging, CI has passed on staging's head, the upgrade rehearsal passes, and one validation of staging's head passes in 300 seconds or less, a wait for a turn not counted. A refusal leaves main, staging and every story label as they were.

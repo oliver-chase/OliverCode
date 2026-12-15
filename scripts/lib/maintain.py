@@ -870,7 +870,7 @@ def _hooks_step(problems: list[Problem]) -> str:
 
 RESTART_STEP = "maintain restart:"
 OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
-USER_ADVICE = "run `olivercode update`, and if the line stays, report it to the maintainer, since a user's install never edits OliverCode"
+USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
 KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {

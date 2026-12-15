@@ -22,7 +22,7 @@ The CHANGELOG section for a MAJOR names the reason and holds an upgrade note for
 
 ## How a release to main is cut
 
-See `docs/GATES.md` under "Before a release" for the checks a maintainer runs and what `olivercode promote` does. The key rule: main moves only after the owner approves the release in words.
+See `docs/MAINTAINING.md` under "Before a release" for the checks the owner runs and what `olivercode promote` does. The key rule: main moves only after the owner approves the release in words.
 
 To undo one part for a main user, run `git revert <commit>` on main and then `olivercode update`.
 

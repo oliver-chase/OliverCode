@@ -4,6 +4,7 @@ the lines and summary cmd_health adds.
 A check that reads outside this repo must degrade to a skip or a warning when that context is missing, and fail only on a real problem.
 """
 
+import importlib
 import json
 import os
 import plistlib
@@ -21,7 +22,7 @@ from _support import clean_compact_env, git, load_script, looked, scratch_repo, 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
-from lib import limits, repo_state  # noqa: E402
+from lib import cli, cmd_guide, limits, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import print_report, row  # noqa: E402
 from lib.repo_state import Problem  # noqa: E402
@@ -753,6 +754,16 @@ class InstallSettings(HealthBase):
                 result, out = self.run_check(branch, engine)
                 self.assertEqual(tally, result)
                 self.assertEqual(named, "engineBranch is not set" in out)
+                self.assertTrue(engine or "maintainer" not in out.lower())
+
+    def test_a_user_install_prints_no_maintainer_in_help_or_the_guide(self):
+        config = temp_dir(self) / "olivercode.local.json"
+        config.write_text("{}")
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}))
+        self.addCleanup(importlib.reload, cli)
+        importlib.reload(cli)  # COMMANDS reads the settings when it loads
+        text = "\n".join(f"{c} {d}" for c, d in cli.COMMANDS) + quiet(cmd_guide.command_guide, Path(__file__).resolve().parent.parent, "tour")[1]
+        self.assertNotIn("maintainer", text.lower())
 
 
 class ErrorEpic(HealthBase):

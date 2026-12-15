@@ -10,7 +10,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from lib import gh_budget
+from lib import gh_budget, local_config
 
 # The oldest Python the code runs on. The tests use unittest's enterContext (3.11), and the
 # suite is run and passes on 3.12. Health, the launcher and the install fix text all read this one value.
@@ -84,10 +84,10 @@ COMMANDS = [
      "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
      "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "
      "change them, or to ask about a repo that appeared since"),
-    ("olivercode install [--show-allow|--maintainer]",
+    ("olivercode install [--show-allow]" if not local_config.is_maintainer() else "olivercode install [--show-allow|--maintainer]",
      "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks and the status band mod "
      "(env.CLAUDE_CODE_PLUGIN_DIRS) to settings.json (backs up anything it replaces). --show-allow prints the permission rules it "
-     "adds and changes nothing. --maintainer makes this owner computer a maintainer"),
+     "adds and changes nothing" + (". --maintainer makes this owner computer a maintainer" if local_config.is_maintainer() else "")),
     ("olivercode uninstall", "Remove the links and settings.json hooks and status band mod install wrote, restoring what it backed up"),
     ("olivercode place", "Check that every repo, worktree and backup on this machine lives under repoRoot (olivercode.local.json). Exits non-zero on any stray and names the fix"),
     ("olivercode commit-check FILE_OR_TEXT", "Run the commit-msg gate on a draft message in this repo and print every finding at once: each blocking one and each voice warning. It exits non-zero on a blocking finding, commits nothing, queues no card and logs no refusal. Run it before git commit"),

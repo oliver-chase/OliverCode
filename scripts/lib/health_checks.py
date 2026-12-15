@@ -244,7 +244,7 @@ def _check_install_settings() -> list[Problem]:
     if not is_maintainer():
         here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
         if here and here not in ("main", "HEAD"):
-            return [row("INFO", f"this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")]
+            return [row("INFO", f"this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch the owner lands on")]
         return []
     return _check_maintainer(_canary_landing())
 

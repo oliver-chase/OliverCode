@@ -66,7 +66,7 @@ SETTING_LINES = {
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
-    "engineBranch": "Makes this install a maintainer of OliverCode, whose stories start from and land on this branch",
+    "engineBranch": "The branch of OliverCode whose stories start from and land on this install",
     "excludedRepos": "Repos under repoRoot `olivercode repos` excludes; update and maintain leave them unmentioned",
     "fixedLimits": "Pinned limits (maxBuilders, validationTurns) a run may not adjust",
     "includedRepos": "Repos under repoRoot `olivercode repos` includes",
@@ -241,7 +241,7 @@ def _tour_topic(oc_root: Path) -> list[str]:
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
         ("Settings in olivercode.local.json",
-         [(f"{key} ({'saved' if key in saved else 'default'})", SETTING_LINES.get(key, "")) for key in sorted(local_config.DEFAULTS)]),
+         [(f"{key} ({'saved' if key in saved else 'default'})", SETTING_LINES.get(key, "")) for key in sorted(local_config.DEFAULTS) if key != "engineBranch" or local_config.is_maintainer()]),
     )
     out = ["Every feature and setting"]
     for title, rows in groups:

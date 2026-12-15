@@ -15,7 +15,7 @@ python3 scripts/olivercode --help
 scripts/olivercode health
 ```
 
-Each must exit 0. Maintainer-only: `bash scripts/validate.sh` checks the OliverCode checkout itself.
+Each must exit 0. Steps for the owner's own computer, which develops OliverCode itself, are in [MAINTAINING.md](MAINTAINING.md). Skip them.
 
 ## Step 1: inventory before you touch anything
 
@@ -41,8 +41,6 @@ scripts/olivercode health
 `install` backs up existing `~/.claude/CLAUDE.md` and never deletes `~/.claude/skills/`. Before installing, run `scripts/olivercode install --show-allow` to review permissions.
 
 The install turns auto memory off only on a fresh setup that keeps OliverCode's memory; otherwise it prints why it left the setting. It sets `autoCompactWindow: 150000` to manage chat context unless auto-compaction is already set. It adds this checkout's status band mod to `env.CLAUDE_CODE_PLUGIN_DIRS`, and `uninstall` removes it. See `~/.claude/settings.json` to adjust.
-
-For a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts.
 
 ## Step 3: merge your global rules in
 

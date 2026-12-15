@@ -21,7 +21,7 @@ OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"
 [ -f "$OC/docs/RULES.md" ] || echo "Cannot find the OliverCode checkout. Ask the user where it is and set OC to that folder."
 ```
 
-The OliverCode checkout stays as it was cloned: edit no tracked file in it, commit nothing in it, and file no story on it. Its rehearsal and validation (`bash "$OC/scripts/qa/rehearse-install.sh"`, `bash "$OC/scripts/validate.sh"`) are maintainer-only, so do not run them for the user.
+The OliverCode checkout stays as it was cloned: edit no tracked file in it, commit nothing in it, and file no story on it. Its rehearsal and validation (`bash "$OC/scripts/qa/rehearse-install.sh"`, `bash "$OC/scripts/validate.sh"`) belong to the owner's own computer (`docs/MAINTAINING.md`), so do not run them for the user.
 
 After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, modes, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store each by editing its key in `$OC/olivercode.local.json` in the form `docs/REFERENCE.md` ("Folder structure") gives, and keep every other key.
 
@@ -42,7 +42,7 @@ Present as a table with your proposed bucket per item. Get agreement before movi
 
 ## Procedure
 
-Follow `docs/SETUP.md` Steps 0 to 5 in order, from the OliverCode checkout. It holds every command. Skip each line it marks maintainer-only. At each step, an agent also does this:
+Follow `docs/SETUP.md` Steps 0 to 5 in order, from the OliverCode checkout. It holds every command. Skip each step it sends to `docs/MAINTAINING.md`. At each step, an agent also does this:
 
 - **Step 1, inventory.** Pass every root the user's code lives under to `discover`. Then tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves under `repoRoot`, with `~/Developer/Repos` the suggested folder, by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone. Install nothing unasked
 - **Step 2, install.** Run `olivercode install --show-allow` first and show the user the proposed allow rules with the one line each says it permits. Ask once: "Add these rules to your allow list?" Save only a no, by editing the key `addAllowRules` to `false` in `$OC/olivercode.local.json` before install runs, and keep every other key, as `docs/REFERENCE.md` ("Folder structure") gives. On a yes, install writes them. On a no, run install and tell the user that `olivercode health` will fail until they are added. Run it only after the user sees decision 1, because their existing `~/.claude/CLAUDE.md` is often their whole ruleset

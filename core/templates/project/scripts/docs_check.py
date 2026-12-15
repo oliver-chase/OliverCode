@@ -10,7 +10,7 @@ source does not exist in the repo is skipped, so one file serves OliverCode and 
 - usage: every command in the launcher's COMMANDS table (scripts/lib/cli.py) is named in README.md or docs/SETUP.md
 - gates: the "Commit gates" table in docs/GATES.md lists exactly the gates in core/hooks/gates/
 - skills: the table in skills/INDEX.md lists exactly the skills in skills/
-- readme: every document in docs/ is linked from README.md, and every docs/ link in README.md exists
+- readme: every document in docs/ but MAINTAINING.md (the owner's, never linked) is linked from README.md, and every docs/ link in README.md exists
 
 Standard library only. Exits 1 with one line per miss and the fix.
 """
@@ -100,7 +100,7 @@ def check_readme(root: Path) -> list[str]:
     linked = set(re.findall(r"\]\((?:\./)?(docs/[^)#\s]+)", readme))
     problems = [f"readme: README.md links {p} and the file does not exist; fix the link" for p in sorted(linked) if not (root / p).exists()]
     for md in sorted(docs.glob("*.md")):
-        if f"docs/{md.name}" not in linked:
+        if md.name != "MAINTAINING.md" and f"docs/{md.name}" not in linked:
             problems.append(f"readme: docs/{md.name} is not linked from README.md; add a row to its Documentation table")
     return problems
 
