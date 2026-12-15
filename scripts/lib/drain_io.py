@@ -19,7 +19,7 @@ from pathlib import Path
 from lib import (agent_loop, board_api, bug_intake, brief, claims, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, land_steps, limits, local_config, maintain_state, owner_queue,
                  model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
-from lib.open_issues import fetch as fetch_open, owner_gated
+from lib.open_issues import BODY_PRIORITY, fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
@@ -372,7 +372,7 @@ class Io:
         return number
 
     def list_open(self) -> list[dict] | None:
-        """The open stories, each with its board Status and Size attached, or None when either read fails."""
+        """The open stories, each with its board Status, Size and Priority attached, or None when either read fails."""
         self.unread = ""
         issues = fetch_open(self.slug)
         if issues is None:
@@ -384,7 +384,7 @@ class Io:
         for issue in issues:
             card = cards.get(issue["number"], {})
             issue["on_board"] = issue["number"] in cards
-            issue["status"], issue["size"] = card.get("status") or "", card.get("size") or ""
+            issue["status"], issue["size"], issue["priority"] = (card.get(k) or "" for k in ("status", "size", "priority"))
             fill = {k: v for k, v in (("status", "Ready"), ("size", intake.size_of(issue)))
                     if not issue[k]}  # a card field lost at filing is set from the story's text
             if fill and intake.SIZE_LINE.search(issue.get("body") or ""):
@@ -392,6 +392,10 @@ class Io:
                 self.set_card(issue["number"], fill)
                 print(f"#{issue['number']}: its card had no {' or '.join(fill)}, "
                       "so it is set from its text.")
+            if (stated := BODY_PRIORITY.search(issue.get("body") or "")) and stated.group(1).upper() != issue["priority"]:
+                issue["priority"] = stated.group(1).upper()
+                self.set_card(issue["number"], {"priority": issue["priority"]})
+                print(f"#{issue['number']}: its card had no priority, so it is set from its text.")
         return issues
 
     def restore_cards(self, issues: list[dict]) -> None:

@@ -1422,7 +1422,7 @@ class DrainCase(Patched):
         io.slug, io.set_card, io.restore_cards = "o/r", mock.Mock(), mock.Mock()
         body = "Priority: P0. Size: S."
         stories = [{"number": n, "body": body} for n in (1, 2, 3)] + [{"number": 4, "body": ""}]
-        cards = {1: {"status": "Ready"}, 2: {"size": "S"}, 3: {"status": "Backlog", "size": "S"}}
+        cards = {1: {"status": "Ready", "priority": "P0"}, 2: {"size": "S", "priority": "P0"}, 3: {"status": "Backlog", "size": "S", "priority": "P0"}}
         with mock.patch.object(drain_io, "fetch_open", return_value=stories), \
                 mock.patch.object(io, "board_cards", return_value=cards), \
                 mock.patch("builtins.print"):
@@ -1438,7 +1438,7 @@ class DrainCase(Patched):
         io.slug, io.repo, io.set_card = "o/r", Path("/repo"), mock.Mock()
         io.runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "{}", ""))
         stories = [{"number": n, "body": "Priority: P0. Size: S."} for n in (1, 2)]
-        cards = {2: {"status": "Ready", "size": "S"}}
+        cards = {2: {"status": "Ready", "size": "S", "priority": "P0"}}
         with mock.patch.object(drain_io, "fetch_open", return_value=stories), mock.patch.object(io, "board_cards", return_value=cards), \
                 mock.patch.object(drain_io, "backlog_config", return_value={"projectId": "P"}), \
                 mock.patch.object(drain_io.batch_project, "discovery", return_value=({1: "I1"}, {1}, {}, {})) as read, \
@@ -1447,8 +1447,28 @@ class DrainCase(Patched):
         self.assertEqual([1], [i["number"] for i in read.call_args.args[1]])  # the story with a live card is not read
         self.assertIn("unarchiveProjectV2Item", io.runner.call_args.args[0][-1])
         self.assertIn('itemId:"I1"', io.runner.call_args.args[0][-1])
-        io.set_card.assert_called_once_with(1, {"status": "Ready", "size": "S"})
-        self.assertEqual(1, said.call_count)
+        io.set_card.assert_has_calls([mock.call(1, {"status": "Ready", "size": "S"}), mock.call(1, {"priority": "P0"})])
+        self.assertEqual(2, io.set_card.call_count)
+        self.assertEqual(2, said.call_count)
+
+    def test_the_cards_priority_follows_the_storys_priority_line_only_when_they_disagree(self):  # #3287
+        story = {"number": 1, "body": "Priority: P0. Size: S."}
+        for card_priority, wrote in (("P1", True), ("P0", False)):
+            with self.subTest(card_priority):
+                io = drain_io.Io.__new__(drain_io.Io)
+                io.slug, io.set_card, io.restore_cards = "o/r", mock.Mock(), mock.Mock()
+                cards = {1: {"status": "Ready", "size": "S", "priority": card_priority}}
+                with mock.patch.object(drain_io, "fetch_open", return_value=[story]), \
+                        mock.patch.object(io, "board_cards", return_value=cards), \
+                        mock.patch("builtins.print") as said:
+                    got = io.list_open()
+                self.assertEqual("P0", got[0]["priority"])
+                if wrote:
+                    io.set_card.assert_called_once_with(1, {"priority": "P0"})
+                    said.assert_called_once_with("#1: its card had no priority, so it is set from its text.")
+                else:
+                    io.set_card.assert_not_called()
+                    said.assert_not_called()
 
 
 class BuilderCount(FakeMachine):
