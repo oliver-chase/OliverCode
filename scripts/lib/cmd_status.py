@@ -244,13 +244,15 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     return rows[start:]
 
 
-def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: str = "") -> str:
+def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: str = "", owner_stopped: bool = False) -> str:
     """The `Next:` line after a run's end. A run that landed a story and left one to build or retry tells the session to start the drain
     again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
     since it never read the queue. Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
     never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner, and one that stopped ten stories names the step that fixes them. CAPPED is that step's line, or ""."""
     if capped:
         return capped
+    if owner_stopped:
+        return "Next: start no new run, since the owner stopped this one."
     if ended:
         return "Next: start no new run, since this one reached its end time."
     if held:
@@ -283,7 +285,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = {**last, "landed": len(done), "stopped": len(stopped)}
         why = "It logged no run-end row, so no drain finished it."
         limited = held = False
-    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended, cap_next(last))}"
+    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended, cap_next(last), cmd_drain.OWNER_STOPPED in (last.get("reason") or ""))}"
 
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:

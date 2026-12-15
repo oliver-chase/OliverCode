@@ -49,12 +49,21 @@ def command_stop(wait: float = WAIT_SECONDS, sleep=time.sleep, labels=None) -> i
     return 0
 
 
-def command_resume() -> int:
-    """Let runs start and load the jobs `stop` unloaded."""
+def command_resume(repo: str = "") -> int:
+    """Let runs start and load the jobs `stop` unloaded. With a REPO, lift only the owner's stop of that repo."""
     marker = run_lock.stopped_path()
+    if repo:
+        from lib import cmd_drain, drain_io  # cmd_drain imports cmd_headsdown, so the import waits until a repo is named
+        found = drain_io.resolve_repo(repo)
+        if not run_lock.clear_repo_stop(cmd_drain.slug_of(found) if found else repo):
+            print(f"The owner did not stop {repo}.")
+            return 1
+        print(f"Resumed {repo}. A run may start it.")
+        return 0
+    cleared = run_lock.clear_repo_stop()
     if not marker.exists():
-        print("This computer is not stopped.")
-        return 1
+        print("Every repo's stop is lifted." if cleared else "This computer is not stopped.")
+        return 0 if cleared else 1
     jobs = saved_state.read(marker).get("jobs", [])
     failed = [label for label in jobs if not launchd.load(label)]
     marker.unlink()

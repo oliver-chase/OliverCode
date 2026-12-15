@@ -37,6 +37,7 @@ OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
 HEARTBEAT = 600  # seconds without a notification before a live run says where it stands
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
+OWNER_STOPPED = "The owner stopped the run."  # in the run-end row's reason too
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
 SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
@@ -92,6 +93,7 @@ def run_end_reason(io, state: dict, code: int) -> str:
     why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if limited(state)
            else f"The run stopped: {state['held']}." if state.get("held")
            else "The run stopped: validation calls a command that is gone." if state.get("gone")
+           else OWNER_STOPPED if state.get("owner_stopped")
            else "The run was interrupted." if code == 130
            else "The run crashed." if sys.exc_info()[0]
            else f"The run stopped: {getattr(io, 'unread', '') or 'the open stories were not read'}." if code
@@ -610,7 +612,7 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
     """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, the holder is
     named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
     None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
-    if why := run_lock.stop_refusal():
+    if why := run_lock.stop_refusal(slug):
         say(why)
         return None
     if why := io.write_refusal():
@@ -768,6 +770,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below
         code = 130
     finally:
+        state["owner_stopped"] = run_lock.stopping(slug, pid)  # read before the lock goes
         run_lock.release(slug, pid)
         if ran:
             if restart or state.get("handed"):  # before the run-end row, where `watch` stops

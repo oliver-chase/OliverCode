@@ -16,6 +16,8 @@ from pathlib import Path
 
 from lib import failure_log, gh_budget, saved_state
 
+REPO_STOP_SECONDS = 8 * 3600
+
 STALL_MINUTES = 30  # a lock that has not reported for this long is dead (#987 reports the same limit as a stall)
 BEAT_SECONDS = 60
 
@@ -45,9 +47,39 @@ def stopped_path() -> Path:
     return gh_budget.home() / "stopped"
 
 
-def stop_refusal() -> str:
-    """Why no run may start now, or '' when none is stopped."""
-    return "Refused: this computer is stopped, so no run starts. `olivercode resume` lets runs start again." if stopped_path().exists() else ""
+def stopped_repos_path() -> Path:
+    """The record of repos the owner stopped, as slug to the time of the stop."""
+    return gh_budget.home() / "stopped-repos"
+
+
+def stop_repos(slugs, now: float) -> None:
+    """Record that the owner stopped each of SLUGS at NOW, dropping stops that have lapsed."""
+    path = stopped_repos_path()
+    with failure_log.locked(path):
+        held = {k: v for k, v in saved_state.read(path).items() if isinstance(v, float) and now - v < REPO_STOP_SECONDS}
+        saved_state.write(path, {**held, **dict.fromkeys(slugs, now)})
+
+
+def clear_repo_stop(slug: str = "") -> bool:
+    """Lift the owner's stop of SLUG, or of every repo when SLUG is empty. False when none was held."""
+    path = stopped_repos_path()
+    with failure_log.locked(path):
+        rec = saved_state.read(path)
+        if not any(isinstance(v, float) and (not slug or k == slug) for k, v in rec.items()):
+            return False
+        saved_state.write(path, {k: v for k, v in rec.items() if slug and k != slug and k != "v"})
+    return True
+
+
+def stop_refusal(*slugs: str) -> str:
+    """Why no run may start now, or '' when none is stopped. With SLUGS, a repo the owner stopped within 8 hours refuses too."""
+    if stopped_path().exists():
+        return "Refused: this computer is stopped, so no run starts. `olivercode resume` lets runs start again."
+    stopped = saved_state.read(stopped_repos_path())
+    for slug in slugs:
+        if isinstance(at := stopped.get(slug), float) and time.time() - at < REPO_STOP_SECONDS:
+            return f"Refused: the owner stopped {slug}, so only the owner starts it again, with `olivercode resume {slug}`."
+    return ""
 
 
 def live_pids(now: float, alive=None) -> list[int]:

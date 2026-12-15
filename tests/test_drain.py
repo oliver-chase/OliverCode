@@ -1337,6 +1337,8 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual(0, self.command(a, "--stop")[0])
         self.assertEqual([True, False], [run_lock.stopping(slug, os.getpid()) for slug in slugs])
         self.assertFalse(cmd_headsdown.stop_path().exists())
+        self.assertEqual(1, self.command(a, b, "--hours", "2")[0])  # the owner's stop holds against a new start
+        run_lock.clear_repo_stop()
         with self.subTest("a heads down run keeps the repo stopped"):
             self.command(a, b, "--hours", "2")
             self.assertEqual(0, self.command(a, "--stop")[0])

@@ -106,8 +106,8 @@ def main() -> int:
         _reject_extra(cmd, argv)
         return command_stop()
     if cmd == "resume":
-        _reject_extra(cmd, argv)
-        return command_resume()
+        _reject_extra(cmd, argv[1:])
+        return command_resume(argv[0] if argv else "")
     if cmd == "report":
         return command_report(argv)
     if cmd == "validated":

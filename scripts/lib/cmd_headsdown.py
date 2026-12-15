@@ -305,6 +305,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         return 1
     if (scope := io.scope(repos)) is None:
         return 1
+    if why := run_lock.stop_refusal(*scope):
+        print(why)
+        return 1
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
@@ -373,6 +376,7 @@ def stop(io=None, now: bool = False, slug: str = "") -> int:
         run_lock.mark_stopping(held, rec["pid"])
         if now:
             os.kill(rec["pid"], signal.SIGTERM)  # the drain releases its claims on the way out
+    run_lock.stop_repos(([slug] if slug else [r["slug"] for r in record.get("repos", [])] + [held for held, _ in drains]), io.now())
     print("The run was told to stop. No new story starts, and "
           + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0

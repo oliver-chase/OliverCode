@@ -44,3 +44,17 @@ class TestStop(HomeCase):
             run_lock.acquire("o/a", "drain a", time.time(), pid=7001)
         code, sent, _ = self.stop(lambda pid, sent: True)
         self.assertEqual((1, [(7001, signal.SIGTERM)]), (code, sent))
+
+
+class TestRepoStop(HomeCase):
+    def test_a_repo_stop_refuses_a_start_for_eight_hours_until_resume_with_that_repo(self):
+        now = time.time()
+        run_lock.stop_repos(["o/a", "o/b"], now)
+        self.assertIn("olivercode resume o/a", run_lock.stop_refusal("o/a"))
+        self.assertEqual("", run_lock.stop_refusal("o/c"))
+        with mock.patch.object(time, "time", return_value=now + 8 * 3600 + 1):
+            self.assertEqual("", run_lock.stop_refusal("o/a"))  # a lapsed stop lets the start go ahead
+        with mock.patch("lib.drain_io.resolve_repo", return_value=None):
+            self.assertEqual(0, quiet(cmd_stop.command_resume, "o/a")[0])
+            self.assertEqual(1, quiet(cmd_stop.command_resume, "o/a")[0])
+        self.assertEqual(("", True), (run_lock.stop_refusal("o/a"), "o/b" in run_lock.stop_refusal("o/b")))

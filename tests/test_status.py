@@ -132,6 +132,12 @@ class TestWatchUntilExit(unittest.TestCase):
             self.assertEqual("Next: start no new run, since this one reached its end time.", text.split("\n")[-1])
             self.assertNotIn("start the drain", text)
 
+    def test_a_run_the_owner_stopped_never_says_to_start_the_drain_again(self):
+        lines, _ = self.watch([[self.end("09:00", 1, 1, reason=cmd_drain.OWNER_STOPPED, skipped={"7": "blocker"})]], alive=False)
+        text = "\n".join(lines)
+        self.assertEqual("Next: start no new run, since the owner stopped this one.", text.split("\n")[-1])
+        self.assertNotIn("start the drain", text)
+
     def test_a_run_a_github_hold_stopped_says_to_wait_for_the_hold_and_never_that_nothing_is_left(self):  # #1578
         hold = "The run stopped: GitHub has 100 GraphQL points left, under the shared reserve of 500, so gh calls hold until about 10:00. Queue the pending work."
         lines, _ = self.watch([[queue([[5, "P1 #5 Open story"]], hhmm="07:50"), self.end("08:00", 9, 0)],

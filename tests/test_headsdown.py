@@ -187,6 +187,9 @@ class TestHeadsDown(HeadsDownCase):
                              quiet(cmd_headsdown.stop, io))
         self.assertTrue(run_lock.stopping("o/a", 5555))
         run_lock.release("o/a", 5555)
+        code, out = self.start(io, repos=self.repos[:1])  # the owner's stop holds against a new start
+        self.assertEqual((1, {}), (code, cmd_headsdown.read()))
+        self.assertIn("only the owner starts it again, with `olivercode resume o/a`", out)
         self.assertEqual((1, "Nothing is running.\n"), quiet(cmd_headsdown.stop, io))
 
 
@@ -404,6 +407,7 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         for tick, why in ((told, cmd_headsdown.STOPPED), (spend, cmd_headsdown.CAP_REACHED)):
             for limit in (LIMITED, {**LIMITED, "reset": HOUR}):
                 (Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl").unlink(missing_ok=True)  # an earlier case's cost would count again
+                run_lock.clear_repo_stop()  # the owner's stop of the last case would refuse this start
                 io = FakeDrains(ticks=[ending(a=limit), tick])
                 record = self.run_it(io, repos=self.repos[:1], cap=10)
                 self.assertEqual((["a"], why, cmd_headsdown.ENDING), (io.started(), record["why"], record["repos"][0]["why"]))
