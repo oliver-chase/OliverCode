@@ -8,7 +8,7 @@
 Read before working here:
 - <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`.>
 
-`docs/SYSTEM-MAP.md` holds this repo's architecture diagram and feature list. Update them with any change to a feature.
+If this repo has code, `docs/SYSTEM-MAP.md` holds its architecture diagram and feature list. Update them with any change to a feature. <Delete this paragraph when the repo has no code.>
 
 Backlog config: `docs/backlog-config.json` names this repo's board. <Delete this line when the repo has no GitHub Project.>
 

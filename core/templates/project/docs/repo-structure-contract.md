@@ -23,4 +23,4 @@ what moves through it.
 
 ## Enforcement
 
-1. `bash scripts/validate.sh`, which also runs `npm run validate` when the repo has one. The structure-contract script checks script paths only; it does not check docs or tests
+1. `bash scripts/validate.sh`, which runs the pre-commit gates, the structure-contract and docs checks, then the repo's own tests: the first npm script named validate, check or test, else pytest, go, cargo, Maven, Gradle, rake, dotnet, phpunit, swift or `make test`, and the skill structure check when `skills/` exists. A pass is recorded with `olivercode validated record`, which the push gate checks. The structure-contract script checks script paths only; it does not check docs or tests

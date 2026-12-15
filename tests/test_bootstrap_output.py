@@ -114,6 +114,46 @@ class BootstrapOutput(unittest.TestCase):
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertNotIn("=== validate: docs check ===", done.stdout)
 
+    def link_launcher(self):
+        home = self.home / ".olivercode"
+        home.mkdir()
+        self.env["OLIVERCODE_HOME"] = str(home)
+        (home / "launcher").write_text(str(REPO_ROOT / "scripts" / "olivercode") + "\n")
+        return home
+
+    def test_validate_runs_the_stack_the_repo_has_and_fails_when_its_tool_is_missing(self):
+        (self.repo / "pom.xml").write_text("<project/>\n")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mvn").write_text("#!/bin/sh\necho mvn ran\n")
+        (bin_dir / "mvn").chmod(0o755)
+        done = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": f"{bin_dir}:{self.env['PATH']}"}, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("=== validate: mvn -q test ===", done.stdout)
+        missing = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env={**self.env, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+        self.assertNotEqual(0, missing.returncode)
+        self.assertIn("mvn is not installed", missing.stdout)
+
+    def test_a_pass_is_recorded_for_the_tree_and_a_failure_records_nothing(self):
+        home = self.link_launcher()
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        rows = [json.loads(line) for line in (home / "validated.jsonl").read_text().splitlines()]
+        self.assertEqual([0], [r["exit"] for r in rows])
+        (self.repo / "package.json").write_text(json.dumps({"scripts": {"validate": "exit 1"}}))
+        if shutil.which("npm"):
+            self.assertNotEqual(0, self.validate().returncode)
+            self.assertEqual(1, len((home / "validated.jsonl").read_text().splitlines()))
+
+    def test_a_repo_with_skills_runs_the_skill_structure_check(self):
+        self.link_launcher()
+        (self.repo / "skills" / "greet").mkdir(parents=True)
+        (self.repo / "skills" / "greet" / "SKILL.md").write_text("---\nname: greet\ndescription: Say hello.\n---\nSay hello.\n")
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("=== validate: python3 ", done.stdout)
+        self.assertIn("check_skill_structure.py", done.stdout)
+
     def test_validate_sh_fails_when_the_repo_check_fails(self):
         (self.repo / "package.json").write_text(
             json.dumps({"scripts": {"validate": "exit 1"}}))

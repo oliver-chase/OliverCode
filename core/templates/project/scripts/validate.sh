@@ -2,10 +2,19 @@
 # validate.sh: this repo's canonical validation. Run `bash scripts/validate.sh` before every commit.
 # It runs the checks the repo has and skips the rest, so a new repo passes until you add your own.
 # Add your tests, linters and type checks where marked below.
+# A bootstrapped repo keeps its own copy of this file (the manifest ships it as a presence file), so a repo bootstrapped before this version
+# does not get these checks until its copy is repaired by hand or by the story that files the repair.
 set -euo pipefail
+
+# The OliverCode launcher, the way core/templates/project/pre-push finds it; empty when none resolves.
+launcher="$(command -v olivercode 2>/dev/null)" || launcher="$(cat "${OLIVERCODE_HOME:-${HOME:-}/.olivercode}/launcher" 2>/dev/null)" || launcher=""
+[[ -n "$launcher" ]] && launcher="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$launcher")"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+# The tree is snapshotted before the checks start, so an edit made during the run is never stamped as validated.
+tree=""
+if [[ -n "$launcher" ]]; then tree="$(python3 "$launcher" validated snapshot 2>/dev/null)" || tree=""; fi
 
 # bash runs the hook whether or not its executable bit survived a copy, so the gates never skip silently.
 if [[ -f .githooks/pre-commit ]]; then
@@ -24,7 +33,7 @@ if [[ -f scripts/docs_check.py ]]; then
   python3 scripts/docs_check.py || echo "docs check: fix the lines above"
 fi
 
-# The repo's own tests: the first npm script named validate, check or test, else pytest, go test, cargo test or make test, whichever the repo has.
+# The repo's own tests: the first npm script named validate, check or test, else pytest, go test, cargo test, Maven, Gradle, rake, dotnet, phpunit, swift test or make test, whichever the repo has.
 # A repo whose test runner is missing fails here instead of passing with no test run (shortcut: detection by stack file, not by lockfile).
 run_check() { echo "=== validate: $* ==="; "$@"; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "=== validate: $1 is not installed, so this repo's tests cannot run ==="; exit 1; }; }
@@ -42,12 +51,39 @@ elif [[ -f go.mod ]]; then
   need go; run_check go test ./...
 elif [[ -f Cargo.toml ]]; then
   need cargo; run_check cargo test
+elif [[ -f pom.xml ]]; then
+  need mvn; run_check mvn -q test
+elif [[ -f build.gradle || -f build.gradle.kts ]]; then
+  if [[ -x ./gradlew ]]; then run_check ./gradlew test; else need gradle; run_check gradle test; fi
+elif [[ -f Gemfile ]] && grep -qs rake Gemfile Gemfile.lock Rakefile; then
+  need bundle; run_check bundle exec rake
+elif [[ -f Rakefile ]]; then
+  need rake; run_check rake
+elif [[ -f global.json ]] || compgen -G '*.sln' >/dev/null || compgen -G '*.csproj' >/dev/null; then
+  need dotnet; run_check dotnet test
+elif [[ -f composer.json ]] && grep -qs phpunit composer.json; then
+  if [[ -x vendor/bin/phpunit ]]; then run_check vendor/bin/phpunit; else need phpunit; run_check phpunit; fi
+elif [[ -f Package.swift ]]; then
+  need swift; run_check swift test
 elif grep -qs '^test:' Makefile; then
   need make; run_check make test
 else
   echo "=== validate: no test runner was found, so no tests ran ==="
 fi
 
+# A repo with skills/ gets OliverCode's skill structure check (dangling references, description length, portability).
+if [[ -d skills && -n "$launcher" ]]; then
+  checker="$(dirname "$launcher")/../skills/audit/scripts/check_skill_structure.py"
+  if [[ -f "$checker" ]]; then run_check python3 "$checker" --baseline "$REPO_ROOT/skills"; fi
+fi
+
 # Add this repo's own extra checks here, for example: ruff, tsc.
+
+# The pass is recorded for the tree snapshotted above, which the push gate checks before a push to main.
+if [[ -n "$launcher" && -n "$tree" ]]; then
+  python3 "$launcher" validated record "$tree"
+else
+  echo "=== validate: olivercode is not installed, so this pass is not recorded and the push gate will refuse the push ==="
+fi
 
 echo "=== validate: passed ==="
