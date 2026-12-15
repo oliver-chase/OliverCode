@@ -148,7 +148,7 @@ class SweepTest(unittest.TestCase):
     def test_main_names_each_language_it_does_not_parse_and_stays_silent_for_python(self):
         java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n"})
         python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/x.tsx": "x\n"})
-        for root, expected in [(java, ["2 .java file(s) not parsed", "1 .rb file(s) not parsed"]), (python, [])]:
+        for root, expected in [(java, ["architecture: skipped, 2 .java files not parsed", "architecture: skipped, 1 .rb files not parsed"]), (python, [])]:
             out = io.StringIO()
             with redirect_stdout(out):
                 sweep.main(["sweep.py", str(root)])
@@ -165,3 +165,10 @@ class SweepTest(unittest.TestCase):
         with redirect_stdout(out):  # a literal with newlines must not print a blank or a second row
             sweep.show("untested-refusal", "a.py:4", "bad\n\ninput\n")
         self.assertEqual(1, len(out.getvalue().splitlines()))
+
+    def test_a_repo_of_another_type_names_uncovered_files(self):
+        root = scratch_repo(temp_dir(self), files={"Example.java": "class Example {}\n", "Main.java": "class Main {}\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            sweep.main(["sweep.py", root])
+        self.assertIn("architecture: skipped, 2 .java files not parsed", out.getvalue())
