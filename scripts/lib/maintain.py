@@ -696,16 +696,31 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
 UNDO_SECONDS = 600
 
 
+def _drop_temporary(record: dict) -> None:
+    """Remove `record` from the saved temporary changes. Read again before dropping, since the undo may itself have edited the local file."""
+    kept = [r for r in local_config.temporary() if r != record]
+    local_config.save_local({"temporary": kept})
+
+
 def check_temporary(fix: bool) -> list[Problem]:
     """With --fix, runs the undo of each temporary change whose condition is met and drops its
-    record. A failed undo keeps the record."""
+    record. A failed undo keeps the record. An issue closed as not planned keeps the record's fix
+    for good: it is dropped with --fix, but never undone, and the report names it as kept."""
     found, today = [], local_config.local_time(time.time(), "%Y-%m-%d")
     for record in local_config.temporary():
         change, undo, until = (str(record.get(key, "")) for key in ("change", "undo", "until"))
         issue = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", until)
         try:
-            if (int(issue[2]) in intake.open_stories(issue[1]) if issue
-                    else str(date.fromisoformat(until)) >= today):
+            if issue:
+                if int(issue[2]) in intake.open_stories(issue[1]):
+                    continue
+                if intake.api_json(board_api.gh_api, f"repos/{issue[1]}/issues/{issue[2]}").get("state_reason") == "not_planned":
+                    found.append(problem := Problem("temporary", f"{change}: {until} closed as not planned, so {change} is a gap you keep", fixable=True))
+                    if fix:
+                        _drop_temporary(record)
+                        problem.fixed = True
+                    continue
+            elif str(date.fromisoformat(until)) >= today:
                 continue
         except (ValueError, RuntimeError) as error:
             text = f"{change}: its condition {until!r} could not be checked: {error}"
@@ -725,9 +740,7 @@ def check_temporary(fix: bool) -> list[Problem]:
         if error:
             problem.text, problem.fixable = f"{change}: undo `{undo}` failed with {error}", False
             continue
-        # read again, since the undo may itself have edited the local file
-        kept = [r for r in local_config.temporary() if r != record]
-        local_config.save_local({"temporary": kept})
+        _drop_temporary(record)
         problem.fixed = True
         problem.text = f"restored {change} with `{undo}`, since {until} was met"
     return found

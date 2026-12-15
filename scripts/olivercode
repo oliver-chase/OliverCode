@@ -24,6 +24,7 @@ if __name__ == "__main__":
 from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks,
 )
+from lib.cmd_gap import command_gap  # noqa: E402
 from lib.update_state import command_update  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
@@ -169,6 +170,8 @@ def main() -> int:
         return command_maintain(argv, lambda: command_install(OC_ROOT), health_results)
     if cmd == "wip":
         return command_wip(argv)
+    if cmd == "gap":
+        return command_gap(argv)
     if cmd == "guide":
         _reject_extra(cmd, argv[1:])
         return command_guide(OC_ROOT, argv[0] if argv else None)
