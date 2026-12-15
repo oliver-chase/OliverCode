@@ -67,7 +67,8 @@ def _maintainer_home(case):
 
 def _intake_patches(case, opened, cfg=None):
     """The open issues OPENED, the backlog config CFG (the usual one unless given), its check and the CI candidate one bug intake run reads, entered on CASE (#2239)."""
-    case.enterContext(mock.patch.object(intake.open_issues, "fetch", return_value=opened))
+    for module in (intake, bug_intake):  # each imports open_issues to fetch open stories
+        case.enterContext(mock.patch.object(module.open_issues, "fetch", return_value=opened))
     for module in (intake, bug_intake, board_api):  # each looks backlog_config up in its own module
         case.enterContext(mock.patch.object(module, "backlog_config", return_value=cfg or {"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
     case.enterContext(mock.patch.object(bug_intake, "has_backlog_config", return_value=True))
@@ -238,7 +239,8 @@ class TestBugIntake(unittest.TestCase):
     def run_bugs(self, answer, opened=None, cfg=None, say=lambda *_: None, gh=None, root=Path(".")):
         def read(task, *a, **k):
             self.prompts.append((task, k))
-            return {"verdict": "findings", "text": answer}
+            parsed, _ = bug_intake.parse(answer)
+            return {"verdict": "none" if parsed is None else bug_intake.verdict_word(parsed), "text": answer}
         _intake_patches(self, opened or [], cfg)
         with mock.patch.object(bug_intake, "file_story", side_effect=lambda slug, root, t, b, gh, **_: self.bodies.append(b) or 77):
             return bug_intake.bugs(root, gh=gh or self.gh, read=read, say=say)
