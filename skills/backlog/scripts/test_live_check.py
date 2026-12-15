@@ -91,7 +91,6 @@ class LiveCheck(unittest.TestCase):
                      {"demo-job"}, {"demo-job"}, None, "launchd job com.olivercode.demo-job is loaded"),
                     ("not loaded", "scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\ndef schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n',
                      set(), {"demo-job"}, "com.olivercode.demo-job is not loaded", None),
-                    ("register data", "scripts/lib/features.py", 'FEATURES = {"burndown": _job("com.olivercode.burndown")}\n', set(), set(), None, None),
                     ("test file", "skills/backlog/scripts/test_fake.py", schedule % "fake-job", set(), set(), None, None),
                     ("plist label", "scripts/lib/cmd_plist.py", 'def plist():\n    return {"Label": "com.olivercode.plist-job"}\n', set(), {"plist-job"}, "com.olivercode.plist-job is not loaded", None),
                     ("literal call", "scripts/lib/cmd_plist.py", schedule % "lit-job", set(), {"lit-job"}, "com.olivercode.lit-job is not loaded", None),

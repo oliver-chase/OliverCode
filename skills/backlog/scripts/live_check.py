@@ -22,7 +22,7 @@ DEFINES = re.compile(r"""launchd\.job\(\s*([\w"'.-]+)|launchd\.schedule\(\s*[^,(
 def job_labels(text):
     """The com.olivercode.* labels a file defines or schedules: the label of each launchd.job or launchd.schedule
     call, plist "Label" key, or LaunchAgent <key>Label</key>, read literally or through a NAME = "label" constant.
-    A label that only appears as data, such as an entry in the feature register, is not a job this file runs."""
+    A label that only appears as data is not a job this file runs."""
     consts = dict(LABEL_CONST.findall(text))
     found = set()
     for groups in DEFINES.findall(text):

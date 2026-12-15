@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
-from lib import agent_loop, backlog_setup, gh_budget, repo_name_guard  # noqa: E402
+from lib import agent_loop, backlog_setup, gh_budget, gitfiles, repo_name_guard  # noqa: E402
 from live_check import patch_landed  # noqa: E402
 
 ROLES = ("builder", "claim")
@@ -72,11 +72,10 @@ def write_refusal(repo, folder=None, runner=gh_api):
 def commit_pushed(commit, root=None):
     """None when `commit` is on the repo's default branch at origin, or on the owner's engineBranch for an OliverCode checkout, in the checkout at `root`,
     else the reason it is not."""
-    git = ["git"] + (["-C", str(root)] if root else [])
-    done = subprocess.run(git + ["branch", "-r", "--contains", commit], capture_output=True, text=True)
+    done = gitfiles.run(root or ".", "branch", "-r", "--contains", commit)
     if done.returncode != 0:
         return f"commit {commit} is not in this checkout; fetch it, or run this from the repo that holds it"
-    head = subprocess.run(git + ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True).stdout.strip()
+    head = gitfiles.out(root or ".", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
     base = head or "origin/main"
     holds = {line.strip() for line in done.stdout.splitlines()}
     accepted = {base} if head else {"origin/main", "origin/master", "origin/develop"}
@@ -89,8 +88,7 @@ def commit_pushed(commit, root=None):
 
 def commit_names_story(commit, story, root=None):
     """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit."""
-    git = ["git"] + (["-C", str(root)] if root else [])
-    done = subprocess.run(git + ["log", "-1", "--format=%B", commit], capture_output=True, text=True)
+    done = gitfiles.run(root or ".", "log", "-1", "--format=%B", commit)
     if done.returncode != 0:
         return f"commit {commit} is not in this checkout, so its message cannot be read"
     if not re.search(rf"#{story}(?!\d)", done.stdout):
@@ -169,8 +167,7 @@ def post_comment(repo, story, body, runner=gh_api):
 
 def git_author(commit, root=None):
     """The author name of `commit`, from git in the checkout at `root`. Tests pass their own."""
-    git = ["git"] + (["-C", str(root)] if root else [])
-    done = subprocess.run(git + ["log", "-1", "--format=%an", commit], capture_output=True, text=True)
+    done = gitfiles.run(root or ".", "log", "-1", "--format=%an", commit)
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
