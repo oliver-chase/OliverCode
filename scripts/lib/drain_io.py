@@ -380,6 +380,7 @@ class Io:
         cards = self.board_cards()
         if cards is None:
             return None
+        self.restore_cards([i for i in issues if i["number"] not in cards])
         for issue in issues:
             card = cards.get(issue["number"], {})
             issue["on_board"] = issue["number"] in cards
@@ -392,6 +393,20 @@ class Io:
                 print(f"#{issue['number']}: its card had no {' or '.join(fill)}, "
                       "so it is set from its text.")
         return issues
+
+    def restore_cards(self, issues: list[dict]) -> None:
+        """Unarchive the card of each open story among `issues` whose only card is archived (a reopened story's card was archived when it closed),
+        so its fields can be set. A read or write that fails leaves the card archived, and the next pass tries again."""
+        if not issues:
+            return
+        cfg = backlog_config(self.repo)
+        try:
+            found, archived, _, _ = batch_project.discovery(cfg, issues, self.gh)
+            for n in sorted(archived):
+                batch_project.request(self.gh, "mutation{unarchiveProjectV2Item(input:{projectId:\"%s\",itemId:\"%s\"}){item{id}}}"
+                                      % (cfg["projectId"], found[n]))
+        except (batch_project.Held, RuntimeError, KeyError, ValueError):
+            return
 
     def board_cards(self) -> dict[int, dict] | None:
         """The board's card for each story number, from the shared board copy. None when the board cannot be read, so drain stops

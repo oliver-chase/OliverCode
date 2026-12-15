@@ -1419,7 +1419,7 @@ class DrainCase(Patched):
 
     def test_a_card_missing_its_status_or_size_is_set_from_the_text(self):
         io = drain_io.Io.__new__(drain_io.Io)
-        io.slug, io.set_card = "o/r", mock.Mock()
+        io.slug, io.set_card, io.restore_cards = "o/r", mock.Mock(), mock.Mock()
         body = "Priority: P0. Size: S."
         stories = [{"number": n, "body": body} for n in (1, 2, 3)] + [{"number": 4, "body": ""}]
         cards = {1: {"status": "Ready"}, 2: {"size": "S"}, 3: {"status": "Backlog", "size": "S"}}
@@ -1432,6 +1432,23 @@ class DrainCase(Patched):
         io.set_card.assert_has_calls([mock.call(1, {"size": "S"}),
                                       mock.call(2, {"status": "Ready"})])
         self.assertEqual(2, io.set_card.call_count)
+
+    def test_a_reopened_story_whose_card_is_archived_gets_it_back_and_a_live_card_is_left(self):
+        io = drain_io.Io.__new__(drain_io.Io)
+        io.slug, io.repo, io.set_card = "o/r", Path("/repo"), mock.Mock()
+        io.runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "{}", ""))
+        stories = [{"number": n, "body": "Priority: P0. Size: S."} for n in (1, 2)]
+        cards = {2: {"status": "Ready", "size": "S"}}
+        with mock.patch.object(drain_io, "fetch_open", return_value=stories), mock.patch.object(io, "board_cards", return_value=cards), \
+                mock.patch.object(drain_io, "backlog_config", return_value={"projectId": "P"}), \
+                mock.patch.object(drain_io.batch_project, "discovery", return_value=({1: "I1"}, {1}, {}, {})) as read, \
+                mock.patch("builtins.print") as said:
+            io.list_open()
+        self.assertEqual([1], [i["number"] for i in read.call_args.args[1]])  # the story with a live card is not read
+        self.assertIn("unarchiveProjectV2Item", io.runner.call_args.args[0][-1])
+        self.assertIn('itemId:"I1"', io.runner.call_args.args[0][-1])
+        io.set_card.assert_called_once_with(1, {"status": "Ready", "size": "S"})
+        self.assertEqual(1, said.call_count)
 
 
 class BuilderCount(FakeMachine):
