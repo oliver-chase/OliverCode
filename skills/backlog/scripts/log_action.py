@@ -36,9 +36,6 @@ REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 _guard_write_used = False  # True once this run has left out the one write the guard counted for its command
 
 
-gh = gh_budget.run  # the one gh runner, kept under its old name for the callers that import it
-
-
 def gh_api(args):
     """Run `gh api ARGS` through `gh_budget.run` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
     Outside the drain's lane the run's first write is left out, since the session guard counted one for the command.
@@ -46,7 +43,7 @@ def gh_api(args):
     global _guard_write_used
     counted = not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(["gh", "api", *args])
     _guard_write_used |= counted
-    return gh(["api", *args], None if counted else "")
+    return gh_budget.run(["api", *args], None if counted else "")
 
 
 def write_refusal(repo, folder=None, runner=gh_api):

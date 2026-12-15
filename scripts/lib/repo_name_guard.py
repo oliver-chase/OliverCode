@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from lib import outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
+from lib import gh_budget, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
 
 
@@ -79,8 +79,7 @@ def refusal(text: str, names: list[str] | None = None) -> str:
 
 
 def _gh_pages(path: str, params: list[str]) -> list[dict] | None:
-    from log_action import gh  # noqa: PLC0415 -- log_action imports this module
-    done = gh(["api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
+    done = gh_budget.run(["api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
               refuse=True)
     if done.returncode:
         return None
