@@ -468,7 +468,7 @@ def _check_temp_folder(*bases: str) -> list[Problem]:
         finally:
             probe.unlink(missing_ok=True)
         if hit:
-            found.append(row("WARN", f"Spotlight indexes {tree}. In System Settings, Spotlight, Search Privacy, add the Developer folder"))
+            found.append(row("WARN", f"Spotlight indexes {tree}. In System Settings, Spotlight, Search Privacy, add {tree.parent}"))
     return found
 
 
