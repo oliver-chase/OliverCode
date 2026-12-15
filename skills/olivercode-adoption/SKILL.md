@@ -65,7 +65,7 @@ Run this for each repo in a first setup, and again for any later repo. "Set up t
 8. **Repo fixes.** Continue into "Fix failing repo standards" for this repo, citing the setup story, then "Public repo protections". Push the fix commits after the user's yes
 9. **Health.** The repo is set up only when `olivercode health` reports no failure for it. Name each one left. Then close the setup story via `backlog`
 10. **privateRepos.** List a private repo the user wants listed only after its setup commit is on origin, keeping the other entries. Tell them its main checkout then takes landed work only: changes are made in a worktree and landed with `olivercode land`
-11. **First story.** Ask what to build. File it via `backlog` as Ready with a Size and a `Files area:` line. Say that a drain builds it in a headless session and pushes to the repo's default branch, and ask. After the yes, run `olivercode drain REPO`, which detaches at once with "Drain started", then wait with `olivercode watch REPO --until-exit` in the background. Setup ends when the story has landed. Otherwise say why, from the drain output and the story's comment
+11. **First story.** Ask what to build. File it via `backlog` as Ready with a Size and a `Files area:` line. Say that a drain builds it in a headless session and pushes to the repo's default branch, and ask. After the yes, run `olivercode drain REPO`, which detaches at once with "Drain started", then give the repo's own Issues link, `https://github.com/OWNER/REPO/issues?q=sort%3Aupdated-desc` from its origin, to follow it on GitHub, and wait with `olivercode watch REPO --until-exit` in the background yourself, without offering it to the user. Setup ends when the story has landed. Otherwise say why, from the drain output and the story's comment
 
 ## Fix failing repo standards, one repo at a time
 
@@ -111,4 +111,4 @@ Report what moved (from where, to where, verified at the destination), what stay
 
 ## Closing lines
 
-As the last step, run `olivercode guide status` and show the user its output. It gives the steps to follow a run from a terminal, which cost no model turn, so the user never has to ask a thread for status.
+As the last step, run `olivercode guide status` and show the user its output. It gives the two ways to follow work, in the chat or on GitHub, so the user never needs a terminal.

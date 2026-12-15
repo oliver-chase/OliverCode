@@ -20,10 +20,10 @@ HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
     "You ask for the change in chat and Claude files the story on the repo's board and tells you its number, apart from a small one-file change, which it commits directly. `olivercode drain` builds only filed stories.",
     "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, runs validation and safely lands or reports blocked work.",
-    "Ask where are we, and `olivercode where` shows what is building, what landed, the next story, what needs you and today's spend.",
+    "Ask where are we, and Claude shows what is building, what landed, the next story, what needs you and today's spend.",
 )
 
-THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode where` reads it from any thread or terminal at no token cost."
+THREAD_LINE = "The thread that started a run is the one to steer it. Asking where are we in any thread reads it at no token cost."
 
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
@@ -187,11 +187,10 @@ def explain(oc_root: Path, name: str) -> list[str]:
 
 
 def status_steps() -> list[str]:
-    """How to follow a run from a terminal, at no token cost. Install's closing lines, the adoption skill and `olivercode guide status` all print these."""
+    """How to follow your work with no terminal. Install's closing lines, the adoption skill, the tour and `olivercode guide status` all print these."""
     return [
-        "Say where are we in the chat, or run `olivercode where REPO` in the Terminal app. It says what is building, what landed, the next story, what needs you and today's spend.",
-        "Builds run on the signed-in Claude subscription, and where shows tokens with an API-price equivalent that is not billed.",
-        "Where costs no model turn, so run it as often as you like.",
+        'Ask "where are we" in the chat. It says what is building, what landed, the next story, what needs you and today\'s spend.',
+        "Or open the repo's Issues on GitHub, sort by recently updated, and switch between open and closed.",
     ]
 
 
@@ -232,6 +231,7 @@ def _design_topic(oc_root: Path) -> list[str]:
 def _tour_topic(oc_root: Path) -> list[str]:
     saved = local_config.load_local()
     groups = (
+        ("Following your work", [("ways", " ".join(status_steps()))]),
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
         ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),

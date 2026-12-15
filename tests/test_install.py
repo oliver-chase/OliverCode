@@ -91,7 +91,7 @@ class InstallAsksNothing(unittest.TestCase):
         self.claude.mkdir()
         (self.claude / "VOICE.md").write_text("my voice")
         (self.claude / "DESIGN.md").write_text("my design")
-        self.install()
+        self.assertNotRegex(self.install(), r"(?i)terminal|olivercode (where|watch)")
         self.assertEqual((self.claude / "VOICE.md").read_text(), "my voice")
         self.assertEqual((self.claude / "DESIGN.md").read_text(), "my design")
         self.assertFalse((self.claude / "VOICE.md").is_symlink())

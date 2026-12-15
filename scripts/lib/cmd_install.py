@@ -80,7 +80,7 @@ OWNER_STEPS = """Steps only you can take, which install cannot do for you (skip 
 def closing_lines() -> str:
     """Install's last lines on every install: the status steps from `olivercode guide status` and a pointer to the adoption skill."""
     steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps())
-    return f"""Follow a run from a terminal (`olivercode guide status` prints these steps again)
+    return f"""Follow your work (`olivercode guide status` prints these again)
 {steps}
 
 {LIMITS_LINE}
