@@ -2,7 +2,7 @@
 
 A scheduled task (~/.claude/scheduled-tasks/NAME/SKILL.md) or a launchd job (~/Library/LaunchAgents/*.plist)
 that points at a moved script or a retired repo fails on every run and nobody sees it. `check()` reads both,
-pulls out the absolute and ~-relative paths, and reports a FAIL for a missing path, a retired name or an
+pulls out the absolute and ~-relative paths, and reports a FAIL for a missing path (unless a `worktree add` line in the task makes it), a retired name or an
 archived repo, and a WARN for a script its own repo does not track (untracked means untracked by its repo; a script in no repo is skipped). It also WARNs when a live task's last three runs
 all ended interrupted or failed; a task whose folder is deleted is not read. Run history is read from the Claude desktop app's session files, one per run,
 or from an injected source. Standard library only; GitHub is asked only through repo_state's daily cache.
@@ -183,6 +183,11 @@ def _git_root(path: Path) -> Path | None:
     return None
 
 
+def _recreated(text: str, home: Path) -> set[str]:
+    """Paths a `worktree add` line in the text names. A task's own first step makes them, so a missing one is not a fault."""
+    return {p for line in text.splitlines() if "worktree add" in line for p in paths_in(line, home)}
+
+
 def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None,
           prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> tuple[list[Finding], int]:
     """(findings for every scheduled task and launchd job, how many it read). `runs` is a dict of task to Run lists or None to read the app's files."""
@@ -203,10 +208,11 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
         for word in retired:
             if word.lower() in lowered:
                 out.append(Finding("FAIL", name, f"names the retired {word}"))
+        made = _recreated(text, home)
         for raw in paths:
             path = Path(raw)
             if not path.exists():
-                if not (path.suffix in OUTPUT_SUFFIXES and path.parent.is_dir()):
+                if not (raw in made or (path.suffix in OUTPUT_SUFFIXES and path.parent.is_dir())):
                     out.append(Finding("FAIL", name, f"{raw} does not exist"))
                 continue
             try:

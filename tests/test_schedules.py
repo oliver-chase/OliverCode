@@ -47,6 +47,13 @@ class Schedules(unittest.TestCase):
         self.assertEqual([(f.level, f.task) for f in found], [("FAIL", "nightly")])
         self.assertIn("gone.py", found[0].text)
 
+    def test_a_path_the_task_recreates_is_not_missing_but_one_nothing_recreates_is(self):
+        wt = self.tmp / "ops-wt"
+        self.task("refresh", f"Step 1: git -C {self.repo} worktree add {wt} -b refresh. Step 2: cd {wt} and run.")
+        self.assertFalse(self.check())
+        self.task("stale", f"Step 1: cd {wt} and run.")
+        self.assertEqual([(f.level, f.task, f.text) for f in self.check()], [("FAIL", "stale", f"{wt} does not exist")])
+
     def test_a_path_with_a_space_in_a_folder_name_is_read_whole(self):
         spaced = self.tmp / "Notes Vault" / "scripts"
         spaced.mkdir(parents=True)
