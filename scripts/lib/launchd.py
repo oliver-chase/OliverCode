@@ -149,7 +149,6 @@ class Job(NamedTuple):
     name: str
     label: str  # the launchd label of the job
     command: str  # `olivercode <command> --schedule` loads it
-    by_hand: str  # what to run where nothing can be scheduled
     when: str
     changes: str
     stops: str  # what stops working without it
@@ -159,12 +158,12 @@ class Job(NamedTuple):
 def install_jobs() -> tuple[Job, ...]:
     """The jobs install schedules."""
     return (
-        Job("GitHub replay job", GH_REPLAY_LABEL, "gh-limit", "gh-limit replay", "every 10 minutes",
+        Job("GitHub replay job", GH_REPLAY_LABEL, "gh-limit", "every 10 minutes",
             "Sends the GitHub writes queued during a rate limit, such as issues, comments and board cards, and deletes each from the queue "
             "once sent. One that keeps failing moves to your owner queue, and the report is saved in ~/.olivercode/gh-queue-report.txt",
             "GitHub writes queued during a rate limit are never sent",
             "Sends the GitHub writes queued during a rate limit"),
-        Job("daily maintenance job", MAINTAIN_LABEL, "maintain", "maintain --fix", "daily at 06:30",
+        Job("daily maintenance job", MAINTAIN_LABEL, "maintain", "daily at 06:30",
             "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
             "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
             "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",

@@ -33,7 +33,7 @@ Kinds:
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code
 The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
-In a repo with no .py file it prints `architecture: skipped, N .ext files not parsed` before the rows, for each code language in change_check.CODE that the sweep does not read.
+In a repo with no .py file it prints `architecture: skipped, N .ext files not parsed` as a gap line before the rows, for each code language in change_check.CODE that the sweep does not read.
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 """
 
@@ -44,6 +44,8 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib, for the gap line
+from lib import cmd_gap  # noqa: E402
 from _fleet import LISTED, is_test, quoted, read, tracked as git_tracked
 from change_check import CODE as LANGUAGES
 from cut_measure import alike, functions
@@ -562,7 +564,7 @@ def main(argv):
     if not any(Path(f).suffix == ".py" for f in names):  # a Python repo prints nothing more than it did
         unread = collections.Counter(Path(f).suffix for f in names if Path(f).suffix in LANGUAGES and Path(f).suffix not in CODE)
         for suffix, n in sorted(unread.items()):
-            print(f"architecture: skipped, {n} {suffix} files not parsed")
+            print(cmd_gap.gap_line(f"architecture: skipped, {n} {suffix} files not parsed", f"read the {suffix} files by hand"))
     for listed in LISTED:
         mine = [r for r in rows if r[0] == listed]
         if mine:

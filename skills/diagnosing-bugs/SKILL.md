@@ -66,4 +66,4 @@ Judge the cause at the size of its fix:
 
 For a whole-function review recommendation: explain what each path costs the owner (patch: quick fix, review: slower but prevents the problem recurring), and file one rewrite story for the whole function through the audit skill's rewrite rule if the owner agrees.
 
-**A fault in OliverCode's own code**, on an install whose settings name no `engineBranch`: stop at the evidence, tell the owner to run `olivercode update` and, if the fault stays, to report it to the maintainer. Propose no edit, story or rewrite of OliverCode. A fault in the owner's own repos is diagnosed as above.
+**A fault in OliverCode's own code**, on an install whose settings name no `engineBranch`: stop at the evidence, tell the owner to run `olivercode update` and, if the fault stays, to run `olivercode gap` with the fault and any local fix. Propose no edit, story or rewrite of OliverCode. A fault in the owner's own repos is diagnosed as above.

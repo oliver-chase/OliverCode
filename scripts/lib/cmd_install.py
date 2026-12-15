@@ -19,7 +19,7 @@ from lib.local_config import DEFAULTS, FROM_UPDATE_ENV, design_file, local_path,
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, saved_state
+from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
@@ -241,16 +241,15 @@ def set_aside(path: Path, backups: list[str]) -> None:
 
 def _schedule_jobs() -> bool:
     """Load each job of install_jobs and list it with when it runs and what it changes. Jobs load only on a Mac and only
-    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand.
+    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it prints a gap line with each job's crontab line.
     Returns False when a job did not load."""
     from lib import cmd_ghreplay, maintain
-    schedulers = {"gh-limit": cmd_ghreplay.schedule, "maintain": maintain.schedule}
+    modules = {"gh-limit": cmd_ghreplay, "maintain": maintain}
     ok = True
     if not launchd.supported():
-        print("  [JOB] No job was scheduled, because scheduling uses launchd, which only macOS has. Run these by hand:")
-        for job in launchd.install_jobs():
-            print(f"        `olivercode {job.by_hand}`, {job.when}. {job.changes}")
-            print(f"        `olivercode {job.command} --schedule` prints the crontab line that does this for you")
+        lines = " and ".join(f"`{launchd.cron_line(modules[job.command].plist())}`" for job in launchd.install_jobs())
+        print("  [JOB] " + cmd_gap.gap_line("No job was scheduled, because scheduling uses launchd, which only macOS has",
+                                            f"add these lines with `crontab -e`: {lines}"))
     elif launchd.real_home():
         for job in launchd.install_jobs():
             if launchd.is_removed(job.label):  # the user ran its unschedule command, so install leaves it off (#1609)
@@ -258,7 +257,7 @@ def _schedule_jobs() -> bool:
                 continue
             # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
             own = os.environ.get("XPC_SERVICE_NAME") == job.label
-            loaded = own or schedulers[job.command](True) == 0
+            loaded = own or modules[job.command].schedule(True) == 0
             ok = ok and loaded
             state = "is running this install" if own else "loaded" if loaded else f"failed; run `olivercode {job.command} --schedule`"
             print(f"  [JOB] {job.name} {state}")

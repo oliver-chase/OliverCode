@@ -723,6 +723,12 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
         self.assertNotIn(cmd_ghreplay.LABEL, gone)
         self.assertTrue(theirs.exists())
 
+    def test_off_macos_install_prints_one_gap_line_with_each_jobs_crontab_line(self):
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=False):
+            _, out = quiet(cmd_install._schedule_jobs)
+        self.assertEqual(1, out.count("This is a gap in OliverCode"))
+        self.assertEqual(len(cmd_install.launchd.install_jobs()), out.count(" >> "))
+
     def test_install_exits_non_zero_and_writes_no_stamp_when_a_job_or_the_config_fails(self):
         for patch, step in ((("_schedule_jobs", False), "jobs"), (("_converge_local_config", ["[FAIL] x is not a JSON object"]), "config")):
             with self.subTest(step=step):
