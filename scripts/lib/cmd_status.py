@@ -316,7 +316,7 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
         out("Usage: olivercode watch REPO --until-exit")
         return 1
     slug = cmd_drain.slug_of(repo)
-    return wait_for_exit(repo.name, alive or (lambda: bool(run_lock.active(slug, time.time()))), sleep, out)
+    return wait_for_exit(repo.name, alive or (lambda: bool(live_run(slug, time.time()))), sleep, out)
 
 
 def problem_line() -> str:
@@ -381,6 +381,9 @@ def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[
             tag = f"heads down, {until}, " + (f"${heads['cap']:.2f} cap" if heads.get("cap") else "no cap")
         entries.append({"repo": slug.rsplit("/", 1)[-1], "slug": slug, "state": state, "detail": detail, "stories": stories,
                         "landed": sum(r.get("stage") == "landed" for r in rows), "left": left, "heads_down": tag})
+    for slug, rec in run_lock.finishers(stamp):
+        entries.append({"repo": slug.rsplit("/", 1)[-1], "slug": slug, "state": "building", "detail": "", "stories": [f"#{n}" for n in rec.get("building") or []],
+                        "landed": 0, "left": 0, "heads_down": ""})
     return sorted(entries, key=lambda e: e["repo"])
 
 
@@ -426,14 +429,14 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
         out("Usage: olivercode where [REPO] [--json]")
         return 1
     slug = cmd_drain.slug_of(repo) if repo else ""
-    alive = alive or (lambda: bool(run_lock.active(slug, time.time())) if slug else runner_alive())
+    alive = alive or (lambda: bool(live_run(slug, time.time())) if slug else runner_alive())
     every = failure_log.run_log_rows()  # unfiltered: the validation rows carry the turns figures
     log = [row for row in every if "check" not in row]
     stamp = time.time()
     held = claims(stamp, slug)
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
-        lines.insert(0, where_banner(stamp, held, log, slug, float(run_lock.active(slug, stamp).get("since", stamp))))
+        lines.insert(0, where_banner(stamp, held, log, slug, float(live_run(slug, stamp).get("since", stamp))))
     needs = needs_list(owner_queue.open_items())
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = day_spend(today, stamp)
@@ -470,9 +473,14 @@ def own_rows(log: list[dict], slug: str, n: str = "") -> list[dict]:
     return [r for r in log if own(r) and (not n or r.get("story") in (f"story-{n}", f"story-{n}-review"))]
 
 
+def live_run(slug: str, now: float) -> dict:
+    """The live run's record for SLUG's repo, else its live finishing run, else {}."""
+    return run_lock.active(slug, now) or run_lock.finisher(slug)
+
+
 def run_holders(claims: dict, slug: str, now: float) -> dict:
     """The live run's record, or {}, for SLUG's repo and for each repo a claim in CLAIMS names, by slug."""
-    return {repo: run_lock.active(repo, now) for repo in {slug, *(key.rpartition("#")[0] for key in claims)} if repo}
+    return {repo: live_run(repo, now) for repo in {slug, *(key.rpartition("#")[0] for key in claims)} if repo}
 
 
 def building_block(now: float, claims: dict, log: list[dict], alive: bool, holders: dict | None = None,

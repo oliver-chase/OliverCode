@@ -16,7 +16,7 @@ from unittest import mock
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, saved_state  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock, saved_state  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -196,6 +196,28 @@ class TestWhere(unittest.TestCase):
         with mock.patch.object(cmd_status.run_lock, "locks", return_value=locks):
             [stopping] = cmd_status.run_entries(now, [], {}, {})
         self.assertEqual(("stopping", "after its work in progress"), (stopping["state"], stopping["detail"]))
+
+    def test_a_run_record_that_only_keeps_a_finishing_run_reads_as_running_while_its_process_lives(self):  # #3327
+        record = run_lock.path("o/r")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        for pid, live in ((os.getpid(), True), (2 ** 22 + 1, False)):
+            record.write_text(json.dumps({"finishing": {"pid": pid, "building": [57], "stories": [56, 57, 58]}}))
+            self.assertEqual(live, bool(cmd_status.live_run("o/r", now)))
+            [entry] = [e for e in cmd_status.run_entries(now, [], {}, {})] if live else [None]
+            if live:
+                self.assertEqual(("building", ["#57"]), (entry["state"], entry["stories"]))
+            else:
+                self.assertEqual([], cmd_status.run_entries(now, [], {}, {}))
+        record.write_text(json.dumps({"finishing": {"pid": os.getpid(), "building": [57], "stories": [57]}}))
+        claim = {"o/r#57": {"at": now}}
+        lines = cmd_status.activity(now, claim, [], True, None, cmd_status.run_holders(claim, "o/r", now), "o/r")
+        self.assertFalse(any("nothing is building" in line for line in lines))
+        waited = []
+        with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "runner_alive", return_value=False), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=Path("/x/r")), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
+            cmd_status.command_watch(["r", "--until-exit"], sleep=lambda _s: (waited.append(1), record.unlink(missing_ok=True)), out=lambda l: self.assertFalse(record.exists()))
+        self.assertTrue(waited)
 
     def test_a_days_spend_never_goes_down_when_rows_roll_away(self):  # #3240
         row = {"story": "story-1", "round": 1, "cost_usd": 2.0, "input": 10, "output": 0, "cache_read": 0, "cache_write": 0, "slug": "o/r"}

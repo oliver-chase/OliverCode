@@ -252,6 +252,16 @@ def finisher(slug: str, alive=None) -> dict:
     return _finishing(saved_state.read(path(slug)), alive)
 
 
+def finishers(now: float, alive=None) -> list[tuple[str, dict]]:
+    """Each (slug, finishing record) whose record has no live holder and whose finishing process is alive, read as locks reads the runs folder."""
+    found = []
+    for file in sorted((gh_budget.home() / "runs").glob("*.json")):
+        rec = saved_state.read(file)
+        if dead_reason(rec, now, alive) and (kept := _finishing(rec, alive)):
+            found.append((file.stem.replace("__", "/", 1), kept))
+    return found
+
+
 def _finishing(rec: dict, alive=None) -> dict:
     # its process alone says it lives: it beats no time of its own, however long it waits to validate
     kept = rec.get("finishing") or {}
