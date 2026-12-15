@@ -33,13 +33,33 @@ if [[ -f scripts/docs_check.py ]]; then
   python3 scripts/docs_check.py || echo "docs check: fix the lines above"
 fi
 
-# The repo's own tests: the first npm script named validate, check or test, else pytest, go test, cargo test, Maven, Gradle, rake, dotnet, phpunit, swift test or make test, whichever the repo has.
-# A repo whose test runner is missing fails here instead of passing with no test run (shortcut: detection by stack file, not by lockfile).
+# The repo's own tests.commands from .olivercode/policy.json, else the test runner by stack file; kind "skills" or "files" passes with none run.
 run_check() { echo "=== validate: $* ==="; "$@"; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "=== validate: $1 is not installed, so this repo's tests cannot run ==="; exit 1; }; }
 # The npm init placeholder test script ("no test specified") is not a test, so it never counts.
 npm_script() { python3 -c "import json,sys; s=json.load(open('package.json')).get('scripts',{}); sys.exit(0 if '$1' in s and not ('$1' == 'test' and 'no test specified' in str(s['$1'])) else 1)" 2>/dev/null; }
-if [[ -f package.json ]] && npm_script validate; then
+# This repo's declared kind, then each tests.commands line with the CMD: marker the loop below strips.
+kind=""
+tests_commands=()
+if [[ -f .olivercode/policy.json ]]; then
+  first=1
+  while IFS= read -r line; do
+    if [[ $first -eq 1 ]]; then kind="$line"; first=0
+    else tests_commands+=("${line#CMD:}"); fi
+  done < <(python3 -c "
+import json
+try:
+    d = json.load(open('.olivercode/policy.json'))
+except Exception:
+    d = {}
+print(d.get('kind') or '')
+for c in (d.get('tests') or {}).get('commands') or []:
+    print('CMD:' + c)
+")
+fi
+if [[ ${#tests_commands[@]} -gt 0 ]]; then
+  for cmd in "${tests_commands[@]}"; do run_check bash -c "$cmd"; done
+elif [[ -f package.json ]] && npm_script validate; then
   need npm; run_check npm run -s validate
 elif [[ -f package.json ]] && npm_script check; then
   need npm; run_check npm run -s check
@@ -67,8 +87,11 @@ elif [[ -f Package.swift ]]; then
   need swift; run_check swift test
 elif grep -qs '^test:' Makefile; then
   need make; run_check make test
-else
+elif [[ "$kind" == "skills" || "$kind" == "files" ]]; then
   echo "=== validate: no test runner was found, so no tests ran ==="
+else
+  echo "=== validate: no test runner was found for this repo. This is a gap in OliverCode. Local fix: list this repo's test commands under tests.commands in .olivercode/policy.json. Run \`olivercode gap\` to send a request to fix it for good. ==="
+  exit 1
 fi
 
 # A repo with skills/ gets OliverCode's skill structure check (dangling references, description length, portability).

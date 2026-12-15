@@ -89,7 +89,16 @@ class BootstrapOutput(unittest.TestCase):
     def validate(self):
         return subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env, capture_output=True, text=True)
 
+    def write_policy(self, **overrides):
+        """self.repo's policy.json as policy.DEFAULT with overrides merged in."""
+        (self.repo / policy.POLICY_FILE).write_text(json.dumps({**policy.DEFAULT, **overrides}))
+
+    def skip_test_runner(self):
+        """Declare self.repo kind "files", so validate passes with no test run, for a test whose subject is not the test runner."""
+        self.write_policy(kind="files")
+
     def test_the_shipped_docs_check_names_a_doc_the_readme_misses_and_validation_passes(self):
+        self.skip_test_runner()
         (self.repo / "README.md").write_text("# shop\n")
         done = self.validate()
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
@@ -97,18 +106,46 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("add a row to its Documentation table", done.stdout)
         self.assertIn("docs check: fix the lines above", done.stdout)
 
-    def test_validate_says_no_tests_ran_when_the_repo_has_no_test_runner(self):
+    def test_validate_fails_a_code_repo_with_no_test_runner_and_names_the_gap(self):
+        done = self.validate()
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("no test runner was found for this repo", done.stdout)
+        self.assertIn("This is a gap in OliverCode.", done.stdout)
+        self.assertIn("list this repo's test commands under tests.commands in .olivercode/policy.json", done.stdout)
+        self.assertIn("Run `olivercode gap` to send a request to fix it for good.", done.stdout)
+
+    def test_validate_says_no_tests_ran_for_a_skills_or_files_repo_with_no_test_runner(self):
+        for kind in ("skills", "files"):
+            with self.subTest(kind=kind):
+                self.write_policy(kind=kind)
+                done = self.validate()
+                self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+                self.assertIn("no test runner was found, so no tests ran", done.stdout)
+
+    def test_validate_runs_each_tests_command_and_skips_stack_detection(self):
+        (self.repo / "pom.xml").write_text("<project/>\n")  # a stack file present, which tests.commands must skip
+        self.write_policy(tests={"commands": ["echo one", "echo two"]})
         done = self.validate()
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-        self.assertIn("no test runner was found, so no tests ran", done.stdout)
+        self.assertIn("=== validate: bash -c echo one ===", done.stdout)
+        self.assertIn("=== validate: bash -c echo two ===", done.stdout)
+        self.assertNotIn("mvn", done.stdout)
+
+    def test_validate_fails_when_a_tests_command_fails(self):
+        self.write_policy(tests={"commands": ["echo one", "exit 1"]})
+        done = self.validate()
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("=== validate: bash -c echo one ===", done.stdout)
 
     def test_the_shipped_docs_check_passes_a_repo_with_no_readme(self):
+        self.skip_test_runner()
         self.assertFalse((self.repo / "README.md").exists())
         done = self.validate()
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("docs check passed.", done.stdout)
 
     def test_the_docs_check_step_is_skipped_without_the_docs_check_file(self):
+        self.skip_test_runner()
         (self.repo / "scripts" / "docs_check.py").unlink()
         done = self.validate()
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
@@ -148,6 +185,7 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("mvn is not installed", missing.stdout)
 
     def test_a_pass_is_recorded_for_the_tree_and_a_failure_records_nothing(self):
+        self.skip_test_runner()
         home = self.link_launcher()
         done = self.validate()
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
@@ -159,6 +197,7 @@ class BootstrapOutput(unittest.TestCase):
             self.assertEqual(1, len((home / "validated.jsonl").read_text().splitlines()))
 
     def test_a_repo_with_skills_runs_the_skill_structure_check(self):
+        self.skip_test_runner()
         self.link_launcher()
         (self.repo / "skills" / "greet").mkdir(parents=True)
         (self.repo / "skills" / "greet" / "SKILL.md").write_text("---\nname: greet\ndescription: Say hello.\n---\nSay hello.\n")
