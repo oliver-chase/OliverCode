@@ -240,7 +240,7 @@ class BootstrapVariant(unittest.TestCase):
         rows = (
             # gh's visibility answer, the hook variant it gets, text that must appear, text that must not
             ("private", "pre-commit", (), ()),
-            ("public", "pre-commit", (), ("private variant written",)),
+            ("public", "pre-commit", (), ("The hook without the PII scan applies",)),
             ("", "pre-commit", ("Public repo protections were not checked, because gh could not read the repo's visibility.",),
              ("Comment limit", self.ADVICE[0])),
         )
