@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import tempfile
-import threading
 import time
 import sys
 import unittest
@@ -198,35 +197,6 @@ class WritesAreCounted(unittest.TestCase):
                 self.send(writes)
                 # the session's run leaves out the guard's one of its two writes, and the drain's records its one
                 self.assertEqual((writes + 1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
-
-
-class ClaimRace(unittest.TestCase):
-    def test_only_the_earliest_claim_builds(self):
-        comments = []
-        lock = threading.Lock()
-
-        def runner(args):
-            if reply := access(args):
-                return reply
-            with lock:
-                if "-f" in args:
-                    comments.append(args[2].removeprefix("body="))
-                    return subprocess.CompletedProcess([], 0, "https://example.invalid/c\n", "")
-                return subprocess.CompletedProcess([], 0, "".join(json.dumps({"body": b, "author_association": "OWNER"}) + "\n" for b in comments), "")
-
-        codes = {}
-
-        def claim(name):
-            def go():
-                codes[name] = la.main(["--repo", "o/r", "--story", "9", "--agent", name, "--role", "claim"], runner=runner,
-                                      out=mock.MagicMock(), err=mock.MagicMock())
-            return go
-        threads = [threading.Thread(target=claim(name)) for name in ("a", "b")]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual([0, 1], sorted(codes.values()))
 
 
 class CommitPushed(unittest.TestCase):

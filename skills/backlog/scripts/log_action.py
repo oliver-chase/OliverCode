@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Record an agent action on its story as an issue comment.
 
-Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim
-       log_action.py --config CONFIG --story N --check-claim
+Usage: log_action.py --config CONFIG --story N --check-claim
        log_action.py --config CONFIG --story N --agent NAME --role builder
                      --commit HASH --files N --result TEXT [--dry-run]
        log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
@@ -26,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from lib import agent_loop, backlog_setup, gh_budget, gitfiles, repo_name_guard  # noqa: E402
 from live_check import patch_landed  # noqa: E402
 
-ROLES = ("builder", "claim")
+ROLES = ("builder",)
 CLAIM_HOURS = 2
 OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
@@ -187,8 +186,6 @@ def parse_args(argv):
     args = p.parse_args(argv)
     if args.check_claim:
         need = ["story"]
-    elif args.role == "claim":
-        need = ["story", "agent"]
     else:
         need = ["commit", "files", "story", "role", "result"] + ([] if args.agent_from_commit else ["agent"])
     for name in need:
@@ -219,8 +216,7 @@ def check_args(args, git, pushed, names_story):
     """(problems, agent, repo) for the parsed arguments."""
     problems = []
     root = Path(args.config).resolve().parent.parent if args.config else None  # config: <repo>/docs
-    plain = args.check_claim or args.role == "claim"
-    if not plain and not HASH.match(args.commit):
+    if not args.check_claim and not HASH.match(args.commit):
         problems.append(f"--commit {args.commit!r} is not a commit hash (7 to 40 hex characters)")
     if args.role == "builder" and not args.dry_run and HASH.match(args.commit or ""):
         reason = pushed(args.commit, root)
@@ -230,7 +226,7 @@ def check_args(args, git, pushed, names_story):
             reason = names_story(args.commit, args.story, root)
             if reason:
                 problems.append(reason)
-    if not plain and args.files < 0:
+    if not args.check_claim and args.files < 0:
         problems.append("--files cannot be negative")
     agent = args.agent
     if args.agent_from_commit:
@@ -250,22 +246,6 @@ def check_args(args, git, pushed, names_story):
     return problems, agent, repo
 
 
-def post_and_confirm(repo, story, body, role, agent, runner):
-    """(url, "") once posted, and for a claim confirmed as earliest, else ("", why)."""
-    try:
-        url = post_comment(repo, story, body, runner)
-    except RuntimeError as exc:
-        return "", f"the comment on {repo}#{story} was not posted: {exc}"
-    if role == "claim":  # two sessions can both claim a free story: reread, earliest wins
-        try:
-            holder = claim_status(repo, story, runner)
-        except RuntimeError as exc:
-            return "", f"the claim on {repo}#{story} at {url} was not confirmed: {exc}"
-        if not holder.startswith(f"claimed by {agent} at "):
-            return "", f"the claim on {repo}#{story} lost to {holder}; do not build it"
-    return url, ""
-
-
 def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author,
          pushed=commit_pushed, names=None, names_story=commit_names_story):
     args = parse_args(argv)
@@ -281,10 +261,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
             print(f"log_action: the comments on {repo}#{args.story} were not read: {exc}", file=err)
             return 1
         return 0
-    if args.role == "claim":
-        body = build_claim(agent, datetime.datetime.now(datetime.timezone.utc))
-    else:
-        body = build_comment(agent, args.role, args.commit, args.files, args.result)
+    body = build_comment(agent, args.role, args.commit, args.files, args.result)
     reason = name_refusal(body, repo, names)
     if reason:
         print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
@@ -296,9 +273,10 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
     if reason := write_refusal(repo, config_root, runner):
         print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
         return 1
-    url, error = post_and_confirm(repo, args.story, body, args.role, agent, runner)
-    if error:
-        print(f"log_action: {error}", file=err)
+    try:
+        url = post_comment(repo, args.story, body, runner)
+    except RuntimeError as exc:
+        print(f"log_action: the comment on {repo}#{args.story} was not posted: {exc}", file=err)
         return 1
     print(f"Logged on {repo}#{args.story}: {url}", file=out)
     return 0
