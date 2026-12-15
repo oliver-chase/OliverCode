@@ -144,6 +144,9 @@ class CompleteStory(unittest.TestCase):
             ("gated with no run output", dict(comments="builder-only.json", extra={"closeGateFromIssue": 50}), "no run output"),
             ("unpushed commit", dict(comments="builder-only.json",
                                       pushed=lambda c, root=None: f"commit {c} is not on origin/main; push it first"), "not on origin/main"),
+            ("the newest builder commit has not landed, past an older landed one", dict(
+                comments=[self.entry("def1234", "OWNER"), self.entry("abc5678", "OWNER")],
+                pushed=lambda c, root=None: "commit abc5678 is not on origin/main" if c == "abc5678" else None), "not on origin/main"),
             ("item not on the board", dict(comments="builder-only.json", items=None), "not on the project board"),
             ("open sub-issue, with a builder entry", dict(comments="builder-only.json", subs=[(7, "closed", "completed"), (12, "open", None)],
                                                            evidence="Run output:\nOK"), "open sub-issue #12"),
@@ -164,6 +167,25 @@ class CompleteStory(unittest.TestCase):
                 self.assertEqual(1, code, text)
                 self.assertIn(said, text)
                 self.assertEqual([], writes(calls))
+
+    def test_a_story_closes_past_an_older_builder_commit_that_never_landed(self):
+        def abandoned(c, root=None):
+            return f"commit {c} is not on origin/main" if c == "def1234" else None
+        named = []
+
+        def live(commits, oc):
+            named.extend(commits)
+            return None, "Live: ok."
+        with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
+            code, text, calls = self.run_it(comments=[self.entry("def1234", "OWNER"), self.entry("abc5678", "OWNER")], pushed=abandoned, live=live)
+        self.assertEqual(0, code, text)
+        self.assertEqual(["abc5678"], named)
+        self.assertTrue(any("Superseded (never landed): def1234." in c for c in calls), calls)
+        with unittest.mock.patch.object(cs, "unlanded", lambda story, root: None):
+            code, text, calls = self.run_it(comments=[self.entry("def1234", "OWNER")], args=("--report",), evidence="Run output:\nOK",
+                                            pushed=lambda c, root=None: "never landed")
+        self.assertEqual(0, code, text)
+        self.assertTrue(any("Superseded (never landed): def1234." in c for c in calls), calls)
 
     def test_a_word_or_line_that_once_failed_does_not_block_a_later_clean_run(self):
         for evidence in ("FAILED (before the fix)\nRun output:\nOK", "Run output:\nOK\nthe old run said FAILED (failures=1)"):

@@ -213,9 +213,16 @@ def resolve_story(args, repo, root, runner, out):
     return bodies, body, subs, builder, None
 
 
+def split_landed(commits, pushed, root, report=False):
+    """(why the newest commit blocks a close, the landed commits, the ones that never landed)."""
+    unpushed = {c: reason for c in commits if (reason := pushed(c, root))}
+    newest = unpushed.get(commits[-1]) if commits and not report else None
+    return newest, [c for c in commits if c not in unpushed], list(unpushed)
+
+
 def story_refusal(args, bodies, body, subs, builder, root, cfg, runner, pushed, live, oc):
-    """The reason #story is not finished yet, else (None, the evidence extended by any live
-    proof)."""
+    """The reason #story is not finished yet, else (None, the evidence extended by any older
+    commits that never landed and any live proof)."""
     if not builder and subs and (reason := epic_refusal(subs, args.evidence)):
         return reason, None
     if line := failed_run(args.evidence):
@@ -223,10 +230,10 @@ def story_refusal(args, bodies, body, subs, builder, root, cfg, runner, pushed, 
                 "and pass the new output"), None
     if args.report and (reason := unlanded(args.story, root)):
         return reason, None
-    commits = builder_commits(bodies)
-    for commit in commits:  # a story closes only on work that reached origin/main or the engine branch
-        if reason := pushed(commit, root):
-            return reason, None
+    # a story closes only when its newest work reached origin/main or the engine branch; older ones never landed are superseded
+    reason, commits, superseded = split_landed(builder_commits(bodies), pushed, root, args.report)
+    if reason:
+        return reason, None
     if left := rename_check.refusal(body, root):  # a rename closes only once its old name is gone
         return left, None
     gate_from = cfg.get("closeGateFromIssue")
@@ -235,6 +242,8 @@ def story_refusal(args, bodies, body, subs, builder, root, cfg, runner, pushed, 
     if (gated or args.report) and not epic and not RUN_OUTPUT.search(args.evidence):
         return NO_RUN_OUTPUT, None
     evidence = args.evidence
+    if superseded:
+        evidence = f"{evidence}\n\nSuperseded (never landed): {', '.join(superseded)}."
     if commits and is_olivercode(root):  # done means live: the checkout holds the work first
         reason, proof = live(commits, oc or installed_root())
         if reason:
@@ -387,9 +396,11 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                     print(f"complete_story: {name} stays open: no sub-issue closed as completed", file=err)
                     continue
                 bodies, body = fetch(repo, number, runner)
-                commits = builder_commits(bodies)  # an epic someone built in keeps the checks of its commits
-                reason = next((r for c in commits if (r := pushed(c, root))), None) or rename_check.refusal(body, root)
+                reason, commits, superseded = split_landed(builder_commits(bodies), pushed, root)  # an epic someone built in keeps the checks of its commits
+                reason = reason or rename_check.refusal(body, root)
                 evidence = epic_evidence(repo, subs)
+                if superseded:
+                    evidence = f"{evidence}\n\nSuperseded (never landed): {', '.join(superseded)}."
                 if not reason and commits and is_olivercode(root):
                     reason, proof = live(commits, oc or installed_root())
                     evidence = f"{evidence}\n\n{proof}"
