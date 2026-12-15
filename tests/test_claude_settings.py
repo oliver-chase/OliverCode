@@ -244,7 +244,7 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual(claude_settings.dead(path), cmds[:1])
         self.assertEqual(claude_settings.dead(root / "absent.json"), [])
         with mock.patch.object(Path, "home", staticmethod(lambda: root)), mock.patch.dict(os.environ, {"HOME": str(root)}), \
-                mock.patch.multiple(cmd_health, _check_sleep=mock.Mock(return_value=[]), _check_gh_version=mock.Mock(return_value=[])):  # this computer's power settings and gh install
+                mock.patch.multiple(cmd_health, **{n: mock.Mock(return_value=[]) for n in ("_check_sleep", "_check_gh_version", "_check_remotes_resolve", "_check_branch_rules", "_check_temp_folder")}):  # live readings: power, gh, ls-remote, GitHub rules, /tmp
             out = quiet(cmd_health.command_health)[1]
         self.assertFalse((root / ".claude" / "CLAUDE.md").exists())
         self.assertRegex(out, r"\[FAIL\].*do not exist.*session_check\.py")
