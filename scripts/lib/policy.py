@@ -953,7 +953,7 @@ def log_block(decision: Decision, repo: str, command: str = "") -> None:
 
 
 # OliverCode scripts that call gh themselves, which the hook cannot see inside.
-GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
+GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline")
 
 
 def gh_steps(command: str, repeated: bool = False):
@@ -1021,7 +1021,7 @@ WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("iss
                ("project", "delete"), ("project", "close"), ("project", "field-delete"), ("project", "copy"), ("issue", "pin"),
                ("issue", "unpin"), ("issue", "unlock"), ("issue", "develop"), ("pr", "lock"), ("pr", "update-branch"),
                ("repo", "fork"), ("repo", "sync"), ("run", "delete")}
-WRITE_SCRIPTS = ("complete_story", "log_action", "backlog-setup")
+WRITE_SCRIPTS = ("complete_story", "log_action")
 
 
 # gh's global flags whose value is the next word, which would otherwise read as the subcommand.
