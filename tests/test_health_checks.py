@@ -273,6 +273,11 @@ class StandardsTally(HealthBase):
         self.assertIn("[INFO] adopted: docs/SYSTEM-MAP.md is missing a feature list", self.check()[1])
         path.write_text("```mermaid\n```\n## Features\n")
         self.assertEqual("", health_standards.system_map_lack(self.repo))
+        path.write_text("")  # a Java-only repo, with no diagram or feature list, is asked for both too
+        subprocess.run(["git", "-C", str(self.repo), "rm", "-qf", "app.py"], check=True)
+        (self.repo / "Main.java").write_text("class Main {}\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "Main.java"], check=True)
+        self.assertEqual("a diagram and a feature list", health_standards.system_map_lack(self.repo))
 
 
 class OneLinePerCause(HealthBase):

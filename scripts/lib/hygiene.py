@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from lib import gitfiles
+from lib.limits import TEST_FILE
 
 COPY_NAME = re.compile(r"^(?P<stem>.+?) (?P<n>[1-9]\d{0,2})(?P<ext>\.[^./ ]+)?$")  # up to 999, so a dated name such as "Report 2024" is not a copy (#2046)
 STALE_DAYS = 60
@@ -33,6 +34,7 @@ MIN_ROWS = 20  # a CSV column blank in every one of at least this many rows is d
 MAX_READ = 2_000_000  # shortcut: a file over 2 MB is neither scanned for readers nor read as CSV, when to upgrade: a repo that keeps its data in such files
 VERSIONED = re.compile(r"^(?P<stem>.+?)[-_.]v(?P<n>\d+)(?P<ext>\.[^./]+)?$")  # the separator is required, so "csv1.py" is not version 1 of "cs" (#2046)
 BACKTICK = re.compile(r"`([^`\s]+)`")
+CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".cs", ".php", ".swift")  # code files: a file's stem counts as a reader in dead_weight, and a repo holding one is asked for a system map
 
 
 @dataclass
@@ -271,7 +273,7 @@ def dead_weight(repo: Path, now: float) -> list[str]:
         name = Path(rel).name
         if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
             continue
-        if name.startswith("test_") and name.endswith(".py"):
+        if TEST_FILE.search(name):  # a test in any language is never dead weight
             continue
         if now - max(times[rel], (repo / rel).stat().st_mtime) < STALE_DAYS * 86400:
             continue
@@ -285,7 +287,7 @@ def dead_weight(repo: Path, now: float) -> list[str]:
         if rel not in file_patterns:
             file_patterns[rel] = []
         file_patterns[rel].append(pattern)
-        if name.endswith(".py"):
+        if name.endswith(CODE_SUFFIXES):
             stem_pattern = Path(rel).stem.encode()
             wanted.add(stem_pattern)
             file_patterns[rel].append(stem_pattern)

@@ -41,11 +41,16 @@ class TestDeadWeight(Base):
         (repo / "data" / "csv2.py").write_text("print(2)")
         (repo / "data" / "foo_v1.py").write_text("old")  # nothing names foo_v1, so it is the replaced twin (#2046)
         (repo / "data" / "foo_v2.py").write_text("new")
+        (repo / "data" / "Lib.java").write_text("class Lib {}")  # a Java class read by Use.java through its stem
+        (repo / "data" / "Use.java").write_text("class Use { Lib.call(); }")
+        (repo / "data" / "Orphan.java").write_text("class Orphan {}")  # a Java class nothing reads
+        (repo / "data" / "FooTest.java").write_text("class FooTest {}")  # a Java test file is never dead weight
         (repo / "main.sh").write_text("cat used.txt plan_v2.md plan_v1.md t.csv short.csv csv1.py csv2.py\n")
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "x")
         old = time.time() - 90 * 86400
-        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "café.txt", "used.txt", "csv1.py", "csv2.py", "foo_v1.py", "foo_v2.py"):
+        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "café.txt", "used.txt", "csv1.py", "csv2.py", "foo_v1.py", "foo_v2.py",
+                     "Lib.java", "Use.java", "Orphan.java", "FooTest.java"):
             os.utime(repo / "data" / name, (old, old))
         return repo
 
@@ -57,7 +62,8 @@ class TestDeadWeight(Base):
         self.assertIn("data/foo_v1.py: replaced by data/foo_v2.py, recommend delete", found)
         self.assertIn("data/orphan.txt: no reader", found)
         self.assertIn("data/café.txt: no reader", found)
-        for name in ("data/short.csv:", "data/used.txt:", "data/plan_v2.md:", "data/csv1.py:", "data/csv2.py:", "main.sh:"):
+        self.assertIn("data/Orphan.java: no reader", found)
+        for name in ("data/short.csv:", "data/used.txt:", "data/plan_v2.md:", "data/csv1.py:", "data/csv2.py:", "main.sh:", "data/Lib.java:", "data/FooTest.java:"):
             self.assertNotIn(name, found)
         self.assertNotIn("no reader", "\n".join(hygiene.dead_weight(repo, time.time())))  # an edit under 60 days old keeps a file off the list
         self.assertTrue((repo / "data" / "orphan.txt").exists())
