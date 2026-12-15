@@ -114,7 +114,11 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
                 if root.resolve() not in listed_paths and root.name not in excluded]
     if repo is not None:
         named = Path(repo).expanduser().resolve()
-        targets = [target for target in targets if target[1].resolve() == named]
+        top = gitfiles.run(named, "rev-parse", "--show-toplevel").stdout.strip() if named.is_dir() else ""
+        main = _repo_state.main_checkout(named) if top and Path(top).resolve() == named else None
+        # a linked worktree of a target checkout is synced in place of that checkout
+        targets = [(n, named if r.resolve() == main else r, listed) for n, r, listed in targets
+                   if r.resolve() == named or r.resolve() == main]
         if not targets:
             print(f"  [SKIP] {repo}: sync-hooks reaches only privateRepos entries and checkouts under repoRoot, and this path is "
                   "neither, so nothing was written")

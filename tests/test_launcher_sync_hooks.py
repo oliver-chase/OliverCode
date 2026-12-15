@@ -77,6 +77,28 @@ class TestCommandSyncHooks(FleetCase):
         self.assertFalse((stranger / ".githooks").exists())
         self.assertFalse((listed / ".githooks").exists())
 
+    def test_a_worktree_of_a_listed_repo_is_synced_and_a_worktree_of_a_stranger_is_not(self):
+        listed = scratch_repo(self.tmp / "vault")
+        stranger = scratch_repo(self.tmp / "stranger")
+        trees = {}
+        for repo in (listed, stranger):
+            trees[repo] = self.tmp / f"{repo.name}-wt"
+            git(repo, "worktree", "add", "-q", "-b", "story", str(trees[repo]))
+        code, _ = self.sync({"vault": listed}, repo=str(trees[listed]))
+        self.assertEqual(0, code)
+        self.assertEqual(["commit-msg", "pre-commit", "pre-push"], sorted(p.name for p in (trees[listed] / ".githooks").iterdir()))
+        self.assertFalse((listed / ".githooks").exists())
+        code, out = self.sync({"vault": listed}, repo=str(trees[stranger]))
+        self.assertEqual(1, code)
+        self.assertIn("[SKIP]", out)
+        self.assertFalse((trees[stranger] / ".githooks").exists())
+        self.assertFalse((stranger / ".githooks").exists())
+        (listed / "sub").mkdir()
+        code, out = self.sync({"vault": listed}, repo=str(listed / "sub"))
+        self.assertEqual(1, code)
+        self.assertIn("[SKIP]", out)
+        self.assertFalse((listed / "sub" / ".githooks").exists())
+
     def test_with_the_harness_config_it_touches_nothing_outside_the_temp_dir(self):
         """No fixture config: the machine's olivercode.local.json must not reach the run."""
         self.assertEqual([], os.listdir(local_config.load_local()["repoRoot"]))
