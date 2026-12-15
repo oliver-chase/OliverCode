@@ -82,7 +82,8 @@ class TestOutsideWarnings(Base):
             found = maintain.check_outsiders(True)
             _, out = quiet(maintain.report, found, True)
         self.assertEqual([("outsiders", True, False)], [(p.step, p.fixable, p.fixed) for p in found])
-        self.assertIn("[NOT FIXED] outsiders: outside comment on o/r#7 by stranger", out)
+        self.assertEqual("", out)  # a warning is no owner decision
+        self.assertIn("[NOT FIXED] outsiders: outside comment on o/r#7 by stranger", (self.home / "maintenance.log").read_text())
         self.assertEqual([], owner_queue.items())
 
     def test_a_forks_local_overlay_names_the_board_the_outsider_check_reads(self):  # #2489

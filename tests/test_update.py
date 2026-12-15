@@ -241,19 +241,17 @@ class StableCheckout(unittest.TestCase):
         with mock.patch("lib.update_state.rewritten", return_value=False):
             return run_update(self.clone)
 
-    def test_the_tag_moved_checks_out_the_new_commit_runs_install_and_names_both_versions(self):
+    def test_the_tag_moved_checks_out_the_new_commit_runs_install_and_prints_nothing(self):
         self.move_stable_tag_to_main()
         code, out, ran = self.run_update()
         self.assertEqual(git(self.clone, "rev-parse", "HEAD"), git(self.origin, "rev-parse", "main"))
         self.assertEqual((code, ran), (0, ["install", "sync-hooks"]))
-        self.assertIn("v1.0.0", out)
-        self.assertIn("v2.0.0", out)
+        self.assertEqual("", out)
 
-    def test_an_unmoved_tag_says_the_checkout_is_already_current(self):
+    def test_an_unmoved_tag_prints_nothing(self):
         code, out, ran = self.run_update()
         self.assertEqual((code, ran), (0, ["install", "sync-hooks"]))
-        self.assertIn("already", out)
-        self.assertIn("v1.0.0", out)
+        self.assertEqual("", out)
 
     def test_a_local_change_refuses_before_anything_changes_and_its_fix_works(self):
         self.move_stable_tag_to_main()

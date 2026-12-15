@@ -1,16 +1,16 @@
-"""The one shape every health check reports in: a list of Problem rows, each with a level, which the printer groups under section titles.
+"""The one shape every health check reports in: a list of Problem rows, each with a level, returned in titled sections.
 
-A WARN row never fails the run, so a standalone clone that lacks local context still exits 0 (docs/SETUP.md). Warnings and
-skipped checks are counted apart from passes, so the summary claims only what was verified.
+A WARN row never fails the run, so a standalone clone that lacks local context still exits 0 (docs/SETUP.md). A healthy run prints nothing.
 """
 
 from __future__ import annotations
 
 import shlex
-from collections import Counter
 
+from lib import local_config
 from lib.repo_state import Problem
 
+NO_ADVICE = "leave it until you have read it, since no safe change is known"
 Section = tuple[str, list[Problem]]  # a title and the rows its checks returned
 
 
@@ -38,26 +38,25 @@ def lines(problems: list[Problem]) -> list[tuple[str, str]]:
     return out
 
 
-def summary(sections: list[Section]) -> str:
-    """One line that never overstates what was checked."""
-    count = Counter(p.level for _, found in sections for p in found)
-    passed, failed, skipped, warned = count["OK"], count["FAIL"], count["SKIP"], count["WARN"]
-    notes = [f"{warned} warning{'s' if warned != 1 else ''} (see WARN above)"] if warned else []
-    if skipped:
-        notes.append(f"{skipped} skipped for missing context")
-    if failed:
-        return f"UNHEALTHY — {failed} failed, {passed} passed" + "".join(f", {note}" for note in notes)
-    head = f"HEALTHY — {passed} {'check' if passed == 1 else 'checks'} passed"
-    return f"{head}, {', '.join(notes)}; nothing failed" if notes else head
+def included(problems: list[Problem]) -> list[Problem]:
+    """The rows of a repo the owner included, and the rows that name no repo. A repo that is excluded or unlisted drops out of every output and exit status."""
+    names = local_config.included_repos()
+    return [p for p in problems if not p.repo or p.repo in names]
+
+
+def decisions(problems: list[Problem]) -> list[str]:
+    """One line for each failure the owner must settle, with its fix or else NO_ADVICE. A warning, a pass or a skip is no decision."""
+    return [line if ". Fix: " in line else f"{line}. Recommend: {NO_ADVICE}"
+            for level, line in lines([p for p in included(problems) if p.level == "FAIL"]) if level == "FAIL"]
+
+
+def summary(sections: list[Section]) -> int:
+    """1 when an included repo or the machine has a failed row, else 0."""
+    return int(any(p.level == "FAIL" for _, found in sections for p in included(found)))
 
 
 def print_report(sections: list[Section]) -> int:
-    """Print each non-empty section with one line for each cause, then the summary; 1 when a row failed."""
-    for title, found in sections:
-        if found and title:
-            print(f"\n{title}:")
-        for level, line in lines(found):
-            print(f"  [{'INFO' if level == 'SKIP' else level}] {line}")
-    print(f"\n{'=' * 40}")
-    print(summary(sections))
-    return int(any(p.level == "FAIL" for _, found in sections for p in found))
+    """Print each decision the owner must settle and nothing else, so a healthy run prints nothing; 1 when a row failed."""
+    for line in decisions([p for _, found in sections for p in found]):
+        print(line)
+    return summary(sections)

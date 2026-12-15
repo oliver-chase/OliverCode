@@ -246,7 +246,7 @@ class TestSettingsRemove(unittest.TestCase):
                 mock.patch.multiple(cmd_health, **{n: mock.Mock(return_value=[]) for n in ("_check_sleep", "_check_gh_version", "_check_remotes_resolve", "_check_branch_rules", "_check_temp_folder")}):  # live readings: power, gh, ls-remote, GitHub rules, /tmp
             out = quiet(cmd_health.command_health)[1]
         self.assertFalse((root / ".claude" / "CLAUDE.md").exists())
-        self.assertRegex(out, r"\[FAIL\].*do not exist.*session_check\.py")
+        self.assertRegex(out, r"do not exist.*session_check\.py")
 
     def test_install_drops_an_entry_whose_script_is_gone_and_keeps_the_rest(self):
         hooks_dir = temp_dir(self, "olivercode-hooksdir-", resolve=True) / "scripts" / "hooks"

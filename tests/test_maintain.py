@@ -105,7 +105,7 @@ class TestMemory(Base):
                 with mock.patch.multiple(cmd_health, **others):
                     _, out = quiet(maintain.check_health, health_results)
                 self.assertEqual(not building, others["_check_install_settings"].called)
-                self.assertEqual(building, "run builds in o/app" in out)
+                self.assertEqual("", out)  # a skipped run is no owner decision
 
 
 class TestPullRequests(Base):
@@ -705,7 +705,7 @@ class TestRepoRepair(RepoRepairCase):
                     self.assertEqual(not on, "set dailyRepoChanges" in report)
                     if not on:
                         self.assertEqual(0, code)
-                        self.assertIn("[REPORTED] held:", out)  # the held line prints (#2047)
+                        self.assertEqual("", out)  # a held change is logged, never printed
                         for words in ("behind origin/main and clean", "a repair story would be filed in Ready. To turn this on",
                                       "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
@@ -822,7 +822,7 @@ class TestSetupRepair(RepoRepairCase):
         with mock.patch("lib.cmd_health.health_results", found):
             _, out = quiet(maintain.report, maintain.check_health(health_results), True)
         for line in lines:
-            self.assertIn(f"[REPORTED] repair: {line}", out)
+            self.assertNotIn(line, out)
         self.assertEqual(1, len([item for item in owner_queue.items() if item["status"] == "open"]))
         self.assertIn("mine (`x`)", [item["step"] for item in owner_queue.items() if item["status"] == "open"][0])
 
@@ -1158,7 +1158,8 @@ class TestTempSweep(Base):
                     self.assertIn("olivercode-test-bbbbbbbb", problems[0].text)
                 else:
                     self.assertIn("kept", problems[-1].text)
-                    self.assertIn("failed: lsof exited 1", quiet(maintain.report, problems, False)[1])
+                    self.assertEqual("", quiet(maintain.report, problems, False)[1])
+                    self.assertIn("failed: lsof exited 1", (failure_log.home() / "maintenance.log").read_text())
 
     def test_only_the_real_daily_run_sweeps_the_user_temp_folder_and_the_run_folder_base(self):
         user = temp_dir(self, resolve=True)

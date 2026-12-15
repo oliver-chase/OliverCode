@@ -96,7 +96,7 @@ class TestHooksOwnerLine(unittest.TestCase):
         [step] = self.open_steps()
         self.assertTrue(all(path in step for path in paths))
         self.assertIn("`olivercode worktree fix", step)
-        self.assertEqual(3, report.count("[NEEDS A DECISION] hooks:"))  # the report still lists each difference
+        self.assertEqual(1, report.count("Recommend:"))  # one printed decision for all worktrees
         self.assertEqual({maintain.GONE_REASON}, {i["reason"] for i in owner_queue.items() if i["status"] == "done"})
 
         answered = owner_queue.open_items()[0]["id"]

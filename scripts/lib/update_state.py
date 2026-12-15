@@ -36,12 +36,6 @@ def stable_commit(root: Path) -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def version_label(root: Path, rev: str) -> str:
-    """`v2.0.0 (abc1234)`: the VERSION file at REV, with the short commit, so an update names the versions it moved between (#1611)."""
-    version = gitfiles.run(root, "show", f"{rev}:VERSION").stdout.strip()
-    return f"v{version} ({rev[:7]})" if version else rev[:7]
-
-
 def move_to_stable(root: Path) -> tuple[str, str] | None:
     """Check out the stable tag's commit and return (old HEAD, new HEAD), or None when git refused (#1611).
     `checkout` leaves a tracked edit alone, so the caller has already refused a dirty checkout."""
@@ -201,12 +195,6 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
             print("olivercode update changed nothing: git could not check out the stable tag.")
             print(f"Fix: git -C {shlex.quote(str(root))} checkout --detach refs/tags/stable")
             return 1
-        old, new = moved
-        if old == new:
-            print(f"olivercode update: this checkout is already on stable {version_label(root, new)}.")
-        else:
-            print(f"olivercode update: the stable tag moved from {version_label(root, old)} "
-                  f"to {version_label(root, new)}.")
     else:
         at[0] = "pull"
         pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode

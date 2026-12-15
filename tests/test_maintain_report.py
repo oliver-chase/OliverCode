@@ -17,13 +17,18 @@ class TestReport(Base):
         self.assertEqual(quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[0], 0)
         self.assertEqual(failure_log.entries(), [])
         kept = maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")
-        self.assertIn("[REPORTED] tidy: 1 worktree(s) stay", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
+        self.assertEqual("", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
         self.assertEqual([], owner_queue.open_items())
         self.assertEqual(quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it")], True)[0], 1)
         notes = failure_log.log_path().with_name("health-notes.log").read_text()
         self.assertIn("\tmaintain\tplacement: repo out of place", notes)
         self.assertNotIn("placement", str(failure_log.entries()))  # a health note is no gate block
         self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
+
+    def test_only_an_owner_decision_prints_with_its_recommendation(self):
+        self.assertEqual("", quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[1])
+        out = quiet(maintain.report, [OUT], True)[1]
+        self.assertEqual(f"{LINE}. Recommend: leave it until you have read it, since no safe change is known\n", out)
 
 
 OUT = maintain.Problem("placement", "repo out of place: /x. move it")

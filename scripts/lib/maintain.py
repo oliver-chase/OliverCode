@@ -26,6 +26,7 @@ from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, saved_state, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
+from lib.health_report import NO_ADVICE
 from lib.main_checkout import fast_forward
 from lib.repo_state import Problem
 from lib.storage import STORAGE_STEP
@@ -389,12 +390,9 @@ def check_health(health_results, daily: dict | None = None, cfg: placement.Confi
     """Anything `olivercode health` fails on that the steps above did not repair, and its temp
     folder warning. `health_results` is the launcher's cmd_health.health_results. `daily` gets each failure and warning. `cfg` files those a commit fixes."""
     from lib.health_checks import TEMP_LINE
-    from lib.health_report import lines as cause_lines
-    building = _building()
-    if building:  # the landing check's gates and tests would take the builders' cores
-        names = ", ".join(building)
-        print(f"maintain: health's gate and test runs skipped while a run builds in {names}")
-    found = [(level, line.split("\n")[0]) for _, rows in health_results(daily_run=True, skip_settings=bool(building)) for level, line in cause_lines(rows)]  # the headline only: a detail list would reword a queued owner item
+    from lib.health_report import included, lines as cause_lines
+    building = _building()  # the landing check's gates and tests would take the builders' cores
+    found = [(level, line.split("\n")[0]) for _, rows in health_results(daily_run=True, skip_settings=bool(building)) for level, line in cause_lines(included(rows))]  # the headline only: a detail list would reword a queued owner item
     lines, warnings = ([line for level, line in found if level == tag] for tag in ("FAIL", "WARN"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
@@ -919,8 +917,16 @@ def _queue_decision(step: str) -> None:
     same = [i for i in owner_queue.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
+    advice = _advice(step)
+    with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
+        owner_queue.add("maintain", step, extra={"recommend": advice})
+
+
+def _advice(step: str) -> str:
+    """What to do about an owner line: its step's RECOMMEND text, or the fix its own text names."""
+    from lib import owner_queue
     name = step.removeprefix("maintain ").partition(":")[0]
-    advice = RECOMMEND.get(name, "leave it until you have read it, since no safe change is known")
+    advice = RECOMMEND.get(name, NO_ADVICE)
     if fix := owner_queue._FIX.search(step):
         advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"
     elif "fail the hooks requirement" in step:
@@ -928,8 +934,7 @@ def _queue_decision(step: str) -> None:
     # shortcut: the repo is matched by its checkout's folder name, when to upgrade: a line that carries the repo's path
     if name in OWN_CODE_STEPS and step.partition(": ")[2].startswith(f"{OC_ROOT.name}:") and not local_config.is_maintainer():
         advice = USER_ADVICE
-    with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
-        owner_queue.add("maintain", step, extra={"recommend": advice})
+    return advice
 
 
 def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -> None:
@@ -955,10 +960,11 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
 
 
 def report(problems: list[Problem], fix: bool) -> int:
+    """Log every step to maintenance.log and print only each owner decision with its recommendation, so a run that needs nothing prints nothing."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     lines = [f"OliverCode maintain {stamp} ({'fixing' if fix else 'checking only'})",
              f"  interpreter: {sys.executable} ({sys.version_info[0]}.{sys.version_info[1]})"]
-    left = 0
+    left, asked = 0, []
     for p in problems:
         if p.fixed:
             state = "FIXED"
@@ -970,17 +976,19 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
         if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below
-            _queue_decision(_owner_step(p))
+            asked.append(_owner_step(p))
+            _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
     if hooks := _hooks_step(problems):
+        asked.append(hooks)
         _queue_decision(hooks)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)
-    if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back; the log still records it
-        print(text)
+    for step in asked:
+        print(f"{step}. Recommend: {_advice(step)}")
     log = saved_state.path("maintenance.log")
     failure_log.append_private(log, text + "\n")
     failure_log.trim(log)

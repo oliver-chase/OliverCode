@@ -23,7 +23,7 @@ from lib import backlog_setup, gh_budget, health_chat, health_machine, health_st
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
 from lib import limits, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
-from lib.health_report import row  # noqa: E402
+from lib.health_report import print_report, row  # noqa: E402
 from lib.repo_state import Problem  # noqa: E402
 
 
@@ -827,8 +827,26 @@ class BudgetLine(ScratchHome):
                 f"   300 words  {self.home}/VOICE.md\n"
                 f"Trim the growth, or raise the record in {self.home}/context-words.json with the reason on the story.")
         out = self.health(False, over)
-        self.assertIn("[FAIL] Over budget", out)
+        self.assertIn("Over budget", out)
         self.assertIn(f"{self.home}/VOICE.md", out)
+
+
+class SilenceUnlessTheOwnerDecides(unittest.TestCase):
+    """print_report prints only a failure the owner must settle, for an included repo or the machine."""
+
+    def report(self, *rows):
+        with mock.patch("lib.local_config.included_repos", return_value=["mine"]):
+            return quiet(print_report, [("Repos", list(rows))])
+
+    def test_a_healthy_run_prints_nothing_and_exits_0(self):
+        self.assertEqual((0, ""), self.report(row("OK", "all good"), row("WARN", "mind this"), Problem("", "ok", level="OK", repo="mine")))
+
+    def test_a_decision_prints_alone_with_its_recommendation(self):
+        code, out = self.report(row("OK", "all good"), Problem("", "hooks edited", repo="mine", fix="git -C x commit"), row("WARN", "mind this"))
+        self.assertEqual((1, "mine: hooks edited. Fix: git -C x commit\n"), (code, out))
+
+    def test_an_excluded_or_unlisted_repo_is_named_nowhere_and_leaves_the_exit_0(self):
+        self.assertEqual((0, ""), self.report(Problem("", "broken", repo="skipped", fix="x"), Problem("", "broken", repo="other", fix="x")))
 
 
 class SpentWorktrees(unittest.TestCase):

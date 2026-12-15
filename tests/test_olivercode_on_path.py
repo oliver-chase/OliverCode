@@ -138,7 +138,7 @@ class TestHealth(PathCase):
         self.install()
         self.link.unlink()
         line = self.lines(self.health())[0]
-        self.assertTrue(line.lstrip().startswith("[FAIL]") and "olivercode install" in line, line)
+        self.assertIn("olivercode install", line)
 
     def test_the_persons_own_path_line_passes_from_the_daily_job(self):
         own = (
@@ -153,9 +153,9 @@ class TestHealth(PathCase):
             with self.subTest(name=name, line=line):
                 startup = self.home / name
                 startup.write_text(line + "\n")
-                out = self.lines(self.health())[0]
+                out = self.lines(self.health())
                 startup.unlink()
-                self.assertTrue(out.lstrip().startswith("[OK]"), out)
+                self.assertEqual([], out)  # a passing check prints nothing
 
     def test_a_line_that_does_not_add_the_folder_fails(self):
         self.install()
@@ -166,9 +166,9 @@ class TestHealth(PathCase):
             with self.subTest(line=line):
                 (self.home / ".zshenv").write_text(line + "\n")
                 out = self.lines(self.health())[0]
-                self.assertTrue(out.lstrip().startswith("[FAIL]") and "not on the PATH" in out and "olivercode install" in out, out)
+                self.assertTrue("not on the PATH" in out and "olivercode install" in out, out)
         (self.home / ".zshenv").write_text(launcher.BLOCK)
-        self.assertTrue(self.lines(self.health())[0].lstrip().startswith("[OK]"))  # zsh login
+        self.assertEqual([], self.lines(self.health()))  # zsh login
         os.environ["SHELL"] = "/bin/bash"  # a bash login shell does not read the zsh file's block
         self.assertIn("not on the PATH", self.lines(self.health())[0])
 
@@ -182,7 +182,7 @@ class TestHealth(PathCase):
         (self.home / ".claude").mkdir()
         (self.home / ".claude" / "CLAUDE.md").symlink_to(staging / "CLAUDE.md")
         self.enterContext(mock.patch.dict(os.environ, {"PATH": f"{main / 'scripts'}:{BASE_PATH}"}))
-        self.assertIn(f"[FAIL] `olivercode` on PATH runs {main}, but ~/.claude/CLAUDE.md links to {staging}", self.health())
+        self.assertIn(f"`olivercode` on PATH runs {main}, but ~/.claude/CLAUDE.md links to {staging}", self.health())
 
 
 if __name__ == "__main__":

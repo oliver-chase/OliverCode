@@ -116,7 +116,5 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
 
 
 def command_health() -> int:
-    """Run every check on this machine's setup and print one summary; 1 when a check failed."""
-    print("OliverCode Health Check")
-    print("=" * 40)
+    """Run every check on this machine's setup and print each decision it leaves; nothing when all is well. 1 when a check failed."""
     return print_report(health_results())
