@@ -934,7 +934,7 @@ def command_uninstall(oc_root: Path) -> int:
 
     for name, rel in launchd.AGENT_LINKS.items():
         path = claude_dir / name
-        if path.is_symlink() and _points_into(path, (root / rel).resolve()):
+        if path.is_symlink() and (_points_into(path, (root / rel).resolve()) or name in moved_links):
             path.unlink()
             print(f"  [REMOVED] ~/.claude/{name}")
 
