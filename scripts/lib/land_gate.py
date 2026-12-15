@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import gitfiles, owner_queue, policy, standard
+from lib import gitfiles, local_config, owner_queue, policy, repo_gates, standard
 from lib.limits import TEST_FILE
 
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -348,12 +348,12 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
 
 def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str, int]] = frozenset(),
              guarded: set[tuple[str, int]] = frozenset(), added: frozenset[str] = frozenset(),
-             allowed: set[str] | None = None, approved: set[str] = frozenset()) -> list[str]:
+             allowed: set[str] | None = None, approved: set[str] = frozenset(), exempt: frozenset[str] = frozenset()) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` or `file reason`: a skip added to a test file, or `|| true` added to a test
     or validation file. `followed` holds the (file, line) of each added skip that only follows a removed re-export, names repeated skips once or
     moved with its file, and `guarded` that of each line whose every `|| true` ends a guard in a stop function. Neither is counted. `added` holds
     the path of each test file this commit adds, and `allowed` is None for a repo whose policy sets no `tests.allow`, else the paths it allows;
-    any other path in `added` is named and refused. `approved` holds the files where the owner approved one added skip, and the first skip in each passes. A repo whose policy declares a "kind" of "skills" or "files" and sets no `tests.allow` of
+    any other path in `added` is named and refused. `exempt` holds the .githooks/ files that equal a shipped hook template, where `|| true` passes. `approved` holds the files where the owner approved one added skip, and the first skip in each passes. A repo whose policy declares a "kind" of "skills" or "files" and sets no `tests.allow` of
     its own reaches this as `allowed=set()` (policy.load fills in that kind's default), so it refuses every added test file with no key to set."""
     found = []
     for path, line, sign, text, _ in rows:
@@ -363,11 +363,21 @@ def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str
                 approved = approved - {path}
                 continue
             found.append(f"{path}:{line} {standard.SKIP_ADDED}")
-        if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded:
+        if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded and path not in exempt:
             found.append(f"{path}:{line} {standard.OR_TRUE_ADDED}")
     if allowed is not None:
         found += [f"{path} {NOT_ALLOWED}" for path in sorted(added) if path not in allowed]
     return found
+
+
+def _shipped_hooks(wt: Path, rows: list[tuple[str, int, str, str, int]]) -> frozenset[str]:
+    """The .githooks/ files with an added `|| true` whose content at HEAD is byte for byte a template OliverCode ships."""
+    paths = {path for path, _, sign, text, _ in rows if sign == "+" and path.startswith(".githooks/") and OR_TRUE.search(text)}
+    if not paths:
+        return frozenset()
+    templates = repo_gates.hook_templates(local_config.OC_ROOT)
+    shipped = [(templates / name).read_bytes() for name in repo_gates.HOOK_FILES if (templates / name).is_file()]
+    return frozenset(path for path in paths if gitfiles.run(wt, "show", f"HEAD:{path}", text=False).stdout in shipped)
 
 
 def weakening(wt: Path, since: str, story: int = 0) -> str:
@@ -383,5 +393,5 @@ def weakening(wt: Path, since: str, story: int = 0) -> str:
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     added = frozenset(path for status, path in changed if status == "A" and TEST_FILE.search(path))
     allowed = policy.tests_allow(policy.load(wt))
-    found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story))
+    found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story), _shipped_hooks(wt, rows))
     return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else ""

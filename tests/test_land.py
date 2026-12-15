@@ -17,7 +17,7 @@ from _support import access, git, git_env, load_script, quiet, recorded_writes, 
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
-from lib import land_gate, land_steps, placement, run_scope, standard  # noqa: E402
+from lib import land_gate, land_steps, placement, repo_gates, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = land_steps.story_body, cmd_land._story_comment, land_steps.story_slug  # the Base class patches these, so keep the real ones (#1073)
@@ -718,6 +718,19 @@ class CommitCheck(Base):
         subprocess.run(["git", "-C", str(self.wt), "fast-import", "--quiet", "--force"],
                        input=stream, env=git_env(), check=True, capture_output=True)
         return land_gate.weakening(self.wt, "HEAD~1")
+
+
+class TestSyncedHook(CommitCheck):
+    """A `.githooks/` file equal to a shipped template lands with its added guard lines; a hand-edited one and any other file stay refused."""
+
+    def test_only_a_shipped_hook_may_add_or_true(self):
+        synced = f"#!/bin/sh\nrm x {OR}\n"
+        (self.wt / "templates").mkdir()
+        (self.wt / "templates" / "pre-commit").write_text(synced)
+        with mock.patch.object(repo_gates, "hook_templates", return_value=self.wt / "templates"):
+            self.assertEqual("", self.commits({}, {".githooks/pre-commit": synced}))
+            self.assertRegex(self.commits({}, {".githooks/pre-commit": synced + f"rm y {OR}\n"}), r"\.githooks/pre-commit:2 ")
+            self.assertRegex(self.commits({}, {"validate.sh": synced}), r"validate\.sh:2 ")
 
 
 def _gated(module, reason="'needs the tool'", indent="    "):
