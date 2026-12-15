@@ -603,6 +603,43 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertIn("listed: committed", out)
         self.hook_is(listed, "pre-commit")
 
+    def update_sync(self, repo=None, **config):
+        """The sync `update` starts with repairIncluded on: the whole walk, or one included repo with its story."""
+        (self.tmp / "olivercode.local.json").write_text(json.dumps({"repoRoot": str(self.fleet), "repairIncluded": True, **config}))
+        with mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: "1"}), mock.patch.object(cmd_fleet._repo_state, "archived", return_value=None):
+            return self.sync(commit=repo is not None, story="acme/widgets#7" if repo else None, repo=repo)
+
+    def test_update_syncs_an_included_clean_repo_silently_and_commits_it(self):
+        repo = self.repo("included")
+        code, out = self.update_sync(str(repo), includedRepos=["included"])
+        self.assertEqual((0, ""), (code, out))
+        self.hook_is(repo, "pre-commit")
+        self.assertEqual("", git(repo, "status", "--porcelain", "--", ".githooks").stdout)
+        self.assertIn("acme/widgets#7", git(repo, "log", "-1", "--format=%B").stdout)
+
+    def test_update_keeps_a_repo_with_an_uncommitted_hook_edit_untouched_and_queues_one_decision(self):
+        repo = self.repo("included")
+        cmd_fleet.repo_gates.install_hook_pair(repo, TEMPLATES, private_only=False)
+        commit_paths(repo, "Hooks", ".githooks")
+        (repo / ".githooks" / "pre-commit").write_bytes(b"#!/bin/sh\n# my own check\n")
+        before = self.files(repo)
+        code, out = self.update_sync(str(repo), includedRepos=["included"])
+        self.assertEqual((0, "", before), (code, out, self.files(repo)))
+        from lib import owner_queue
+        steps = [i["step"] for i in owner_queue.items()]
+        self.assertEqual(1, len(steps), steps)
+        self.assertIn("included", steps[0])
+        self.assertIn("commit or stash", owner_queue.items()[0]["recommend"])
+
+    def test_update_prints_nothing_about_an_excluded_or_unlisted_repo_and_writes_nothing(self):
+        repos = [self.repo("excluded"), self.repo("unlisted")]
+        before = [self.files(r) for r in repos]
+        code, out = self.update_sync(excludedRepos=["excluded"])
+        self.assertEqual(0, code)
+        for word in ("excluded", "unlisted", "NOT SYNCED", "KEPT"):
+            self.assertNotIn(word, out)
+        self.assertEqual(before, [self.files(r) for r in repos])
+
     def with_runner(self, repo, text="# an older runner\n"):
         """Ship `text` as an earlier runner from the fake OliverCode, and give the repo a committed copy holding it, which is
         therefore a shipped version (#1645)."""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import subprocess
 from pathlib import Path
@@ -14,6 +16,7 @@ from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
 from lib.local_config import load_local as _load_local
 from lib.local_config import private_repos as _private_repos
+from lib.local_config import setting
 
 
 def command_backlog_setup(argv: list[str]) -> int:
@@ -77,6 +80,12 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: t
     say(commit_changes(repo_path, changed, repo_gates.message(kind, story, f"This repo now matches OliverCode's current copy of its {kind}.")))
 
 
+def _hold(name: str, root: Path, why: str) -> None:
+    """Queue the one decision for an included repo whose hooks update keeps: nothing is written in it."""
+    from lib import maintain
+    maintain._queue_decision(f"maintain sync-hooks: {name}: {why} in {root}, so update wrote nothing there")
+
+
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None, repo: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
@@ -108,6 +117,9 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
 
     private = _private_repos()
     listed_paths = {root.resolve() for root in private.values()}
+    repair = bool(setting("repairIncluded"))
+    quiet = from_update and repo is not None and repair  # update's sync of one included repo prints nothing unless it fails
+    say = (lambda *_: None) if quiet else print
     excluded = set(_load_local().get("excludedRepos", []))  # the owner's `olivercode repos` answer: left out with no line printed (#3315)
     targets = [(name, root, True) for name, root in private.items()]
     targets += [(root.name, root, False) for root in _repo_state.repos_under_root(placement.config().root, oc_root)
@@ -128,7 +140,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         if not listed and (root / "QUALITY_BASELINE.md").is_file():
             adopted.append(root)
         if why:
-            print(f"  [SKIP] {name}: {why}")
+            say(f"  [SKIP] {name}: {why}")
         if why or _repo_state.skipped(name, root):
             skipped += 1
             continue
@@ -136,19 +148,28 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         hooks_match = not repo_gates.hooks_differ(root, templates_dir, is_private)
         runner = repo_gates.runner_state(oc_root, root)
         if runner == "edited":
-            print(f"  [NOT SYNCED] {name}: {repo_gates.RUNNER} in {root} matches no shipped copy, so it is left unchanged")
+            say(f"  [NOT SYNCED] {name}: {repo_gates.RUNNER} in {root} matches no shipped copy, so it is left unchanged")
         matches = hooks_match and runner != "older"
-        read_only = from_update and not listed
+        solo = quiet and not listed
+        read_only = from_update and not listed and not solo
+        if read_only and not matches and repair:
+            continue  # the included repos each get their own sync, and every other one is left unmentioned
         if read_only and not matches:
             differ = ([] if hooks_match else ["the hooks"]) + ([repo_gates.RUNNER] if runner == "older" else [])
             print(f"  [NOT SYNCED] {name}: {' and '.join(differ)} in {root} differ{'s' if differ == [repo_gates.RUNNER] else ''}, "
                   "and update writes into no repo outside privateRepos. Sync with: olivercode sync-hooks")
             unsynced += 1
             continue
+        if solo and not matches and (dirty := gitfiles.changed_paths(root, ".githooks", repo_gates.RUNNER)):
+            _hold(name, root, f"{', '.join(dirty)} holds uncommitted edits")
+            continue
         try:
             losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, repo_gates.HOOK_FILES)
                                              + repo_gates.stranded_hooks(root))
             losses += repo_gates.hand_changes(root, repo_gates.incoming_bytes(oc_root, root, templates_dir, is_private))
+            if losses and solo:
+                _hold(name, root, "; ".join(losses))
+                continue
             if losses:
                 print("\n".join(f"  [KEPT] {name}: {loss}" for loss in losses))
                 print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
@@ -166,20 +187,23 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             if not matches:
                 repo_gates.install_hook_pair(root, templates_dir, private_only=is_private)
                 repo_gates.update_runner(oc_root, root)
-            print(line)
+            say(line)
             if scan_on:
-                print(f'  [NOTE] {name}: the PII scan is now on. To keep it off, add "privateOnly" with a reason to docs/PII-GATE.json and commit it')
+                say(f'  [NOTE] {name}: the PII scan is now on. To keep it off, add "privateOnly" with a reason to docs/PII-GATE.json and commit it')
             for check in retired:
-                print(f'  [OK] {name}: removed the retired check "{check}"')
+                say(f'  [OK] {name}: removed the retired check "{check}"')
             if commit and not read_only:
-                _commit_synced(name, root, before, story, kept=(repo_gates.RUNNER,) if runner == "edited" else ())
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    _commit_synced(name, root, before, story, kept=(repo_gates.RUNNER,) if runner == "edited" else ())
+                if not (quiet and said.getvalue().split(": ", 1)[-1].startswith("committed ")):  # a refusal is never silent
+                    print(said.getvalue(), end="")
             current += matches
             updated += not matches
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"  [FAIL] {name}: {exc}")
             failed_repos.append(name)
 
-    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
+    say(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
 

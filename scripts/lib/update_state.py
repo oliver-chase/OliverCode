@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, failure_log, gitfiles
+from lib import agent_loop, board_api, failure_log, gitfiles, local_config, placement, repo_gates, repo_state
 from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
 
 def _git_path(root: Path, name: str) -> Path:
@@ -153,6 +153,29 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
                                    "after": gitfiles.out(root, "rev-parse", "HEAD").strip(), "at": failure_log.stamp()})
 
 
+def _included_to_sync(oc_root: Path) -> list[Path]:
+    """The checkouts under repoRoot the owner included, when repairIncluded is on, whose hooks or test runner differ. Any other repo is left out."""
+    if not local_config.setting("repairIncluded"):
+        return []
+    templates = repo_gates.hook_templates(oc_root)
+    return [p for p in repo_state.repos_under_root(placement.config().root, oc_root)
+            if p.name in local_config.included_repos() and p.name not in local_config.setting("excludedRepos")
+            and (repo_gates.hooks_differ(p, templates, repo_gates.hook_variant(p)[0]) or repo_gates.runner_state(oc_root, p) == "older")]
+
+
+def _repair_story(path: Path) -> str | None:
+    """File a story in Ready under the repo's own errorEpic for its hook sync and return its number, or None when the epic is neither
+    open nor closed, or the story was not filed."""
+    found = board_api.epic_of(path, OC_ROOT, asked={}) if local_config.has_backlog_config(path) else None
+    if not found or found[2] not in ("open", "closed"):
+        return None
+    slug, epic, _ = found
+    body = (f"`olivercode update` finds the hooks or test runner of {path} differ from OliverCode's current copy, so syncing them needs a story to cite.\n\n"
+            f"Fit: run `olivercode sync-hooks --repo {path} --commit` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
+    number = board_api.file_story(slug, path, f"Sync the hooks of {path.name}", body, board_api.gh_api, status="Ready")
+    return str(number) if number else None
+
+
 def _update(root: Path, story: str | None, at: list[str]) -> int:
     """The steps of command_update. Each names itself in at[0] as it starts."""
     stuck = problem(root)
@@ -197,8 +220,12 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
     # first install run from the owner's own terminal: only a user running `install` or `repos` by hand ever asks (#3315).
     install_code = subprocess.run([*launcher, "install"], env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
     at[0] = "sync-hooks"
-    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
-                               env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
+    env = {**os.environ, FROM_UPDATE_ENV: "1"}
+    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])], env=env).returncode
+    for path in _included_to_sync(root):  # each included repo gets its own story and its own sync
+        ref = None if gitfiles.changed_paths(path, ".githooks", repo_gates.RUNNER) else _repair_story(path)
+        sync_code = sync_code or subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])],
+                                                env=env).returncode
     if install_code:
         at[0] = "install"  # the first failure names the row
     return install_code or sync_code

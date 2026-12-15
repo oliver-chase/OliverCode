@@ -882,6 +882,7 @@ RECOMMEND = {
     "dead weight": "archive them, since an archive can be undone and a delete cannot",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",
+    "sync-hooks": "commit or stash the edit, then the next update syncs and commits the hooks; update never discards it",
     "restart": "restart once your work is saved, since only a restart clears it",
 }
 

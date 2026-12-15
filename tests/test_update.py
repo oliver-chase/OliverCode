@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
@@ -281,6 +282,29 @@ class UpdateRunsInstall(unittest.TestCase):
         self.assertTrue(all(a[1].endswith("scripts/olivercode") for a in argvs[1:]), argvs)
         sync = next(a for a in argvs if "sync-hooks" in a)
         self.assertEqual(sync[-3:], ["--commit", "--story", "848"])
+
+
+class UpdateSyncsIncludedRepos(unittest.TestCase):
+    setUp = UpdateRunsInstall.setUp
+
+    def test_each_included_repo_gets_its_own_story_and_an_excluded_one_gets_none(self):
+        fleet = [Path(f"/fleet/{n}") for n in ("a", "b", "c")]
+        values = {"repairIncluded": True, "excludedRepos": ["c"]}
+        stories = iter(["11", "12"])
+        argvs = []
+        with mock.patch("lib.update_state.problem", return_value=None), \
+                mock.patch.object(local_config, "setting", side_effect=values.get), \
+                mock.patch.object(local_config, "included_repos", return_value=["a", "b", "c"]), \
+                mock.patch.object(update_state.repo_state, "repos_under_root", return_value=fleet), \
+                mock.patch.object(update_state.repo_gates, "hook_variant", return_value=(False, "", False)), \
+                mock.patch.object(update_state.repo_gates, "hooks_differ", return_value=True), \
+                mock.patch.object(update_state.gitfiles, "changed_paths", return_value=[]), \
+                mock.patch.object(update_state, "_repair_story", side_effect=lambda p: next(stories)), \
+                mock.patch.object(update_state.subprocess, "run",
+                                  side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
+            update_state.command_update()
+        repo_runs = [a[a.index("--repo"):] for a in argvs if "--repo" in a]
+        self.assertEqual([["--repo", "/fleet/a", "--commit", "--story", "11"], ["--repo", "/fleet/b", "--commit", "--story", "12"]], repo_runs)
 
 
 class UpdateLeavesARow(Checkout):
