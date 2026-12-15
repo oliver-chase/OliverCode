@@ -16,6 +16,7 @@ from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recor
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
+from lib import story_state  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -600,6 +601,7 @@ class TestRealIo(unittest.TestCase):
                 mock.patch.object(drain_io.batch_project, "with_queue", lambda fn: None):
             self.io.claim(7)
             del sent[:]
+            self.io.finished = True  # the run ends with the stop, which is when its release note posts
             self.assertEqual((False, 1), drain_story.work_story(self.io, issue(7), state(), mock.Mock()))
             bodies = [a for args in sent for a in args if a.startswith("body=")]
             self.assertTrue(any(b.startswith("body=Drain blocked: x") for b in bodies), bodies)
@@ -610,6 +612,19 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual((1, True), (refused.returncode, "GraphQL" in refused.stderr))
             self.assertEqual(before, len(sent))
         self.assertEqual("", claims.read("o/r", 7, time.time()))
+
+    def test_a_story_retried_in_one_run_gets_one_claim_and_one_release_comment(self):
+        posted = []
+        io = drain_io.Io(self.repo, "o/r", runner=lambda args: posted.append(" ".join(args)) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", ""))
+        with mock.patch.object(cmd_drain.gh_budget, "refusal", return_value=""), mock.patch.object(cmd_drain.gh_budget, "reserve_write", return_value=""), mock.patch.object(io, "set_card"):
+            for _ in range(2):
+                story_state.hold(io, 7)
+                story_state.release(io, 7)
+            self.assertEqual((1, 0, ""), (sum("body=Claim\n" in p for p in posted), sum("body=Claim released" in p for p in posted), claims.read("o/r", 7, time.time())))
+            io.finished = True
+            story_state.release(io, 7)
+            story_state.release(io, 7)
+        self.assertEqual(1, sum("body=Claim released" in p for p in posted))
 
     def test_a_release_that_cannot_be_posted_keeps_the_claim_until_a_run_that_can_write(self):  # #1603
         budget = cmd_drain.gh_budget
@@ -706,7 +721,7 @@ class RunnerWrites(unittest.TestCase):
         class ReleasedAfterSnapshot(dict):  # a builder releases between the refresh's snapshot and its write (#1875)
             def items(self):
                 snapshot = list(dict.items(self))
-                self.released = io.release(7)
+                self.released = io.release(7, "closed")
                 return snapshot
         io.claimed_at = ReleasedAfterSnapshot(io.claimed_at)
         io.refresh_claims()

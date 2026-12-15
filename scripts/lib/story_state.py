@@ -61,24 +61,27 @@ def hold(io, n: int) -> None:
         claims.write(io.slug, n, now, io.agent)
         io.claimed_at[n] = io.claim_start[n] = now
     io.set_card(n, {"status": "In Progress"})
-    if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
+    if n in io.noted["Claim"] or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):  # a retry in this run adds no second note
         return
     try:
         log_action.post_comment(io.slug, n, io.claim_body(now), io.api)
+        io.noted["Claim"].add(n)
     except RuntimeError as exc:
         print(f"#{n}'s claim comment could not be posted: {exc}", flush=True)
 
 
-def release(io, n: int) -> bool:
-    """The writes of a move out of a held state: the release comment, then the local claim dropped. When the comment cannot be posted,
-    the local claim stays marked owed, one line says why, and the next run that takes the repo posts it. True when it was posted."""
+def release(io, n: int, landed: bool = False) -> bool:
+    """The writes of a move out of a held state: the local claim dropped, and the release comment. A story this run claimed gets that comment once, when it LANDED or the run has finished, not between retries.
+    When the comment cannot be posted, the local claim stays marked owed, one line says why, and the next run that takes the repo posts it. True when it was posted or is not due."""
     with io.claim_lock:
         io.claimed_at.pop(n, None)
-    why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
-    if not why:
+    due = n not in io.noted["Claim"] or ((landed or io.finished) and n not in io.noted["Claim released"])
+    why = (gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")) if due else ""
+    if due and not why:
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             log_action.post_comment(io.slug, n, f"Claim released\n- Session: {io.agent}\n- Reason: builder finished\n- Time: {stamp}", io.api)
+            io.noted["Claim released"].add(n)
         except RuntimeError as exc:
             why = str(exc)
     with io.claim_lock:
@@ -164,7 +167,7 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
             io.release(n, "closed")
         return "" if closed else refusal
     if to in ("open", "closed") and was in HELD:
-        return release(io, n)
+        return release(io, n, was == "landing")
     if to != "stopped":
         raise NotImplementedError(f"the move to {to} is written by its caller until its stage moves it here")
     if reason not in REASONS or next not in NEXT:

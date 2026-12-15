@@ -184,7 +184,7 @@ def releasing(run):
             return run(io, state, *args, **kwargs)
         finally:
             io.finished = True
-            for n in [n for n in io.claimed_at if n not in state.get("waiting", ())]:
+            for n in sorted({*io.claimed_at, *io.noted["Claim"] - io.noted["Claim released"]} - set(state.get("waiting", ()))):  # a story released between retries gets its note now
                 attempt(lambda: io.release(n))
     return ended
 

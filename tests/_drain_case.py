@@ -35,6 +35,7 @@ class FakeIo:
 
     def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
         self.claimed_at, self.claim_start = {}, {}
+        self.noted = {"Claim": set(), "Claim released": set()}
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
         self.ghost_land = False
         self.kept_reasons = []

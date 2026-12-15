@@ -187,6 +187,7 @@ class Io:
         self.began = failure_log.stamp()  # the run log's validation rows from now on are this run's
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
+        self.noted: dict[str, set[int]] = {"Claim": set(), "Claim released": set()}  # kind -> stories whose note this run posted, so a retry adds none
         self.finished = False  # set when the drain loop returns, until the next one starts
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
