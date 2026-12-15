@@ -179,9 +179,11 @@ def releasing(run):
     does not skip it. A landed story the write limit holds keeps its claim for its close."""
     @functools.wraps(run)
     def ended(io, state, *args, **kwargs):
+        io.finished = False
         try:
             return run(io, state, *args, **kwargs)
         finally:
+            io.finished = True
             for n in [n for n in io.claimed_at if n not in state.get("waiting", ())]:
                 attempt(lambda: io.release(n))
     return ended

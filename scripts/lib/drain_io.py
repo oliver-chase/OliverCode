@@ -187,6 +187,7 @@ class Io:
         self.began = failure_log.stamp()  # the run log's validation rows from now on are this run's
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
+        self.finished = False  # set when the drain loop returns, until the next one starts
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
         self.halts: dict[int, threading.Event] = {}  # story number -> the event that ends its builder, set when the board shows the story closed or moved
@@ -1024,7 +1025,7 @@ class Io:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
         claim window has passed. A run that dies stops renewing, so its claim expires."""
         now = now or time.time()
-        for n, posted in list(self.claimed_at.items()):
+        for n, posted in [] if self.finished else list(self.claimed_at.items()):  # a finished run renews nothing, so no claim outlives its drain
             with self.claim_lock:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue

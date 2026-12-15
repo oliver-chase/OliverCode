@@ -312,6 +312,10 @@ class DrainCase(Patched):
         io.claimed_at[7] = 1.0  # taken, and left claimed by a held validation turn
         code, _, _ = self.run_drain(io)
         self.assertEqual((0, [1, 7], {}, []), (code, sorted(io.released), io.claimed_at, [c for c in getattr(io, "cards", []) if c[1].get("status") == "Ready"]))
+        io.claimed_at[7] = 1.0
+        with mock.patch.object(drain_io.claims, "write") as wrote:
+            drain_io.Io.refresh_claims(io)  # the finished run renews no claim
+        wrote.assert_not_called()
 
     def test_only_the_fields_line_or_the_label_marks_an_epic(self):  # #1514
         quoting = ("Scenario: A real epic\n    Given a body reading `Priority: P1. Size: L. Work type: Epic.`\n"
