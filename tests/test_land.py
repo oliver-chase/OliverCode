@@ -782,6 +782,9 @@ class TestSkipFollowsAReExport(CommitCheck):
         for name, marker in (("src/test/FooTest.java", "@Disabled"), ("spec/foo_spec.rb", 'skip "later"'), ("Tests/FooTests.cs", "[Fact(Skip = \"x\")]"),
                              ("tests/FooTest.php", "$this->markTestSkipped();"), ("Tests/FooTests.swift", 'throw XCTSkip("x")')):
             self.assertIn(f"{name}:1 adds a skip", self.commits({name: "x\n"}, {name: marker + "\n"}), name)
+        for name, marker in (("tests/foo.rs", "#[ignore]"), ("tests/bar.rs", '    #[ignore = "slow"]')):
+            self.assertIn(f"{name}:1 adds a skip", self.commits({name: "x\n"}, {name: marker + "\n"}), name)
+        self.assertEqual("", self.commits({"tests/foo.rs": "x\n"}, {"tests/foo.rs": "// ignore this\nlet ignore = 1;\n"}))
 
 OR = "|" + "| true"
 QUIET = f"2>/dev/null {OR}"

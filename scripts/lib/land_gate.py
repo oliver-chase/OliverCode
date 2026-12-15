@@ -18,7 +18,7 @@ COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
 SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|\bmark\.(?:skip|xfail)"
                   r"|\bSkipTest\b|\bexpectedFailure\b|\.xfail\(|\.Skip(?:f|Now)?\("
-                  r"|@(?:Disabled|Ignore)\b|\[Ignore\b|\bSkip\s*=|\bskip\s+[\"':]|\bpending\s+[\"\']|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip|\.disabled\(")
+                  r"|@(?:Disabled|Ignore)\b|\[Ignore\b|^\s*#\[ignore\s*(?:\]|=)|\bSkip\s*=|\bskip\s+[\"':]|\bpending\s+[\"\']|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip|\.disabled\(")
 OR_TRUE = re.compile(r"\|\|\s*true\b")
 NOT_ALLOWED = "adds a test file not on the repo's tests.allow list"
 # A stop function of a shell script holds only these statements, and only its guards may swallow a result (#1665)
