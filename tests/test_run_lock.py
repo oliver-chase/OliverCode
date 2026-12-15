@@ -1,4 +1,4 @@
-"""#992: one run per repo, whichever thread starts it. The lock, the joined queue, the takeover, the session line and the status line."""
+"""#992: one run per repo, whichever thread starts it. The lock, the joined queue, the takeover, the session line."""
 
 import os
 import sys

@@ -1,4 +1,4 @@
-"""Gates and checks fit any repo (#1049): the repo's own hooks path, the hook check health runs, the template's validate script and the deploy rollback issue."""
+"""Gates and checks fit any repo (#1049): the repo's own hooks path, the hook check health runs, the template's validate script."""
 
 import json
 import shutil
