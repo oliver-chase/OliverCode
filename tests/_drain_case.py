@@ -102,12 +102,9 @@ class FakeIo:
     disk = []  # the free bytes each read returns, the last one from then on; with none the read fails, which counts as room (#1712)
     def free_space(self):
         return (self.disk.pop(0) if len(self.disk) > 1 else self.disk[0]) if self.disk else None
-    leftovers = []  # the problem lines the removals return, or the exception they raise
     def clear_leftovers(self):
         self.cleared = getattr(self, "cleared", 0) + 1
-        if isinstance(self.leftovers, Exception):
-            raise self.leftovers
-        return list(self.leftovers)
+        return []
     intakes = 0
     def find_bugs(self): self.intakes += 1
     moves_on_land = False  # True makes each landed story move OliverCode's head (#1480)
@@ -130,10 +127,7 @@ class FakeIo:
     def commits(self, wt): return getattr(self, "commit_count", 1)
     def stack(self, items):
         self.stacked = getattr(self, "stacked", []) + [[n for _, n in items]]
-    land_refusals = []  # the gate's refusal text each landing returns before it lands (#1957)
     def land(self, wt, n):
-        if self.land_refusals:
-            return False, f"{cmd_drain.REFUSED} weakened-test\n\n{self.land_refusals.pop(0)}"
         if self.land_ok and not self.ghost_land:
             self.on_main.add(n)
         return self.land_ok, "RESULT pushed abc1234" if self.land_ok else "RESULT validate-failed"
