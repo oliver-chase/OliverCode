@@ -2,7 +2,6 @@
 Run: python3 -m unittest test_live_check   (from this folder)
 """
 import shutil
-import subprocess
 import tempfile
 import sys
 import unittest

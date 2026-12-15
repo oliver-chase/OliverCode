@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,11 +32,6 @@ FIT = "Fit: extends the check in skills/backlog/scripts/check_story_format."
 
 def with_fit(text):
     return text.replace("finds none.", "finds none. Second opinion agreed.\n\n" + FIT, 1)
-
-
-def run_check(text, *flags):
-    return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
-                          input=with_fit(text), capture_output=True, text=True)
 
 
 GOOD = body("story-good.body")
