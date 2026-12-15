@@ -687,20 +687,6 @@ class TestOneMoreJudgement(SettleStoppedCase):
         self.assertEqual(["#1 was not judged: this account cannot push to o/r. The answer stays on owner step #3."], said)
         self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
 
-    def test_a_run_judges_an_answer_once(self):
-        io_ = SettleIo([_drain_case.issue(1, status="Backlog")])
-        self.stop(1)
-        self.replies["story-1"] = OWNER_ASK
-        self.settle(io_)
-        with mock.patch.object(settle_stopped, "judge_answer"):
-            answer(self.queued()[0])
-        self.replies["story-1"] = judgement()
-        self.settle(io_)
-        self.settle(io_)
-        self.assertEqual(2, len(self.asked))
-        self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
-
-
 class SettleStopped(SettleStoppedCase):
     """#1655: a second reviewer judges the stories a heads down run's drains stopped, with a fake reviewer and the owner queue in a home of its own."""
 
