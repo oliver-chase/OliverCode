@@ -1612,7 +1612,12 @@ class LandingDrought(DrainStubs):
             io.comment, io.send_cards = lambda n, body: None, lambda: None
             quiet(io.stopped, 1, Stop("refused-landing", "reader", "Landing refused: rebase-conflict"))
             quiet(io.stopped, 2, Stop("refused-landing", "reader", "Landing refused: rebase-conflict"))
-        self.assertEqual(["a1.py", "shared.py", "a2.py"], drain_io.intake.files_area(file_story.call_args.args[3]))
+        body = file_story.call_args.args[3]
+        self.assertEqual(["a1.py", "shared.py", "a2.py"], drain_io.intake.files_area(body))
+        self.assertIn("Scenario:", body)
+        self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
+        picked = {**issue(9, body), "status": "Ready", "size": "S", "author_association": "OWNER"}  # a drain's pick check reads it as buildable
+        self.assertEqual(("", ""), drain_io.skip_reason(picked))
 
     def test_a_beat_says_once_what_held_each_story_after_30_minutes_with_no_landing(self):
         io = self.io()
