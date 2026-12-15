@@ -139,8 +139,20 @@ def command_report(argv: list[str]) -> int:
         slugs = list(dict.fromkeys(r["slug"] for r in status_rows.kept_rows() if r.get("slug")))
         for slug in slugs:
             lines += ["", f"## {slug}", *speed_lines(slug, days, now)]
-    print("\n".join(lines))
+    print("\n".join([*lines, "", *used_lines()]))
     return 0
+
+
+def used_lines() -> list[str]:
+    """Each command and skill with the day it last ran and its count, then the ones never used since recording began."""
+    found = saved_state.read(saved_state.path("used.json"))
+    names = saved_state.used_names()
+    since = found.get("since")
+    lines = ["## Last used", "", f"Recording began {since}." if since else "Nothing is recorded yet."]
+    lines += [f"- {name}: last {use['last']}, {use['n']} time(s)." for name, use in sorted(found.items())
+              if name in names and isinstance(use, dict) and "last" in use and "n" in use]
+    unused = [n for n in names if not isinstance(found.get(n), dict)]
+    return lines + ([f"Never used since then: {', '.join(unused)}."] if since and unused else [])
 
 
 def speed_lines(repo: str, days: int, now: float) -> list[str]:

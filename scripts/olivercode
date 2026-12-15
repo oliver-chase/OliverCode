@@ -44,6 +44,7 @@ from lib.cmd_repo import (
     command_policy, command_worktree,
 )  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
+from lib import saved_state  # noqa: E402
 
 
 def main() -> int:
@@ -53,6 +54,7 @@ def main() -> int:
 
     cmd = sys.argv[1]
     argv = sys.argv[2:]
+    saved_state.mark_used(f"command:{cmd}")
 
     if cmd == "conform" and not argv:
         # An older release's `update` ends by running this in the code it just pulled, so it exits 0 (#1595).

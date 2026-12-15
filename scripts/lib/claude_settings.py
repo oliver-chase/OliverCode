@@ -31,7 +31,7 @@ HOOKS_DIR = Path(__file__).resolve().parent.parent / "hooks"
 # (event, matcher or None, script). Stop and UserPromptSubmit take no matcher.
 MANAGED = (
     ("SessionStart", "startup", "session_check.py"),
-    ("PreToolUse", "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Monitor", "pretool_guard.py"),
+    ("PreToolUse", "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Monitor|Skill", "pretool_guard.py"),
     ("PostToolUse", "Bash", "gh_watch.py"),
     ("PostToolUseFailure", "Bash", "gh_watch.py"),  # a refused gh call that exits with an error
     ("Stop", None, "early-stop-guard.py"),

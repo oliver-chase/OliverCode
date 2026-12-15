@@ -9,14 +9,14 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, saved_state  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -33,6 +33,18 @@ class SpeedCommand(unittest.TestCase):
         with mock.patch.object(report_days.status_rows, "kept_rows", return_value=[]):
             self.assertEqual(["No story landed in o/r in the last 7 day(s)."],
                              report_days.speed_lines("o/r", 7, 1_800_000_000.0))
+
+
+class LastUsed(unittest.TestCase):
+    def test_the_report_lists_each_use_and_names_what_was_never_used(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
+            self.assertEqual("Nothing is recorded yet.", report_days.used_lines()[2])
+            saved_state.mark_used("command:report")
+            saved_state.mark_used("command:report")
+            lines = report_days.used_lines()
+        self.assertIn(f"- command:report: last {date.today()}, 2 time(s).", lines)
+        self.assertRegex(lines[-1], r"^Never used since then: .*skill:audit")
+        self.assertNotIn("command:report", lines[-1])
 
 
 class TestRunLog(unittest.TestCase):

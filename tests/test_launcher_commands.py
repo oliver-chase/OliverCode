@@ -1,6 +1,8 @@
 """Tests for the launcher's root flag, an invalid command, `board`, `bootstrap`, and removed jobs.
 """
 
+import contextlib
+import io
 import os
 import json
 import sys
@@ -24,6 +26,26 @@ class TestRootFlag(unittest.TestCase):
         result = _launch("not-a-command")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("'not-a-command' is not a valid command. Guide: olivercode guide", result.stdout + result.stderr)
+
+
+class TestUsed(unittest.TestCase):
+    """A command is counted by name and date only, and a record that cannot be written changes nothing the command returns (#3258)."""
+
+    def run_cmd(self, *argv):
+        with mock.patch.object(sys, "argv", ["olivercode", *argv]), contextlib.redirect_stdout(io.StringIO()):
+            return launcher.main()
+
+    def test_a_command_is_counted_by_name_and_a_damaged_record_does_not_stop_it(self):
+        home = temp_dir(self)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            self.assertEqual(0, self.run_cmd("never-ship"))
+            self.assertEqual(1, self.run_cmd("not-a-command"))
+            used = json.loads((home / "used.json").read_text())
+            self.assertEqual(1, used["command:never-ship"]["n"])
+            self.assertEqual({"v", "since", "command:never-ship"}, set(used))  # a typo is not kept
+            (home / "used.json").unlink()
+            (home / "used.json").mkdir()  # cannot be written or read as a file
+            self.assertEqual(0, self.run_cmd("never-ship"))
 
 
 class TestBoard(unittest.TestCase):
