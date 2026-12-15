@@ -8,7 +8,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from lib import agent_loop, intake, repo_checks, standard
+from lib import agent_loop, intake, standard
 from lib.claims import CHECK_SECTION
 from lib.local_config import OC_ROOT
 
@@ -65,6 +65,9 @@ EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
 TESTS_PER_FUNCTION = 4
+TEST_PATH = re.compile(r"(^|/)(tests?/|test_)|_test\.|\.(test|spec)\.|Tests?\.(java|cs|php|kt|swift)$|_spec\.rb$")  # a test file in any language
+CODE_SUFFIXES = (".py", ".go", ".js", ".jsx", ".ts", ".tsx", ".rs", ".java", ".kt", ".cs", ".rb", ".php", ".swift", ".c", ".h", ".cpp", ".pl")  # files whose functions a brief excerpts; docs and data are not
+DECLARATION = re.compile(r"\b(?:function|func|fn|def|sub)\s+(?:\([^)]*\)\s*)?(\w+)")  # a function declared in a language other than Python
 
 
 def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
@@ -75,14 +78,20 @@ def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
     except (OSError, subprocess.SubprocessError):
         return []
     all_files = ran.stdout.splitlines()
-    # Filter for test files
-    test_files = [f for f in all_files if f.startswith(("test_", "tests/")) or f.endswith("_test.py") or "/test_" in f or "tests/" in f]
+    test_files = [f for f in all_files if TEST_PATH.search(f)]
     found = []
     for test_file in test_files:
         try:
             text = (repo / test_file).read_text(encoding="utf-8")
-            tree = ast.parse(text)
+            tree = ast.parse(text) if test_file.endswith(".py") else None
         except (OSError, SyntaxError, ValueError):
+            continue
+        if tree is None:  # another language: the first line that names it stands for the test
+            hit = next((ln.strip() for ln in text.splitlines() if re.search(rf"\b{re.escape(name)}\b", ln)), "")
+            if hit:
+                found.append((test_file, hit[:80]))
+            if len(found) >= TESTS_PER_FUNCTION:
+                return found
             continue
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
@@ -96,13 +105,21 @@ def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
-    """(name, source) of each function in a Python file whose name the story text mentions."""
+    """(name, source) of each function in a file whose name the story text mentions; another language's source runs from its declaration to the next blank line."""
     try:
         text = path.read_text(encoding="utf-8")
-        tree = ast.parse(text)
+        tree = ast.parse(text) if path.suffix == ".py" else None
     except (OSError, SyntaxError, ValueError):
         return []
     lines = text.splitlines()
+    if tree is None:
+        found = []
+        for i, line in enumerate(lines):
+            m = DECLARATION.search(line)
+            if m and re.search(rf"\b{re.escape(m[1])}\b", body) and m[1] not in dict(found):
+                end = next((j for j in range(i, min(i + 40, len(lines))) if not lines[j].strip()), min(i + 40, len(lines)))
+                found.append((m[1], "\n".join(lines[i:end])))
+        return found
     return [(node.name, "\n".join(lines[node.lineno - 1:node.end_lineno])) for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.search(rf"\b{re.escape(node.name)}\b", body)]
 
@@ -111,12 +128,12 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
     """Up to CALLERS_PER_FUNCTION `file:line: code` lines in the repo that call the function, not counting its own definition."""
     module = Path(skip).stem
     try:
-        ran = subprocess.run(["git", "-C", str(repo), "grep", "-n", "-E", rf"(^|[^A-Za-z0-9_]){name}\(", "--", "*.py"], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run(["git", "-C", str(repo), "grep", "-n", "-E", rf"(^|[^A-Za-z0-9_]){name}\(", "--", f"*{Path(skip).suffix}"], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
     for line in ran.stdout.splitlines():
-        if re.search(rf"def {re.escape(name)}\b", line) or line.startswith(skip + ":"):
+        if re.search(rf"(def|function|func|fn|sub) +(\([^)]*\) *)?{re.escape(name)}\b", line) or line.startswith(skip + ":"):
             continue
         # a hit on another object's method (json.load for load) is dropped; module.name stays when that module is the one defining it
         parts = line.split(":", 2)
@@ -160,7 +177,7 @@ def file_excerpts(body: str, repo) -> str:
     """The brief's repo facts: named code and map rows, or ''."""
     repo, parts, total, out = Path(repo), [], 0, ""
     for rel in intake.files_area(body):
-        if not rel.endswith(repo_checks.STYLE_SUFFIXES):
+        if not rel.endswith(CODE_SUFFIXES):
             continue
         for name, source in _functions(repo / rel, body):
             if total >= EXCERPT_CHARS:  # the budget is full, so no further grep for callers or tests
@@ -174,7 +191,7 @@ def file_excerpts(body: str, repo) -> str:
                 if len("\n".join(test_lines + [test_line])) <= 200:  # reasonable space for tests section
                     test_lines.append(test_line)
             tested = "\nTests:\n" + "\n".join(f"  {t}" for t in test_lines) if test_lines else ""
-            part = f"{rel}: {name}\n```python\n{source}\n```" + called + tested
+            part = f"{rel}: {name}\n```{Path(rel).suffix[1:]}\n{source}\n```" + called + tested
             if total + len(part) <= EXCERPT_CHARS:  # a part too large for what is left is skipped alone, and the smaller ones after it still appear
                 parts.append(part)
                 total += len(part)

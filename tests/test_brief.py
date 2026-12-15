@@ -111,6 +111,20 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "commit", "-m", "qualified caller")
         self.assertTrue(any("qualified.py" in c for c in brief._callers(repo, "build_thing", "scripts/thing.py")))  # module.name, the defining module
 
+    def test_a_builder_in_another_language_gets_callers_and_tests(self):
+        repo = self.make_repo()
+        (repo / "src").mkdir()
+        (repo / "src" / "calc.go").write_text("package calc\n\nfunc Total(x int) int {\n\treturn x\n}\n", encoding="utf-8")
+        (repo / "src" / "main.go").write_text("package main\n\nfunc main() { Total(1) }\n", encoding="utf-8")
+        (repo / "src" / "calc_test.go").write_text("func TestTotal(t *testing.T) { Total(2) }\n", encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "go")
+        out = brief.file_excerpts("Fix Total.\n\nFiles area: src/calc.go", repo)
+        self.assertIn("src/main.go:3", out)
+        self.assertIn("src/calc_test.go: func TestTotal", out)
+        (repo / "docs.md").write_text("a function that works\n\nsub task\n", encoding="utf-8")
+        self.assertEqual(brief.file_excerpts("Fix that task.\n\nFiles area: docs.md", repo), "")
+
     def test_an_oversized_part_is_skipped_and_the_smaller_ones_still_appear(self):
         repo = self.make_repo()
         (repo / "scripts" / "thing.py").write_text("def big():\n" + "".join(f"    x{i} = {i}\n" for i in range(200)) + "\n\ndef build_thing(x):\n    return x + 1\n", encoding="utf-8")

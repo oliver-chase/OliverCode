@@ -37,6 +37,27 @@ HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
 
 
+WRAPPERS = {"uv", "run", "python", "python3", "-m", "poetry", "bundle", "exec", "npx", "coverage"}
+SUITES = [("npm", "test"), ("npm", "run", "test"), ("npm", "t"), ("yarn", "test"), ("pnpm", "test"), ("pytest",), ("py.test",),
+          ("go", "test"), ("cargo", "test"), ("mvn", "test"), ("mvn", "verify"), ("mvnw", "test"), ("gradle", "test"), ("gradlew", "test"),
+          ("dotnet", "test"), ("rspec",), ("phpunit",), ("swift", "test")]
+WHOLE_TREE = {".", "./...", "...", "tests", "test", "--"}
+NARROWED = re.compile(r"test=|--tests|--filter|--grep|--testNamePattern")
+
+
+def runs_whole_suite(words: list[str]) -> bool:
+    """Whether the words are a test tool's run with no file, name or filter to narrow it."""
+    for start in range(min(3, len(words))):
+        if not set(words[:start]) <= WRAPPERS:
+            break
+        for suite in SUITES:
+            if tuple(words[start:start + len(suite)]) == suite:
+                rest = words[start + len(suite):]
+                # shortcut: a flag's value (pytest -n 4) reads as a target, so that run passes; tighten if a builder uses it to run everything
+                return not any(NARROWED.search(w) or (not w.startswith("-") and w not in WHOLE_TREE) for w in rest)
+    return False
+
+
 def suite_reason(command: str) -> str:
     """Why a headless builder may not run the full suite, which the landing runs once."""
     if not failure_log.headless():
@@ -45,7 +66,7 @@ def suite_reason(command: str) -> str:
     for _, _, name, args in policy.commands_with_env(command):
         base = [os.path.basename(w) for w in args]
         suite |= (name == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
-                  or ("unittest" in args and "discover" in args))
+                  or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
         many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
     if not (suite or many):
         return ""
