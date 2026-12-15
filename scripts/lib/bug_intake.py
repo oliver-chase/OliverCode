@@ -70,15 +70,17 @@ def hook_candidates(repo: str = "") -> list[dict]:
 
 
 def ci_candidate(slug: str, gh, branch: str) -> dict | None:
-    """The newest completed CI run on the repo's engine branch when it failed, keyed by its failing job and step."""
+    """The newest completed CI run on the repo's engine branch when it failed, keyed by its failing gate and first failing test line."""
     run = failed_ci_run(slug, gh, branch)
     if not run:
         return None
     bad = next((j for j in api_json(gh, f"repos/{slug}/actions/runs/{run['id']}/jobs").get("jobs") or [] if j.get("conclusion") == "failure"), {})
     step = next((s.get("name") for s in bad.get("steps") or [] if s.get("conclusion") == "failure"), "")
-    key = f"{slug} {bad.get('name', 'unknown')} / {step or 'unknown'}"
-    log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs"]) if bad.get("id") else None
-    tail = "\n".join(public_text(line, 500) for line in log.stdout.splitlines()[-LOG_LINES:]) if log and log.returncode == 0 else ""  # a line keeps its own break, so the scrubbed log still reads as lines
+    log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs", "--allow-escape-sequences"]) if bad.get("id") else None
+    log_lines = log.stdout.splitlines() if log and log.returncode == 0 else []
+    first_fail = next((line for line in log_lines if re.search(r"\bFAIL|\bAssertionError", line)), "")
+    key = f"{slug} {bad.get('name', 'unknown')} / {first_fail or step or 'unknown'}"
+    tail = "\n".join(public_text(line, 500) for line in log_lines[-LOG_LINES:])  # a line keeps its own break, so the scrubbed log still reads as lines
     return {"sig": signature("ci", key), "at": run.get("created_at", ""), "branch": branch,
             "text": f"CI on {branch} failed ({run.get('html_url', '')}).\n- Job: {bad.get('name', 'unknown')}\n- Failing step: {step or 'unknown'}\n\n"
                     f"The last {LOG_LINES} lines of the job's log:\n{tail or '(the log could not be read)'}"}
@@ -104,13 +106,13 @@ def format_failure(problems: list) -> str:
 
 def story_text(rest: str, candidate: dict, epic: int, repairs: str, home: str = "") -> tuple[str, str]:
     """(title, body): the reader's story with the lines the runner owns: the second-opinion result, a Fit line when the reader wrote none,
-    Epic, Blocked by, the Home line HOME, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and P2 otherwise."""
+    Epic, Blocked by, the Home line HOME, the Repairs line REPAIRS and Priority, P0 for CI on the engine branch and P2 otherwise."""
     title = re.search(r"^Title:\s*(.+)$", rest, re.M)
     body = re.sub(r"^(?:Title:|[ \t*-]*Repairs:).*\n?", "", rest, flags=re.M).strip()
     body = re.sub(r"^(\W*Existing coverage checked:.*)$", r"\1 Second opinion skipped: bug intake's one fresh reader wrote this story.", body, count=1, flags=re.M)
     if not re.search(r"^\W*Fit:", body, re.M):
         body += "\n\nFit: the smallest change at the root cause, in the code that exists."
-    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{home}\n{repairs}\nPriority: {'P1' if candidate['branch'] else 'P2'}."
+    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{home}\n{repairs}\nPriority: {'P0' if candidate['branch'] else 'P2'}."
             f"\n\nFound by bug intake ({candidate['sig']}):\n{candidate['text']}\n")
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
 

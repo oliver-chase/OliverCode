@@ -545,7 +545,7 @@ class TestBugIntake(unittest.TestCase):
         for form in ("**Blocked by:** #12", "- Blocked by: #12", "Blocked by: none."):  # #2148: the drain's pattern reads the same lines
             with self.subTest(form=form):
                 self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, fit=True))
-        self.assertIn("Priority: P1.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1])  # a staging CI story is P1
+        self.assertIn("Priority: P0.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1])  # a staging CI story is P0
         self.assertIn("Priority: P2.", bug_intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5, "Repairs: #3001")[1])
 
     def test_the_repairs_line_names_the_story_of_the_newest_commit_that_changed_the_root_cause(self):  # #3028
