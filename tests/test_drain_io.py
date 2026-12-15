@@ -1441,6 +1441,20 @@ class BuilderCount(FakeMachine):
                 self.assertEqual(12, io.limit())  # the pool has room for every rise
 
 
+    def test_a_run_holding_builders_leaves_the_next_free_one_to_a_waiting_run(self):
+        """With a run elsewhere waiting, a run with builders held grows no further; with none waiting it grows by one."""
+        io = drain_io.Io(Path("/nonexistent"), "o/r")
+        io.last_start = -1e9
+        with mock.patch.object(limits, "setting", side_effect={"maxBuilders": 4}.get), \
+                mock.patch.object(drain_io.run_lock, "building_elsewhere", return_value=0), \
+                mock.patch.object(drain_io.run_lock, "wait"), \
+                mock.patch.object(agent_loop, "outside_load", return_value=0), \
+                mock.patch("lib.health_machine.memory_pressure", return_value=(0, "")):
+            for waiting, want in ((True, 1), (False, 2)):
+                with mock.patch.object(drain_io.run_lock, "waiting_elsewhere", return_value=waiting):
+                    self.assertEqual(want, io.capacity(1))
+
+
 class DiskAndLeftovers(DrainStubs):
     def test_the_real_removals_are_the_daily_ones_and_clear_no_tool_cache(self):
         calls = []

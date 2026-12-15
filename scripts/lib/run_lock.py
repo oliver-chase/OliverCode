@@ -104,6 +104,22 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     return total
 
 
+def wait(slug: str, pid: int, waiting: bool) -> None:
+    """Record that this holder has Ready stories and no builder, or that it no longer waits, so other runs leave it a free one."""
+    with _exclusive(slug) as target:
+        rec = saved_state.read(target)
+        if rec.get("pid") == pid and bool(rec.get("waiting")) != waiting:
+            _write(target, {**{k: v for k, v in rec.items() if k != "waiting"}, **({"waiting": True} if waiting else {})})
+
+
+def waiting_elsewhere(slug: str, now: float | None = None, alive=None) -> bool:
+    """Whether a live run in another repo waits for a builder."""
+    now = time.time() if now is None else now
+    own = path(slug).name
+    return any(record.name != own and (rec := saved_state.read(record)).get("waiting") and not dead_reason(rec, now, alive)
+               for record in path(slug).parent.glob("*.json"))
+
+
 def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
     """Take the repo's lock. Returns (held, taken, why): `held` is the live holder's record when another run holds it, and then `want` is appended to its queue
     and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, ''). A live run still finishing stays on the record."""
