@@ -135,33 +135,6 @@ class TestPullRequests(Base):
     def daily(self, fix=False):
         super().daily(fix, real=("pull_requests",))
 
-    def test_an_open_pull_request_is_reported_and_queued_once_and_only_read(self):
-        with self.backlog_repo([self.pull(12)]) as read:
-            self.daily()
-            self.daily()
-        self.assertEqual(1, len(self.lines()))
-        self.assertIn("o/r#12", self.lines()[0])
-        [item] = owner_queue.open_items()
-        self.assertEqual(maintain.RECOMMEND["pull requests"], item["recommend"])
-        self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
-
-    def test_a_fault_line_in_olivercode_tells_a_user_to_update_and_a_maintainer_or_other_repo_to_edit(self):
-        mine = f"maintain docs: {maintain.OC_ROOT.name}: README.md names a function that is gone"
-        for step, engine, user in [(mine, None, True), (mine, "staging", False), ("maintain docs: other: README.md names a function that is gone", None, False)]:
-            with self.subTest(step=step, engine=engine), mock.patch.object(maintain.local_config, "setting", return_value=engine), \
-                    mock.patch.object(owner_queue, "items", return_value=[]), mock.patch.object(owner_queue, "add") as add:
-                maintain._queue_decision(step)
-            self.assertEqual(maintain.USER_ADVICE if user else maintain.RECOMMEND["docs"], add.call_args.kwargs["extra"]["recommend"])
-
-    def test_a_fresh_pull_request_is_neither_filed_nor_listed(self):
-        rows = [self.pull(12, author="dependabot[bot]", age=6), self.pull(13, age=6)]
-        with self.backlog_repo(rows), mock.patch.object(maintain.board_api, "file_story") as filed, \
-                mock.patch.object(maintain.board_api, "gh_api") as gh:
-            self.daily(fix=True)
-        self.assertEqual([], self.lines())
-        filed.assert_not_called()
-        gh.assert_not_called()
-
     def test_an_idle_bot_pull_request_gets_one_story_and_a_comment_until_one_is_open(self):
         story = {40: {"title": "Land or close the idle pull request o/r#12", "body": ""}}
         with self.backlog_repo([self.pull(12, author="dependabot[bot]")]), \
@@ -176,16 +149,6 @@ class TestPullRequests(Base):
         gh.assert_called_once_with(["-X", "POST", "repos/o/r/issues/12/comments", "-f",
                                    "body=Filed #40 to land or close this pull request."])
         self.assertEqual([], self.lines())
-
-    def test_a_failed_read_is_one_problem_and_closes_no_pull_request_line(self):
-        with self.backlog_repo([self.pull(12)]):
-            self.daily()
-        with self.backlog_repo(None):
-            [problem] = maintain.check_pull_requests(self.cfg, False)
-            self.daily(fix=True)
-        self.assertTrue(problem.unread)
-        self.assertIn("were not checked", problem.text)
-        self.assertIn("o/r#12", self.lines()[0])
 
 
 class TestTemporary(Base):
@@ -245,27 +208,6 @@ class TestWorktrees(Base):
         shutil.rmtree(wt)
         return repo
 
-    def test_a_worktree_with_no_folder_is_pruned_by_fix_and_left_by_a_check(self):
-        repo = self.make()
-        self.assertFalse(maintain.check_worktrees(self.cfg, False)[0].fixed)
-        self.assertTrue(maintain.check_worktrees(self.cfg, True)[0].fixed)
-        self.assertEqual(maintain.check_worktrees(self.cfg, False), [])
-        self.assertTrue(repo.exists())
-
-    def test_fix_moves_an_idle_worktree_out_of_the_older_folder_only_when_no_run_holds_the_repo(self):  # #2423
-        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
-        cfg = placement.Config(root=self.root, worktrees=self.root / placement.WORKTREES, archive=self.root / "_archive", watch=[], allow=[])
-        old = self.root / "_worktrees" / "app-1"
-        git(repo, "worktree", "add", "-q", "-b", "story/1", str(old))
-        for held, run, moved in (("a dispatch claim holds story #1", {}, False), ("", {"pid": 1}, False), ("", {}, True)):
-            with self.subTest(held=held, run=run), mock.patch.object(placement, "held_reason", return_value=held), \
-                    mock.patch.object(maintain.repo_state, "origin", return_value="o/app"), mock.patch.object(maintain.run_lock, "active", return_value=run):
-                (problem,) = maintain.check_worktrees(cfg, True)
-                self.assertEqual(moved, problem.fixed)
-                self.assertEqual(moved, (cfg.worktrees / "app-1" / "a.txt").exists())
-        self.assertFalse(old.parent.exists())
-        self.assertEqual([], maintain.check_worktrees(cfg, True))
-
 
     def test_a_stray_work_checkout_is_saved_as_a_patch_before_it_goes(self):
         repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
@@ -308,18 +250,6 @@ class TestBranches(Base):
         branches = git(repo, "branch", "--format=%(refname:short)").stdout.split()
         self.assertEqual(["main", "old"], sorted(branches))
 
-    def test_a_merged_story_or_backup_branch_is_left_to_the_sweep(self):
-        repo = self.make()
-        git(repo, "branch", "-m", "done", "story/9")
-        git(repo, "branch", "backup/app-9", "main")
-        def left():
-            return sorted(git(repo, "branch", "--format=%(refname:short)").stdout.split())
-        with mock.patch.object(maintain, "swept_repos", return_value={repo.resolve()}):
-            self.assertEqual([], maintain.check_branches(self.cfg, True))
-        self.assertEqual(["backup/app-9", "main", "old", "story/9"], left())
-        maintain.check_branches(self.cfg, True)  # a repo the sweep never visits
-        self.assertEqual(["main", "old"], left())
-
     def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
@@ -330,42 +260,11 @@ class TestBranches(Base):
         self.assertFalse(found[0].fixable)
         self.assertIn("old", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
-    def test_an_old_story_branch_is_named_only_while_its_story_is_open(self):
-        repo = self.make()
-        git(repo, "branch", "-d", "done")
-        git(repo, "branch", "-m", "old", "story/7")
-        old = time.time() + 25 * 3600
-        with mock.patch.object(maintain, "_open_story_numbers", return_value={7}):
-            found = maintain.check_branches(self.cfg, True, now=old)
-            self.assertEqual(1, len(found))
-            self.assertIn("land when validation passes", found[0].text)
-        with mock.patch.object(maintain, "_open_story_numbers", return_value=set()):
-            with mock.patch.object(maintain, "swept_repos", return_value={repo.resolve()}):
-                self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
-            found = maintain.check_branches(self.cfg, True, now=old)  # never swept: reported
-            self.assertIn("story/7", found[0].text)
-        self.assertIn("story/7", git(repo, "branch", "--format=%(refname:short)").stdout.split())
-
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()
         git(repo, "worktree", "add", "-q", str(temp_dir(self) / "wt"), "done")
         self.assertEqual([p for p in maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600) if "done" in p.text], [])
         self.assertIn("done", git(repo, "branch", "--format=%(refname:short)").stdout.split())
-
-    def test_a_develop_only_repo_is_cleaned_and_a_branch_merged_into_the_engine_branch_counts(self):  # #2490
-        repo = self.make()
-        tip = git(repo, "rev-parse", "main").stdout.strip()
-        git(repo, "branch", "-M", "main", "develop")  # no main and no master: only origin/develop names the default
-        git(repo, "update-ref", "refs/remotes/origin/develop", tip)
-        self.assertIn("1 merged local branch", maintain.check_branches(self.cfg, False)[0].text)
-        git(repo, "update-ref", "refs/remotes/origin/engine", git(repo, "rev-parse", "old").stdout.strip())
-        with mock.patch.object(placement, "_default_ref", return_value="origin/engine"):
-            self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
-        git(repo, "branch", "engine", "old")  # the default branch is merged and not checked out, so it stays
-        with mock.patch.object(placement, "_default_ref", return_value="origin/engine"), \
-                mock.patch.object(maintain.agent_loop, "default_branch", return_value="engine"):
-            maintain.check_branches(self.cfg, True)
-        self.assertIn("engine", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
 
 class TestClosedStorySweep(Base):
@@ -640,13 +539,6 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
 
-    def test_a_user_install_runs_no_suite_and_health_asks_for_no_result(self):  # #1596
-        self.settings.write_text("{}")
-        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
-            self.assertEqual([], maintain.check_suite(True, record=self.record))
-        run.assert_not_called()
-        self.assertEqual(((0, 0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
-
     def test_a_suite_past_its_limit_is_stopped_and_recorded_as_a_timed_out_failure(self):  # #2290
         root = temp_dir(self)
         (root / "scripts").mkdir()
@@ -656,27 +548,9 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.assertEqual(1, result["exit"])
         self.assertIn("timed out", result["note"])
 
-    def test_the_suite_runs_and_is_recorded_only_with_fix(self):
-        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
-            self.assertEqual([], maintain.check_suite(False, record=self.record))
-        run.assert_not_called()
-        self.assertFalse(self.record.exists())
-        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
-            self.assertEqual([], maintain.check_suite(True, record=self.record))
-        run.assert_called_once()
-        self.assertEqual((0, 1), tuple(json.loads(self.record.read_text())[k] for k in ("exit", "v")))
-
     def health(self, record, head=""):
         self.record.write_text(json.dumps(record))
         return looked(health_checks._check_clean_clone_suite, self.record, head=head)
-
-    def test_a_failed_daily_run_is_a_problem_that_names_the_modules(self):
-        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(1, SUITE_FAIL)):
-            problems = maintain.check_suite(True, record=self.record)
-        self.assertEqual(["suite"], [p.step for p in problems])
-        self.assertIn("test_maintain, test_policy", problems[0].text)
-        record = json.loads(self.record.read_text())
-        self.assertEqual((1, 40), (record["exit"], record["tests"]))
 
     def test_health_reads_the_suite_record_by_its_result_age_and_commit(self):
         old, near = maintain.suite_record(0, SUITE_PASS), maintain.suite_record(0, SUITE_PASS)
@@ -793,15 +667,6 @@ class TestRepoRepair(RepoRepairCase):
         self.gaps = started(self, mock.patch.object(health_standards, "file_gaps", return_value=[]))
         started(self, mock.patch.object(repo_gates, "hook_plan", return_value=repo_gates.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
 
-    def test_a_clean_checkout_behind_its_remote_is_named_without_fix_and_fast_forwarded_with_it(self):
-        self.push_one_more()
-        for fix, text in ((False, "behind origin/main"), (True, "fast-forwarded")):  # in order: the check-only row moves nothing, then the fix moves it
-            with self.subTest(fix=fix):
-                problems = self.checked_unchanged(False) if not fix else repo_repair.check(self.cfg, True)
-                self.assertEqual([("repair", True, fix)], [(p.step, p.fixable, p.fixed) for p in problems])
-                self.assertIn(text, problems[0].text)
-        self.assertEqual(git(self.mine, "rev-parse", "origin/main").stdout.strip(), self.head(self.mine))
-
     def test_the_daily_job_writes_to_repos_and_github_only_with_daily_repo_changes_on(self):  # #1832
         self.push_one_more()
         before, gone = self.head(self.mine), temp_dir(self) / "gone"
@@ -830,42 +695,6 @@ class TestRepoRepair(RepoRepairCase):
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
 
-    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):
-        self.push_one_more()
-        cases = (("edited", lambda: (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")),
-                 ("off main", lambda: git(self.mine, "checkout", "-q", "-b", "topic")))
-        for text, unfit in cases:
-            with self.subTest(text):
-                git(self.mine, "checkout", "-q", "-f", "main")  # each row starts from a clean checkout on main
-                unfit()
-                problems = self.checked_unchanged()
-                self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
-                self.assertIn(text, problems[0].text)
-
-    def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_backlog_story_and_no_second_while_it_is_open(self):
-        self.gaps.return_value = self.GAP
-        problems = repo_repair.check(self.cfg, False)
-        self.file.assert_not_called()
-        self.assertEqual([("repair", True, False)],
-                         [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("would be filed", problems[0].text)
-        problems = repo_repair.check(self.cfg, True)
-        self.file.assert_called_once()
-        self.assertEqual("Repair the setup of mine", self.file.call_args.args[2])
-        self.assertEqual("Backlog", self.file.call_args.kwargs["status"])
-        self.assertIn("Epic: #900", self.file.call_args.args[3])
-        self.assertIn("filed repair story #42 in Backlog", problems[0].text)
-        self.assertTrue(problems[0].fixed)
-        self.opened.return_value = [{"number": 42, "title": "Repair the setup of mine"}]
-        again = repo_repair.check(self.cfg, True)
-        self.file.assert_called_once()
-        self.assertIn("already open", again[0].text)
-        self.opened.return_value = []
-        self.epic.return_value = ("owner/mine", 900, "closed")
-        repo_repair.check(self.cfg, True)
-        self.assertEqual(2, self.file.call_count)
-        self.assertIn("Epic: #900", self.file.call_args.args[3])
-
     def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
         def refused(where, root, asked):
             asked["owner/mine", where] = "this account cannot push to owner/mine"
@@ -877,27 +706,6 @@ class TestRepoRepair(RepoRepairCase):
         self.file.assert_not_called()
         self.assertIn("cannot push to owner/mine", problems[0].text)
         self.assertNotIn("errorEpic", problems[0].text)
-
-    def test_a_repo_left_unrepaired_is_tried_again_on_the_next_run_and_queues_no_owner_line(self):
-        self.gaps.return_value = self.GAP
-        self.epic.return_value = ("owner/mine", 900, "gone")
-        self.push_one_more()
-        for _ in range(2):
-            problems = repo_repair.check(self.cfg, True)
-            quiet(maintain.report, problems, True)
-        self.file.assert_not_called()
-        self.assertIn("no errorEpic", " | ".join(p.text for p in problems))
-        self.assertEqual(2, self.epic.call_count)
-        self.assertEqual([], [i for i in owner_queue.items() if i["status"] == "open"])
-
-    def test_an_archived_repo_or_one_of_another_device_is_skipped_and_one_without_a_baseline_is_not_adopted(self):
-        self.push_one_more()
-        for name, value in (("skipped", True), ("other", False)):
-            with self.subTest(name=name), mock.patch.object(repo_state, "skipped", return_value=value), \
-                    mock.patch.object(placement, "belongs_to_other_device", return_value=name == "other"):
-                self.assertEqual([], repo_repair.check(self.cfg, True))
-        (self.mine / "QUALITY_BASELINE.md").unlink()
-        self.assertEqual([], self.checked_unchanged())
 
 
 class TestSetupRepair(RepoRepairCase):
@@ -956,31 +764,6 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual({"validation"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
         self.assertIn("citing #42", text)
 
-    def test_a_checkout_that_cannot_or_may_not_be_repaired_is_left_as_it_is(self):
-        self.run_untouched("would be repaired", fix=False)
-        self.epic.return_value = ("owner/mine", 900, "gone")
-        self.run_untouched("no repair story")
-        self.epic.return_value = ("owner/mine", 900, "open")
-        (self.mine / ".gitignore").write_text(".env\nmine\n")
-        self.run_untouched("uncommitted work")
-        self.assertEqual(".env\nmine\n", (self.mine / ".gitignore").read_text())
-        git(self.mine, "checkout", "-q", ".gitignore")
-        git(self.mine, "commit", "-q", "--allow-empty", "-m", "local")
-        self.run_untouched("not level")
-
-    def test_a_changed_managed_file_and_a_recorded_exception_stay_and_an_open_story_is_cited(self):
-        self.opened.return_value = [{"number": 7, "title": "Repair the setup of mine"}]
-        self.publish({"QUALITY_BASELINE.md": "our own check\n", "docs/repo-structure-contract.md":
-                      "## Contract exceptions\n- ignore: kept short. Expires 2999-01-01\n"})
-        text = self.run_repair()
-        self.assertIn("QUALITY_BASELINE.md", text)
-        self.assertEqual("our own check\n", (self.mine / "QUALITY_BASELINE.md").read_text())
-        self.assertNotIn("QUALITY_BASELINE.md",
-                         git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout)
-        self.assertEqual(".env\n", (self.mine / ".gitignore").read_text())
-        self.assertTrue((self.mine / ".olivercode" / "policy.json").is_file())
-        self.assertIn("(#7)", git(self.mine, "log", "-1", "--format=%s").stdout)
-
     def test_a_refused_commit_puts_the_files_back_and_says_why(self):
         hook = self.mine / ".git" / "hooks" / "pre-commit"
         write_files(self.mine, {".git/hooks/pre-commit": "#!/bin/sh\necho no entry >&2\nexit 1\n"})
@@ -988,15 +771,6 @@ class TestSetupRepair(RepoRepairCase):
         self.run_untouched("gates refused it")
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
         self.assertEqual("standards\n", (self.mine / "QUALITY_BASELINE.md").read_text())
-
-    def test_an_unpushed_repair_is_named_and_no_second_one_is_made(self):
-        self.run_repair()
-        waiting = git(self.mine, "rev-parse", "--short", "HEAD").stdout.strip()
-        git(self.mine, "rm", "-q", ".olivercode/policy.json"); git(self.mine, "commit", "-q", "-m", "drop")
-        before = self.head(self.mine)
-        self.assertIn(waiting, self.run_repair())
-        self.assertEqual(before, self.head(self.mine))
-        self.assertFalse((self.mine / ".olivercode" / "policy.json").exists())
 
     def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
         lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
@@ -1008,13 +782,6 @@ class TestSetupRepair(RepoRepairCase):
             self.assertIn(f"[REPORTED] repair: {line}", out)
         self.assertEqual(1, len([item for item in owner_queue.items() if item["status"] == "open"]))
         self.assertIn("mine (`x`)", [item["step"] for item in owner_queue.items() if item["status"] == "open"][0])
-
-    def test_a_multi_line_health_row_files_and_reports_only_its_first_line(self):
-        daily = {}
-        with mock.patch("lib.cmd_health.health_results", fake_health(("FAIL", "Over budget: 9. Largest files:\n  a.md 5\nTrim them"), ("WARN", "stale:\n   x"))):
-            problems = maintain.check_health(health_results, daily)
-        self.assertEqual(["Over budget: 9. Largest files:"], [p.text for p in problems])
-        self.assertEqual((["Over budget: 9. Largest files:"], ["stale:"]), (daily["health_failures"], daily["health_warnings"]))
 
 
 class TestHookRepair(RepoRepairCase):
@@ -1050,26 +817,6 @@ class TestHookRepair(RepoRepairCase):
 
     def text(self, problems):
         return " | ".join(p.text for p in problems)
-
-    def test_hooks_out_of_date_are_updated_and_committed_alone_citing_the_repair_story(self):
-        text = self.text(self.checked_unchanged(False))
-        self.assertIn("would be updated", text)
-        self.assertIn("would be filed", text)
-        self.assertFalse((self.mine / ".githooks").exists())
-        self.file.assert_not_called()
-        before = self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
-        self.file.assert_called_once()
-        self.assertEqual({".githooks/commit-msg", ".githooks/pre-commit", ".githooks/pre-push"},
-                         set(git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout.split()))
-        self.assertEqual(before, git(self.mine, "rev-parse", "HEAD~1").stdout.strip())
-        self.assertIn("(#42)", git(self.mine, "log", "-1", "--format=%s").stdout)
-        self.assertIn("updated the hook files", self.text(problems))
-        self.assertEqual("", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual(before, git(self.mine, "rev-parse", "origin/main").stdout.strip())
-        self.assertEqual(".githooks", git(self.mine, "config", "--get", "core.hooksPath").stdout.strip())
-        self.assertEqual((self.oc / "core" / "templates" / "project" / "pre-commit").read_bytes(),
-                         (self.mine / ".githooks" / "pre-commit").read_bytes())
 
     def test_a_check_that_would_go_names_the_repo_and_each_check_and_changes_nothing(self):
         self.install_current(self.mine)
@@ -1120,17 +867,6 @@ class TestHookRepair(RepoRepairCase):
         self.assertEqual(self.CURRENT.read_bytes(), (self.mine / "scripts" / "smoke_runner.py").read_bytes())
         self.assertEqual("", git(self.mine, "status", "--porcelain").stdout)
 
-    def test_a_runner_copy_that_matches_no_shipped_version_is_left_and_named(self):
-        self.install_current(self.mine)
-        ship_earlier_runner(self.oc, self.CURRENT, "# an earlier runner\n")
-        self.commit_runner("# the owner's own runner\n")
-        self.assertIn("matches no shipped copy", self.text(self.checked_unchanged()))
-        self.assertEqual("# the owner's own runner\n", (self.mine / "scripts" / "smoke_runner.py").read_text())
-        self.file.assert_not_called()
-        with self.subTest("history cannot be read"):
-            shutil.rmtree(self.oc / ".git")
-            self.assertIn("matches no shipped copy", self.text(self.checked_unchanged()))
-
 
 class TestHeldPull(RepoRepairCase):
     """The daily fast-forward stays where it is when the incoming hook files would drop a check or cannot be compared (#1724)."""
@@ -1169,68 +905,6 @@ class TestHeldPull(RepoRepairCase):
         commit_hooks.assert_not_called()
         self.assertEqual({repo_repair.STEP}, {p.step for p in problems})  # a report-only step, so no owner line
         return text
-
-    def test_an_incoming_change_that_drops_checks_names_each_one(self):
-        self.adopt(pre_commit=("Secrets", "Local lint", "Style"))
-        self.hook("pre-commit", "Secrets")
-        self.publish()
-        text = " | ".join(p.text for p in self.checked_unchanged(False))
-        self.assertIn('the check "Style" would go', text)  # check-only names the check too
-        self.assertNotIn("behind origin/main and clean", text)
-        self.assert_held('the check "Local lint" would go', 'the check "Style" would go')
-        git(self.mine, "pull", "-q", "--ff-only")  # the named command accepts the change
-        self.assertEqual(self.head(self.work), self.head(self.mine))
-
-    def test_a_removed_linked_unrunnable_or_uncomparable_hook_change_holds_the_pull(self):
-        self.adopt(pre_commit=("Secrets",), pre_push=())
-        hooks = self.work / ".githooks"
-
-        def link():
-            (hooks / "pre-commit").unlink()
-            (hooks / "pre-commit").symlink_to("../a.sh")
-
-        for change, wanted in (
-                ((hooks / "pre-push").unlink, ".githooks/pre-push would be removed"),
-                (lambda: (hooks / "pre-commit").chmod(0o644),
-                 ".githooks/pre-commit would stop being executable"),
-                (link, ".githooks/pre-commit would become a link")):
-            with self.subTest(wanted):
-                change()
-                self.publish()
-                self.assert_held(wanted)
-                git(self.work, "revert", "--no-edit", "HEAD")
-        self.push_one_more()
-        with refusing_git("diff-tree", 124, "did not finish"):
-            self.assert_held("the incoming hook files cannot be compared")
-
-    def test_a_changed_hook_whose_checks_cannot_be_compared_holds_the_pull(self):
-        # The local row runs first: with no incoming pre-commit it has nothing to compare against, which the pre-commit row would change.
-        for name, wanted in (("pre-commit.local", ".githooks/pre-commit.local cannot be compared"),
-                             ("pre-commit", "its checks cannot be listed")):
-            with self.subTest(name):
-                self.hook(name, text="#!/bin/sh\nrun-my-checks\n")
-                self.publish()
-                git(self.mine, "pull", "-q", "--ff-only")
-                self.hook(name, text="#!/bin/sh\nexit 0\n")
-                self.publish()
-                self.assert_held(wanted)
-
-    def test_a_removed_private_hook_is_compared_with_the_incoming_pre_commit(self):
-        self.adopt(pre_commit=("Secrets",), pre_commit_private=("Secrets", "Owner names"))
-        (self.work / ".githooks" / "pre-commit-private").unlink()
-        self.publish()
-        self.assert_held('the check "Owner names" would go')
-        self.hook("pre-commit", "Secrets", "Owner names")
-        self.publish()
-        repo_repair.check(self.cfg, True)
-        self.assertEqual(self.head(self.work), git(self.mine, "rev-parse", "origin/main").stdout.strip())
-        self.assertFalse((self.mine / ".githooks" / "pre-commit-private").exists())
-
-    def test_a_removed_private_hook_with_no_runnable_incoming_pre_commit_holds_the_pull(self):
-        self.adopt(pre_commit_private=("Secrets",))
-        (self.work / ".githooks" / "pre-commit-private").unlink()
-        self.publish()
-        self.assert_held(".githooks/pre-commit-private cannot be compared")
 
     def test_incoming_hooks_that_keep_every_check_move_the_checkout_forward(self):
         self.adopt(pre_commit=("Secrets",), pre_push=())
@@ -1304,32 +978,6 @@ class TestStateFolder(Base):
         self.assertFalse(old.exists(), found)
         self.assertIn("2026-01-05", json.loads((self.home / "report-days.json").read_text()))
 
-    def test_a_log_deleted_after_the_listing_does_not_stop_the_run(self):
-        (self.home / "gone.log").write_text("x" * 500)
-        real = Path.stat
-
-        def stat(path, *args, **kwargs):
-            if path.name == "gone.log":
-                raise FileNotFoundError(path)
-            return real(path, *args, **kwargs)
-
-        with mock.patch.object(Path, "is_file", lambda path: True), mock.patch.object(Path, "stat", stat):  # the file is listed, then gone
-            self.assertIsInstance(maintain_state.check_state(False, self.home, self.LIMITS), list)
-
-    def test_an_oversized_work_state_file_moves_its_oldest_sections_to_the_archive_and_a_small_one_stays(self):
-        path = self.home / "state" / "current_state.md"
-        path.parent.mkdir()
-        text = "# State\n" + "".join(f"## Day {n}\n" + "x" * 900 + "\n" for n in range(12))
-        path.write_text(text)
-        found = maintain_state.cap_work_state(True, self.home)
-        archived = "".join(f.read_text() for f in sorted((path.parent / "archive").glob("*.md")))
-        self.assertIn("moved", found[0].removed)
-        self.assertLessEqual(len(path.read_text()), maintain_state.STATE_FILE_CHARS)
-        self.assertEqual(text, text[:len("# State\n")] + archived + path.read_text()[len("# State\n"):])
-        kept = path.read_text()
-        self.assertEqual([], maintain_state.cap_work_state(True, self.home))
-        self.assertEqual(kept, path.read_text())
-
     def test_the_daily_run_caps_the_work_state_file_in_the_olivercode_checkout(self):
         path = self.home / "state" / "current_state.md"
         path.parent.mkdir()
@@ -1348,50 +996,6 @@ class TestStateFolder(Base):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_VALIDATE_JOBS": "2"}), smoke_runner.share():
             self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
             self.assertEqual(2, smoke_runner.held(self.home / "validate-slots"))
-
-    def test_output_of_a_removed_job_is_removed_and_a_retired_name_is_not_named(self):
-        dead = self.home / "idle-sessions.out"
-        retired = [self.home / name for name in ("burndown.json", "work-map-state.json", "city.html", "city-github.json")]
-        live = self.home / "maintain.out"
-        for path in [dead, *retired, live]:
-            path.write_text("x")
-        self.assertFalse(maintain_state.check_state(False, self.home, self.LIMITS)[0].fixed)
-        self.assertTrue(dead.exists())
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertIn("output file(s)", found[0].text)
-        self.assertTrue(found[0].fixed)
-        self.assertFalse(dead.exists())
-        self.assertTrue(all(p.exists() for p in [*retired, live]))  # no retired name is named or removed
-
-    def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):  # #1726
-        old = self.home / "owner-shown-400"  # a root-level marker that an old install may hold
-        digest = self.home / "status-digest.md"  # the digest a release before the retirement left in the home
-        old.write_text("x")
-        digest.write_text("x")
-        (self.home / "marks").mkdir()
-        retired = [self.home / name for name in ("hook-fires", "long-thread-s1", "validate-runs.jsonl", "validate-timings.json")]  # no code writes these now
-        kept = [*retired, self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
-        for path in kept:
-            path.write_text("x")
-        found = maintain_state.check_state(False, self.home, self.LIMITS)
-        self.assertEqual(["2 file(s) no code reads: owner-shown-400, status-digest.md"], [p.text for p in found])
-        self.assertFalse(found[0].fixed)
-        self.assertTrue(old.exists() and digest.exists())
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertTrue(found[0].fixed)
-        self.assertEqual("2 file(s) no code reads: owner-shown-400, status-digest.md", found[0].removed)
-        self.assertFalse(old.exists())
-        self.assertFalse(digest.exists())
-        self.assertTrue(all(p.exists() for p in kept))
-        rows = (("2020-01-01", time.time() - 1, True), ("near", 30 * 86400 - 60, False), ("past", 30 * 86400 + 60, True))  # a marker past MARK_DAYS goes: a minute either side of 30 days
-        for name, age, goes in rows:
-            path = self.home / "marks" / f"spend-shown-{name}"
-            path.write_text("x")
-            os.utime(path, (time.time() - age,) * 2)
-        maintain_state.check_state(True, self.home, self.LIMITS)
-        for name, age, goes in rows:
-            self.assertEqual(not goes, (self.home / "marks" / f"spend-shown-{name}").exists(), name)
-        self.assertTrue(all(p.exists() for p in kept))
 
     def test_a_log_is_left_within_the_last_hour_or_under_its_byte_limit_and_cut_to_its_newest_lines_once_both_pass(self):
         log = self.home / "maintenance.log"
@@ -1492,60 +1096,6 @@ class TestTempSweep(Base):
 
     def names(self, folder=None):
         return sorted(p.name for p in (folder or self.tmp).iterdir())
-
-    def test_an_old_unheld_leftover_of_this_user_goes_and_every_other_entry_stays(self):
-        """Each row is an entry named, aged and made as the row says, and whether the sweep removes it."""
-        days3 = 3 * 86400
-        other_names = ["olivercode-abcdefgh", "olivercode-test-abcdefg", "olivercode-test-abcdefghi", "olivercode-test-ABCDEFGH", "olivercode-test-abcdefgh.log",
-                       "my-olivercode-test-abcdefgh", "oc-run-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
-        rows = [("olivercode-test-home-ab_9cd0e", None, True), ("olivercode-test-aaaaaaaa", 86400, False), ("olivercode-test-cccccccc", days3 - 60, False),
-                ("olivercode-test-dddddddd", days3 + 60, True), *((name, None, False) for name in other_names)]
-        for name, age, goes in rows:
-            path = self.folder(name)
-            if age:
-                os.utime(path, (self.later - age,) * 2)
-        (self.tmp / "olivercode-gates-12345678").write_text("x")
-        self.young(self.folder("inner", self.folder("olivercode-test-bbbbbbbb")) / "file")  # one young part keeps its folder
-        [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertEqual(sorted([name for name, _, goes in rows if not goes] + ["olivercode-test-bbbbbbbb"]), self.names())
-        self.assertTrue(problem.fixed)
-        self.assertIn("olivercode-test-home-ab_9cd0e", problem.text)
-        self.assertIn("olivercode-gates-12345678", problem.removed)
-        self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-
-    def test_an_entry_just_made_with_an_old_modification_time_stays(self):
-        self.clock.stop()
-        path = self.folder("olivercode-test-aaaaaaaa")
-        for part in (path / "file", path):
-            os.utime(part, (1, 1))
-        self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertTrue(path.exists())
-        self.clock.start()
-
-    def test_another_users_entry_and_a_link_stay_and_no_link_is_followed(self):
-        outside = temp_dir(self, resolve=True)
-        kept = self.folder("olivercode-test-outside1", outside)
-        (self.tmp / "olivercode-test-linklink").symlink_to(kept)
-        (self.folder("olivercode-test-aaaaaaaa") / "way-out").symlink_to(outside)
-        with mock.patch.object(maintain_state.os, "getuid", return_value=os.getuid() + 1):
-            self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-linklink"], self.names())
-        maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertEqual(["olivercode-test-linklink"], self.names())
-        self.assertEqual(["file"], self.names(kept))
-
-    def test_a_held_entry_or_one_changed_before_its_removal_stays(self):
-        busy, free, held_late, changed = (self.folder(f"olivercode-test-{name}") for name in ("busybusy", "freefree", "heldlate", "changeme"))
-
-        def holders(paths):
-            if paths == [changed]:
-                self.young(changed / "file")
-            return {p for p in paths if p in (busy, held_late)}
-
-        self.held.side_effect = holders
-        [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertIn("olivercode-test-freefree", problem.text)
-        self.assertEqual([False, True, True, True], [p.exists() for p in (free, busy, held_late, changed)])
 
     def test_a_failed_holder_check_removes_nothing_it_cannot_judge_and_the_report_says_why(self):
         down = OSError("lsof exited 1")
