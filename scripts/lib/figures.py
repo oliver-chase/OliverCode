@@ -1,5 +1,4 @@
-"""The one renderer of the run log's figures: time, tokens, dollars, speed, stops and each window's split. The daily report, the heads down report, the landing and watch lines and
-the slowdown checks all word a figure here, so it reads the same everywhere. No model call.
+"""The one renderer of the run log's figures: time, tokens, dollars, speed, stops and each window's split. The daily report, the heads down report and the landing and watch lines all word a figure here, so it reads the same everywhere. No model call.
 """
 
 from __future__ import annotations

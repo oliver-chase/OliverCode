@@ -67,11 +67,10 @@ def audit_trigger_note(data: dict) -> str:
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
-    """(marker, item) for each open owner-queue story or slowdown no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode
-    chat (#1532, #1695)."""
+    """(marker, item) for each open owner-queue story no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode chat (#1532)."""
     if not owner_typed(data):
         return []
-    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story") or item.get("slowdown"))
+    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     return new[:STOPS_PER_PROMPT]
 
@@ -86,15 +85,11 @@ def story_title(item: dict) -> str:
 
 
 def stop_note(data: dict) -> str:
-    """One line per newly handed-back story or slowdown, each marked shown, or ''."""
+    """One line per newly handed-back story, each marked shown, or ''."""
     found = [(marker, item, story_title(item) if item.get("story") else "") for marker, item in handed_back(data)]
     lines = []
     for marker, item, title in found:  # marked after every title read, so a hook cut off during a read marks nothing
         if not first_shown(marker):
-            continue
-        if item.get("slowdown"):
-            lines.append("Tell the user the figures and the proposed fix of this confirmed "
-                         f"slowdown: {figures.text(item.get('step'), 700)}")
             continue
         reason = str(item.get("step") or "").removeprefix(f"Story #{item['story']} waits on you: ")
         named = f'"{figures.text(title)}"' if title else "(title not read)"
@@ -135,11 +130,11 @@ def spend_line(data: dict) -> str:
 
 
 def digest(data: dict) -> str:
-    """What waits on the owner and what is slipping, for the day's first typed prompt, or ''."""
+    """What waits on the owner, for the day's first typed prompt, or ''."""
     shown = saved_state.path(f"marks/digest-shown-{date.today()}")
     if shown.exists() or not owner_typed(data):
         return ""
-    from lib import slowdowns, usage_sessions
+    from lib import usage_sessions
     rows, since = cmd_status.kept_rows(), time.time() - 86400
     recent = [(repo, r) for repo, r in cmd_status.tag_repos(rows)
               if figures.epoch(r.get("at")) >= since]
@@ -147,9 +142,7 @@ def digest(data: dict) -> str:
     yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
     state = saved_state.read(shown.with_name("spend-day.json"))  # read on before spend_line
     state, partial = usage_sessions.day_spend(state, yesterday, SPEND_SECONDS)
-    waiting = [i for i in owner_queue.open_items() if not i.get("slowdown")]  # oldest first
-    slow = [line for line, one in slowdowns.confirmed(slowdowns.figure_series(rows))
-            if one["what"].endswith(" minutes")]
+    waiting = owner_queue.open_items()  # oldest first
     lines = []
     if waiting:
         oldest, kinds = waiting[0], Counter(map(cmd_owner.kind, waiting)).most_common(3)
@@ -159,14 +152,13 @@ def digest(data: dict) -> str:
                  f"#{oldest['id']}, is {age} days old, recommendation: "
                  f"{figures.text(oldest.get('recommend') or 'none', 200)}"]
     lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
-    if waiting or slow:
+    if waiting:
         stops = Counter(figures.stop_kind(str(r.get("reason", "")), str(r.get("code", "")))
                         for _, r in figures.usage_stops(recent))
         lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
-        lines += ["Slower than usual: " + " ".join(slow)] if slow else []
     total = figures.dollar_words(sum(state["sessions"].values()))
     lines.append(f"Spend since yesterday: {total}{' (partial)' if partial else ''} at API prices.")
-    text = ("\n" if waiting or slow else " ").join(lines)
+    text = ("\n" if waiting else " ").join(lines)
     return f"Tell the owner this daily digest. {text}" if first_shown(mark_path(shown.name)) else ""
 
 

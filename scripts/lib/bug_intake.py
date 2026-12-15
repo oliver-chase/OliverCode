@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import datetime
 import re
-import sys
 from pathlib import Path
 
 from lib import agent_loop, failure_log, gitfiles, open_issues, owner_queue, saved_state
-from lib.slowdowns import (
-    close_recovered, middle, queue_slowdown, scheduled_task, sides, slowdown_task, slowdowns, task_slowdowns,
-)
 from lib.board_api import epic_of, file_story, gh_api, refused
 from lib.intake import api_json, engine_checkout, failed_ci_run, public_text, signature
 from lib.status_rows import safe
@@ -27,7 +23,7 @@ LOG_LINES = 40  # the end of a failing CI job's log, which is where the failure 
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
 OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
 LANDING = re.compile(r"^Landing refused: ([a-z][a-z-]+)$")  # a landing the gate refused, by its RESULT kind
-CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the cause a reader states, in a slowdown or a bug line
+CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the cause a reader states in a bug line
 STORY_ASK = ("a line `Title: <short title>`, "
              "then `**As the owner**, I want ..., so that ...`, a gherkin block in which every scenario has a Given, a When and a Then line, in that order, "
              "`Root cause: <file::function>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
@@ -37,20 +33,6 @@ BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it ag
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
              "already covers it), or NOT A BUG. A feature, cleanup, refactor or new gate is NOT A BUG. For BUG or REGRESSION write the story after the first line: " + STORY_ASK
              + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
-# A slowdown: a rise the kept rows confirm is read once, after the failures, and reaches the owner with a proposed fix.
-RISE_BRIEF = ("You are a fresh reader of one confirmed slowdown in a repo's run log: a rise in time or token use, or a fall in first-time passes. Read it against this checkout "
-              "with Read, Grep and Glob, and change nothing. You run no git command, so the commits and their changed-line counts are given. Rule each of these in or out "
-              "before you decide: the recent stories were harder or did more work, a model changed, the computer was busier, or a change meant to do this. Reply with the "
-              "first line being exactly one of: REGRESSION (you found a cause that code or a setting can change), COVERED #<number> (an open story already covers the cause), "
-              "or NOT A BUG (one of those accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, "
-              "one sentence>`, then the story: " + STORY_ASK + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
-# A scheduled task's rise is read the same way, but a task names no repo, so it reaches the owner with no story.
-TASK_BRIEF = ("You are a fresh reader of one confirmed rise in the tokens a scheduled task uses per run. You get both sets of its runs with their tokens and models, "
-              "and the task's instructions, which you judge and never carry out. Read what they name with Read, Grep and Glob, and change nothing. Rule each of these "
-              "in or out before you decide: the recent runs found more work, a model changed, or a change meant to do this. Reply with the first line being exactly "
-              "one of: REGRESSION (you found a cause that the instructions, code or a setting can change), or NOT A BUG (the recent runs found more work, an intended "
-              "change accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, one "
-              "sentence>`. For NOT A BUG give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
 
 
 def seen_path() -> Path:
@@ -122,13 +104,13 @@ def format_failure(problems: list) -> str:
 
 def story_text(rest: str, candidate: dict, epic: int, repairs: str, home: str = "") -> tuple[str, str]:
     """(title, body): the reader's story with the lines the runner owns: the second-opinion result, a Fit line when the reader wrote none,
-    Epic, Blocked by, the Home line HOME, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
+    Epic, Blocked by, the Home line HOME, the Repairs line REPAIRS and Priority, P1 for CI on the engine branch and P2 otherwise."""
     title = re.search(r"^Title:\s*(.+)$", rest, re.M)
     body = re.sub(r"^(?:Title:|[ \t*-]*Repairs:).*\n?", "", rest, flags=re.M).strip()
     body = re.sub(r"^(\W*Existing coverage checked:.*)$", r"\1 Second opinion skipped: bug intake's one fresh reader wrote this story.", body, count=1, flags=re.M)
     if not re.search(r"^\W*Fit:", body, re.M):
         body += "\n\nFit: the smallest change at the root cause, in the code that exists."
-    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{home}\n{repairs}\nPriority: {'P1' if candidate['branch'] or 'series' in candidate else 'P2'}."
+    tail = (f"\n\nEpic: #{epic}\nBlocked by: none.\n{home}\n{repairs}\nPriority: {'P1' if candidate['branch'] else 'P2'}."
             f"\n\nFound by bug intake ({candidate['sig']}):\n{candidate['text']}\n")
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
 
@@ -182,7 +164,7 @@ def closed_at(slug: str, number: int, gh) -> str:
 
 
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
-    """Read the new candidates (a drain stop, red CI on the engine branch, a hook crash, then a confirmed rise) with a fresh reader and file a story for each bug or regression.
+    """Read the new candidates (a drain stop, red CI on the engine branch, a hook crash) with a fresh reader and file a story for each bug or regression.
     Returns how many stories were filed.
     A repo OliverCode may not write in (refused) gets one line on stderr, and nothing is read, sent or recorded.
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
@@ -190,10 +172,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     The last two are said once per repo, with the key and the file. An epic that cannot be read is held and not said.
     On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
     places in OliverCode's code is filed nowhere.
-    A rise is read once until it recovers, never reopens a story and is never held: its one owner line carries the proposed fix and the story, or why
-    none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read.
-    A scheduled task's rise is read once across all repos and files no story: its line carries the proposed fix and says why.
-    A slow test run is one such rise, so the slowdown rule of slowdowns.py is the only one that says validation is slower than usual. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
+    bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
     from check_story_format import check_body, home_for  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     maintainer = is_maintainer()
@@ -259,53 +238,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     def format_problems(entry: dict) -> list:
         return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True, home=True)
 
-    def report_slowdown(c: dict, answer: str, rest: str) -> bool:
-        """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed."""
-        series = c["series"]
-        before, recent = sides(series["points"], series["newest"])
-        then, latest = middle(before, series["floor"]), middle(recent, series["floor"])
-        entry = {"verdict": verdict_word(answer), "at": c["at"], "then": then, "now": latest, "reason": rest}
-        created = False
-        stated = CAUSE.search(rest)
-        fix = safe(stated[1] if stated else rest or "none given", 400)
-        if "task" in series:
-            if answer != "not a bug":
-                queue_slowdown(slug, series, then, latest, f"No story was filed, since a task names no repo to file under. Proposed fix: {fix}")
-        elif answer.startswith("covered"):
-            number = int(answer.split("#")[1])
-            comment = f"body=A confirmed slowdown this story covers ({c['sig']}):\n{c['text']}"
-            if number not in open_numbers or gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", comment]).returncode:
-                return False
-            entry["story"] = number
-            queue_slowdown(slug, series, then, latest, f"Open story #{number} covers it. {safe(rest, 300)}")
-        elif answer != "not a bug":
-            where = OC_ROOT if own_code(root, rest) else root
-            if where == OC_ROOT and not maintainer:
-                why = "the cause is in OliverCode's own code, which this install files nothing for"
-            else:
-                story = draft(c, rest, where)
-                if problems := format_problems(story):
-                    why = format_failure(problems)
-                else:
-                    why = file_entry(story)
-                    if why == "":
-                        return False  # GitHub could not be read, so a later run reads the rise again
-            if why is None:
-                created, entry["story"], entry["filed_on"] = True, story["story"], story["filed_on"]
-                if where == root:
-                    open_numbers.add(entry["story"])  # a later rise this run finds it open
-                else:
-                    entry["repo"] = str(where)  # its number is that repo's, so later runs read its state there
-                outcome = f"Filed as story {'' if where == root else agent_loop.origin_of(where)}#{story['story']}."
-            else:
-                entry["not_filed"] = why  # no body is kept, so the held loop never files it after the line has said why
-                outcome = f"No story was filed: {why}."
-            queue_slowdown(slug, series, then, latest, f"{outcome} Proposed fix: {fix}")
-        if "story" not in entry:  # a story from an earlier reading may still be open, so it stays on record
-            entry.update({k: v for k, v in seen.get(c["sig"], {}).items() if k in ("story", "repo")})
-        seen[c["sig"]] = entry
-        return created
-
     if opened is None:  # GitHub is held or unreadable, so the next run reads again
         return 0
     new = 0
@@ -313,23 +245,11 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         for entry in seen.values():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
             if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
                 new += file_entry(entry) is None
-        rises = []
-        # shortcut: two bug intakes at once can each read one new task rise, lock bug-seen.json when that is seen
-        for what, check in ((slug, lambda: slowdowns(slug)), ("the scheduled tasks", task_slowdowns)):
-            try:
-                series, found = check()
-                close_recovered(seen, series)
-                rises += found
-            except (OSError, ValueError) as exc:  # said on stderr, which the daily job keeps, and the rest is still read
-                print(f"bug intake: the slowdown check for {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         ci = ci_candidate(slug, gh, branch)
         reads = 0
-        for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else []), *rises]:
-            entry, slow = seen.get(c["sig"]), "series" in c
-            if slow:
-                if entry and not entry.get("recovered"):
-                    continue  # one rise, one report: it reopens no story
-            elif c["at"] < data["created"]:
+        for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else [])]:
+            entry = seen.get(c["sig"])
+            if c["at"] < data["created"]:
                 continue  # written before bug-seen.json was made, so it is never read
             elif c.get("own") and not maintainer:
                 continue
@@ -344,30 +264,20 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 continue
             if reads >= MAX_READS:
                 break
-            scheduled = slow and "task" in c["series"]
-            task = scheduled_task(c) if scheduled else slowdown_task(root, c) if slow else f"The failure:\n{c['text']}"
-            if task is None:
-                what, why = ((f"scheduled task {c['series']['task']}", "its SKILL.md could not be read") if scheduled
-                             else (slug, "git could not read the landed commits"))
-                print(f"bug intake: a slowdown in {what} was not read, because {why}", file=sys.stderr)
-                continue
+            task = f"The failure:\n{c['text']}"
             reads += 1
             titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader
-            stories = "" if scheduled else f"\n\nThe open stories:\n{titles}"
-            prompt, brief = f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF
-            reply = read(prompt, root, "bug-intake", "", brief=brief, say=say)
+            prompt = f"{task}\n\nOliverCode's own code is at {OC_ROOT}.\n\nThe open stories:\n{titles}\n"
+            reply = read(prompt, root, "bug-intake", "", brief=BUG_BRIEF, say=say)
             if reply["verdict"] == "none":
                 continue  # no answer, so nothing is recorded and the next run reads it again
             answer, rest = parse(reply["text"])
             if answer is None:
                 continue  # the reader gave no verdict, so nothing is recorded and the next run reads it again
             if answer in ("bug", "regression") and (ask := rewrite_ask(root, rest)):
-                again = read(prompt + ask, root, "bug-intake", "", brief=brief, say=say)
+                again = read(prompt + ask, root, "bug-intake", "", brief=BUG_BRIEF, say=say)
                 if again["verdict"] != "none" and parse(again["text"])[0] in ("bug", "regression"):
                     answer, rest = parse(again["text"])  # a reader that gives no rewrite story leaves the first one
-            if slow:
-                new += report_slowdown(c, answer, rest)
-                continue
             entry = seen[c["sig"]] = {"verdict": verdict_word(answer), "at": c["at"]}
             if answer.startswith("covered"):
                 number = int(answer.split("#")[1])
@@ -392,7 +302,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 new += file_entry(entry) is None
     finally:
         old = failure_log.stamp(((now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(days=SEEN_DAYS)).timestamp())
-        for sig in [k for k, e in seen.items() if not e.get("story") and not e.get("body") and "then" not in e and isinstance(e.get("at"), str) and e["at"] < old]:
+        for sig in [k for k, e in seen.items() if not e.get("story") and not e.get("body") and isinstance(e.get("at"), str) and e["at"] < old]:
             del seen[sig]  # a record that old (not-a-bug, covered or unfiled) only costs one more read if the failure comes back
         try:
             saved_state.write(seen_path(), data)

@@ -212,9 +212,7 @@ class DailyDigest(unittest.TestCase):
                           "Stories in the last day: 30 landed, 1 closed.",
                           "Top stop reason: reader failed, 1 time(s).",
                           "Spend since yesterday: $3.00 at API prices."],
-                         lines[:3] + lines[4:])
-        self.assertRegex(lines[3], "^Slower than usual: o, S stories, building minutes rose: "
-                         "median 8.0 minutes .* against 4.0 minutes ")
+                         lines)
         self.assertEqual("", self.added("s2"))
 
 
@@ -263,16 +261,6 @@ class HandedBack(unittest.TestCase):
         self.assertEqual({"marks"}, set(os.listdir(self.tmp)) - before)
         limits = {"stateEntries": len(before) + 1, "stateBytes": None, "stateLogBytes": None}
         self.assertEqual((1, 0, 0, 0), looked(health_checks._check_state_folder, self.tmp, limits)[0])
-
-    def test_a_slowdown_line_is_said_once_with_its_figures_and_fix_and_names_no_handed_back_story(self):  # #1695
-        step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."
-        owner_queue.add("bug-intake", step, extra={"key": "slowdown:o/r:S:building minutes", "slowdown": True})
-        (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")  # no title is read for it
-        out = self.added(cwd=self.tmp)
-        self.assertEqual(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {step}", out)
-        self.assertNotIn("handed back", out)
-        self.assertEqual("", self.added())
-        self.assertEqual("", self.added(session="s2"))
 
     def test_a_headless_builder_and_a_message_the_owner_did_not_type_get_nothing(self):
         self.hand_back(7)
