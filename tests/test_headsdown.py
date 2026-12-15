@@ -195,6 +195,7 @@ class TestHeadsDownReport(HeadsDownCase):
         text = path.read_text()
         self.assertIn("### o/a", text)
         self.assertIn("### o/b", text)
+        self.assertIn("### Total", text)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual(("", []), session.run_report())
         shown, told = session.run_report()
@@ -493,6 +494,7 @@ class TestHeadsDownCap(HeadsDownCase):
                          (record["spent"], record["cap"], record["cap_reached"], record["why"]))
         text = cmd_status.report_path().read_text()  # the report lists each cap and when it was set
         self.assertRegex(text, r"The spending cap was \$50\.00 from .+, then \$100\.00 from .+\.")
+        self.assertNotIn("### Total", text)  # one repo: its block already holds the Total's figures
 
     def test_a_cap_below_the_spend_or_with_no_run_is_refused_and_names_the_spend(self):
         self.assertEqual(1, quiet(cmd_headsdown.cap_change, 10.0, FakeDrains())[0])  # no run

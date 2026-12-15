@@ -419,7 +419,10 @@ def speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, 
     splits = window_split([(first, last) for _, first, last, _ in periods], record["repos"], log, record)
     lines += [f"Each split's dollars are {PRICE_NOTE}: chats are estimated from their transcripts, and the other parts are the costs the CLI reported. "
               "Time adds up each session's own working time, so sessions side by side each count."]
-    for heading, slugs in [*((r["slug"], [r["slug"]]) for r in record["repos"]), ("Total", list(mine))]:
+    headings = [(r["slug"], [r["slug"]]) for r in record["repos"]]
+    if len(record["repos"]) > 1:  # a one-repo run's Total would repeat its repo's block
+        headings.append(("Total", list(mine)))
+    for heading, slugs in headings:
         lines += ["", f"### {heading}"]
         for (name, first, last, why), split in zip(periods, splits):
             parts = split["total"] if heading == "Total" else split["repos"][heading]
