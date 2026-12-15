@@ -1,18 +1,21 @@
-"""Tests for _fleet.py: the fleet root, the scan-root argument and the shared skill walk."""
+"""Tests for _fleet.py: the fleet root, the scan-root argument, the shared skill walk, the tracked-file listing,
+the test-file naming rules, the validation command and the description word count."""
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _fleet  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from lib import agent_loop  # noqa: E402
+
 
 class ScanRoot(unittest.TestCase):
-    def test_first_non_flag_argument_is_the_root(self):
-        self.assertEqual(_fleet.scan_root(["--blocking", "somewhere", "other"]), Path("somewhere"))
-
     def test_no_path_argument_returns_the_default(self):
         self.assertEqual(_fleet.scan_root(["--weight"]), _fleet.FLEET_ROOT)
         self.assertEqual(_fleet.scan_root([], Path("fallback")), Path("fallback"))
@@ -60,18 +63,36 @@ class Tracked(unittest.TestCase):
             self.assertTrue(_fleet.is_test(rel), rel)
         self.assertFalse(_fleet.is_test("scripts/latest.py"))
 
+    def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def same():  # _fleet's copy and the loop's own
+                self.assertEqual(" ".join(agent_loop.validation_command(root) or []) or None, _fleet.validation_command(root))
+
+            same()
+            self.assertIsNone(_fleet.validation_command(root))
+            (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
+            self.assertEqual("npm run check", _fleet.validation_command(root))
+            same()
+            (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
+            self.assertEqual("npm run verify", _fleet.validation_command(root))
+            same()
+            (root / "scripts").mkdir()
+            (root / "scripts" / "validate.sh").write_text("true\n")
+            same()
+
 
 class FleetRoot(unittest.TestCase):
     def test_the_environment_variable_points_the_fleet_elsewhere(self):
-        self.assertEqual(_fleet.fleet_root({_fleet.ROOT_ENV: "/tmp/elsewhere"}), Path("/tmp/elsewhere"))
+        with mock.patch.dict(os.environ, {_fleet.ROOT_ENV: "/tmp/elsewhere"}):
+            self.assertEqual(_fleet.fleet_root(), Path("/tmp/elsewhere"))
 
 
 class DescriptionWords(unittest.TestCase):
-    def test_quoted_and_folded_descriptions_count_the_same(self):
+    def test_quoted_folded_and_missing_descriptions_count_their_words(self):
         quoted = "---\nname: x\ndescription: \"One two three.\"\n---\n"
         folded = "---\nname: x\ndescription: >\n  One two three.\n---\n"
         self.assertEqual(_fleet.description_words(folded), 3)
         self.assertEqual(_fleet.description_words(quoted), 3)
-
-    def test_no_description_is_zero(self):
         self.assertEqual(_fleet.description_words("---\nname: x\n---\n"), 0)

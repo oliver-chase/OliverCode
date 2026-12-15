@@ -9,6 +9,13 @@ lead, one at a time, and only while this prints `mutations: yes`. Tests: python3
 
 import os
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts', 'lib'))
+
+try:
+    from local_config import audit_reader_limit
+except ImportError:
+    def audit_reader_limit():
+        return 1
 
 MAX_READERS = 12
 
@@ -28,6 +35,7 @@ def main():
     if readers == 0:
         print(f"wait: load {load:.0f} on {cores} cores. Start nothing heavy and ask again in five minutes.")
         return 2
+    readers = min(readers, audit_reader_limit())
     print(f"readers: {readers}\nmutations: {'yes' if mutations else 'no'}")
     return 0
 

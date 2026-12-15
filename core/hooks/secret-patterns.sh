@@ -21,7 +21,7 @@ SECRET_PATTERNS=(
   'AIza[0-9A-Za-z_-]{35}'                      # Google API key
   'npm_[0-9A-Za-z]{36}'                        # npm access token
   '-----BEGIN [A-Z ]*PRIVATE KEY-----'         # Private keys (RSA/EC/DSA/OPENSSH/PKCS8) — matches "BEGIN <TYPE> PRIVATE KEY"
-  '(TOKEN|SECRET|KEY|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH|CREDENTIAL|token|secret|key|password|passwd|api_?key|access_?key|auth|credential|[Pp]assword|[Tt]oken|[Ss]ecret|[Aa]pi[Kk]ey|[Aa]ccess[Kk]ey|[Cc]redential)["'\'':= ]+[A-Za-z0-9!@#$%^&*_+/=~-]{20,}'  # Secret-named var assigned a 20+ char value; symbols count, code punctuation such as . ( ) [ ] does not (a bare hex-blob pattern false-positives on every git SHA/lockfile hash)
+  '(TOKEN|SECRET|KEY|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH|CREDENTIAL|key|passwd|api_?key|access_?key|auth|[Pp]assword|[Tt]oken|[Ss]ecret|[Aa]pi[Kk]ey|[Aa]ccess[Kk]ey|[Cc]redential)["'\'':= ]+[A-Za-z0-9!@#$%^&*_+/=~-]{20,}'  # Secret-named var assigned a 20+ char value; symbols count, code punctuation such as . ( ) [ ] does not (a bare hex-blob pattern false-positives on every git SHA/lockfile hash)
 )
 
 # secret_filter PATTERN: reads `grep -n` hits on stdin and prints those that hold a real secret.
@@ -36,9 +36,11 @@ secret_not_slug() {
   while IFS= read -r m; do
     v=$(printf '%s' "$m" | sed -E "s/^[A-Za-z_]+[\"' :=]+//")
     # A UUID (8-4-4-4-12 hex) and a value after a password name are credentials, never slugs.
-    case "$pattern" in '(TOKEN|SECRET'*)
+    # Only the generic secret-named rule, which stays the last array entry, drops slugs.
+    if [ "$pattern" = "${SECRET_PATTERNS[${#SECRET_PATTERNS[@]}-1]}" ]; then
       [[ "$v" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || [[ "$m" =~ ^[Pp][Aa][Ss][Ss] ]] ||
-        { [[ "$v" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] && continue; } ;; esac
+        { [[ "$v" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] && continue; }
+    fi
     printf '%s\n' "$m"
   done
 }

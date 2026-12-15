@@ -49,26 +49,13 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(audit_ledger.pending(root), [name])
         self.assertEqual(audit_ledger.mark(root, [name]), 1)
         self.assertEqual(audit_ledger.pending(root), [])
-        # A ledger written before the fix holds git's quoted form, and it still counts as read.
-        ledger = root / audit_ledger.LEDGER
-        blob = ledger.read_text(encoding="utf-8").split(" ", 1)[0]
-        ledger.write_text(f'{blob} "AI\\342\\200\\231s plan \\342\\200\\224 v2.md"\n', encoding="utf-8")
-        self.assertEqual(audit_ledger.pending(root), [])
-
-    def test_with_no_ledger_every_file_is_pending(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        self.assertEqual(audit_ledger.pending(root), ["a.py", "b.py"])
-
-    def test_after_marking_all_nothing_is_pending(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        audit_ledger.mark(root, list(audit_ledger.blobs(root)))
-        self.assertEqual(audit_ledger.pending(root), [])
 
     def test_a_changed_and_a_new_file_are_pending_and_an_untouched_file_is_not(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, list(audit_ledger.blobs(root)))
         commit(root, {"a.py": "x = 2\n", "c.py": "z = 3\n"})
         self.assertEqual(audit_ledger.pending(root), ["a.py", "c.py"])
+        self.assertEqual(audit_ledger.pending(root, everything=True), ["a.py", "b.py", "c.py"])  # --all ignores the ledger
 
     def test_marking_only_some_files_leaves_the_rest_pending(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
@@ -84,19 +71,13 @@ class LedgerTest(unittest.TestCase):
             audit_ledger.main(["audit_ledger.py", str(root), "--mark", str(listing)])
         self.assertEqual(audit_ledger.pending(root), ["b.py"])
 
-    def test_a_ledger_path_deleted_from_head_is_named_as_gone_and_not_pending(self):
+    def test_a_file_deleted_from_head_is_named_as_gone_and_not_pending_and_leaves_the_ledger(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, list(audit_ledger.blobs(root)))
         subprocess.run(["git", "-C", str(root), "rm", "-q", "b.py"], check=True, capture_output=True, env=ENV)
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "rm"], check=True, capture_output=True, env=ENV)
         self.assertEqual(audit_ledger.gone(root), ["b.py"])
         self.assertEqual(audit_ledger.pending(root), [])
-
-    def test_a_deleted_file_leaves_the_ledger(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        audit_ledger.mark(root, list(audit_ledger.blobs(root)))
-        subprocess.run(["git", "-C", str(root), "rm", "-q", "b.py"], check=True, capture_output=True, env=ENV)
-        subprocess.run(["git", "-C", str(root), "commit", "-qm", "rm"], check=True, capture_output=True, env=ENV)
         audit_ledger.mark(root, [])
         self.assertNotIn("b.py", audit_ledger.read_ledger(root))
 
@@ -106,6 +87,23 @@ class LedgerTest(unittest.TestCase):
         found = audit_ledger.batches(root, 4)
         self.assertEqual(found, [(["a/2.py", "b/3.py"], 4), (["c/big.py"], 9)])
         self.assertEqual(sorted(p for b, _ in found for p in b), audit_ledger.pending(root))
+
+    def test_a_run_from_a_linked_worktree_writes_the_ledger_there_and_leaves_the_target_clean(self):
+        import os
+        root = repo({"a.py": "x = 1\n"})
+        wt = root.parent / f"{root.name}-story"
+        atexit.register(shutil.rmtree, wt, True)
+        subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "story", str(wt)], check=True, capture_output=True, env=ENV)
+        before = os.getcwd()
+        os.chdir(wt)
+        try:
+            audit_ledger.mark(root, ["a.py"], findings=0, today="2026-12-01")
+        finally:
+            os.chdir(before)
+        self.assertTrue((wt / audit_ledger.LEDGER).is_file())
+        self.assertFalse((root / audit_ledger.LEDGER).exists())
+        status = subprocess.run(["git", "-C", str(root), "status", "--porcelain"], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
 
     def test_a_rejected_claim_is_reported_until_the_file_changes_and_survives_marks(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})

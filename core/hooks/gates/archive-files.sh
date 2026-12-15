@@ -6,9 +6,9 @@ ARCHIVE_VIOLATIONS=""
 if [ -n "$STAGED_FILES" ]; then
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    if printf '%s' "$file" | grep -qE '\.(bak|tmp|swp|swo)$|~$'; then
-      ARCHIVE_VIOLATIONS="${ARCHIVE_VIOLATIONS}${file}"$'\n'
-    fi
+    case "$file" in
+      *.bak|*.tmp|*.swp|*.swo|*~) ARCHIVE_VIOLATIONS="${ARCHIVE_VIOLATIONS}${file}"$'\n' ;;
+    esac
   done <<< "$STAGED_FILES"
 fi
 
@@ -17,5 +17,6 @@ if [ -n "$ARCHIVE_VIOLATIONS" ]; then
   echo "  BLOCKED: $(printf '%s' "$ARCHIVE_VIOLATIONS" | tr '\n' ' ')archive or temporary file(s) cannot be committed."
   exit 1
 fi
+
 
 echo "  Gate {{N}} passed."

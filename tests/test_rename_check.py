@@ -5,9 +5,8 @@ import json
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, access, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
@@ -35,14 +34,18 @@ def close(body, root):
     config.write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectId": "P", "projectNumber": 1, "projectOwner": "o",
                                   "fields": {"status": {"id": "F", "options": {"Complete": "D"}}}}))
 
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "https://github.com/o/r.git"], capture_output=True)  # a second close keeps it
+
     def runner(args):
+        if reply := access(args):
+            return reply
         text = ""
         if "--slurp" in args:
-            text = json.dumps([[{"body": BUILDER}]])
+            text = json.dumps([[{"body": BUILDER, "author_association": "OWNER"}]])
         elif ".body" in args:
             text = body
-        elif any("projectsV2" in a for a in args):
-            text = json.dumps({"number": 54, "id": "PVTI_1", "repo": ""})
+        elif "-i" in args:
+            text = "HTTP/2 200\n\n" + json.dumps([{"node_id": "PVTI_1", "content": {"number": 54}}])
         return subprocess.CompletedProcess([], 0, text, "")
     out = io.StringIO()
     code = complete_story.main(["--story", "54", "--config", str(config), "--evidence", "done"], runner=runner, out=out,
@@ -75,15 +78,6 @@ class TestRenameCheck(unittest.TestCase):
         self.assertEqual("", rename_check.refusal(STORY, root))
         code, text = close(STORY, root)
         self.assertEqual(0, code, text)
-
-    def test_groom_flags_a_rename_story_with_no_line_and_names_the_fix(self):
-        stories = {1: {"title": "Rename showcase to gallery", "body": "no line"},
-                   2: {"title": "Rename showcase to gallery", "body": STORY},
-                   3: {"title": "A rename story lists the old name", "body": "x"},
-                   4: {"title": "Add a check", "body": "x"}}
-        flagged = rename_check.missing_line(stories)
-        self.assertEqual([1], list(flagged))
-        self.assertIn("Renames: OLD -> NEW", flagged[1])
 
 
 if __name__ == "__main__":

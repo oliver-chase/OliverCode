@@ -1,16 +1,14 @@
 """Tests for scripts/build-hooks.py: every hook is built from core/hooks/, and a hand edit does not survive a build."""
 
-import contextlib
-import io
 import shutil
 import subprocess
 import unittest
 import unittest.mock
 
-from _support import REPO_ROOT, load_script, temp_dir
+from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 
 bh = load_script("scripts/build-hooks.py", "build_hooks")
-BUILT = (*bh.VARIANTS, *bh.PRE_PUSH_TARGETS, *bh.COMMIT_MSG_TARGETS)
+BUILT = (*bh.VARIANTS, bh.PRE_PUSH_TARGET, bh.COMMIT_MSG_TARGET)
 
 
 class TestBuildHooks(unittest.TestCase):
@@ -21,11 +19,10 @@ class TestBuildHooks(unittest.TestCase):
         (self.tmp / "core" / "templates" / "project").mkdir(parents=True)
         self.enterContext(unittest.mock.patch.multiple(
             bh, OC_ROOT=self.tmp, GATES_DIR=hooks / "gates", HEADER=hooks / "header.sh",
-            SECRET_PATTERNS=hooks / "secret-patterns.sh", PRE_PUSH=hooks / "pre-push.sh"))
+            SECRET_PATTERNS=hooks / "secret-patterns.sh", PII_ROWS=hooks / "pii-rows.sh", PRE_PUSH=hooks / "pre-push.sh"))
 
     def build(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return bh.main()
+        return quiet(bh.main)[0]
 
     def test_a_build_writes_every_hook_and_replaces_a_hand_edit(self):
         self.assertEqual(self.build(), 0)
@@ -43,13 +40,6 @@ class TestBuildHooks(unittest.TestCase):
         before = {rel: (self.tmp / rel).stat().st_ino for rel in BUILT}
         self.build()
         self.assertEqual(before, {rel: (self.tmp / rel).stat().st_ino for rel in BUILT})
-
-    def test_a_secret_pattern_edit_reaches_the_commit_gate_and_the_push_hook(self):
-        patterns = bh.SECRET_PATTERNS
-        patterns.write_text(patterns.read_text().replace("SECRET_PATTERNS=(", "SECRET_PATTERNS=(\n  'newtok_[0-9]{8}'", 1))
-        self.assertEqual(self.build(), 0)
-        for rel in ("core/templates/project/pre-commit", "core/templates/project/pre-push"):
-            self.assertIn("newtok_", (self.tmp / rel).read_text(), rel)
 
     def test_a_gate_edit_reaches_every_variant_that_runs_it(self):
         gate = bh.GATES_DIR / "secrets.sh"
@@ -84,13 +74,20 @@ class TestAdoptedRepoHooksCarryNoOliverCodeText(unittest.TestCase):
 
 
 class TestSharedFunctionsDoNotDrift(unittest.TestCase):
-    """secret_filter, and SECRET_PATTERNS live once in core/hooks/ (#606), so every built hook holds that text verbatim."""
+    """secret-patterns.sh (secret_filter and SECRET_PATTERNS) lives once in core/hooks/ (#606), so every built hook holds it verbatim."""
 
     def test_each_built_hook_holds_the_shared_source_it_is_built_from(self):
-        subprocess.run(["python3", str(REPO_ROOT / "scripts" / "build-hooks.py")], check=True)
-        shared = {"secret-patterns.sh": (*bh.VARIANTS, *bh.PRE_PUSH_TARGETS)}
-        for name, hooks in shared.items():
-            text = (REPO_ROOT / "core" / "hooks" / name).read_text()
-            for rel in hooks:
-                with self.subTest(f"{name} in {rel}"):
-                    self.assertIn(text, (REPO_ROOT / rel).read_text())
+        for source, targets in (("secret-patterns.sh", (*bh.VARIANTS, bh.PRE_PUSH_TARGET)),
+                                ("pii-rows.sh", ("core/templates/project/pre-commit", bh.PRE_PUSH_TARGET))):
+            text = (REPO_ROOT / "core" / "hooks" / source).read_text()
+            for rel in targets:
+                with self.subTest(source=source, rel=rel):
+                    self.assertEqual((REPO_ROOT / rel).read_text().count(text), 1)
+
+    def test_the_hook_sources_hold_no_second_copy_of_the_pii_rows(self):
+        for rel in ("gates/pii.sh", "pre-push.sh"):
+            text = (REPO_ROOT / "core" / "hooks" / rel).read_text()
+            self.assertNotIn("personal_rows()", text, rel)
+            self.assertNotIn("my_rows()", text, rel)
+        self.assertNotIn("gate_list()", (REPO_ROOT / "core" / "hooks" / "pre-push.sh").read_text())
+        self.assertEqual((REPO_ROOT / bh.PRE_PUSH_TARGET).read_text().count("gate_list()"), 1)

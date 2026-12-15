@@ -1,61 +1,59 @@
-"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json and exits 0 always.
+"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json. It exits 0 whatever the count, and 1 on bad usage or outside a git repository.
 
-The ceiling is one number, the measured size the owner last accepted, and it warns and never blocks. Raising it is a hand edit of that number.
-Tests, the ceiling file and the generated changelog are free. Standard library only.
+The ceiling is one number, the measured size the owner last accepted. It warns, never blocks,
+and changes only by hand, so two landings never conflict on it.
+Test files, the ceiling file and the generated changelog are free.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
+from lib import failure_log, gitfiles
+
 LIMITS_FILE = "docs/LIMITS.json"
-
-
-def git(root: Path, *args: str) -> str:
-    try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def tracked_lines(root: Path, ref: str) -> dict[str, int]:
-    """Path to line count of every text file at ref. Tests, the limits file and the generated changelog are free: they are the evidence or the daily output, not the weight."""
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
+USAGE = "Usage: olivercode limits check [--root DIR]"
+def line_totals(root: Path) -> tuple[int, int]:
+    """The text lines at HEAD outside test files, then the test lines: the count limits check prints and promote's size gate measures (#2472).
+    The limits file and the generated changelog are left out: they are not the weight."""
     counts: dict[str, int] = {}
-    for row in git(root, "grep", "-I", "-c", "", ref).splitlines():
-        path, _, n = row[len(ref) + 1:].rpartition(":")
-        if n.isdigit() and not path.startswith("tests/") and path not in (LIMITS_FILE, "CHANGELOG.md"):
+    for row in gitfiles.out(root, "grep", "-I", "-c", "", "HEAD", timeout=120).splitlines():
+        path, _, n = row[len("HEAD:"):].rpartition(":")
+        if n.isdigit() and path not in (LIMITS_FILE, "CHANGELOG.md"):
             counts[path] = int(n)
-    return counts
+    tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
+    return sum(counts.values()) - tests, tests
 
 
-def ceiling(root: Path) -> int | None:
-    """The number in docs/LIMITS.json, or None when the file is missing or unreadable."""
-    try:
-        data = json.loads((root / LIMITS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data["limit"] if isinstance(data, dict) and isinstance(data.get("limit"), int) else None
+def read_limits(root: Path) -> dict:
+    """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
+    return failure_log.read_json(root / LIMITS_FILE)
 
 
 def check(root: Path) -> list[str]:
-    """The lines to print: the count against the ceiling, with a warning when it is over. Nothing here fails a commit or a land."""
-    total, cap = sum(tracked_lines(root, "HEAD").values()), ceiling(root)
+    """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total. Nothing here fails a commit or a land."""
+    (total, tests), cap = line_totals(root), read_limits(root).get("limit")
+    cap = cap if isinstance(cap, int) else None  # the ceiling: None when the file is missing or has no number
+    test_line = f"Test files hold {tests} lines, which are not in that count."
     if cap is None:
-        return [f"The repo holds {total} tracked lines and {LIMITS_FILE} has no readable ceiling."]
+        return [f"The repo holds {total} tracked lines and {LIMITS_FILE} has no readable ceiling.", test_line]
     line = f"The repo holds {total} tracked lines against a ceiling of {cap}."
     if total > cap:
         line += f" It is {total - cap} over. This is a warning and blocks nothing: raise the number in {LIMITS_FILE} once the growth is accepted."
-    return [line]
+    return [line, test_line]
 
 
-def inbound(root: Path, path: str) -> list[str]:
-    """Every tracked line outside the file itself that links or names it, as file:line."""
-    needles = {path, Path(path).name}
-    hits = []
-    for row in git(root, "grep", "-I", "-n", "-F", "-e", path, "-e", Path(path).name).splitlines():
-        file, _, rest = row.partition(":")
-        if file != path and not file.startswith("docs/AUDITED") and any(n in rest for n in needles):
-            hits.append(f"{file}:{rest.split(':', 1)[0]}")
-    return hits
+def command_limits(argv: list[str]) -> int:
+    if argv[:1] != ["check"] or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--root"):
+        print(USAGE)
+        return 1
+    top = subprocess.run(["git", "-C", argv[2] if len(argv) == 3 else ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode != 0:
+        print("limits runs inside a git repository.")
+        return 1
+    print("\n".join(check(Path(top.stdout.strip()))))
+    return 0

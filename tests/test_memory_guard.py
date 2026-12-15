@@ -1,4 +1,4 @@
-"""The memory guard warns on a write to memory that names no skill, check or story, and never blocks."""
+"""The memory guard refuses a write that puts a rule into memory, and lets any other memory write through."""
 
 import contextlib
 import io
@@ -29,16 +29,13 @@ class TestMemoryGuard(unittest.TestCase):
     def test_auto_memory_is_never_written(self):
         self.assertIn("never written", guard.reason(write(AUTO, "The owner prefers short replies.")))
 
-    def test_the_refusal_is_one_line_under_200_characters_and_names_its_doc(self):
-        why = guard.reason(write(MEM, "Always run the tests first."))
-        self.assertLessEqual(len(why), 200)
-        self.assertIn("docs/", why)
-
-    def test_an_owner_fact_in_local_memory_passes(self):
-        self.assertEqual("", guard.reason(write(MEM, "The owner lives in Boston and reads on a phone.")))
-
-    def test_a_write_elsewhere_is_ignored(self):
-        self.assertEqual("", guard.reason(write("/repo/docs/notes.md", "Always do X.")))
+    def test_a_memory_write_that_is_no_rule_passes(self):
+        for path, content in (
+            (MEM, "The owner lives in Boston and reads on a phone."),  # an owner fact in local memory
+            ("/repo/docs/notes.md", "Always do X."),  # a write outside memory
+        ):
+            with self.subTest(path=path):
+                self.assertEqual("", guard.reason(write(path, content)))
 
     def test_a_memory_index_pointer_line_passes(self):
         pointer = write("/repo/.claude-optimization/memory/MEMORY.md", "- [User](USER.md) - owner preferences")
@@ -53,11 +50,18 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertNotEqual("", guard.reason(multi))
 
     def test_a_shell_redirect_or_tee_into_memory_is_refused_and_quoted_text_is_not(self):
-        for cmd in (f"echo 'Always X' >> {MEM}", f"echo hi | tee -a {AUTO}", "echo hi > ~/.claude/projects/p/memory/a.md"):
+        for cmd in (f"echo 'Always X' >> {MEM}", f"echo hi | tee -a {AUTO}", "echo hi > ~/.claude/projects/p/memory/a.md",
+                    f"for x in 1; do echo hi | tee -a {AUTO}; done", f"{{ echo 'Always X'; }} >> {MEM}"):
             self.assertNotEqual("", guard.reason({"tool_input": {"command": cmd}}), cmd)
         self.assertEqual("", guard.reason({"tool_input": {"command": f"cat {MEM}"}}))
         self.assertEqual("", guard.reason({"tool_input": {"command": f"echo 'Always X >> {MEM}' | cat"}}))
         self.assertEqual("", guard.reason({"tool_input": {"command": f"echo 'Always X' # > {MEM}"}}))
+
+    def test_a_deletion_is_exempt_and_a_write_after_cd_is_resolved(self):
+        for cmd in (f"rm {AUTO}", f"sed -i '/never/d' {MEM}", f"rm {MEM}"):
+            self.assertEqual("", guard.reason({"tool_input": {"command": cmd}}), cmd)
+        self.assertNotEqual("", guard.reason({"tool_input": {"command": "cd .claude-optimization/memory && echo 'never x' >> MEMORY.md"}}))
+        self.assertNotEqual("", guard.reason({"tool_input": {"command": f"sed -i 's/a/never/' {MEM}"}}))
 
     def test_it_refuses_through_the_one_hook(self):
         out = io.StringIO()
@@ -66,14 +70,6 @@ class TestMemoryGuard(unittest.TestCase):
         decision = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual("deny", decision["permissionDecision"])
         self.assertIn("rule into memory", decision["permissionDecisionReason"])
-
-    def test_an_error_fails_open_with_one_stderr_line(self):
-        err = io.StringIO()
-        with mock.patch.object(sys, "stdin", io.StringIO("{not json")), contextlib.redirect_stderr(err), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(0, guard.main())
-        self.assertEqual("", out.getvalue())
-        self.assertEqual(1, len(err.getvalue().splitlines()))
 
 
 if __name__ == "__main__":

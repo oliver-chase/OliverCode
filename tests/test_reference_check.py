@@ -2,6 +2,7 @@
 
 A `$OC/...` path names a file in this repo, so a broken one must fail too.
 """
+import json
 import unittest
 
 from _support import load_script, scratch_repo, temp_dir
@@ -26,11 +27,10 @@ class TestOcPaths(RepoCase):
         (self.repo / "CLAUDE.md").write_text(text)
         return check_references(self.repo)[1]
 
-    def test_a_broken_oc_path_fails(self):
-        self.assertEqual(1, len(self.check(f"Read {BT}$OC/docs/MISSING.md{BT} first.\n")))
-
-    def test_a_real_oc_path_passes(self):
-        self.assertEqual([], self.check(f"Read {BT}$OC/docs/REAL.md{BT} first.\n"))
+    def test_an_oc_path_fails_only_when_no_file_in_this_repo_has_it(self):
+        for path, broken in (("MISSING.md", 1), ("REAL.md", 0)):
+            with self.subTest(path=path):
+                self.assertEqual(broken, len(self.check(f"Read {BT}$OC/docs/{path}{BT} first.\n")))
 
     def test_a_skills_test_fixture_path_is_not_a_claim_about_this_repo(self):
         test = self.repo / "skills" / "audit" / "scripts" / "test_audit.py"
@@ -48,14 +48,8 @@ class TestOcPaths(RepoCase):
         self.assertEqual([], self.check(f"Set {BT}$HOME/docs/anything.md{BT} yourself.\n"))
 
 
-class TestWhatCounts(unittest.TestCase):
+class TestWhatCounts(RepoCase):
     """Which tokens are references, which files are read, and which paths are exempt."""
-
-    def setUp(self):
-        self.repo = temp_dir(self, "reference-check-")
-        scratch_repo(self.repo)
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "REAL.md").write_text("# Real\n")
 
     def write(self, rel, text):
         path = self.repo / rel
@@ -66,7 +60,7 @@ class TestWhatCounts(unittest.TestCase):
         self.write("docs/GUIDE.md", f"See {BT}docs/REAL.md{BT} and {BT}scripts/gone.sh{BT}.\n")
         checked, failures = check_references(self.repo)
         self.assertEqual(2, checked)
-        self.assertEqual([f"  [BROKEN REF] docs/GUIDE.md -> {BT}scripts/gone.sh{BT} (not found on disk)"], failures)
+        self.assertEqual([f"  [BROKEN REF] docs/GUIDE.md:1 -> {BT}scripts/gone.sh{BT} (not found on disk)"], failures)
 
     def test_tokens_outside_the_tracked_roots_are_not_references(self):
         self.write("docs/GUIDE.md", f"Run {BT}npm test{BT} on {BT}lib/missing.ts{BT} and {BT}README.md{BT}.\n")
@@ -108,6 +102,32 @@ class TestWhatCounts(unittest.TestCase):
         self.assertEqual(1, len(check_references(self.repo)[1]))
 
 
+class TestJsonConfigs(RepoCase):
+    """A JSON config's paths and skill names are references, reported with the line that names them."""
+
+    def test_a_config_naming_a_missing_file_or_skill_fails_with_its_line(self):
+        (self.repo / "skills" / "real").mkdir(parents=True)
+        (self.repo / "skills" / "real" / "SKILL.md").write_text("# Real\n")
+        (self.repo / "shop-config.json").write_text(
+            '{\n  "file": "docs/REAL.md",\n  "gone": "docs/MISSING.md",\n  "skill": "real",\n  "skills": ["ghost"]\n}\n'
+        )
+        checked, failures = check_references(self.repo)
+        self.assertEqual(4, checked)
+        self.assertEqual(
+            [
+                f"  [BROKEN REF] shop-config.json:3 -> {BT}docs/MISSING.md{BT} (not found on disk)",
+                f"  [BROKEN REF] shop-config.json:5 -> {BT}ghost{BT} (no skills/ghost/SKILL.md)",
+            ],
+            failures,
+        )
+
+    def test_a_downstream_target_and_unparseable_json_are_not_references(self):
+        (self.repo / "manifest.json").write_text(json.dumps({"files": [{"source": "docs/REAL.md", "target": "docs/gone.md"}]}))
+        self.assertEqual((1, []), check_references(self.repo))
+        (self.repo / "broken.json").write_text('{ "gone": "docs/MISSING.md"')
+        self.assertEqual((1, []), check_references(self.repo))
+
+
 class TestMarkdownLinks(RepoCase):
     def links(self, text):
         (self.repo / "CLAUDE.md").write_text(text)
@@ -119,11 +139,10 @@ class TestMarkdownLinks(RepoCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("docs/GONE.md", failures[0])  # an anchored link is checked by its file part
 
-    def test_links_into_the_local_runtime_layer_pass_and_archived_docs_are_skipped(self):
-        (self.repo / "docs" / "archive").mkdir()
-        (self.repo / "docs" / "archive" / "OLD.md").write_text("[dead](NOPE.md)\n")
-        checked, failures = self.links("[local](runtime/control-plane/README.md)\n")
-        self.assertEqual((checked, failures), (1, []))
+    def test_gitignored_docs_are_skipped(self):
+        (self.repo / ".gitignore").write_text("docs/local.md\n")
+        (self.repo / "docs" / "local.md").write_text("[dead](NOPE.md)\n")  # an ignored file is never tracked, so never read
+        self.assertEqual(self.links("[ok](docs/REAL.md)\n"), (1, []))
 
     def test_report_exits_zero_when_clean_and_one_when_a_link_is_broken(self):
         self.links("[ok](docs/REAL.md)\n")

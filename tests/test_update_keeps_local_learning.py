@@ -7,23 +7,36 @@ import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git_env, quiet, temp_dir
+from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_fleet, cmd_install  # noqa: E402
-
-ENV = {**git_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+from lib import cmd_install, update_state  # noqa: E402
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], env=ENV, check=True,
-                          capture_output=True, text=True).stdout.strip()
+    return support_git(cwd, *args).stdout.strip()
 
 
 def write(root, rel, text):
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
     (root / rel).write_text(text)
+
+
+def run_update(clone, install=None):
+    """Run `olivercode update` on clone: git runs for real, `install(clone)` runs in-process when given, and every other command is a no-op.
+    Returns (exit code, output, commands run)."""
+    ran, real_run = [], subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if argv[0] == "git":
+            return real_run(argv, **kwargs)
+        ran.append(argv[-1])
+        if install and argv[-1] == "install":
+            install(clone)
+        return mock.Mock(returncode=0)
+    with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
+        code, out = quiet(update_state.command_update, clone)
+    return code, out, ran
 
 
 class Checkout(unittest.TestCase):
@@ -32,20 +45,20 @@ class Checkout(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
         self.origin, self.seed, self.clone = base / "origin.git", base / "seed", base / "checkout"
-        git(base, "init", "--bare", "-q", "-b", "main", str(self.origin))
-        git(base, "init", "-q", "-b", "main", str(self.seed))
+        scratch_repo(self.origin, bare=True, branch="main")
+        scratch_repo(self.seed, branch="main")
         write(self.seed, "skills/shipped/SKILL.md", "shipped v1")
         git(self.seed, "add", "-A")
         git(self.seed, "commit", "-q", "-m", "seed (#661)")
         git(self.seed, "remote", "add", "origin", str(self.origin))
         git(self.seed, "push", "-q", "-u", "origin", "main")
         git(base, "clone", "-q", str(self.origin), str(self.clone))
+        scratch_repo(self.clone)  # the identity the tests commit with
         self.home, self.ohome = temp_dir(self, resolve=True), temp_dir(self, resolve=True)
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.ohome)}),
                       mock.patch("lib.repo_gates.hook_templates"),
                       mock.patch("lib.repo_gates.has_gates", return_value=False)):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
 
     def release(self, rel, text):
         """Push a new shipped commit to origin, as a release does."""
@@ -58,18 +71,7 @@ class Checkout(unittest.TestCase):
         return quiet(cmd_install.command_install, self.clone)
 
     def update(self):
-        """Run `olivercode update` on the clone: git runs for real, install runs in-process, sync-hooks is a no-op."""
-        calls, real_run = [], subprocess.run
-
-        def fake_run(argv, **kwargs):
-            if argv[0] == "git":
-                return real_run(argv, **kwargs)
-            calls.append(argv[-1])
-            if argv[-1] == "install":
-                cmd_install.command_install(self.clone)
-            return mock.Mock(returncode=0)
-        with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-            code, out = quiet(cmd_fleet.command_update, self.clone)
+        code, out, calls = run_update(self.clone, cmd_install.command_install)
         return code, calls, out
 
 
@@ -80,7 +82,7 @@ class ScenarioOneKeepsLocalOverrides(Checkout):
 
         code, calls, _ = self.update()
 
-        self.assertEqual((code, calls), (0, ["install", "sync-hooks", "conform"]))
+        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]))
         self.assertEqual((self.clone / "skills" / "shipped" / "SKILL.md").read_text(), "shipped v2")
         link = self.home / ".claude" / "skills" / "shipped"
         self.assertEqual(link.resolve(), (self.ohome / "skills" / "shipped").resolve())
@@ -125,21 +127,22 @@ class ScenarioTwoRefusesADirtyOrDivergedCheckout(Checkout):
         (self.clone / ".git" / "rebase-merge").mkdir()
         self.assertIn("rebase --abort", self.refused(git(self.clone, "rev-parse", "HEAD"), self.update()))
 
-    def test_commits_origin_lacks_are_refused_even_with_nothing_to_pull_and_the_branch_fix_is_named(self):
-        """An installed checkout that holds commits origin lacks is refused, so none of its commits is left on main (#785)."""
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
-        fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
-        self.assertIn("branch olivercode-local", fix)
-        self.assertIn("reset --keep origin/main", fix)
-        self.assertNotIn("push", fix)
-
-    def test_a_diverged_checkout_is_refused_and_a_fix_with_no_push_is_named(self):
-        """A local commit beside an ordinary release is not a rewrite, so it is refused and never moved unasked (#1032)."""
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
-        self.release("skills/shipped/SKILL.md", "shipped v2")
-        fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
-        self.assertIn("branch olivercode-local", fix)
-        self.assertNotIn("push", fix)
+    def test_local_commits_are_refused_with_or_without_a_release_and_the_branch_fix_works(self):
+        """A checkout holding commits origin lacks is refused, so none is left on main (#785), and a local commit beside a release is not a rewrite (#1032)."""
+        for release in (False, True):
+            with self.subTest(release=release):
+                git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
+                if release:
+                    self.release("skills/shipped/SKILL.md", "shipped v2")
+                fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
+                self.assertIn("branch olivercode-local", fix)
+                self.assertIn("reset --keep origin/main", fix)
+                self.assertNotIn("push", fix)
+        mine = git(self.clone, "rev-parse", "HEAD")
+        subprocess.run(fix[len("Fix: "):], shell=True, check=True, capture_output=True, env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull})
+        self.assertEqual(git(self.clone, "rev-parse", "olivercode-local"), mine)
+        code, calls, out = self.update()
+        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]), out)
 
     def test_a_rewritten_origin_is_realigned_after_saving_the_old_main_to_a_backup_branch(self):
         """origin holds a replaced copy of the local commit, so update saves the old main and realigns (#1032)."""
@@ -149,7 +152,7 @@ class ScenarioTwoRefusesADirtyOrDivergedCheckout(Checkout):
         git(self.seed, "commit", "-q", "-am", "local work (#661)")
         git(self.seed, "push", "-q", "origin", "main")
         code, calls, out = self.update()
-        self.assertEqual((code, calls), (0, ["install", "sync-hooks", "conform"]), out)
+        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]), out)
         self.assertIn("olivercode-local", out)
         self.assertIn("origin/main", out)
         self.assertEqual(git(self.clone, "rev-parse", "olivercode-local"), mine)

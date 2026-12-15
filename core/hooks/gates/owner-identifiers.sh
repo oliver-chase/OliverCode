@@ -1,13 +1,4 @@
-# OWNER-ID-1. A shipped file cannot name the people or accounts behind the repo. The gate derives
-# the identifiers itself, so no hand-kept list exists: the full names, matched as one phrase, and the
-# email local parts of `git log` authors, the owner segment of the origin remote, and the string values of the account, shop, store, handle,
-# username, owner, brand and seller keys in the config files that docs/IDENTIFIER-GATE.json lists under "configGlobs". Each is
-# lowercased, kept at 5 characters or more, and matched on whole words, so a short name never matches
-# inside a longer word. Generic authors (noreply addresses, bots, Claude, GitHub) are ignored.
-#
-# Every staged file is scanned, markdown and tests included, except local data: the built-in
-# paths below, which are fixed in this gate, and the "localData" globs in docs/IDENTIFIER-GATE.json,
-# whose reasons are recorded there for readers. Fewer than one derivable identifier skips the gate.
+# OWNER-ID-1. A shipped file cannot name the people or accounts behind the repo; docs/GATES.md, section Owner identifiers, says how the gate works.
 echo "[pre-commit] Gate {{N}}/{{TOTAL}}: Owner identifiers..."
 ID_LIST="$(mktemp "${TMPDIR:-/tmp}/oc-identifiers.XXXXXX")"
 trap 'rc=$?; rm -f "$ID_LIST"; log_failure $rc' EXIT
@@ -20,8 +11,19 @@ case "$ID_ORIGIN" in
 esac
 # An org-owned repo shares its org name on purpose, so the org is allowed and only the committer's own identity is checked.
 ID_ORG=0
-if [ -n "$ID_ORIGIN" ] && command -v gh >/dev/null 2>&1; then
-  [ "$(gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)" = "Organization" ] && ID_ORG=1
+if [ -n "$ID_ORIGIN" ]; then
+  # The account type is asked once per owner and kept under .git. A failed lookup is not kept, so it keeps the personal rule and asks again next commit.
+  ID_CACHE="$(git rev-parse --git-path oc-owner-type 2>/dev/null || true)"
+  ID_TYPE=""
+  if [ -f "$ID_CACHE" ]; then
+    IFS=' ' read -r id_cached_owner id_cached_type < "$ID_CACHE" || true
+    [ "${id_cached_owner:-}" = "${ID_ORIGIN%%/*}" ] && ID_TYPE="${id_cached_type:-}"
+  fi
+  if [ -z "$ID_TYPE" ] && command -v gh >/dev/null 2>&1; then
+    ID_TYPE="$(gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
+    if [ -n "$ID_TYPE" ] && [ -n "$ID_CACHE" ]; then printf '%s %s\n' "${ID_ORIGIN%%/*}" "$ID_TYPE" > "$ID_CACHE" 2>/dev/null || true; fi
+  fi
+  [ "$ID_TYPE" = "Organization" ] && ID_ORG=1
 fi
 id_authors() {
   if [ "$ID_ORG" = 1 ]; then
@@ -56,16 +58,22 @@ id_authors() {
 } | awk 'length($0) >= 5' | grep '[a-z]' | grep -vxE '#[0-9a-f]+|[0-9]+' \
   | grep -vxE 'claude|github|anthropic|noreply|no-reply|copilot|dependabot|renovate|root|user|users|test|tests|admin|unknown|none|null|example|local|localhost|bot|runner|support|hello|contact|office|sales|info|team|help|billing|mail|email|webmaster|postmaster|abuse|security|press|marketing|careers|jobs' \
   | sort -u > "$ID_LIST" || true
-if [ ! -s "$ID_LIST" ]; then
+# The owner's neverShip terms (olivercode.local.json) skip the five-character floor and match with or without punctuation between words.
+ID_NEVER="$(mktemp "${TMPDIR:-/tmp}/oc-identifier-never.XXXXXX")"
+trap 'rc=$?; rm -f "$ID_LIST" "$ID_NEVER" "${ID_SELF:-}" "${ID_RE:-}"; log_failure $rc' EXIT
+ID_TERMS="$(olivercode never-ship 2>/dev/null)" || ID_TERMS=""
+printf '%s\n' "$ID_TERMS" | tr 'A-Z' 'a-z' | LC_ALL=C tr '[:punct:]' ' ' | tr -s ' ' | sed 's/^ //; s/ $//' | grep . | sort -u > "$ID_NEVER" || true
+[ -s "$ID_NEVER" ] || echo "  The neverShip list was not read (none in olivercode.local.json, or olivercode is not on the PATH)."
+if [ ! -s "$ID_LIST" ] && [ ! -s "$ID_NEVER" ]; then
   echo "  Gate {{N}} skipped (no owner identifier can be derived from git or docs/IDENTIFIER-GATE.json)."
 else
   # A project names itself: its origin path, its repo name (also spaced) and its package name are not owner data, so a
   # line is matched after those strings are removed. A bare author name in prose still blocks.
   ID_SELF="$(mktemp "${TMPDIR:-/tmp}/oc-identifier-self.XXXXXX")"
   ID_RE="$(mktemp "${TMPDIR:-/tmp}/oc-identifier-re.XXXXXX")"
-  trap 'rc=$?; rm -f "$ID_LIST" "$ID_SELF" "$ID_RE"; log_failure $rc' EXIT
   # A name is written with any punctuation between its words ("Kesh-Ulster", "O'Neill"), so the words join on non-alphanumerics.
   sed -e 's/[][().*+?{}|^$\\]/\\&/g' -e 's/ /[^a-zA-Z0-9]+/g' "$ID_LIST" > "$ID_RE"
+  sed 's/ /[^a-zA-Z0-9]*/g' "$ID_NEVER" >> "$ID_RE"
   {
     id_self_path="${ID_ORIGIN%.git}"
     printf '%s\n' "$id_self_path"
@@ -81,9 +89,11 @@ except Exception: pass' || true
   } | awk 'length($0) >= 5' | sort -u > "$ID_SELF"
   ID_MATCHER='import re, sys
 words = [w.strip() for w in open(sys.argv[1]) if w.strip()]
+never = [w.strip() for w in open(sys.argv[3]) if w.strip()]
 selfs = sorted((w.strip() for w in open(sys.argv[2]) if w.strip()), key=len, reverse=True)
-join = lambda w: r"[^A-Za-z0-9]+".join(re.escape(p) for p in w.split())
-pattern = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(join(w) for w in words) + r")(?![A-Za-z0-9_])", re.I) if words else None
+join = lambda w, gap: gap.join(re.escape(p) for p in w.split())
+terms = [join(w, r"[^A-Za-z0-9]+") for w in words] + [join(w, r"[^A-Za-z0-9]*") for w in never]
+pattern = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(terms) + r")(?![A-Za-z0-9_])", re.I) if terms else None
 for number, line in enumerate(sys.stdin, 1):
     for own in selfs:
         line = re.sub(re.escape(own), " ", line, flags=re.I)
@@ -92,6 +102,7 @@ for number, line in enumerate(sys.stdin, 1):
   ID_LOCAL="$(gate_list docs/IDENTIFIER-GATE.json localData)"
   ID_HITS=0
   command -v python3 >/dev/null 2>&1 || { echo "  BLOCKED: python3 is needed to check owner identifiers."; exit 1; }
+  ID_CANDIDATES="$(search_snapshot -iwE -f "$ID_RE")"
   while IFS= read -r id_file; do
     [ -n "$id_file" ] || continue
     case "$id_file" in
@@ -100,16 +111,16 @@ for number, line in enumerate(sys.stdin, 1):
     matches_glob "$id_file" "$ID_LOCAL" && continue
     # grep finds the candidates fast and reads the whole file, so the reader never gets SIGPIPE; python re-reads only a file
     # that has a candidate, with the project's own names removed.
-    id_found="$(staged_content "$id_file" 2>/dev/null | grep -iwEf "$ID_RE" >/dev/null && staged_content "$id_file" 2>/dev/null | python3 -c "$ID_MATCHER" "$ID_LIST" "$ID_SELF" || true)"
+    id_found="$(staged_content "$id_file" 2>/dev/null | grep -iwEf "$ID_RE" >/dev/null && staged_content "$id_file" 2>/dev/null | python3 -c "$ID_MATCHER" "$ID_LIST" "$ID_SELF" "$ID_NEVER" || true)"
     if [ -n "$id_found" ]; then
       while IFS= read -r id_line; do
         echo "  $id_file:${id_line%%:*} names the owner"
       done <<< "$id_found"
       ID_HITS=$((ID_HITS + 1))
     fi
-  done <<< "$TEXT_FILES"
+  done <<< "$ID_CANDIDATES"
   if [ "$ID_HITS" -gt 0 ]; then
-    echo "  BLOCKED: $ID_HITS file(s) contain an identifier derived from git authors, the remote owner or config."
+    echo "  BLOCKED: $ID_HITS file(s) contain an identifier derived from git authors, the remote owner or config, or a neverShip term."
     echo "  Replace it with a placeholder such as my-shop, or list the file under \"localData\" in docs/IDENTIFIER-GATE.json with a reason."
     exit 1
   fi

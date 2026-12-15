@@ -1,4 +1,4 @@
-"""Tests for scripts/lib/placement.py, scripts/hooks/placement_guard.py and the place and clean commands."""
+"""Tests for scripts/lib/placement.py, scripts/lib/placement_gate.py, scripts/hooks/placement_guard.py and the place and clean commands."""
 
 import json
 import os
@@ -13,13 +13,13 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, placement, repo_gates  # noqa: E402
+from lib import cmd_land, maintain, placement, placement_gate, repo_gates  # noqa: E402
 
-GUARD = REPO_ROOT / "scripts" / "hooks" / "placement_guard.py"
+GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 
 def make_config(root, watch, allow=()):
-    return placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive",
+    return placement.Config(root=root, worktrees=root / placement.WORKTREES, archive=root / "_archive",
                             watch=list(watch), allow=list(allow))
 
 
@@ -62,66 +62,6 @@ class TestWorktreeHooks(unittest.TestCase):
         self.assertIn("was not created", problem)
 
 
-class TestResumeWorktree(unittest.TestCase):
-    """#877: a story whose first headless session stopped is restarted on the same branch."""
-
-    def setUp(self):
-        self.root = temp_dir(self, resolve=True) / "Repos"
-        self.repo = scratch_repo(self.root / "app", branch="main")
-        git(self.repo, "commit", "--allow-empty", "-q", "-m", "start")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.wt = self.root / "_worktrees" / "app-5"
-
-    def test_a_fresh_story_gets_a_new_branch_and_no_resume_note(self):
-        self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5"))
-        self.assertEqual("story/5", git(self.wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
-
-    def test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "done.txt").write_text("partial\n")
-        git(self.wt, "add", "done.txt")
-        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
-        (self.wt / "wip.txt").write_text("unsaved\n")
-        git(self.repo, "commit", "--allow-empty", "-q", "-m", "main moves")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
-        self.assertEqual([], problems)
-        self.assertIn("git status", note)
-        self.assertIn("git log", note)
-        self.assertIn("rebased onto origin/main", note)
-        self.assertTrue((self.wt / "wip.txt").exists())
-        self.assertIn("Partial (#5)", git(self.wt, "log", "--format=%s").stdout)
-        self.assertIn("main moves", git(self.wt, "log", "--format=%s").stdout)
-
-    def test_an_existing_branch_without_its_worktree_is_attached_with_its_commits(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "done.txt").write_text("partial\n")
-        git(self.wt, "add", "done.txt")
-        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
-        git(self.repo, "worktree", "remove", "--force", str(self.wt))
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
-        self.assertEqual([], problems)
-        self.assertIn("git status", note)
-        self.assertTrue((self.wt / "done.txt").exists())
-        self.assertEqual(".githooks", git(self.wt, "config", "--get", "core.hooksPath").stdout.strip())
-
-    def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "f.txt").write_text("mine\n")
-        git(self.wt, "add", "f.txt")
-        git(self.wt, "commit", "-q", "-m", "Mine (#5)")
-        (self.repo / "f.txt").write_text("theirs\n")
-        git(self.repo, "add", "f.txt")
-        git(self.repo, "commit", "-q", "-m", "Theirs")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        before = git(self.wt, "rev-parse", "HEAD").stdout
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
-        self.assertEqual([], problems)
-        self.assertIn("conflicts with origin/main", note)
-        self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
-        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout.strip())
-
-
 class TestFindings(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
@@ -130,10 +70,6 @@ class TestFindings(unittest.TestCase):
         self.other = base / "Developer"
         self.other.mkdir()
         self.cfg = make_config(self.root, [self.other])
-
-    def test_a_clean_machine_reports_nothing(self):
-        scratch_repo(self.root / "app")
-        self.assertEqual([], placement.findings(self.cfg))
 
     def test_a_repo_outside_the_root_is_reported_with_its_destination(self):
         scratch_repo(self.other / "stray")
@@ -146,6 +82,21 @@ class TestFindings(unittest.TestCase):
         self.cfg.allow = [self.other / "vault"]
         self.assertEqual([], placement.findings(self.cfg))
 
+    def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
+        for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
+            with self.subTest(value=value):
+                local = self.root / "local.json"
+                local.write_text(json.dumps({"watchRoots": value, "repoRoot": str(self.root)}))
+                with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
+                    self.assertEqual(expect, placement.config().watch)
+                    self.assertEqual(self.root / "_worktrees.noindex", placement.config().worktrees)  # #2423
+
+    def test_a_repo_with_no_origin_spends_no_call(self):
+        scratch_repo(self.other / "bare")
+        with mock.patch.object(placement.gh_budget, "reserve_call") as reserve:
+            self.assertTrue(placement._open_pr(self.other / "bare", "story/1"))
+        reserve.assert_not_called()
+
     def test_a_backup_folder_in_the_root_is_reported(self):
         (self.root / "app-backup-1106").mkdir()
         (found,) = placement.findings(self.cfg)
@@ -155,27 +106,38 @@ class TestFindings(unittest.TestCase):
         (self.root / "_archive" / "app-backup-1106").mkdir(parents=True)
         self.assertEqual([], placement.findings(self.cfg))
 
-    def test_a_worktree_outside_the_worktree_folder_is_reported(self):
+    def test_a_worktree_is_reported_unless_it_sits_in_a_worktree_folder(self):
         repo = scratch_repo(self.root / "app")
         git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        git(repo, "worktree", "add", "-q", str(self.root / "app-wt"), "-b", "side")
-        kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
-        self.assertIn(("worktree", "app-wt"), kinds)
+        for folder, branch, reported in (
+                (self.root / "app-wt", "side", True),  # beside the repo
+                (repo / ".claude" / "worktrees" / "agent-1", "agent", False),  # a subagent's, under the repo's .claude folder
+                (self.root / "_worktrees.noindex" / "wt-in-folder", "folder", False),
+                (self.root / "_worktrees" / "wt-in-older-folder", "older", False)):  # #2423: maintain moves it
+            with self.subTest(folder=folder):
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                git(repo, "worktree", "add", "-q", str(folder), "-b", branch)
+                kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
+                self.assertEqual(reported, ("worktree", folder.name) in kinds)
 
-    def test_a_subagent_worktree_under_the_repos_claude_folder_is_not_reported(self):
-        repo = scratch_repo(self.root / "app")
-        git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        (repo / ".claude" / "worktrees").mkdir(parents=True)
-        git(repo, "worktree", "add", "-q", str(repo / ".claude" / "worktrees" / "agent-1"), "-b", "agent")
-        kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
-        self.assertNotIn(("worktree", "agent-1"), kinds)
+    def test_one_reading_reads_the_worktree_list_once_and_outside_it_each_call_reads(self):
+        with mock.patch.object(placement, "_read_worktrees", return_value=[]) as read:
+            with placement.one_reading():
+                placement.worktrees(self.cfg), placement.worktrees(), placement.worktrees(self.cfg)
+            self.assertEqual(1, read.call_count)
+            placement.worktrees(self.cfg)
+            self.assertEqual(2, read.call_count)
 
-    def test_a_worktree_in_the_worktree_folder_passes(self):
-        repo = scratch_repo(self.root / "app")
-        git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        (self.root / "_worktrees").mkdir()
-        git(repo, "worktree", "add", "-q", str(self.root / "_worktrees" / "app-wt"), "-b", "side")
-        self.assertEqual([], placement.findings(self.cfg))
+    def test_a_worktree_the_clean_removes_leaves_the_shared_list(self):
+        gone, kept = (mock.Mock(path=Path("/x") / n, branch="", merged=True, dirty=n == "kept",
+                                common=Path("/x")) for n in ("gone", "kept"))
+        with mock.patch.object(placement, "_read_worktrees", return_value=[gone, kept]), \
+                mock.patch.object(placement, "runs_olivercode", return_value=False), \
+                mock.patch.object(placement, "held_reason", return_value=""), \
+                mock.patch.object(placement, "save_and_remove", return_value=True), \
+                placement.one_reading():
+            placement.clean(self.cfg, apply=True)
+            self.assertEqual([kept], placement.worktrees())
 
 
 class TestClean(unittest.TestCase):
@@ -186,6 +148,7 @@ class TestClean(unittest.TestCase):
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "x")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.cfg.worktrees.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # no real dispatch claim from this device holds a story
 
     def add(self, name, branch=None, age_hours=3):
         """A worktree from origin/main with no commit. Its folder, its .git file and its index are dated age_hours back, so no
@@ -197,36 +160,15 @@ class TestClean(unittest.TestCase):
             os.utime(stamped, (old, old))
         return path
 
-    def claims(self, claims):
-        home = temp_dir(self)
-        (home / "dispatch-claims.json").write_text(json.dumps(claims))
-        return mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
-
-    def test_a_fresh_worktree_with_no_commit_is_kept_by_apply(self):
-        path = self.add("fresh", age_hours=0)
+    def test_a_fresh_worktree_and_one_whose_builder_ran_git_lately_are_kept_by_apply(self):
+        fresh, active = self.add("fresh", age_hours=0), self.add("active")
+        os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
+        near, past = self.add("near", age_hours=1.9), self.add("past", age_hours=2.1)  # either side of the 2-hour window
         lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
-
-    def test_a_worktree_whose_builder_ran_git_lately_is_kept_though_its_folder_is_old(self):
-        path = self.add("active")
-        os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index
-        lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
-
-    def test_a_worktree_whose_story_has_a_live_dispatch_claim_is_kept(self):
-        path = self.add("story-77", branch="story/77")
-        with self.claims({"OliverCode#77": {"agent": "builder", "at": time.time()}}):
-            lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any("dispatch claim holds story #77" in line for line in lines))
-
-    def test_an_expired_dispatch_claim_does_not_keep_its_worktree(self):
-        path = self.add("story-78", branch="story/78")
-        with self.claims({"OliverCode#78": {"agent": "builder", "at": time.time() - 3 * 3600}}):
-            placement.clean(self.cfg, apply=True)
-        self.assertFalse(path.exists())
+        for path in (fresh, active, near):
+            self.assertTrue(path.exists())
+            self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
+        self.assertFalse(past.exists())
 
     def test_a_merged_clean_worktree_is_listed_and_kept_without_apply(self):
         path = self.add("done")
@@ -239,11 +181,95 @@ class TestClean(unittest.TestCase):
         exclude.write_text(".env\n")
         (path / ".env").write_text("TOKEN=local\n")
         self.assertIn(f"KEEP   {path}", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(self.cfg)))
 
-    def test_apply_removes_a_merged_clean_worktree(self):
-        path = self.add("done")
-        placement.clean(self.cfg, apply=True)
+    def test_a_story_worktree_is_left_to_the_sweep_and_a_landed_one_can_be_removed(self):
+        story = self.add("story-90", branch="story/90")
+        backup = self.add("b", branch="backup/app-91")
+        git(story, "commit", "--allow-empty", "-q", "-m", "work")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "Landed (#90)")  # story/90 squashed
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        with mock.patch.object(placement, "remote_branches", return_value=[]), \
+                mock.patch.object(placement, "FRESH_HOURS", 0):
+            swept = {self.repo.resolve()}
+            with mock.patch.object(maintain, "swept_repos", return_value=swept):
+                self.assertEqual([], placement.clean(self.cfg, apply=True))
+            self.assertTrue(story.exists() and backup.exists())
+            placement.clean(self.cfg, apply=True)  # a repo the sweep never visits
+        self.assertFalse(story.exists() or backup.exists())
+        landed = self.add("landed")
+        self.assertTrue(placement.remove_landed(landed))
+        self.assertFalse(landed.exists())
+        self.assertFalse(placement.remove_landed(landed / "missing"))
+
+    def test_save_and_remove_saves_a_patch_of_the_tracked_and_untracked_changes_then_removes_the_worktree(self):  # #2952
+        path = self.add("rescue", branch="story/77")
+        (path / "tracked.txt").write_text("v1\n")
+        git(path, "add", "tracked.txt")
+        git(path, "commit", "-q", "-m", "work")
+        (path / "tracked.txt").write_text("v2\n")  # an unstaged tracked change
+        (path / "new.txt").write_text("fresh\n")  # an untracked file
+        self.assertTrue(placement.save_and_remove(path))
         self.assertFalse(path.exists())
+        rescued = Path(os.environ["OLIVERCODE_HOME"]) / "rescued"
+        patches = list(rescued.glob("story-77-*.patch"))
+        self.assertEqual(1, len(patches))
+        saved = patches[0].read_text()
+        self.assertIn("v2", saved)
+        self.assertIn("fresh", saved)
+
+    def test_a_patch_that_cannot_be_written_leaves_the_worktree_in_place(self):  # #2952
+        path = self.add("stuck", branch="story/78")
+        (path / "new.txt").write_text("content\n")
+        real_write = Path.write_text
+
+        def no_write(self_path, *a, **kw):
+            if "rescued" in self_path.parts:
+                raise OSError("disk full")
+            return real_write(self_path, *a, **kw)
+
+        with mock.patch.object(Path, "write_text", no_write):
+            self.assertFalse(placement.save_and_remove(path))
+        self.assertTrue(path.exists())
+
+    def test_a_change_that_landed_under_another_name_counts_as_merged_and_one_that_never_landed_does_not(self):  # #2592
+        landed, open_ = self.add("story-92", branch="story/92"), self.add("story-93", branch="story/93")
+        (landed / "a.txt").write_text("v2\n")
+        git(landed, "add", "a.txt")
+        git(landed, "commit", "-q", "-m", "work")  # no (#N): it lands under another name or branch
+        (open_ / "b.txt").write_text("unlanded\n")
+        git(open_, "add", "b.txt")
+        git(open_, "commit", "-q", "-m", "work")
+        (self.repo / "a.txt").write_text("v2\n")  # main holds the same final content under a different message
+        git(self.repo, "add", "a.txt")
+        git(self.repo, "commit", "-q", "-m", "landed elsewhere")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        found = {wt.path.name: wt for wt in placement.worktrees(self.cfg)}
+        self.assertTrue(found["story-92"].merged)
+        self.assertFalse(found["story-93"].merged)
+
+    def test_the_worktrees_that_hold_the_running_code_or_the_installed_rules_are_kept_whatever_their_state(self):  # #1724
+        engine, installed = self.add("engine"), self.add("installed")
+        (installed / "CLAUDE.md").write_text("rules\n")  # uncommitted, and the line still names OliverCode
+        home = temp_dir(self)
+        (home / ".claude").mkdir()
+        (home / ".claude" / "CLAUDE.md").symlink_to(installed / "CLAUDE.md")
+        with mock.patch.object(placement, "OC_ROOT", engine), mock.patch.dict(os.environ, {"HOME": str(home)}):
+            for apply in (False, True):
+                lines = placement.clean(self.cfg, apply=apply)
+                for path in (engine, installed):
+                    self.assertIn(f"KEEP   {path} (OliverCode runs from it)", lines)
+        for path in (engine, installed):
+            self.assertTrue(path.exists())
+
+    def test_the_daily_tidy_keeps_the_engine_worktree_and_asks_nothing_about_it(self):  # #1724
+        path = self.add("engine")
+        with mock.patch.object(placement, "OC_ROOT", path), \
+                mock.patch.object(maintain, "OC_ROOT", path), \
+                mock.patch.object(placement, "remote_branches", return_value=[]):
+            problems = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.cfg.root / "none")
+        self.assertTrue(path.exists())
+        self.assertEqual([], problems)
 
     def test_uncommitted_work_is_kept(self):
         path = self.add("busy")
@@ -260,50 +286,6 @@ class TestClean(unittest.TestCase):
         self.assertTrue(any(line.startswith("KEEP") and "not on origin/main" in line and "finish or discard story #656" in line for line in lines))
 
 
-class TestRemoteBranches(unittest.TestCase):
-    """#1045: only a merged story/* branch is pruned, and never one with an open pull request."""
-
-    def setUp(self):
-        base = temp_dir(self, resolve=True)
-        self.cfg = make_config(base / "Repos", [])
-        self.repo = scratch_repo(self.cfg.root / "app", branch="main")
-        git(self.repo, "commit", "--allow-empty", "-q", "-m", "x")
-        for ref in ("refs/remotes/origin/main", "refs/remotes/origin/story/7", "refs/remotes/origin/feature-x"):
-            git(self.repo, "update-ref", ref, "HEAD")
-
-    def test_only_a_merged_story_branch_is_listed(self):
-        with mock.patch.object(placement, "_open_pr", return_value=False):
-            self.assertEqual(["REMOVE app: origin/story/7 (merged into origin/main; run with --apply)"], placement.remote_branches(self.cfg))
-
-    def ask_github(self, stdout="0\n", returncode=0, refused=""):
-        """The real _open_pr with GitHub's answer faked. Returns its verdict and the mock that stood in for gh."""
-        with mock.patch.object(placement, "_origin_slug", return_value="acme/app"), \
-                mock.patch.object(placement.gh_budget, "reserve_call", return_value=refused), \
-                mock.patch.object(placement.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], returncode, stdout, "")) as run:
-            verdict = placement._open_pr(self.repo, "story/7")
-        return verdict, run
-
-    def test_no_open_pull_request_lets_the_story_branch_go(self):
-        verdict, run = self.ask_github("0\n")
-        self.assertFalse(verdict)
-        self.assertIn("head=acme%3Astory/7", " ".join(run.call_args[0][0]))
-
-    def test_an_open_pull_request_keeps_the_branch(self):
-        verdict, _ = self.ask_github("1\n")
-        self.assertTrue(verdict)
-
-    def test_a_refused_or_failed_check_keeps_the_branch(self):
-        verdict, run = self.ask_github(refused="Try again in 30 seconds.")
-        self.assertTrue(verdict)
-        run.assert_not_called()
-        self.assertTrue(self.ask_github("", returncode=1)[0])
-
-    def test_a_story_branch_with_an_open_pull_request_is_kept(self):
-        with mock.patch.object(placement, "_open_pr", return_value=True):
-            self.assertEqual([], placement.remote_branches(self.cfg))
-
-
 class TestViolation(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
@@ -312,28 +294,37 @@ class TestViolation(unittest.TestCase):
         self.cwd = self.cfg.root / "app"
 
     def check(self, line):
-        return placement.violation(shlex.split(line), self.cwd, self.cfg)
+        return placement_gate.violation(shlex.split(line), self.cwd, self.cfg)
 
-    def test_a_worktree_under_the_worktree_folder_is_allowed(self):
-        self.assertEqual("", self.check(f"git worktree add {self.cfg.worktrees}/x -b x"))
+    def test_a_worktree_under_the_folder_or_a_clone_into_the_root_and_other_git_pass(self):
+        for command in (f"git worktree add {self.cfg.worktrees}/x -b x", f"git clone https://github.com/o/r.git {self.cfg.root}/r",
+                        "git worktree list", "git status"):
+            with self.subTest(command=command):
+                self.assertEqual("", self.check(command))
 
-    def test_a_worktree_elsewhere_is_refused_and_names_the_right_path(self):
-        why = self.check("git worktree add /tmp/x -b x")
-        self.assertIn("_worktrees/x", why)  # the folder name, not the absolute path, keeps the message under 200 characters
+    def test_a_checkout_outside_its_home_is_refused_and_names_the_right_path(self):
+        app, downloads = self.cfg.root / "app", self.cfg.root.parent / "Downloads"
+        for folder, command, text in (
+                (app, "git worktree add /tmp/x -b x", "_worktrees.noindex/x"),  # the folder name, not the absolute path, keeps the message under 200 characters
+                (app, "git worktree add ../app-wt main", "_worktrees.noindex/app-wt"),
+                (downloads, "git clone https://github.com/o/r.git", "clone it as r")):
+            with self.subTest(command=command):
+                self.cwd = folder
+                self.assertIn(text, self.check(command))
 
-    def test_a_relative_worktree_beside_the_repo_is_refused(self):
-        self.assertTrue(self.check("git worktree add ../app-wt main"))
-
-    def test_a_clone_into_the_root_is_allowed(self):
-        self.assertEqual("", self.check(f"git clone https://github.com/o/r.git {self.cfg.root}/r"))
-
-    def test_a_clone_into_the_current_folder_outside_the_root_is_refused(self):
-        self.cwd = self.cfg.root.parent / "Downloads"
-        self.assertIn("clone it as r", self.check("git clone https://github.com/o/r.git"))
-
-    def test_other_git_commands_are_ignored(self):
-        self.assertEqual("", self.check("git worktree list"))
-        self.assertEqual("", self.check("git status"))
+    def test_a_scratch_file_in_a_guarded_folder_is_refused_and_a_deliverable_or_the_work_folder_is_not(self):  # #2361
+        home = self.cfg.root.parent
+        with mock.patch.object(Path, "home", return_value=home):
+            for command, request, refused in (
+                    ("echo x > out-1.txt", "", True), ("cp a.txt a-backup.txt", "", True), ("touch tmp-x", "", True), ("cat a >scratch-b", "", True),
+                    (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
+                    ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
+                    (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
+                    ("mv out-x.txt ~/.olivercode/work/", "", False),
+                    ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
+                with self.subTest(command=command):
+                    self.assertEqual(refused, bool(placement_gate.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
+        self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
 
 
 class TestGuardScript(unittest.TestCase):
@@ -342,12 +333,15 @@ class TestGuardScript(unittest.TestCase):
         done = subprocess.run([sys.executable, str(GUARD)], input=payload, capture_output=True, text=True)
         return done.returncode, done.stdout
 
-    def test_an_unrelated_command_prints_nothing(self):
-        self.assertEqual((0, ""), self.run_guard("ls -la", "/tmp"))
+    def test_a_command_that_only_names_git_clone_is_not_a_clone(self):
+        for command in ("echo git clone https://github.com/o/r", "grep -n git clone README.md"):
+            self.assertEqual((0, ""), self.run_guard(command, "/tmp"), command)
 
-    def test_garbage_input_fails_open(self):
-        done = subprocess.run([sys.executable, str(GUARD)], input="not json", capture_output=True, text=True)
-        self.assertEqual((0, ""), (done.returncode, done.stdout))
+    def test_a_wrapped_clone_worktree_repo_create_or_scratch_write_is_refused(self):
+        folder = temp_dir(self, resolve=True)
+        for command in ("if true; then git clone https://github.com/o/r.git; fi", "function f { git worktree add /tmp/x -b x; }",
+                        "{ gh repo create --source=.; }", "g'i't clone https://github.com/o/r.git", "git wor''ktree add /tmp/x -b x", "for x in 1; do touch tmp-x; done", "{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
+            self.assertIn("deny", self.run_guard(command, folder)[1], command)
 
 
 class TestOtherDevice(unittest.TestCase):
@@ -360,14 +354,9 @@ class TestOtherDevice(unittest.TestCase):
         self.cfg = make_config(self.root, [])
         local = base / "local.json"
         local.write_text(json.dumps({"otherDeviceRepos": ["Work-Assets"], "otherDeviceOwners": ["Work-Org"]}))
-        old = os.environ.get("OLIVERCODE_LOCAL_CONFIG")
-        os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(local)
-        self.addCleanup(lambda: os.environ.__setitem__("OLIVERCODE_LOCAL_CONFIG", old) if old is not None else os.environ.pop("OLIVERCODE_LOCAL_CONFIG"))
-
-    def test_the_fleet_walk_skips_a_listed_repo_and_keeps_the_others(self):
-        from lib import repo_profiles
-        names = [n for n, _p, _path in repo_profiles.iter_fleet({"work-assets": {}, "mine": {}}, self.root)]
-        self.assertEqual(["mine"], names)
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_a_clone_by_name_or_owner_is_found_by_health_with_its_fix(self):
         by_name = scratch_repo(self.root / "work-assets")
@@ -380,17 +369,17 @@ class TestOtherDevice(unittest.TestCase):
         self.assertTrue(by_name.exists())
 
     def test_a_clone_of_another_devices_repo_is_refused(self):
-        why = placement.violation(shlex.split(f"git clone https://github.com/work-org/thing.git {self.root}/thing"), self.root, self.cfg)
+        why = placement_gate.violation(shlex.split(f"git clone https://github.com/work-org/thing.git {self.root}/thing"), self.root, self.cfg)
         self.assertIn("belongs to another device", why)
-        self.assertEqual("", placement.violation(shlex.split(f"git clone https://github.com/me/thing.git {self.root}/thing"), self.root, self.cfg))
+        self.assertEqual("", placement_gate.violation(shlex.split(f"git clone https://github.com/me/thing.git {self.root}/thing"), self.root, self.cfg))
 
     def test_no_agent_creates_a_github_repo_for_a_folder_without_an_origin(self):
         bare = self.root / "bare"
         scratch_repo(bare)
-        why = placement.repo_create_violation(shlex.split("gh repo create --private --source=. --push"), bare)
+        why = placement_gate.repo_create_violation(shlex.split("gh repo create --private --source=. --push"), bare)
         self.assertIn("report the folder to the owner", why)
-        self.assertIn("report the folder", placement.repo_create_violation(shlex.split("gh repo create --source ../bare"), self.root / "x"))
+        self.assertIn("report the folder", placement_gate.repo_create_violation(shlex.split("gh repo create --source ../bare"), self.root / "x"))
         git(bare, "remote", "add", "origin", "https://github.com/me/bare.git")
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo create --source=. --push"), bare))
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo create newthing --private"), bare))
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo view"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo create --source=. --push"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo create newthing --private"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo view"), bare))

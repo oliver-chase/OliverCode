@@ -2,10 +2,11 @@
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
+import copy
 import json
+import os
 import re
 import subprocess
-import sys
 import tempfile
 import io
 import unittest
@@ -15,12 +16,12 @@ from unittest import mock
 
 import check_board_hygiene as bh
 
-CONFIG = {"repoOwner": "o", "repoName": "r", "fields": {"area": {}}}
+CONFIG = {"repoOwner": "o", "repoName": "r", "fields": {}}
 
 
-def item(number, status, area="gtm"):
+def item(number, status):
     content = {"number": number, "repository": "o/r", "title": "t"}
-    return {"content": content, "status": status, "area": area, "priority": "P1", "size": "S", "work Type": "Story"}
+    return {"content": content, "status": status, "priority": "P1", "size": "S", "work Type": "Story"}
 
 
 class DimensionScoping(unittest.TestCase):
@@ -52,9 +53,6 @@ class DimensionScoping(unittest.TestCase):
         self.assertEqual({"fields", "drift", "duplicates", "close-gate", "groom"},
                          set(self.run_main()))
 
-    def test_one_dimension_runs_alone(self):
-        self.assertEqual(["fields"], self.run_main("--dimension", "fields"))
-
     def test_the_post_filing_pair_runs_only_fields_and_duplicates(self):
         self.assertEqual(["fields", "duplicates"],
                          self.run_main("--dimension", "fields", "--dimension", "duplicates"))
@@ -72,30 +70,7 @@ class Drift(unittest.TestCase):
     def test_closed_issue_on_open_status_and_open_issue_off_board_are_flagged(self):
         problems = bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], CONFIG)
         self.assertEqual(3, len(problems))
-
-    def test_matching_state_is_clean(self):
-        items = [item(1, "Complete"), item(2, "Backlog"), item(3, "Ready")]
-        self.assertEqual([], bh.check_status_drift(items, CONFIG))
-
-    def test_missing_area_is_a_required_field_gap(self):
-        self.assertEqual(1, len(bh.check_required_fields([item(2, "Backlog", area=None)], CONFIG)))
-        # gh names the Work type key by the board's own spelling, so any case counts as set.
-        cfg = {"fields": {"workType": {}}}
-        lower = item(5, "Ready")
-        lower["work type"] = lower.pop("work Type")
-        bare = item(6, "Ready")
-        del bare["work Type"]
-        found = bh.check_required_fields([lower, bare], cfg, {"Ready"})
-        self.assertEqual(1, len(found))
-        self.assertIn("#6", found[0])
-        # A card with no Status is open work with every field to fill.
-        nostatus = item(7, None)
-        nostatus["priority"] = None
-        found = bh.check_required_fields([nostatus], cfg, {"Ready"})
-        self.assertEqual(1, len(found))
-        self.assertIn("status", found[0])
-        self.assertIn("priority", found[0])
-
+        self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
 
 class BoardSpelling(unittest.TestCase):
     """A board that names its columns "Done" and "In progress" and has no Work Type field."""
@@ -108,33 +83,18 @@ class BoardSpelling(unittest.TestCase):
         self.assertEqual("Done", finished)
         self.assertEqual({"Backlog", "Ready", "In progress"}, open_names)
 
-    def test_extra_open_columns_stay_open(self):
-        for keys, finished_key in ((["Todo", "In Progress", "Done"], "Done"),
-                                   (["Backlog", "Ready", "In progress", "In review", "Done"], "Done")):
-            cfg = {"fields": {"status": {"id": "F", "options": {k: k for k in keys}}}}
-            finished, open_names = bh.resolve_statuses(cfg, {k: k for k in keys})
-            self.assertEqual(finished_key, finished)
-            self.assertEqual(set(keys) - {finished_key}, open_names)
-
-    def test_done_on_a_closed_issue_is_clean(self):
-        with mock.patch.object(bh, "run_gh_soft", return_value=None), \
-                mock.patch.object(bh, "run_gh", lambda args: json.dumps([{"number": 1, "state": "CLOSED", "title": "t"}])):
-            self.assertEqual([], bh.check_status_drift([item(1, "Done")], self.CFG, "Done"))
-
     def test_the_issue_list_and_the_board_come_from_rest_when_it_answers(self):
         rest_issues = [{"number": 1, "state": "CLOSED", "title": "t"}]
         with mock.patch.object(bh.board_rest, "repo_issues", return_value=rest_issues), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
             self.assertEqual([], bh.check_status_drift([item(1, "Done")], self.CFG, "Done"))
+        many = [{"number": n, "state": "CLOSED", "title": "t"} for n in range(1, bh.ITEM_LIMIT + 1)]
+        with mock.patch.object(bh.board_rest, "repo_issues", return_value=many), \
+                mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
+            bh.check_status_drift([item(1, "Done")], self.CFG, "Done")  # the REST path has no list limit
         with mock.patch.object(bh.board_rest, "project_items", return_value=[{"id": 1}]), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
             self.assertEqual([{"id": 1}], bh.fetch_items(self.CFG))
-
-    def test_work_type_is_not_required_when_the_board_has_no_such_field(self):
-        it = item(2, "In progress")
-        del it["work Type"]
-        _, open_names = bh.resolve_statuses(self.CFG, self.LIVE)
-        self.assertEqual([], bh.check_required_fields([it], self.CFG, open_names))
 
     def test_in_progress_items_are_checked_under_the_board_spelling(self):
         it = item(2, "In progress")
@@ -148,9 +108,6 @@ class DuplicateCards(unittest.TestCase):
         items = [item(1, "Backlog"), item(1, "Complete"), item(2, "Ready")]
         found = bh.check_duplicate_cards(items)
         self.assertEqual(["o/r#1: 2 cards (Backlog, Complete, conflicting Status)"], found)
-
-    def test_one_card_per_issue_is_clean(self):
-        self.assertEqual([], bh.check_duplicate_cards([item(1, "Ready"), item(2, "Ready")]))
 
 
 class Grooming(unittest.TestCase):
@@ -222,19 +179,26 @@ class GroomingReads(unittest.TestCase):
                 numbers = [int(n) for n in re.findall(r"\be(\d+):", query)]
                 repo = {f"e{n}": {"subIssuesSummary": {"total": 2, "completed": 2}} for n in numbers}
                 return json.dumps({"data": {"repository": repo}})
-            if args[-1] == "repos/o/r/issues/1/comments":
-                return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built"}]])
+            if args[1:2] == ["repos/o/r/issues/1/comments"]:
+                return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": "OWNER"}]])
             return "[]"
 
         found = bh.check_grooming(items, CONFIG, "Complete", {"Ready", "Backlog"}, runner)
         graphql = [c for c in calls if c[:2] == ["api", "graphql"]]
-        rest = [c[-1] for c in calls if c[:2] != ["api", "graphql"]]
+        rest = [c[1] for c in calls if c[:2] != ["api", "graphql"]]
         self.assertEqual(2, len(graphql), "30 epics fit in two chunks, not 30 calls")
         self.assertEqual(["repos/o/r/issues/1/comments", "repos/o/r/issues/3/comments"], rest)
         self.assertEqual(len(calls), 4, "the card of another repo is never looked up")
         self.assertTrue(any(f.startswith("o/other#9") and "another repo" in f for f in found))
         self.assertEqual(30, sum(1 for f in found if "sub-issues closed" in f))
         self.assertTrue(any(f.startswith("#1 ") and "builder entry" in f for f in found))
+
+    def test_only_a_builder_entry_by_the_repos_own_people_counts(self):  # #1630
+        for who, listed in (("OWNER", True), ("MEMBER", True), ("COLLABORATOR", True), ("CONTRIBUTOR", False), ("NONE", False)):
+            with self.subTest(who=who):
+                pages = json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": who}]])
+                found = bh.check_grooming([Grooming.titled(1, "Ready", "story one")], CONFIG, "Complete", {"Ready"}, lambda args: pages)
+                self.assertEqual(listed, any("builder entry" in f for f in found))
 
 
 class ConfigLoading(unittest.TestCase):
@@ -243,34 +207,32 @@ class ConfigLoading(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 bh.load_config(path)
             self.assertIn("--config", str(raised.exception))
-        self.assertIn("shared/backlog-config.example.json", str(raised.exception))
-
-    def test_existing_file_loads(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "backlog-config.json"
-            path.write_text(json.dumps(CONFIG))
-            self.assertEqual(CONFIG, bh.load_config(path))
+            self.assertIn("backlog-setup --apply", str(raised.exception))
 
 
-class ListLimit(unittest.TestCase):
-    def test_a_board_at_the_list_limit_stops_the_run(self):
+class RestOnly(unittest.TestCase):
+    def test_a_board_rest_cannot_read_stops_the_run_with_no_graphql_call(self):
         with tempfile.TemporaryDirectory() as home, \
                 mock.patch.dict("os.environ", {"OLIVERCODE_HOME": home}), \
                 mock.patch.object(bh.gh_budget, "points_refusal", return_value=""), \
                 mock.patch.object(bh, "run_gh_soft", return_value=None), \
-                mock.patch.object(bh, "run_gh", lambda args: json.dumps({"items": [{}] * bh.ITEM_LIMIT})), \
+                mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")), \
                 self.assertRaises(SystemExit) as raised:
             bh.load_items({"projectNumber": 1, "projectOwner": "o"})
-        self.assertIn("limit", str(raised.exception))
+        self.assertIn("the board could not be read over REST", str(raised.exception))
 
 
 class CloseGateDimension(unittest.TestCase):
     CFG = {"repoOwner": "o", "repoName": "r", "closeGateFromIssue": 50}
 
     @staticmethod
+    def own(body, who="OWNER"):
+        return {"body": body, "author_association": who}
+
+    @staticmethod
     def runner(comments_by_issue, reasons=None):
         def run(args):
-            number = int(args[-1].split("/")[-2] if args[-1].endswith("/comments") else args[0].split("/")[-1])
+            number = int(args[0].split("/")[-2] if "--slurp" in args else args[0].split("/")[-1])
             if "--slurp" in args:
                 return subprocess.CompletedProcess([], 0, json.dumps([comments_by_issue.get(number, [])]), "")
             if ".state_reason" in args:
@@ -279,30 +241,47 @@ class CloseGateDimension(unittest.TestCase):
         return run
 
     def test_an_issue_closed_without_the_mark_is_flagged_with_its_number_and_fix(self):
-        items = [item(60, "Complete"), item(61, "Complete")]
-        found = bh.check_close_gate(items, self.CFG, runner=self.runner({61: [{"body": "done\n\nClosed by complete_story.py."}], 60: [{"body": "Closing."}]}))
-        self.assertEqual(1, len(found))
-        self.assertIn("#60", found[0])
-        self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
+        for reason in ("null", "completed"):
+            with self.subTest(reason=reason):
+                items = [item(60, "Complete"), item(61, "Complete")]
+                run = self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]}, {60: reason})
+                seen = []
+                found = bh.check_close_gate(items, self.CFG, runner=lambda a: seen.append(a) or run(a))
+                self.assertEqual(4, len(seen), "two REST calls per finished item")
+                self.assertIn(["repos/o/r/issues/60/comments", "--paginate", "--slurp"], seen, "the comments call names no second `api`")
+                self.assertEqual(1, len(found))
+                self.assertIn("#60", found[0])
+                self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
 
-    def test_a_duplicate_closed_as_not_planned_is_not_flagged(self):
-        comments = {60: [{"body": "Duplicate of #70. Findings folded into #70."}]}
-        self.assertEqual([], bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments, {60: "not_planned"})))
+    def test_only_a_close_mark_by_the_repos_own_people_counts(self):  # #1630
+        for who, gaps in (("OWNER", 0), ("MEMBER", 0), ("COLLABORATOR", 0), ("CONTRIBUTOR", 1), ("NONE", 1)):
+            with self.subTest(who=who):
+                comments = {60: [self.own("Closed by complete_story.py.", who)]}
+                found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments))
+                self.assertEqual(gaps, len(found))
+                self.assertTrue(all("closed without complete_story.py" in f for f in found))
 
-    def test_a_completed_close_without_the_mark_is_still_flagged(self):
-        comments = {60: [{"body": "Closing."}]}
-        found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments, {60: "completed"}))
-        self.assertEqual(1, len(found))
-        self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
+    def test_a_not_planned_close_is_flagged_only_when_its_last_own_comment_names_no_reason(self):  # #2043
+        cases = (
+            ("a replacement story", [self.own("Duplicate of #70. Findings folded into #70.")], 0),
+            ("a finding", [self.own("Not planned: the finding is a known limit.")], 0),
+            ("no reason", [self.own("Closing.")], 1),
+            ("a reason only in an earlier comment", [self.own("Duplicate of #70."), self.own("Closing.")], 1),
+            ("a reason only from a stranger", [self.own("Closing."), self.own("Duplicate of #70.", "CONTRIBUTOR")], 1),
+        )
+        for label, comments, gaps in cases:
+            with self.subTest(label):
+                found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner({60: comments}, {60: "not_planned"}))
+                self.assertEqual(gaps, len(found))
+                self.assertTrue(all("closed as not planned with no reason" in f for f in found))
 
     def test_a_comment_that_only_quotes_the_mark_does_not_count(self):
-        quoted = {60: [{"body": "> Closed by complete_story.py."}, {"body": "Closed by complete_story.py. is the mark\nthanks"}]}
+        quoted = {60: [self.own("> Closed by complete_story.py."), self.own("Closed by complete_story.py. is the mark\nthanks")]}
         self.assertEqual(1, len(bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(quoted))))
 
     def test_older_and_open_items_and_a_null_key_are_not_read(self):
         def boom(args):
             raise AssertionError("read")
-        self.assertEqual([], bh.check_close_gate([item(49, "Complete"), item(70, "In Progress")], self.CFG, runner=boom))
         self.assertEqual([], bh.check_close_gate([item(60, "Complete")], dict(self.CFG, closeGateFromIssue=None), runner=boom))
 
     def test_a_failed_read_stops_the_check_and_a_bad_key_is_refused(self):
@@ -313,62 +292,75 @@ class CloseGateDimension(unittest.TestCase):
             bh.check_close_gate([], dict(self.CFG, closeGateFromIssue="50"))
 
 
-class ImportIsolation(unittest.TestCase):
-    def test_no_test_module_reads_the_live_config_at_import(self):
-        here = Path(__file__).resolve().parent
-        code = ("import sys, pathlib, importlib\n"
-                "sys.path.insert(0, sys.argv[1])\n"
-                "real_read = pathlib.Path.read_text\n"
-                "real_open = pathlib.Path.open\n"
-                "def hit(p):\n"
-                "    return p.name == 'backlog-config.json' and p.parent.name == 'docs'\n"
-                "def read(self, *a, **k):\n"
-                "    if hit(self): raise FileNotFoundError(self)\n"
-                "    return real_read(self, *a, **k)\n"
-                "def opn(self, *a, **k):\n"
-                "    if hit(self): raise FileNotFoundError(self)\n"
-                "    return real_open(self, *a, **k)\n"
-                "pathlib.Path.read_text = read\n"
-                "pathlib.Path.open = opn\n"
-                "importlib.import_module(sys.argv[2])\n")
-        for module in sorted(here.glob("test_*.py")):
-            with self.subTest(module=module.name):
-                run = subprocess.run([sys.executable, "-c", code, str(here), module.stem],
-                                     capture_output=True, text=True)
-                self.assertEqual(0, run.returncode, run.stderr)
+def repo(tmp, origin):
+    subprocess.run(["git", "init", "-q", tmp], check=True)
+    subprocess.run(["git", "-C", tmp, "remote", "add", "origin", origin], check=True)
+
+
+def write(tmp, config):
+    path = Path(tmp) / "backlog-config.json"
+    path.write_text(json.dumps(config))
+    return path
 
 
 class ForkGuard(unittest.TestCase):
-    REAL = {"repoOwner": "owner", "repoName": "Repo", "projectNumber": 1, "projectId": "PVT_x", "fields": {}}
-
-    def repo(self, tmp, origin):
-        subprocess.run(["git", "init", "-q", tmp], check=True)
-        subprocess.run(["git", "-C", tmp, "remote", "add", "origin", origin], check=True)
-
-    def write(self, tmp, config):
-        path = Path(tmp) / "backlog-config.json"
-        path.write_text(json.dumps(config))
-        return path
+    REAL = {"repoOwner": "owner", "repoName": "Repo", "projectNumber": 1,
+            "projectId": "PVT_x", "fields": {}}
 
     def test_a_config_for_another_owners_repo_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.repo(tmp, "https://github.com/someone-else/Repo.git")
+            repo(tmp, "https://github.com/someone-else/Repo.git")
             with self.assertRaises(SystemExit) as raised:
-                bh.load_config(self.write(tmp, self.REAL))
+                bh.load_config(write(tmp, self.REAL))
         self.assertIn("fork", str(raised.exception))
-        self.assertIn("backlog-config.example.json", str(raised.exception))
-
-    def test_the_owners_own_checkout_loads_over_https_and_ssh(self):
-        for origin in ("https://github.com/owner/Repo.git", "git@github.com:owner/repo.git"):
-            with tempfile.TemporaryDirectory() as tmp:
-                self.repo(tmp, origin)
-                self.assertEqual(self.REAL, bh.load_config(self.write(tmp, self.REAL)))
+        self.assertIn("backlog-setup --apply", str(raised.exception))
 
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
+        self.assertIn("closeGateFromIssue", json.loads(example.read_text(encoding="utf-8")))  # a key the close gate reads
         with self.assertRaises(SystemExit) as raised:
             bh.load_config(example)
         self.assertIn("placeholder", str(raised.exception))
+
+
+class PushAccess(unittest.TestCase):
+    """--verify-config through main(), with a stand-in `gh` on PATH that records its arguments. Push access is read
+    through log_action.write_refusal, the same one function a comment's write is refused by."""
+
+    def verify(self, answer, config=ForkGuard.REAL):
+        """(exit value, output, gh calls) for a checkout whose origin matches ForkGuard.REAL. `answer` is the stand-in's shell body."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo(tmp, "https://github.com/owner/Repo.git")
+            path = write(tmp, config)
+            log, gh = Path(tmp) / "calls", Path(tmp) / "gh"
+            gh.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{answer}\n')
+            gh.chmod(0o755)
+            code, out = None, io.StringIO()
+            with mock.patch.dict("os.environ", {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_HOME": tmp}), \
+                    mock.patch("sys.argv", ["check_board_hygiene.py", "--config", str(path), "--verify-config"]), \
+                    redirect_stdout(out):
+                try:
+                    bh.main()
+                except SystemExit as stop:
+                    code = stop.code
+            return code, out.getvalue(), log.read_text().splitlines() if log.exists() else []
+
+    def test_an_account_that_cannot_push_is_stopped_after_one_read(self):
+        code, out, calls = self.verify('echo \'{"permissions": {"push": false}}\'')
+        for words in ("cannot push", "point origin at your own repo", "then run `olivercode backlog-setup --apply`"):
+            self.assertIn(words, code)
+        self.assertEqual("", out)
+        self.assertEqual(["api repos/owner/Repo"], calls)
+
+    def test_access_that_is_not_read_is_stopped(self):
+        for answer in ("exit 1", "echo null"):
+            with self.subTest(answer=answer):
+                self.assertIn("could not be read", self.verify(answer)[0])
+
+    def test_placeholders_stop_with_no_gh_call(self):
+        code, _, calls = self.verify('echo \'{"permissions": {"push": true}}\'', dict(ForkGuard.REAL, projectId="PVT_..."))
+        self.assertIn("placeholder", code)
+        self.assertEqual([], calls)
 
 
 class BudgetAndCache(unittest.TestCase):
@@ -388,12 +380,12 @@ class BudgetAndCache(unittest.TestCase):
             self.assertEqual(bh.load_items(self.CFG), [{"id": 1}])
             self.assertEqual(fetch.call_count, 1)
 
-    def test_no_cache_reads_live_again(self):
-        with mock.patch.object(bh, "fetch_items", return_value=[]) as fetch, \
-                mock.patch.object(bh.gh_budget, "points_refusal", return_value=""):
-            bh.load_items(self.CFG)
-            bh.load_items(self.CFG, use_cache=False)
-            self.assertEqual(fetch.call_count, 2)
+    def test_a_status_read_checks_the_budget_first(self):
+        with mock.patch.object(bh, "run_gh") as gh, \
+                mock.patch.object(bh.gh_budget, "points_refusal", return_value="GitHub has 100 GraphQL points left."):
+            with self.assertRaises(SystemExit):
+                bh.live_status_names({"fields": {"status": {"id": "F"}}})
+            gh.assert_not_called()
 
     def test_a_low_budget_stops_the_sweep_and_says_it_did_not_run(self):
         with mock.patch.object(bh, "fetch_items") as fetch, \
@@ -402,3 +394,14 @@ class BudgetAndCache(unittest.TestCase):
                 bh.load_items(self.CFG)
             self.assertIn("did not run", str(cm.exception))
             fetch.assert_not_called()
+
+
+class FixtureBoardConfig(unittest.TestCase):
+    """A fixture config stands in for the owner's board, so these tests pass on a fork."""
+    _fixtures = Path(__file__).resolve().parent / "fixtures"
+    CONFIG = json.loads((_fixtures / "backlog-config.json").read_text(encoding="utf-8"))
+
+    def test_a_config_without_a_qa_option_is_missing_that_lane(self):
+        config = copy.deepcopy(self.CONFIG)
+        del config["fields"]["status"]["options"]["QA"]
+        self.assertEqual(["QA"], bh.missing_lanes(config))

@@ -1,22 +1,30 @@
-"""Tests for .githooks/pre-commit — the only mechanically-enforced layer.
+"""Tests for .githooks/pre-commit.
 
 Each gate gets a case that MUST block and a case that MUST pass. The hook reads
 staged files from git, so every test copies a template repo that already holds the hook,
 stages a fixture, and runs the hook against it. Each class builds its template once.
 Nothing touches this checkout.
 
-Gates that consult the machine run against stand-ins: the skill-citation check gets a stub `gh` on PATH. Every `exit 1` in a gate has a test that fails when it
-becomes `true`.
+Every `exit 1` in a gate has a test that fails when it becomes `true`.
 """
 
+import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 from _support import ISOLATION, REPO_ROOT, git, git_env, scratch_repo
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import engine_only, validated  # noqa: E402
 
 HOOK = REPO_ROOT / ".githooks" / "pre-commit"
 _SAVED_GIT_ENV = {}
@@ -65,9 +73,7 @@ class GateHarness(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def stage(self, relpath, content):
-        path = self.tmp / relpath
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        self.write(relpath, content)
         git(self.tmp, "add", relpath)
 
     def write(self, relpath, content):
@@ -75,12 +81,6 @@ class GateHarness(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return path
-
-    def stub_gh(self, script):
-        """A `gh` that runs `script` (bash, args in "$@") ahead of any real one on PATH."""
-        gh = self.write("stub-bin/gh", "#!/usr/bin/env bash\n" + script)
-        gh.chmod(0o755)
-        return {"PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}
 
     def path_without(self, *names):
         """A PATH that holds every tool the real PATH does, minus the commands named, so only a gate's own guard can fail the run."""
@@ -99,8 +99,10 @@ class GateHarness(unittest.TestCase):
 
     def run_hook(self, **env_overrides):
         # validate.sh --tree exports OLIVERCODE_SCAN_TREE, and a test must check staged
-        # files only.
+        # files only. A blocked run here is the harness's own gate test, not a real
+        # commit, so it names its own failure log and never reaches the owner's.
         env = {k: v for k, v in os.environ.items() if not k.startswith("OLIVERCODE_")}
+        env["OLIVERCODE_FAILURE_LOG"] = str(self.tmp / "failures.log")
         env.update(env_overrides)
         return subprocess.run(
             ["bash", str(self.tmp / ".githooks" / "pre-commit")],
@@ -124,44 +126,496 @@ class GateHarness(unittest.TestCase):
         )
         return result
 
+    def each_verdict(self, rows):
+        """Run each (written, committed, staged, exit code, words) row in a fresh copy of the template.
+
+        A written file sits in the worktree unstaged, and a written script is executable."""
+        for written, committed, staged, code, words in rows:
+            with self.subTest(staged=sorted(staged)):
+                self.tearDown()
+                self.setUp()
+                for rel, body in written.items():
+                    self.write(rel, body).chmod(0o755)
+                for rel, body in committed.items():
+                    self.stage(rel, body)
+                if committed:
+                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+                for rel, body in staged.items():
+                    self.stage(rel, body)
+                out = (self.assertAllowed() if code == 0 else self.assertBlocked(str(sorted(staged)))).stdout
+                for word in words:
+                    self.assertIn(word, out)
+                if code != 0:
+                    # A BLOCKED line a python print writes must still reach the failure log as the
+                    # reason, not the bare "exit N" fallback the log uses when nothing was captured.
+                    reason = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[-1]
+                    self.assertNotEqual(f"exit {code}", reason, out)
+
+
+LOCAL_FAIL = {".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 1\n"}
+NOTES = {"notes.txt": "Plain notes.\n"}
+SUITE = '{"checks": [{"name": "doc rule", "files": ["docs/*.md", "research/*.md"], "command": "bash %s"}]}\n'
+PII_EXEMPT = {"docs/PII-GATE.json": '{"exempt": ["fixtures/*"], "reasons": {"fixtures/*": "sample data"}}\n'}
+HOME_PATH = 'P = "/Users/' + 'sample/work"\n'
+ARCHIVES = ["draft.bak", "draft.tmp", "draft.swp", "draft.swo", "draft.md~"]
+# (written, committed, staged, exit code, words): the public hook's archive, repo-local, suite-check and PII gates.
+PUBLIC = [
+    # Rows with one verdict are staged together, and the gate names each file.
+    ({}, {}, dict.fromkeys(ARCHIVES, "x\n"), 1, [f"  {name}\n" for name in ARCHIVES]),
+    ({}, {}, {"notes.bak.md": "x\n", "swap.txt": "x\n"}, 0, []),
+    ({"check.sh": "#!/usr/bin/env bash\ngrep -q TODO \"$@\" && exit 1; exit 0\n"}, {},
+     {"docs/SUITE-CHECKS.json": SUITE % "check.sh", "research/notes.md": "TODO fill this in\n"}, 1, ["suite check doc rule failed"]),
+    ({"check.sh": "#!/usr/bin/env bash\nexit 1\n"}, {}, {"docs/SUITE-CHECKS.json": SUITE % "check.sh", **NOTES}, 0, []),
+    ({"ok.sh": "#!/usr/bin/env bash\nexit 0\n"}, {}, {"docs/SUITE-CHECKS.json": SUITE % "ok.sh", "docs/clean.md": "Clean text.\n"}, 0, ["Suite checks"]),
+    ({}, {}, {"docs/SUITE-CHECKS.json": "{not json"}, 1, []),
+    # A committed PII exemption covers its files only, and the commit that adds one does not use it.
+    ({}, PII_EXEMPT, {"fixtures/home.py": HOME_PATH}, 0, []),
+    ({}, PII_EXEMPT, {"other.py": HOME_PATH}, 1, []),
+    ({}, {}, {**PII_EXEMPT, "fixtures/home.py": HOME_PATH}, 1, []),
+    ({}, {}, {".githooks/pre-commit": "# an address such as git@github.com is explained here\n"}, 0, []),
+    # Removing a fixture home folder joins its neighbours into an address, which the shared search has to find too.
+    ({}, {}, {"a.py": 'P = "/Users/' + 'jane.doe2/work"\n',
+              "b.py": 'HOME_DIR = "/Users/' + 'jane"\n',
+              "docs/mockup-notes.md": "Reach me at jane" + "@example.org\n",
+              "tests/join.txt": "a@a.b" + "/home/x/\n"},
+     1, [f"BLOCKED: {name} " for name in ("a.py", "b.py", "docs/mockup-notes.md",
+                                          "tests/join.txt")]),
+]
+
+
+class TestPublicHook(GateHarness):
+    def test_a_link_replaced_by_a_file_is_scanned_and_a_suite_check_needs_python(self):
+        os.symlink("target", self.tmp / "link")
+        git(self.tmp, "add", "link")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "link")
+        (self.tmp / "link").unlink()
+        self.stage("link", 'KEY = "sk-' + "a" * 32 + '"\n')
+        self.assertIn("secret pattern", self.assertBlocked("type change").stdout)
+        self.tearDown()
+        self.setUp()
+        self.stage("docs/SUITE-CHECKS.json", SUITE % "ok.sh")
+        self.assertIn("python3", self.assertBlocked("no python", PATH=self.path_without("python")).stdout)
+
+    def test_each_gate_input_gets_its_verdict(self):
+        self.each_verdict(PUBLIC)
+
+    def test_a_private_repo_named_like_sample_data_blocks_only_under_a_real_owner(self):
+        config = self.tmp / "local.json"
+        config.write_text(json.dumps({"repoRoot": str(self.tmp / "none"), "privateRepos": {"widgets": str(self.tmp / "w")}}))
+        self.stage("docs/sample.md", "A sample repo is acme/widgets.\n")
+        self.stage("docs/real.md", "Work on realco/widgets.\n")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}):
+            found = engine_only.personal_findings(self.tmp, ["docs/sample.md", "docs/real.md"])
+        self.assertEqual([line.split()[0] for line in found], ["docs/real.md"])
+
+    def test_a_renamed_file_is_scanned(self):
+        self.stage("notes.txt", "a plain line of notes that is long enough to be renamed as one file\n")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "notes")
+        git(self.tmp, "mv", "notes.txt", "moved.txt")
+        with open(self.tmp / "moved.txt", "a", encoding="utf-8") as f:
+            f.write("TOKEN=ghp_" + "b" * 36 + "\n")
+        git(self.tmp, "add", "moved.txt")
+        self.assertBlocked("secret")
+
+
+# Personal addresses, built at runtime under the reserved .example ending: mine and an outside contributor's.
+MINE, THEIRS = "pat" + "@" + "mail.example", "ada" + "@" + "post.example"
+NOREPLY = "1+pat" + "@" + "users.noreply.github.com"
+EXEMPT = '{"exempt": ["notes/*", "tests/*", ".gitignore"]}\n'
+
+
+def published(*entries):
+    return {"docs/PII-GATE.json": json.dumps({"exempt": ["notes/*"], "publicAddresses": list(entries)}) + "\n"}
+
+
+class PersonalAddressCases(GateHarness):
+    """A scratch repo whose git settings name me with a noreply address, committing through the installed hook."""
+
+    def setUp(self):
+        super().setUp()
+        for key, value in (("user.name", "Pat Example"), ("user.email", NOREPLY), ("core.hooksPath", ".githooks")):
+            git(self.tmp, "config", key, value)
+
+    def past(self, author, *args):
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "past", "--author", author, *args)
+
+    def commit(self, *args, **env):
+        done = subprocess.run(["git", "commit", "--allow-empty", "-m", "change", *args], cwd=self.tmp,
+                              env=git_env(**env), capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    def assertSilentOn(self, out):
+        for address in (MINE, THEIRS):
+            self.assertNotIn(address.lower(), out.lower())
+
+
+class TestPersonalAddresses(PersonalAddressCases):
+    def test_no_exemption_covers_a_history_address(self):
+        paths = ("notes/who.txt", "tests/who.py", ".gitignore")
+
+        def names_each(out):
+            for path in paths:
+                self.assertIn(f"BLOCKED: {path}:1 holds a personal address", out)
+
+        for config_first in (False, True):
+            with self.subTest(config_first=config_first):
+                self.tearDown()
+                self.setUp()
+                self.past(f"Ada <{THEIRS}>")
+                self.stage("docs/PII-GATE.json", EXEMPT)
+                if config_first:
+                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+                for path in paths:
+                    self.write(path, f"contact {THEIRS.upper()}\n")
+                git(self.tmp, "add", *paths)
+                code, out = self.commit()
+                self.assertNotEqual(0, code, out)
+                names_each(out)
+                self.assertSilentOn(out)
+                git(self.tmp, "commit", "-q", "--no-verify", "-m", "slipped")
+                scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
+                names_each(scan.stdout)
+                self.assertSilentOn(scan.stdout + scan.stderr)
+                head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+                # nothing changed since the passed base
+                self.assertAllowed(OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=head)
+                base = git(self.tmp, "rev-parse", "HEAD~1").stdout.strip()
+                self.assertBlocked("changed since base", OLIVERCODE_SCAN_TREE="1",
+                                   OLIVERCODE_SCAN_BASE=base)
+
+    def test_the_address_in_user_email_is_searched_for_before_any_commit_uses_it(self):
+        self.stage("docs/PII-GATE.json", EXEMPT)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+        git(self.tmp, "config", "user.email", MINE)
+        self.stage("notes/me.txt", MINE + "\n")
+        out = self.assertBlocked("user.email").stdout
+        self.assertIn("BLOCKED: notes/me.txt:1 holds a personal address", out)
+        self.assertSilentOn(out)
+
+    def test_the_config_file_and_other_exempt_content_keep_their_exemption(self):
+        self.past(f"Ada <{THEIRS}>")
+        self.stage("docs/PII-GATE.json", EXEMPT)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+        self.stage("notes/other.txt", "write to someone" + "@" + "else.example\n")
+        self.stage("docs/PII-GATE.json", EXEMPT.replace("}", f', "note": "{THEIRS}"}}'))
+        self.assertAllowed()
+
+    def test_a_personal_committer_is_refused_with_the_fix(self):
+        for settings, env in (({"user.email": MINE}, {}), ({}, {"GIT_COMMITTER_EMAIL": THEIRS, "GIT_COMMITTER_NAME": "Ada"})):
+            with self.subTest(env=env):
+                self.tearDown()
+                self.setUp()
+                for key, value in settings.items():
+                    git(self.tmp, "config", key, value)
+                code, out = self.commit(**env)
+                self.assertNotEqual(0, code, out)
+                for words in ("personal committer", "git config user.email", "noreply", "publicAddresses"):
+                    self.assertIn(words, out)
+                self.assertSilentOn(out)
+
+    def test_a_personal_author_is_refused_only_when_it_is_mine(self):
+        rows = [({}, f"PAT EXAMPLE <{MINE}>", 1),
+                ({"user.name": "Pat Example Jr."}, f"Pat Example Jr. <{MINE}>", 1),
+                ({}, f"Ada <{THEIRS}>", 0)]
+        for settings, author, expected in rows:
+            with self.subTest(expected=expected, settings=settings):
+                self.tearDown()
+                self.setUp()
+                for key, value in settings.items():
+                    git(self.tmp, "config", key, value)
+                code, out = self.commit("--author", author)
+                self.assertEqual(expected, min(code, 1), out)
+                if expected:
+                    self.assertIn("personal author", out)
+                    self.assertSilentOn(out)
+
+    def test_an_author_that_equals_user_email_is_refused(self):
+        git(self.tmp, "config", "user.email", MINE)
+        code, out = self.commit("--author", f"Someone <{MINE.upper()}>", GIT_COMMITTER_EMAIL=NOREPLY)
+        self.assertNotEqual(0, code, out)
+        self.assertIn("personal author", out)
+        self.assertNotIn("committer", out.split("BLOCKED:")[1].splitlines()[0])
+        self.assertSilentOn(out)
+
+    def test_amending_another_persons_commit_passes(self):
+        self.past(f"Ada <{THEIRS}>")
+        code, out = self.commit("--amend")
+        self.assertEqual(0, code, out)
+
+    def test_a_published_address_or_domain_passes_every_check(self):
+        for entry in (MINE.upper(), "@mail.example"):
+            with self.subTest(entry):
+                self.tearDown()
+                self.setUp()
+                self.past(f"Pat Example <{MINE}>")
+                for rel, body in published(entry).items():
+                    self.stage(rel, body)
+                code, out = self.commit()
+                self.assertEqual(0, code, out)
+                git(self.tmp, "config", "user.email", MINE)
+                self.stage("notes/contact.txt", MINE + "\n")
+                code, out = self.commit()
+                self.assertEqual(0, code, out)
+                self.assertEqual(0, self.run_hook(OLIVERCODE_SCAN_TREE="1").returncode)
+
+    def test_an_entry_the_commit_adds_does_not_count_yet(self):
+        git(self.tmp, "config", "user.email", MINE)
+        for rel, body in published(MINE).items():
+            self.stage(rel, body)
+        code, out = self.commit()
+        self.assertNotEqual(0, code, out)
+        self.assertIn("personal committer", out)
+
+    def test_a_tree_scan_refuses_no_identity(self):
+        self.past(f"Ada <{THEIRS}>")
+        self.stage("notes.txt", "Plain notes.\n")
+        git(self.tmp, "config", "user.email", MINE)
+        self.assertAllowed(OLIVERCODE_SCAN_TREE="1")
+
+
+class TestSharedAddressPattern(unittest.TestCase):
+    """A check that reads two files and no repository, so it copies no template."""
+
+    def test_the_hooks_share_the_audits_safe_address_pattern(self):
+        audit = (REPO_ROOT / "skills/audit/scripts/portability.py").read_text()
+        safe = re.search(r'SAFE_EMAIL = re\.compile\(r"([^"]+)"', audit).group(1)
+        self.assertIn(f"SAFE='{safe}'", (REPO_ROOT / "core/hooks/pii-rows.sh").read_text())
+
+
+class TestPersonalAddressPrivateHook(PersonalAddressCases):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
+
+    def test_a_private_repo_commits_with_a_personal_address(self):
+        git(self.tmp, "config", "user.email", MINE)
+        self.stage("notes.txt", MINE + "\n")
+        code, out = self.commit()
+        self.assertEqual(0, code, out)
+
 
 class TestPrivateRepoLocalGate(GateHarness):
     """The private variant runs a repo's own .githooks/pre-commit.local after its gates."""
 
-    def setUp(self):
-        super().setUp()
-        shutil.copy2(REPO_ROOT / "core/templates/project/pre-commit-private",
-                     self.tmp / ".githooks" / "pre-commit")
+    HOOK_FILE = "core/templates/project/pre-commit-private"
 
-    def local_gate(self, code):
-        local = self.write(".githooks/pre-commit.local", f"#!/usr/bin/env bash\nexit {code}\n")
-        local.chmod(0o755)
-        self.stage("notes.txt", "Plain notes.\n")
-
-    def test_a_failing_local_gate_blocks(self):
-        self.local_gate(1)
-        self.assertNotIn("All gates passed", self.assertBlocked("repo-local").stdout)
-
-    def test_a_passing_local_gate_passes(self):
-        self.local_gate(0)
+    def test_a_passing_local_gate_lets_the_commit_through_with_all_gates_passed(self):
+        self.write(".githooks/pre-commit.local", "#!/usr/bin/env bash\nexit 0\n").chmod(0o755)
+        self.stage("notes.txt", NOTES["notes.txt"])
         self.assertIn("All gates passed", self.assertAllowed().stdout)
+
+
+SKILL = {"s/SKILL.md": "---\nname: s\ndescription: x\n---\n"}
+FINDING = {"s/notes.md": "Run pbcopy.\n"}  # a portability finding that no other gate refuses
+UNCHECKED = "Portability was not checked"
+
+
+class PortabilityGateCases:
+    """The repo-local step scans each staged skill with the installed audit skill, and an OliverCode checkout with its own."""
+
+    def installed(self, scan=None):
+        """A HOME whose audit skill is this checkout's, a copy that holds `scan` alone, or none for ""."""
+        home = self.tmp / ".git" / "home"
+        audit = home / ".claude" / "skills" / "audit"
+        audit.parent.mkdir(parents=True, exist_ok=True)
+        if scan is None:
+            audit.symlink_to(REPO_ROOT / "skills" / "audit")
+        elif scan:
+            (audit / "scripts").mkdir(parents=True)
+            (audit / "scripts" / "portability.py").write_text(scan)
+        return str(home)
+
+    def test_a_staged_finding_is_refused_with_its_fix_also_when_the_working_file_is_clean(self):
+        home = self.installed()
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        self.write("s/notes.md", "Clean.\n")
+        out = self.assertBlocked("portability", HOME=home).stdout
+        self.assertRegex(out, r"platform +s/notes.md:1 .*add this line to SKILL.md: `Needs macOS.`")
+        self.assertIn("BLOCKED: the skill portability check failed", out)
+
+    def test_a_tree_scan_finds_a_finding_committed_past_the_hook(self):
+        home = self.installed()
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
+        self.assertAllowed(HOME=home)
+        self.assertIn("s/notes.md:1", self.assertBlocked("tree scan", HOME=home, OLIVERCODE_SCAN_TREE="1").stdout)
+
+    def test_the_other_gates_still_run_around_a_clean_skill(self):
+        home = self.installed()
+        for rel, body in SKILL.items():
+            self.stage(rel, body)
+        self.assertIn("All gates passed", self.assertAllowed(HOME=home).stdout)
+        self.write(".githooks/pre-commit.local", LOCAL_FAIL[".githooks/pre-commit.local"]).chmod(0o755)
+        self.assertIn("Repo-local gates", self.assertBlocked("pre-commit.local", HOME=home).stdout)
+        self.stage("config.py", 'KEY = "sk-' + "d" * 32 + '"\n')
+        self.assertIn("secret pattern", self.assertBlocked("secret", HOME=home).stdout)
+
+    def test_a_repo_with_no_skill_starts_no_scan(self):
+        self.stage("notes/SKILL.md.txt", "Run pbcopy.\n")
+        self.assertNotIn("Portability", self.assertAllowed(HOME=self.installed()).stdout)
+
+    def test_an_unchanged_skill_in_the_index_starts_the_scan_and_is_not_rescanned(self):
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
+        self.stage("notes.txt", "Plain notes.\n")
+        self.assertIn("portability: 0 blocker(s)", self.assertAllowed(HOME=self.installed()).stdout)
+
+    def test_a_computer_without_a_current_scan_says_so_and_passes(self):
+        for scan in ("", "raise SystemExit(1)\n"):
+            with self.subTest(scan=scan):
+                self.tearDown()
+                self.setUp()
+                for rel, body in {**SKILL, **FINDING}.items():
+                    self.stage(rel, body)
+                self.assertIn(UNCHECKED, self.assertAllowed(HOME=self.installed(scan)).stdout)
+
+    def test_a_computer_without_python_says_so_and_passes(self):
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        self.assertIn(UNCHECKED, self.assertAllowed(HOME=self.installed(), PATH=self.path_without("python")).stdout)
+
+    def test_an_olivercode_checkout_runs_its_own_copy(self):
+        self.write("scripts/olivercode", "")
+        self.write("skills/audit/scripts/portability.py", 'print("own copy --staged")\nraise SystemExit(1)\n')
+        for rel, body in SKILL.items():
+            self.stage(rel, body)
+        self.assertIn("own copy", self.assertBlocked("own copy", HOME=self.installed()).stdout)
+
+
+class TestPortabilityPublicHook(PortabilityGateCases, GateHarness):
+    pass
+
+
+class TestPortabilityPrivateHook(PortabilityGateCases, GateHarness):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
 
 
 class TestTreeScan(GateHarness):
     """A secret already committed passes a normal run, because nothing is staged, and fails a tree scan."""
 
-    def setUp(self):
-        super().setUp()
+    def test_only_a_tree_scan_finds_the_committed_secret(self):
         self.stage("config.py", 'KEY = "sk-' + "d" * 32 + '"\n')
         git(self.tmp, "commit", "-q", "--no-verify", "-m", "x")
-
-    def test_a_normal_run_sees_nothing_staged(self):
         self.assertEqual(0, self.run_hook().returncode)
-
-    def test_a_tree_scan_finds_the_committed_secret(self):
         result = self.run_hook(OLIVERCODE_SCAN_TREE="1")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("secret pattern", result.stdout)
+
+    def test_scan_base_is_the_merge_base_of_a_story_branch_whose_tree_passed(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp / "home")}))
+        self.stage("a.txt", "a\n")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "a")
+        base = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "update-ref", "refs/remotes/origin/main", base)
+        git(self.tmp, "checkout", "-q", "-b", "story/1")
+        self.assertEqual(validated.scan_base(self.tmp), "")  # no pass on record for the base
+        validated.record(self.tmp, git(self.tmp, "rev-parse", f"{base}^{{tree}}").stdout.strip())
+        self.assertEqual(validated.scan_base(self.tmp), base)
+        git(self.tmp, "checkout", "-q", "-b", "other")
+        self.assertEqual(validated.scan_base(self.tmp), "")  # outside a landing
+        git(self.tmp, "checkout", "-q", "story/1")
+        git(self.tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "b")
+        git(self.tmp, "update-ref", "refs/remotes/origin/staging", base)
+        head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "update-ref", "refs/remotes/origin/main", head)
+        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+            self.assertEqual(validated.scan_base(self.tmp), base)  # the engine branch, not main
+
+
+OWNER = "zorbian" + "quill"  # a made-up author, joined at runtime
+# gate: (a value it blocks, the words that name the file)
+BLOCKED_VALUES = {
+    "secret": ("sk-" + "f" * 32, "BLOCKED: {} matches secret pattern"),
+    "pii": ("/Users/" + "sample/work", "BLOCKED: {} contains PII"),
+    "owner": (OWNER, "{}:1 names the owner"),
+}
+
+
+class SharedSearchCases:
+    """The content gates search the snapshot together and read one by one only the files that search returns."""
+
+    GATES = ("secret", "pii", "owner")
+
+    def setUp(self):
+        super().setUp()
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "seed", "--author",
+            f"{OWNER} <{OWNER}@example.invalid>")
+
+    def shim_path(self, bodies):
+        """A PATH that starts with a shell script for each named program. REAL in a body is the program it hides."""
+        bin_dir = self.tmp / "shims"
+        bin_dir.mkdir(exist_ok=True)
+        for name, body in bodies.items():
+            script = bin_dir / name
+            script.write_text("#!/bin/sh\n" + body.replace("REAL", shlex.quote(shutil.which(name))))
+            script.chmod(0o755)
+        return str(bin_dir) + os.pathsep + os.environ["PATH"]
+
+    def test_clean_files_add_no_program_launch(self):
+        log = self.tmp / "launches"
+        path = self.shim_path({name: f'echo {name} >> "{log}"\n'
+                                     f'case "$*" in *" -- ./"*) echo shared >> "{log}" ;; esac\nexec REAL "$@"\n'
+                               for name in ("awk", "cat", "git", "grep", "python3", "sed", "xargs")})
+        runs = []
+        for first, end in ((0, 5), (5, 105)):
+            for n in range(first, end):
+                self.write(f"notes/{n}.txt", "Plain notes.\n")
+            git(self.tmp, "add", "notes")
+            log.write_text("")
+            self.assertAllowed(PATH=path)
+            runs.append(Counter(log.read_text().split()))
+        self.assertEqual(runs[0]["shared"], self.SEARCHES)
+        self.assertEqual(runs[0], runs[1])
+
+    def test_a_link_and_an_awkward_name_are_each_read(self):
+        for gate in self.GATES:
+            value, words = BLOCKED_VALUES[gate]
+            with self.subTest(gate):
+                self.tearDown()
+                self.setUp()
+                names = ["-", "-lead.txt", "two words.txt"]
+                for name in names:
+                    self.write(name, value + "\n")
+                os.symlink(value, self.tmp / "link")
+                names.append("link")
+                git(self.tmp, "add", "--", *names)
+                out = self.assertBlocked(gate).stdout
+                for name in names:
+                    self.assertIn(words.format(name), out)
+
+    def test_a_failed_search_reads_every_text_file(self):
+        shared = 'case "$*" in *" -- ./"*) {} exit 2 ;; esac\nexec REAL "$@"\n'
+        # Every gate searches through one function, so each gate meets the failure that names a
+        # wrong file, and one gate each of the others.
+        failures = [("cannot start", {"xargs": "exit 127\n"}, self.GATES[:1]),
+                    ("exits 2", {"grep": shared.format("")}, self.GATES[:1]),
+                    ("names a file, then exits 2",
+                     {"grep": shared.format("echo ./clean.txt;")}, self.GATES)]
+        for failure, bodies, gates in failures:
+            for gate in gates:
+                value, words = BLOCKED_VALUES[gate]
+                with self.subTest(failure, gate=gate):
+                    self.tearDown()
+                    self.setUp()
+                    self.stage("clean.txt", "Plain notes.\n")
+                    self.stage("later.txt", value + "\n")
+                    out = self.assertBlocked(gate, PATH=self.shim_path(bodies)).stdout
+                    self.assertIn(words.format("later.txt"), out)
+
+
+class TestSharedSearchPublicHook(SharedSearchCases, GateHarness):
+    SEARCHES = 4  # the PII gate also searches for the personal addresses history holds
+
+    def setUp(self):
+        super().setUp()
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "outside", "--author", f"Ada <{THEIRS}>")
+
+
+class TestSharedSearchPrivateHook(SharedSearchCases, GateHarness):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
+    GATES = ("secret", "owner")  # the private hook has no PII gate
+    SEARCHES = 2
 
 
 class TestLinkedWorktree(unittest.TestCase):
@@ -176,110 +630,30 @@ class TestLinkedWorktree(unittest.TestCase):
         cls.main = cls.tmp / "main"
         cls.wt = cls.tmp / "wt"
         scratch_repo(cls.main)
-        cls.git("-C", str(cls.main), "config", "core.hooksPath", ".githooks")
+        git(cls.main, "config", "core.hooksPath", ".githooks")
         (cls.main / ".githooks").mkdir()
         shutil.copy2(HOOK, cls.main / ".githooks" / "pre-commit")
         (cls.main / ".githooks" / "pre-commit").chmod(0o755)
-        cls.git("-C", str(cls.main), "add", "-A")
-        cls.git("-C", str(cls.main), "commit", "-q", "--no-verify", "-m", "base")
-        cls.git("-C", str(cls.main), "worktree", "add", "-q", str(cls.wt))
-        cls.base = cls.git("-C", str(cls.main), "rev-parse", "HEAD").stdout.strip()
+        git(cls.main, "add", "-A")
+        git(cls.main, "commit", "-q", "--no-verify", "-m", "base")
+        git(cls.main, "worktree", "add", "-q", str(cls.wt))
+        cls.base = git(cls.main, "rev-parse", "HEAD").stdout.strip()
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
-        self.git("-C", str(self.wt), "reset", "-q", "--hard", self.base)
-        self.git("-C", str(self.wt), "clean", "-fdq")
-
-    @classmethod
-    def git(cls, *args, **kw):
-        return subprocess.run(["git", *args], check=kw.pop("check", True),
-                              capture_output=True, text=True, env=git_env(), **kw)
-
-    @staticmethod
-    def write(path, body):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        git(self.wt, "reset", "-q", "--hard", self.base)
+        git(self.wt, "clean", "-fdq")
 
     def commit_in_worktree(self, rel, body):
-        self.write(self.wt / rel, body)
-        self.git("-C", str(self.wt), "add", rel)
-        return self.git("-C", str(self.wt), "commit", "-m", "change", check=False)
+        (self.wt / rel).write_text(body, encoding="utf-8")
+        git(self.wt, "add", rel)
+        return git(self.wt, "commit", "-m", "change", check=False)
 
     def test_a_secret_blocks(self):
         result = self.commit_in_worktree("config.py", 'KEY = "sk-' + "e" * 32 + '"\n')
         out = result.stdout + result.stderr
         self.assertNotEqual(0, result.returncode, out)
         self.assertIn("secret pattern", out)
-
-
-
-
-class TestPublicRepoLocalAndPii(GateHarness):
-    def test_the_public_variant_runs_the_repo_local_gate(self):
-        local = self.write(".githooks/pre-commit.local", "#!/usr/bin/env bash\nexit 1\n")
-        local.chmod(0o755)
-        self.stage("notes.txt", "Plain notes.\n")
-        self.assertBlocked("repo-local")
-
-    def suite_checks(self, command):
-        self.stage("docs/SUITE-CHECKS.json", '{"checks": [{"name": "doc rule", "files": ["docs/*.md", "research/*.md"], "command": "%s"}]}\n' % command)
-
-    def test_a_staged_doc_that_breaks_a_listed_suite_check_is_blocked(self):
-        self.write("check.sh", "#!/usr/bin/env bash\ngrep -q TODO \"$@\" && exit 1; exit 0\n").chmod(0o755)
-        self.suite_checks("bash check.sh")
-        self.stage("research/notes.md", "TODO fill this in\n")
-        out = self.assertBlocked("repo-local").stdout
-        self.assertIn("suite check doc rule failed", out)
-
-    def test_a_clean_doc_and_an_unmatched_file_pass_the_suite_check(self):
-        self.write("check.sh", "#!/usr/bin/env bash\nexit 1\n").chmod(0o755)
-        self.suite_checks("bash check.sh")
-        self.stage("notes.txt", "A plain file the check does not cover.\n")
-        self.assertAllowed()
-        self.write("ok.sh", "#!/usr/bin/env bash\nexit 0\n").chmod(0o755)
-        self.suite_checks("bash ok.sh")
-        self.stage("docs/clean.md", "Clean text.\n")
-        self.assertIn("Suite checks", self.assertAllowed().stdout)
-
-    def test_an_unreadable_suite_check_list_blocks(self):
-        self.stage("docs/SUITE-CHECKS.json", "{not json")
-        self.assertBlocked("repo-local")
-
-    def test_a_file_listed_in_the_pii_exempt_file_passes_and_others_still_block(self):
-        self.stage("docs/PII-GATE.json", '{"exempt": ["fixtures/*"], "reasons": {"fixtures/*": "sample data"}}\n')
-        git(self.tmp, "commit", "-q", "--no-verify", "-m", "gate config")
-        self.stage("fixtures/home.py", 'P = "/Users/' + 'sample/work"\n')
-        self.assertAllowed()
-        self.stage("other.py", 'P = "/Users/' + 'sample/work"\n')
-        self.assertBlocked("pii")
-
-    def test_a_commit_that_adds_a_pii_exemption_does_not_use_it(self):
-        self.stage("docs/PII-GATE.json", '{"exempt": ["fixtures/*"], "reasons": {"fixtures/*": "sample data"}}\n')
-        self.stage("fixtures/home.py", 'P = "/Users/' + 'sample/work"\n')
-        self.assertBlocked("pii")
-
-    def test_a_home_path_with_digits_or_dots_is_pii(self):
-        self.stage("a.py", 'P = "/Users/' + 'jane.doe2/work"\n')
-        self.assertBlocked("pii")
-
-    def test_a_renamed_file_is_scanned(self):
-        self.stage("notes.txt", "a plain line of notes that is long enough to be renamed as one file\n")
-        git(self.tmp, "commit", "-q", "--no-verify", "-m", "notes")
-        git(self.tmp, "mv", "notes.txt", "moved.txt")
-        with open(self.tmp / "moved.txt", "a", encoding="utf-8") as f:
-            f.write("TOKEN=ghp_" + "b" * 36 + "\n")
-        git(self.tmp, "add", "moved.txt")
-        self.assertBlocked("secret")
-
-    def test_a_bare_home_folder_or_a_file_named_like_a_mock_is_still_scanned(self):
-        self.stage("a.py", 'HOME_DIR = "/Users/' + 'jane"\n')
-        self.assertBlocked("pii")
-        self.stage("docs/mockup-notes.md", "Reach me at jane" + "@example.org\n")
-        self.assertBlocked("pii")
-
-    def test_the_hook_files_are_not_scanned_for_pii(self):
-        self.stage(".githooks/pre-commit", "# an address such as git@github.com is explained here\n")
-        self.assertAllowed()

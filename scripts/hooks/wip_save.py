@@ -4,7 +4,9 @@
 At the end of a turn it calls `olivercode wip save` for the session's repo and its worktrees, at
 most once every 10 minutes per session (the last save time lives in ~/.olivercode/wip-last.json).
 The snapshot is a ref under refs/wip/, so the working tree, the index and every branch stay as they
-were. The whole call is held to 2 seconds, and it fails open with one stderr line on any error.
+were. A 2-second budget decides which trees start: a tree not started by then is skipped with its
+own stderr line and left for the next save, and the prune of old snapshots runs after the budget.
+It fails open with one stderr line on any error.
 """
 
 from __future__ import annotations
@@ -15,9 +17,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import failure_log  # noqa: E402
-import wip  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib import failure_log, wip  # noqa: E402
 
 INTERVAL_S = 600
 BUDGET_S = 2.0
@@ -26,19 +27,12 @@ BUDGET_S = 2.0
 def _due(session: str, now: float) -> bool:
     """True when this session has not saved in the last INTERVAL_S, and records this save."""
     path = failure_log.home() / "wip-last.json"
-    try:
-        marks = json.loads(path.read_text())
-        marks = marks if isinstance(marks, dict) else {}
-    except (OSError, ValueError):
-        marks = {}
+    marks = failure_log.read_json(path)
     if now - float(marks.get(session, 0) or 0) < INTERVAL_S:
         return False
     marks = {k: v for k, v in marks.items() if isinstance(v, (int, float)) and now - v < 7 * 86400}
     marks[session] = now
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(marks))
-    tmp.replace(path)
+    failure_log.write_private(path, json.dumps(marks))
     return True
 
 

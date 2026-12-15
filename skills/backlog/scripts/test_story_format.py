@@ -1,152 +1,332 @@
 """Test the story format checker against saved bodies. No network and no gh.
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
+import contextlib
+import io
+import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: F401  isolates the local config
 import check_story_format as sf
+from lib import backlog_setup, intake
 
 HERE = Path(__file__).resolve().parent
-TEMPLATE = HERE.parent / "references" / "story-template.md"
 
 
 def body(name):
     return (HERE / "fixtures" / name).read_text(encoding="utf-8")
 
 
-def parts(name, kind=None):
-    return [p for p, _ in sf.check_body(body(name), kind)]
-
-
 def parts_of(text, **flags):
     return [p for p, _ in sf.check_body(text, **flags)]
 
 
-def with_blocker(text):
-    return text.replace("Priority:", "Blocked by: none.\nPriority:", 1)
+FIT = "Fit: extends the check in skills/backlog/scripts/check_story_format."
 
 
-class StoryFormat(unittest.TestCase):
+def with_fit(text):
+    return text.replace("finds none.", "finds none. Second opinion agreed.\n\n" + FIT, 1)
+
+
+def run_check(text, *flags):
+    return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
+                          input=with_fit(text), capture_output=True, text=True)
+
+
+GOOD = body("story-good.body")
+GOOD_PATH = str(HERE / "fixtures" / "story-good.body")
+# the complete fixture, with a Fit line, a second-opinion result and a Repeatable line, so every flag passes at once
+FULL = with_fit(GOOD) + "\nRepeatable: yes, every nightly job can use this alert.\n"
+
+
+class CheckBody(unittest.TestCase):
+    """Each row breaks one part check_body must still name, with the flag that requires it."""
+
+    def test_the_complete_fixture_passes_every_flag(self):
+        self.assertEqual([], parts_of(FULL, files=True, fit=True, new=True))
+
+    def test_each_missing_or_malformed_part_is_named(self):
+        rows = {
+            "no gherkin": (body("story-no-gherkin.body"), {}, ["Gherkin Feature"]),
+            "no story sentence": (body("story-no-sentence.body"), {}, ["User story sentence"]),
+            "no epic link": (body("story-no-epic.body"), {}, ["Epic link"]),
+            "no blocked by line": (GOOD.replace("Blocked by: none.\n", ""), {}, ["Blocked by line"]),
+            "no existing coverage line": (GOOD.replace("Existing coverage checked:", "Searched:"), {}, ["Existing coverage checked line"]),
+            "an epic needs no files area": (body("epic-good.body"), {"files": True}, []),
+            "no files area, required": (re.sub(r"^Files area:.*\n", "", GOOD, flags=re.M), {"files": True}, ["Files area"]),
+            "no files area, not required": (re.sub(r"^Files area:.*\n", "", GOOD, flags=re.M), {}, []),
+            "no fit line": (with_fit(GOOD).replace("Fit:", "Notes:"), {"fit": True}, ["Fit line"]),
+            "no second-opinion result": (with_fit(GOOD).replace("opinion agreed", "opinion pending"), {"fit": True}, ["Second-opinion result"]),
+            "a skipped second opinion still passes": (with_fit(GOOD).replace("opinion agreed", "opinion skipped: a one-line change"), {"fit": True}, []),
+            "fit extends code it never names": (with_fit(GOOD).replace(FIT, "Fit: extends the backup job."), {"fit": True}, ["Fit names no code"]),
+            "fit extends the code it also names": (with_fit(GOOD).replace("finds none.", "finds `check_body` none.").replace(FIT, "Fit: extends `check_body`."),
+                                                    {"fit": True}, []),
+            "a creates line with no fit reason": (with_fit(GOOD) + "\nCreates: skills/backlog/scripts/new_check.py\n", {"fit": True}, ["Fit reason for a Creates line"]),
+            "a creates line with its reason": ((with_fit(GOOD) + "\nCreates: skills/backlog/scripts/new_check.py\n")
+                                                .replace(FIT, "Fit: a new script, because no existing file fits the check."), {"fit": True}, []),
+            "a replacing fit with no deletes line": (with_fit(GOOD).replace(FIT, "Fit: replaces the old status table with one view."), {"fit": True}, ["Deletes line"]),
+            "a replacing fit that says what goes": (with_fit(GOOD).replace(FIT, "Fit: replaces the old status table with one view.")
+                                                     + "\nDeletes: the old status table and its reader.\n", {"fit": True}, []),
+            "a replacing fit that says nothing, because": (with_fit(GOOD).replace(FIT, "Fit: replaces nothing: one new script."), {"fit": True}, []),
+            "no repeatable line": (FULL.replace("Repeatable: yes, every nightly job can use this alert.\n", ""), {"new": True}, ["Repeatable line"]),
+            "a bare repeatable answer": (FULL.replace("Repeatable: yes, every nightly job can use this alert.\n", "Repeatable: yes\n"), {"new": True}, ["Repeatable line"]),
+            "an epic needs no repeatable line": (body("epic-good.body"), {"new": True}, []),
+            "no left out line": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M), {"new": True}, ["Left out line"]),
+            "a bare left out answer": (re.sub(r"^Left out:.*\n", "", FULL, flags=re.M) + "\nLeft out: none.\n", {"new": True}, ["Left out line"]),
+            "without --new a missing left out line is not reported": (re.sub(r"^Left out:.*\n", "", GOOD, flags=re.M), {}, []),
+            "size L with no unsplittable line": (GOOD.replace("Size: S", "Size: L"), {}, ["Size L with no Unsplittable line"]),
+            "size XL with no unsplittable line": (GOOD.replace("Size: S", "Size: XL"), {}, ["Size XL with no Unsplittable line"]),
+            "size L with its unsplittable line": (GOOD.replace("Size: S", "Size: L")
+                                                   + "\nUnsplittable: one migration that cannot run half-done.\n", {}, []),
+            "size M needs no unsplittable line": (GOOD.replace("Size: S", "Size: M"), {}, []),
+            "an epic may hold Size L with no unsplittable line": (body("epic-good.body").replace("Size: M", "Size: L"), {}, []),
+        }
+        for name, (text, flags, expect) in rows.items():
+            with self.subTest(name):
+                self.assertEqual(expect, parts_of(text, **flags))
+
+    def test_scenario_kind_and_value_checks(self):
+        self.assertTrue(any("lacks Then" in p for p in parts_of(body("story-incomplete-scenario.body"))))
+        swapped = GOOD.replace("Given the nightly backup job ran and exited with an error", "When X").replace("When the job finishes", "Given Y", 1)
+        self.assertTrue(any("out of order" in p for p, _ in sf.check_body(swapped)))
+        found = parts_of(body("story-bad-values.body"))
+        self.assertEqual(2, len(found))
+        self.assertTrue(found[0].startswith("Priority") and found[1].startswith("Size"))
+        self.assertTrue(any("checked as a story" in p for p in parts_of(body("epic-good.body"), kind="story")))
+        self.assertNotIn("Existing coverage checked line", parts_of(body("epic-good.body")))
+        self.assertTrue(any("placeholder" in p for p in parts_of(GOOD + "\nSee <the plan>")))
+
+
+class LineNumbers(unittest.TestCase):
+    def test_flagged_only_when_asked_and_not_pasted_inside_a_fence(self):
+        """Intake's scan of older stories and the generated bodies use the library default, so an old body naming a line is not queued."""
+        ref = GOOD + "\nThe call at scripts/hooks/status_hint.py:84 files the story.\n"
+        prose = GOOD + "\nSee line 84 of the hook.\n"
+        pasted = GOOD + "\nPasted error:\n\n```\nFile \"x.py\", line 84, in run\n```\n"
+        for text, flags, flagged in ((ref, {"line_numbers": True}, True), (prose, {"line_numbers": True}, True),
+                                     (prose, {}, False), (pasted, {"line_numbers": True}, False)):
+            with self.subTest(flags=flags, flagged=flagged):
+                self.assertEqual(flagged, any(p.startswith("Line number") for p in parts_of(text, **flags)))
+
+
+class FilesAreaFolders(unittest.TestCase):
     def test_a_files_area_that_names_a_folder_is_rejected_and_a_file_is_not(self):
-        """#1077: a folder in the Files area holds every other story back, so filing names it; a file with no extension passes."""
-        import tempfile
+        """#1077: a folder in the Files area holds every other story back, so filing names it; a file list passes."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts" / "lib").mkdir(parents=True)
             (root / "scripts" / "olivercode").write_text("#!/bin/sh\n")
-            base = re.findall(r"````markdown\n(.*?)````", TEMPLATE.read_text(encoding="utf-8"), re.S)[0]
-            folder = base + "\nFiles area: scripts/lib, scripts/olivercode\n"
-            slash = base + "\nFiles area: docs/\n"
-            files = base + "\nFiles area: scripts/olivercode, scripts/lib/intake.py\n"
-            self.assertIn("Files area names the folder scripts/lib", [p for p, _ in sf.check_body(folder, root=root)])
-            self.assertIn("Files area names the folder docs/", [p for p, _ in sf.check_body(slash, root=root)])
-            self.assertEqual([], sf.check_body(files, root=root))
+            swap = lambda area: GOOD.replace("Files area: skills/backlog/scripts/check_story_format.py", f"Files area: {area}")  # noqa: E731
+            self.assertIn("Files area names the folder scripts/lib", [p for p, _ in sf.check_body(swap("scripts/lib, scripts/olivercode"), root=root)])
+            self.assertIn("Files area names the folder docs/", [p for p, _ in sf.check_body(swap("docs/"), root=root)])
+            self.assertEqual([], sf.check_body(swap("scripts/olivercode, scripts/lib/intake.py"), root=root))
 
-    def test_the_template_examples_pass(self):
-        examples = re.findall(r"````markdown\n(.*?)````", TEMPLATE.read_text(encoding="utf-8"), re.S)
-        self.assertTrue(examples)
-        for example in examples:
-            self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True))
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        delegating = (HERE.parent / "references" / "delegating-a-backlog.md").read_text(encoding="utf-8")
-        self.assertNotRegex(skill, r"(?i)pull request|\bweekly\b|ask where a config|Which dimension should I check")
 
-    def test_a_story_without_gherkin_is_rejected_with_a_fix(self):
-        problems = sf.check_body(body("story-no-gherkin.body"))
-        self.assertEqual(["Gherkin Feature"], [p for p, _ in problems])
-        self.assertIn("Feature:", problems[0][1])
+class Overlap(unittest.TestCase):
+    """overlap_problems: a shared Files area path holds two stories to one, unless the coverage line already names the other."""
 
-    def test_angle_brackets_inside_backticks_are_not_a_placeholder(self):
-        good = body("story-good.body") + "\nRun `size.sh <target>` before and after.\n"
-        self.assertEqual([], [p for p, _ in sf.check_body(good) if "placeholder" in p])
+    def test_a_shared_path_is_named_unless_the_coverage_line_already_does(self):
+        text = GOOD.replace("skills/backlog/scripts/check_story_format.py", "scripts/lib/cmd_status.py")
+        stories = {412: {"title": "Show the status of a run", "body": "Files area: scripts/lib/cmd_status.py, docs/a.md"}}
+        [(part, fix)] = sf.overlap_problems(text, stories)
+        self.assertEqual('Open story #412 "Show the status of a run" touches the same files', part)
+        self.assertIn("add the new scenarios to #412", fix)
+        named = text.replace("Existing coverage checked: a search of the repo for this behavior finds none.",
+                             "Existing coverage checked: #412 shows the status; this adds the exit code, so it is separate.")
+        self.assertEqual([], sf.overlap_problems(named, stories))
 
-    def test_a_story_without_an_existing_coverage_line_is_rejected_with_a_fix(self):
-        text = body("story-good.body").replace("Existing coverage checked:", "Searched:")
-        problems = sf.check_body(text)
-        self.assertEqual(["Existing coverage checked line"], [p for p, _ in problems])
-        self.assertIn("Existing coverage checked:", problems[0][1])
+    def test_a_folder_holds_every_file_inside_it_and_an_unrelated_file_does_not(self):
+        text = "Files area: scripts/lib/cmd_status.py\n"
+        self.assertEqual(1, len(sf.overlap_problems(text, {5: {"title": "Folder", "body": "Files area: scripts/lib/"}})))
+        self.assertEqual([], sf.overlap_problems(text, {6: {"title": "Other", "body": "Files area: scripts/lib/cmd_groom.py"}}))
 
-    def test_a_story_that_names_its_search_passes_that_part(self):
-        self.assertEqual([], parts("story-good.body"))
+    def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
+        text = with_fit(GOOD)
+        filed = {9: {"title": "Show the status", "body": "Files area: skills/backlog/scripts/check_story_format.py"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "body.md")
+            Path(path).write_text(text, encoding="utf-8")
+            with mock.patch.object(sf, "open_stories", return_value=filed):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    sf.main([path, "--title", "Show the status"])
+                self.assertNotIn("touches the same files", out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    sf.main([path, "--title", "Another title"])
+                self.assertIn('Open story #9 "Show the status" touches the same files', out.getvalue())
 
-    def test_an_epic_and_an_old_story_scan_need_no_coverage_line(self):
-        self.assertNotIn("Existing coverage checked line", parts("epic-good.body"))
-        text = body("story-good.body").replace("Existing coverage checked:", "Searched:")
-        self.assertEqual([], sf.check_body(text, coverage=False))
 
-    def test_a_story_without_an_epic_link_is_rejected(self):
-        self.assertEqual(["Epic link"], parts("story-no-epic.body"))
+class OpenStoriesRead(unittest.TestCase):
+    def test_a_failed_read_raises_and_offline_is_the_one_flag_that_skips_it(self):
+        """sf.open_stories raises on a failed read, main turns that into a missing Overlap check, and --offline skips the read."""
+        issues = {7: {"number": 7, "title": "Word", "body": "Files area: a.py", "labels": []}}
+        with mock.patch.object(backlog_setup, "origin_owner_name", return_value=("acme", "widget")), \
+                mock.patch.object(intake, "open_stories", return_value=issues) as read:
+            self.assertEqual({7: "Word"}, {n: o["title"] for n, o in sf.open_stories(".").items()})
+            read.assert_called_once_with("acme/widget")
+        with mock.patch.object(backlog_setup, "origin_owner_name", return_value=("acme", "widget")), \
+                mock.patch.object(intake, "open_stories", side_effect=RuntimeError("GitHub is held")):
+            with self.assertRaises(RuntimeError):
+                sf.open_stories(".")
+        path = GOOD_PATH
+        with mock.patch.object(sf, "open_stories", side_effect=RuntimeError("no network")) as read:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(1, sf.main([path]))
+            self.assertIn("MISSING Overlap check.", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                sf.main([path, "--offline"])
+            self.assertEqual(1, read.call_count)
+            self.assertNotIn("Overlap check", out.getvalue())
 
-    def test_an_epic_needs_no_epic_link(self):
-        self.assertNotIn("Epic link", parts("epic-good.body"))
+    def test_config_names_the_repo_the_story_changes(self):
+        """#2397: --config names the repo and its checkout, so a read uses that root and slug."""
+        path = GOOD_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "docs" / "backlog-config.json"
+            config.parent.mkdir()
+            config.write_text('{"repoOwner": "acme", "repoName": "widget"}', encoding="utf-8")
+            with mock.patch.object(sf, "open_stories", return_value={}) as read, \
+                    mock.patch.object(sf, "check_body", wraps=sf.check_body) as check, contextlib.redirect_stdout(io.StringIO()):
+                sf.main([path, "--config", str(config)])
+            read.assert_called_once_with(Path(tmp).resolve(), "acme/widget")
+            self.assertEqual(Path(tmp).resolve(), check.call_args.kwargs["root"])
+            with mock.patch.object(backlog_setup, "origin_owner_name") as origin, \
+                    mock.patch.object(intake, "open_stories", return_value={}) as issues:
+                sf.open_stories(Path(tmp), "acme/widget")
+            origin.assert_not_called()
+            issues.assert_called_once_with("acme/widget")
 
-    def test_a_missing_story_sentence_is_rejected(self):
-        self.assertEqual(["User story sentence"], parts("story-no-sentence.body"))
 
-    def test_invalid_priority_and_size_are_rejected(self):
-        found = parts("story-bad-values.body")
-        self.assertEqual(2, len(found))
-        self.assertTrue(found[0].startswith("Priority") and found[1].startswith("Size"))
+class ChangePlan(unittest.TestCase):
+    """A new story's plan names code that is there, read from the repo, with its tests decided."""
 
-    def test_a_scenario_missing_then_is_rejected(self):
-        self.assertIn("lacks Then", parts("story-incomplete-scenario.body")[0])
+    ROOT = HERE.parents[2]
+    FILE = "skills/backlog/scripts/check_story_format.py"
+    TESTS_LINE = "Tests: add test_story_format.py, one case"
 
-    def test_steps_out_of_order_are_rejected(self):
-        swapped = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",
-                                                 "When X").replace("When the job finishes", "Given Y", 1)
-        self.assertTrue(any("out of order" in p for p, _ in sf.check_body(swapped)))
+    def parts(self, *lines):
+        return [p for p, _ in sf.plan_problems("\n".join(lines), self.ROOT)]
 
-    def test_work_type_must_match_the_kind(self):
-        self.assertTrue(any("checked as a story" in p for p in parts("epic-good.body", "story")))
+    def setup_spaced_path(self):
+        """Create a temporary directory with a spaced folder and file, return root."""
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        spaced_dir = root / "docs" / "My Folder"
+        spaced_dir.mkdir(parents=True)
+        spaced_file = spaced_dir / "script.py"
+        spaced_file.write_text("def run():\n    pass\n", encoding="utf-8")
+        return tmp
 
-    def test_an_unfilled_placeholder_is_rejected(self):
-        found = [p for p, _ in sf.check_body(body("story-good.body") + "\nSee <the plan>")]
-        self.assertTrue(any("placeholder" in p for p in found))
+    def test_each_plan_problem_is_named(self):
+        tests = "Tests: add test_story_format.py, one case"
+        rows = {
+            "no plan at all": (("Look into the checker.",), ["Change line", "Tests line"]),
+            "a change that exists passes": ((f"Change: edit {self.FILE}::main, one check", tests), []),
+            "a change naming code that is not there": ((f"Change: edit {self.FILE}::no_such_name, one check", tests), [f"Change: edit {self.FILE}"]),
+            "new on a file that already exists": ((f"Change: new {self.FILE}::main, one check", tests), [f"Change: new {self.FILE}"]),
+            "a repair with no reproduced line": ((f"Change: repair {self.FILE}::main, one check", tests), ["Reproduced line"]),
+            "a repair with its reproduced line": ((f"Change: repair {self.FILE}::main, one check", tests,
+                                                   "Reproduced: `python3 check_story_format.py` printed only coverage complaints"), []),
+        }
+        for name, (lines, expect) in rows.items():
+            with self.subTest(name):
+                self.assertEqual(expect, self.parts(*lines))
 
-    def test_a_story_with_no_blocker_line_fails_and_prints_the_fix(self):
-        """A story is one session of work: it names what must land first, or says none."""
-        self.assertEqual(["Blocked by line"], [p for p, _ in sf.check_body(body("story-good.body"), blocker=True)])
-        self.assertIn("Blocked by: none.", sf.check_body(body("story-good.body"), blocker=True)[0][1])
-        completed = subprocess.run([sys.executable, str(HERE / "check_story_format.py"),
-                                    str(HERE / "fixtures" / "story-good.body")],
-                                   capture_output=True, text=True)
-        self.assertEqual(1, completed.returncode)
-        self.assertIn("MISSING Blocked by line. Fix:", completed.stdout)
+    def test_files_area_new_files_require_creates_line(self):
+        """A Files area entry that is not in the repo must be named on a Creates line."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "existing_file.py").write_text("pass")
+            problems = [p for p, _ in sf.plan_problems(
+                f"Change: new skills/backlog/scripts/new_file.py::main, what changes\n"
+                f"Files area: existing_file.py, new_file.py\n{self.TESTS_LINE}", root)]
+            self.assertTrue(any("new_file.py which is not in the repo" in p for p in problems))
 
-    def test_a_blocker_naming_a_story_or_none_passes(self):
-        good = with_blocker(body("story-good.body"))
-        self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", "Blocked by: #1067"), blocker=True))
-        self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", "Blocked by: o/r#1067"), blocker=True))
+    def test_files_area_new_files_pass_with_creates_line(self):
+        """A Files area entry named on a Creates line passes even if it is not in the repo."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "existing_file.py").write_text("pass")
+            problems = [p for p, _ in sf.plan_problems(
+                f"Change: new skills/backlog/scripts/new_file.py::main, what changes\n"
+                f"Files area: existing_file.py, new_file.py\n"
+                f"Creates: new_file.py\n"
+                f"{self.TESTS_LINE}", root)]
+            self.assertFalse(any("new_file.py which is not in the repo" in p for p in problems))
 
-    def test_a_body_that_names_a_line_number_is_flagged(self):
-        flagged = body("story-good.body") + "\nThe call at scripts/hooks/status_hint.py:84 files the story.\n"
-        self.assertTrue(any(p.startswith("Line number") for p in parts_of(flagged, line_numbers=True)))
-        prose = body("story-good.body") + "\nSee line 84 of the hook.\n"
-        self.assertTrue(any(p.startswith("Line number") for p in parts_of(prose, line_numbers=True)))
+    def test_backticked_path_with_spaces_passes(self):
+        """A backticked path with spaces in Change line is read as one path."""
+        tmp = self.setup_spaced_path()
+        try:
+            root = Path(tmp.name)
+            problems = [p for p, _ in sf.plan_problems(
+                f"Change: edit `docs/My Folder/script.py`::run, what changes\n{self.TESTS_LINE}", root)]
+            self.assertEqual([], problems)
+        finally:
+            tmp.cleanup()
 
-    def test_the_library_default_leaves_line_numbers_unchecked_for_intake_scans(self):
-        """Intake's scan of older stories and the generated bodies use the library default, so an old body naming a line is not queued."""
-        old = body("story-good.body") + "\nSee line 84 of the hook.\n"
-        self.assertEqual([], [p for p, _ in sf.check_body(old) if p.startswith("Line number")])
+    def test_backticked_path_with_spaces_not_found(self):
+        """A backticked path with spaces that is not in the repo is named."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            problems = [p for p, _ in sf.plan_problems(
+                f"Change: edit `docs/My Folder/script.py`::run, what changes\n{self.TESTS_LINE}", root)]
+            self.assertTrue(any("Change: edit docs/My Folder/script.py" in p for p in problems))
 
-    def test_a_line_number_inside_a_pasted_code_block_is_not_flagged(self):
-        pasted = body("story-good.body") + "\nPasted error:\n\n```\nFile \"x.py\", line 84, in run\n```\n"
-        self.assertEqual([], [p for p in parts_of(pasted, line_numbers=True) if p.startswith("Line number")])
+    def test_backticked_path_without_function(self):
+        """A backticked path with spaces and no function name is handled."""
+        tmp = self.setup_spaced_path()
+        try:
+            root = Path(tmp.name)
+            problems = [p for p, _ in sf.plan_problems(
+                f"Change: edit `docs/My Folder/script.py`, what changes\n{self.TESTS_LINE}", root)]
+            self.assertEqual([], problems)
+        finally:
+            tmp.cleanup()
 
-    def test_the_closed_search_for_rejected_ideas_is_in_the_skill(self):
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn('is:closed reason:\\"not planned\\"', skill)
-        self.assertRegex(skill, r"(?i)file nothing until the owner decides")
 
-    def test_the_command_reads_stdin_and_sets_the_exit_status(self):
-        script = str(HERE / "check_story_format.py")
-        good = subprocess.run([sys.executable, script], input=with_blocker(body("story-good.body")),
-                              capture_output=True, text=True)
-        bad = subprocess.run([sys.executable, script, str(HERE / "fixtures" / "story-no-gherkin.body")],
-                             capture_output=True, text=True)
-        self.assertEqual(0, good.returncode)
-        self.assertEqual(1, bad.returncode)
-        self.assertIn("MISSING Gherkin Feature. Fix:", bad.stdout)
+class NoTestsPolicy(unittest.TestCase):
+    """A repo whose policy sets `tests.allow` refuses a `Tests: add` or `Tests: new` line naming any other file (#2946)."""
+
+    def root(self, allow):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        path = root / ".olivercode" / "policy.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"tests": {"allow": allow}}), encoding="utf-8")
+        return root
+
+    def test_a_disallowed_file_is_refused_and_the_allowed_one_passes(self):
+        allowed = "skills/outreach/scripts/test_send_gate.py"
+        root = self.root([allowed])
+        self.assertEqual(["Tests line names a file outside tests.allow"],
+                          [p for p, _ in sf.no_tests_problems(f"Tests: add tests/test_other.py, a case", root)])
+        self.assertEqual([], sf.no_tests_problems(f"Tests: add {allowed}, a case", root))
+        self.assertEqual([], sf.no_tests_problems(f"Tests: change {allowed}, a case", root))
+
+    def test_a_repo_with_no_tests_setting_is_unchanged(self):
+        root = self.root([])
+        (root / ".olivercode" / "policy.json").write_text(json.dumps({}), encoding="utf-8")
+        self.assertEqual([], sf.no_tests_problems("Tests: add tests/test_other.py, a case", root))
+
+
+class NamesAnotherRepo(unittest.TestCase):
+    def test_a_story_may_name_its_own_repo_and_no_other(self):
+        text = "Fix\nSee OliverCode here\n"
+        with mock.patch("lib.repo_name_guard.fleet_names", return_value=[]):
+            (part, why), = sf.name_problems(text, "o/widget", None)
+            self.assertIn("another repo", why)
+            self.assertEqual(sf.name_problems(text, "o/OliverCode", None), [])
+
+

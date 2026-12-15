@@ -6,14 +6,21 @@ Priority is the "Priority: P0..P3" line of the issue body, else a label such as 
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
 
-from lib import gh_budget
+from lib import outsiders
 
 BODY_PRIORITY = re.compile(r"^\s*(?:\*\*)?Priority:?(?:\*\*)?\s*(P[0-9])\b", re.IGNORECASE | re.MULTILINE)
 LABEL_PRIORITY = re.compile(r"^(?:priority\W*)?(P[0-9])$", re.IGNORECASE)
+SIZE_LINE = re.compile(r"Size:\s*(XS|S|M|L|XL)\b")  # the Size the body states; no length guess here, so a story with no Size line is never XS (#1516)
+FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line; a quoted one inside a scenario never stands in
+
+
+def size_match(issue: dict):
+    """The Size match on the issue's own fields line, else the first one anywhere in its body, else None. One
+    reader for ranking and intake, so a Size quoted inside a scenario is never read ahead of the real field."""
+    body = issue.get("body") or ""
+    return re.search(FIELDS_LINE + ".*?" + SIZE_LINE.pattern, body, re.M) or SIZE_LINE.search(body)
 
 
 def priority(issue: dict) -> str:
@@ -35,19 +42,13 @@ def owner_gated(issue: dict) -> bool:
 
 def fetch(slug: str) -> list[dict] | None:
     """Open issues (pull requests left out) through the REST list API, or None on a hold or a failed read."""
-    if gh_budget.refusal():
-        return None
-    done = subprocess.run(["gh", "api", "-X", "GET", f"repos/{slug}/issues", "-f", "state=open", "-f", "per_page=100", "--paginate", "--slurp"],
-                          capture_output=True, text=True, timeout=120)
-    if done.returncode:
-        return None
-    try:
-        pages = json.loads(done.stdout or "[]")
-    except ValueError:
-        return None
-    rows = [r for page in pages for r in (page if isinstance(page, list) else [page])]
-    return [r for r in rows if isinstance(r, dict) and "pull_request" not in r]
+    rows = outsiders.rest_rows(f"repos/{slug}/issues?state=open&per_page=100")
+    return None if rows is None else [r for r in rows if "pull_request" not in r]
 
 
 def rank(issue: dict) -> tuple:
-    return (priority(issue) or "P9", issue.get("number", 0))
+    """P0 first, then every XS story, then the rest; each group by priority, then issue number."""
+    found = size_match(issue)
+    not_xs = 0 if found and found.group(1) == "XS" else 1
+    level = priority(issue) or "P9"
+    return (level != "P0", not_xs, level, issue.get("number", 0))

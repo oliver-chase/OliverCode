@@ -1,19 +1,15 @@
 ---
 name: olivercode-adoption
-description: "Use when adopting OliverCode into a machine the user forked or cloned. Triggers: 'set up OliverCode', 'onboard my repos', 'point my CLAUDE.md files at OliverCode'. Also use when a fresh OliverCode checkout needs to get running. Walks the whole install: discover what exists, classify it, install activation, register the fleet, install enforcement, prove the gates block. Works for a clean machine or a messy existing setup. Optimizes and points. Never amputates."
+description: "Use when adopting OliverCode into a machine the user forked or cloned, or when a fresh OliverCode checkout needs to get running, on triggers such as 'set up OliverCode', 'set up this repo', 'onboard my repos', 'point my CLAUDE.md files at OliverCode', 'fix my repo standards' or 'optimize my setup', and it walks the install, then each repo to a landed first story, optimizing and pointing existing rules without ever amputating them."
 ---
 
 # OliverCode adoption
 
-Drive the whole setup so the user does not have to read the documentation first. You read it.
-They answer questions. `$OC/docs/SETUP.md` is the reference contract — consult it when you
-need detail, but do not make the user read it.
+Drive the whole setup so the user does not have to read the documentation first. You read it. They answer questions. `$OC/docs/SETUP.md` is the reference contract — consult it when you need detail. The user never has to read it.
 
 ## The rule that governs everything here
 
-**Optimize, do not amputate.** You are pointing existing rules at a shared home and keeping
-them. A rule you cannot classify is a rule you keep and flag. Never delete a user's config
-because it looks redundant — redundancy is their call.
+**Optimize. Never amputate.** You are pointing existing rules at a shared home and keeping them. A rule you cannot classify is a rule you keep and flag. Never delete a user's config because it looks redundant — redundancy is their call.
 
 `install` backs up what it replaces. Keep each backup until the user confirms the result.
 
@@ -23,12 +19,11 @@ because it looks redundant — redundancy is their call.
 OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"
 [ -f "$OC/docs/RULES.md" ] || OC="$(git -C "$(dirname "$(readlink -f ~/.claude/skills/olivercode-adoption/SKILL.md 2>/dev/null)" 2>/dev/null)" rev-parse --show-toplevel 2>/dev/null)"
 [ -f "$OC/docs/RULES.md" ] || echo "Cannot find the OliverCode checkout. Ask the user where it is and set OC to that folder."
-bash "$OC/scripts/qa/rehearse-install.sh"
 ```
 
-If it fails, stop and report the fork as broken. Everything below assumes a sound checkout.
+The OliverCode checkout stays as it was cloned: edit no tracked file in it, commit nothing in it, and file no story on it. Its rehearsal and validation (`bash "$OC/scripts/qa/rehearse-install.sh"`, `bash "$OC/scripts/validate.sh"`) are maintainer-only, so do not run them for the user.
 
-After install, point the user to "How work runs" in README.md and do not restate it. Then run `olivercode guide` and show the user its output, which says in plain sentences what each command, gate, job and skill does.
+After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, modes, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store each by editing its key in `$OC/olivercode.local.json` in the form `docs/REFERENCE.md` ("Folder structure") gives, and keep every other key.
 
 ## The two decisions only a human can make
 
@@ -36,35 +31,79 @@ Bring the user exactly these two, each with your recommendation and its evidence
 
 **1. For each existing rules file: global, repo-specific, or personal?**
 The whole adoption. Most setups tangle all three in one file.
-- *machine-global* (applies everywhere) → the fork's `CLAUDE.md`
+- *every project* (applies everywhere) → `~/.claude/rules/`, one new file per topic, which Claude Code loads in each session
 - *repo-specific* (true of one product only) → that repo's `CLAUDE.md`
 - *personal/business* (voice, GTM, hiring) → their own user-skills area, outside the framework
 - *cannot classify* → leave it exactly where it is and say so
 Present as a table with your proposed bucket per item. Get agreement before moving anything.
 
-**2. Which repos are in the fleet?**
-`discover` lists what exists. Only the user knows which repos are live, which they retired, and
-which they do not want governed. Do not register a repo they did not confirm.
-
-## What you discover and the user confirms
-
-- **Each repo's validation command.** Read the repo: `scripts/validate.sh`, a `validate` or `check` script in `package.json`, or the command its `CLAUDE.md` names. Propose what you find, and ask only when you find none or several
-- **A hook variant.** The default is none. Propose `hookVariant` in a repo's profile only when the repo already runs its own governance path or a gate whose checker lives only there, and show the file that proves it
+**2. Which repos are live?**
+`discover` lists what exists. Only the user knows which repos are live, which they retired, and which they do not want governed. Do not name a repo they did not confirm.
 
 ## Procedure
 
-Follow `docs/SETUP.md` Steps 0 to 8 in order, from the OliverCode checkout. It holds every command. At each step, an agent also does this:
+Follow `docs/SETUP.md` Steps 0 to 5 in order, from the OliverCode checkout. It holds every command. Skip each line it marks maintainer-only. At each step, an agent also does this:
 
-- **Step 1, inventory.** Pass every root the user's code lives under to `discover`. Then tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves to `~/Developer/Repos` by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone Install nothing unasked
-- **Step 2, install.** Run `olivercode install --show-allow` first and show the user the proposed allow rules with the one line each says it permits. Ask once: "Add these rules to your allow list?" On a yes, install writes them, and on a no, run install and tell the user that `olivercode health` will fail until they are added. Run it only after the user sees decision 1, because their existing `~/.claude/CLAUDE.md` is often their whole ruleset. `install` makes its own backup, so never copy one first
-- **Step 3, merge rules.** Every path added to the fork's `CLAUDE.md` must resolve from any directory, so write OliverCode's own files as `$OC/...`
-- **Step 4, repo `CLAUDE.md` files.** Run `ls` on every path you leave in the file, because an agent silently proceeds past a pointer that does not resolve. Never invent repo content: when a file has none left, say so and ask
-- **Step 5, register.** Run `olivercode init-fleet` first and tell the user the new private repo it reports, then add each repo's confirmed validation command
-- **Step 6, enforcement.** Tell the user plainly when hook enforcement fails open (`docs/GATES.md`), and point at `docs/SETUP.md` ("Troubleshooting")
-- **Step 6c, board sync.** A new board needs no web toggles. Filing a story adds its card, and closing it sets Status to Complete. Run `olivercode board sync --schedule` so the sweep keeps every board in step with its issues. On Linux it prints the crontab line to add and exits 1, because launchd needs macOS
-- **Step 7, proof.** Quote the probe's actual output. A commit that succeeds means the hooks are not installed
-- **Step 3b, sleep.** Apply the sleep line `olivercode health` prints, because a Mac that sleeps stops every session while the owner is away. Name the System Settings path or the `caffeinate -dimsu` command it gives
-- **Step 8, reconcile.** Ask before deleting any backup
+- **Step 1, inventory.** Pass every root the user's code lives under to `discover`. Then tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves under `repoRoot`, with `~/Developer/Repos` the suggested folder, by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone. Install nothing unasked
+- **Step 2, install.** Run `olivercode install --show-allow` first and show the user the proposed allow rules with the one line each says it permits. Ask once: "Add these rules to your allow list?" Save only a no, by editing the key `addAllowRules` to `false` in `$OC/olivercode.local.json` before install runs, and keep every other key, as `docs/REFERENCE.md` ("Folder structure") gives. On a yes, install writes them. On a no, run install and tell the user that `olivercode health` will fail until they are added. Run it only after the user sees decision 1, because their existing `~/.claude/CLAUDE.md` is often their whole ruleset
+- **Step 3, merge rules.** Write nothing outside `~/.claude/rules/` without the yes from decision 1
+- **Step 4, repos.** Run "Set up one repo" below for each repo the user confirmed
+- **Step 5, reconcile.** Ask before deleting any backup
+- **Keep the machine awake.** Apply the sleep line `olivercode health` prints, because a Mac that sleeps stops every session while the owner is away. Name the System Settings path or the `caffeinate -dimsu` command it gives
+
+## Set up one repo
+
+Run this for each repo in a first setup, and again for any later repo. "Set up this repo" means the repo the chat is in; when `~/.claude/CLAUDE.md` does not link into OliverCode, do Steps 0 to 3 first. In an unattended or headless session, change nothing: report what each step would do. Take the steps in order, with the commands under the same names in `docs/SETUP.md` Step 4. At a step that fails, stop and say why.
+
+1. **Origin.** With no origin, ask whether the repo is private or public. Only after the yes, create the GitHub repo by name and add it as origin, before bootstrap. Stop for an origin outside GitHub or a repo that belongs to another device. A repo outside `repoRoot` moves first, as in Step 1
+2. **Rules.** Draft the merge of the repo's other rules files (`AGENTS.md`, `.cursorrules` and the like) into its `CLAUDE.md`. Never invent repo content: when a file has none left, say so and ask
+3. **Bootstrap.** Show the dry run and the rules merge, naming each OVERWRITE. After one yes for both, merge, bootstrap and fill each `<...>` placeholder in a new `CLAUDE.md`. Run `ls` on every path you leave in it
+4. **Validation command.** Read the repo for its real one: `scripts/validate.sh`, a `validate` or `check` script in `package.json`, or the command its `CLAUDE.md` names. Ask only when you find none or several. Call one the runner would miss from `scripts/validate.sh`. Name the command and the backlog config in `CLAUDE.md`, then run it. It must exit 0
+5. **Board.** Check that the default branch is checked out and level with origin. Name in your question any commit the push would send besides the setup commit, as in a new repo with history. Show the board dry run, say that you will set up the board, file a setup story, commit the setup files and push them to that branch, and ask once. After the yes, set up the board. Tell the user that filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, they can turn on "Item closed" and "Auto-add to project" with the steps the command prints, or ask for a board sweep. The OliverCode checkout gets no board
+6. **Commit and push.** File the setup story via `backlog` with Status Backlog, so no run builds it. Commit the setup files alone, by explicit path, and push. Leave the user's other changes. When a gate refuses, report it and do not bypass it
+7. **Probe.** Run `bash "$OC/scripts/qa/probe-secret-gate.sh"`. Quote its actual output. Anything but PASS means the gates are not proven, so say that hook enforcement fails open (`docs/GATES.md`), fix it and probe again
+8. **Repo fixes.** Continue into "Fix failing repo standards" for this repo, citing the setup story, then "Public repo protections". Push the fix commits after the user's yes
+9. **Health.** The repo is set up only when `olivercode health` reports no failure for it. Name each one left. Then close the setup story via `backlog`
+10. **privateRepos.** List a private repo the user wants listed only after its setup commit is on origin, keeping the other entries. Tell them its main checkout then takes landed work only: changes are made in a worktree and landed with `olivercode land`
+11. **First story.** Ask what to build. File it via `backlog` as Ready with a Size and a `Files area:` line. Say that a drain builds it in a headless session and pushes to the repo's default branch, and ask. After the yes, run `olivercode drain REPO`, which detaches at once with "Drain started", then wait with `olivercode watch REPO --until-exit` in the background. Setup ends when the story has landed. Otherwise say why, from the drain output and the story's comment
+
+## Fix failing repo standards, one repo at a time
+
+Use when the user asks to fix their repo standards, or when `olivercode health` fails a repo standard. Walk each failing repo in turn. Change nothing in a repo until the user approves it.
+
+1. Run `olivercode health` and list each failure under "Repo standards" by repo, with its requirement, its reason and its fix line
+2. For the repo, show its `git -C REPO status --short -- .githooks`, each hook that differs from its template, and what each fix would write or replace
+3. Ask for one choice: apply, record an exception, or leave it. Wait for the answer. With no answer, or in an unattended run, change nothing in that repo and go to the next
+
+On apply, change only that repo, in this order:
+
+a. Bootstrap, only when health names managed files: `olivercode bootstrap REPO`. It keeps the hooks the user changed by hand
+b. Run `olivercode health` again, then run the ignore and validation fix lines it prints
+c. Policy, when health names permission-policy: `olivercode policy init REPO`
+d. Hooks: `olivercode sync-hooks REPO --commit --story STORY`, with the story reference the user gives. It commits that repo's hook files and no other repo
+e. Commit the remaining files by explicit path with the story reference, through the repo's own gates. If a gate refuses, report the refusal, do not bypass the gate, and do not push
+f. Run `olivercode health` again and report that repo's result
+
+On an exception, only on the user's choice: add one line under "Contract exceptions" in that repo's `docs/repo-structure-contract.md`, in the form `- <id>: <reason>. Expires YYYY-MM-DD`, with the user's reason and expiry date. Commit it with the story reference. Health then prints it as an exception.
+
+## Public repo protections
+
+After bootstrap, for each live repo, read `gh api repos/OWNER/REPO --jq .visibility`. For a public one, also read `gh api repos/OWNER/REPO/interaction-limits`, where `{}` means no limit. When a read fails, say that protection was not checked and offer no change.
+
+**Privacy.** On a public repo, say that commits, author addresses, issues and comments are visible to anyone, and to commit with a noreply address and keep secrets and personal data out. For any repo, public or private, never change its visibility, and say how the user can: on GitHub, the repo's Settings, General, Danger Zone, "Change repository visibility".
+
+**Comment limit.** Offer one only when none is set or the one set ends within 30 days. Ask about one repo at a time, and state:
+- the current limit and its end date, or that none is set
+- the new level and length: the current level, or `collaborators_only` when none is set, for `six_months`, the longest GitHub allows
+- who could no longer comment, open issues or open pull requests: with `collaborators_only`, everyone but collaborators. With `contributors_only`, anyone who is neither a collaborator nor has a commit on the default branch. With `existing_users`, accounts under 24 hours old that have not contributed and are not collaborators
+
+Only after the user's yes for that repo, set exactly what you stated, once: `gh api -X PUT repos/OWNER/REPO/interaction-limits -f limit=LEVEL -f expiry=LENGTH`. Then read it back and report the level and end date. If the write or the read back fails, report it and do not retry.
+
+Change no setting on a no, on no answer, in an unattended run, or where the limit in place lasts longer or is stricter than the new one.
+
+## Tune the user's setup
+
+Use when the user asks to optimize their setup. Read `olivercode health`, `olivercode guide tour` and their repos' rules and validation commands. Offer one change at a time, with its evidence. Each changes the user's repos, their board or their own settings, never an OliverCode file that git tracks. Make it only after a yes for that change. In an unattended session, change nothing.
 
 ## Output
 

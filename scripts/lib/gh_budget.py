@@ -4,7 +4,9 @@ GitHub's limit belongs to the account, so several agents calling `gh` at once dr
 all stop at once. This module keeps the state in ~/.olivercode (outside every repo):
 
 - gh-limit.json records when a limit was seen and the time to hold off until
-- a rolling cap on writes per hour, so a burst of board writes stops before GitHub throttles it
+- a rolling cap on writes per hour and per minute, so a burst of board writes stops before GitHub throttles it, and the
+  drain is held to a share of the hourly cap, so queued board writes and the owner's sessions keep the rest. The runner's
+  comments and edits, the writes of landing, bug intake and closing, and the replayed writes are recorded and never refused
 
 `scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a
 limit any agent hits, so one agent's failure protects all the others. Standard library only.
@@ -19,8 +21,10 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 import uuid
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 try:
@@ -43,47 +47,67 @@ def _env_int(name: str, default: int) -> int:
 
 
 # GitHub also throttles a steady burst of writes whatever the points left, so the machine as a whole gets a
-# rolling cap on writes.
-WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 90)
+# rolling cap on writes. GitHub documents 500 an hour, so 250 leaves room (#1685).
+WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 250)
+# The most of those the drain and its headless sessions may make, never above the machine's cap (#1478, #1685).
+DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 150)
+# And no more than this many writes in any 60 seconds, across every agent. GitHub documents 80 a minute (#1685).
+WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
+CLOSE_WRITES = 3  # complete_story.py's close: the evidence comment, the close and one card write that moves and archives
+# Set to "drain" in each process the runner starts to write to GitHub, so that process knows whose share its writes are (#1692).
+LANE_ENV = "OLIVERCODE_GH_LANE"
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
 # Stop before GitHub does: below this many GraphQL points every agent holds until the reset. 0 switches it off.
 POINTS_FLOOR = 500  # OLIVERCODE_GH_POINTS_FLOOR overrides it, read on each call so a test or session can change it
 POINTS_TTL = 60
+REREAD_SECONDS = 5  # the points check reads GitHub again past this age
 LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit", re.IGNORECASE)
 
 
+def read_claims() -> dict:
+    """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
+    return failure_log.read_json(home() / "dispatch-claims.json")
+
+
 def _state() -> dict:
-    try:
-        return json.loads((home() / "gh-limit.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(home() / "gh-limit.json")
 
 
 RESOURCES = ("rest", "graphql")
 
 
-def _until(resource: str, state: dict | None = None) -> float:
-    """The epoch time one resource is held until, 0 when it is free. "" asks about both, and a record with no
-    resource (written before the two were tracked apart) holds both."""
+def _clock(epoch: float) -> str:
+    return time.strftime("%H:%M", time.localtime(epoch))
+
+
+def blocked_until(resource: str = "", state: dict | None = None) -> float:
+    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free."""
     state = _state() if state is None else state
     names = RESOURCES if resource in ("", None) else (resource,)
-    times = [float(state.get(n, 0)) for n in names] + [float(state.get("until", 0))]
+    times = [float(state.get(n, 0)) for n in names]
     until = max(times)
     return until if until > time.time() else 0.0
 
 
-def blocked_until(resource: str = "") -> float:
-    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free."""
-    return _until(resource)
+def _guard():
+    """The gh_guard module. The drain and the replay job load this module without the hooks on the path."""
+    hooks = str(Path(__file__).resolve().parents[1] / "hooks")
+    if hooks not in sys.path:
+        sys.path.append(hooks)
+    import gh_guard
+    return gh_guard
+
+
+def _rate_limit(jq: str) -> list[str]:
+    """The fields JQ picks from `gh api rate_limit`, which costs nothing."""
+    return subprocess.run(["gh", "api", "rate_limit", "--jq", jq], capture_output=True, text=True, timeout=5, check=True).stdout.split()
 
 
 def _fetch_rates() -> dict:
-    """The account's REST and GraphQL budgets from `gh api rate_limit`, which costs nothing."""
-    out = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                          ".resources|[.core.remaining,.core.reset,.graphql.remaining,.graphql.reset]|@tsv"],
-                         capture_output=True, text=True, timeout=5, check=True).stdout.split()
-    return {"rest": {"remaining": int(out[0]), "reset": int(out[1])}, "graphql": {"remaining": int(out[2]), "reset": int(out[3])}}
+    """The account's REST and GraphQL budgets."""
+    got = _fetch_points()
+    return {"rest": {"remaining": got["rest"], "reset": got["rest_reset"]}, "graphql": {"remaining": got["remaining"], "reset": got["reset"]}}
 
 
 def limit_resources(command: str, output: str) -> tuple[str, ...]:
@@ -94,11 +118,7 @@ def limit_resources(command: str, output: str) -> tuple[str, ...]:
         return RESOURCES
     if "graphql" in low:
         return ("graphql",)
-    try:
-        from gh_guard import spends_points
-    except ImportError:  # loaded outside the hook, where the guard is not on the path
-        return ("graphql",)
-    return ("graphql",) if spends_points(command) else ("rest",)
+    return ("graphql",) if _guard().spends_points(command) else ("rest",)
 
 
 def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str, ...] = RESOURCES, fetch=None) -> float:
@@ -117,11 +137,9 @@ def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str,
         rate = rates.get(name) or {}
         reset = rate.get("reset", 0)
         until = reset if rate.get("remaining", 1) == 0 and reset > now else now + seconds
-        state[name] = max(until, _until(name, state))
+        state[name] = max(until, blocked_until(name, state))
         held = max(held, state[name])
-    state.pop("until", None)
     state.update({"seen": now, "by": who})
-    home().mkdir(parents=True, exist_ok=True)
     with failure_log.locked(home() / "gh-limit.json"):
         # the file is read again under the lock, so a limit another agent noted meanwhile keeps its longer hold
         latest = _state()
@@ -141,7 +159,7 @@ def refusal(resource: str = "") -> str:
     until = blocked_until(resource)
     if not until:
         return ""
-    when = time.strftime("%H:%M", time.localtime(until))
+    when = _clock(until)
     if resource == "graphql":
         return (f"GitHub's GraphQL rate limit is out until about {when}, and REST calls still run. Use `gh api`, or queue the call "
                 "with `olivercode gh-limit queue -- gh ...`. See docs/RULES.md, Execution.")
@@ -156,14 +174,24 @@ REPLAY_LOCK = "gh-replay.lock"
 OWNER_AFTER = 3
 
 
-def enqueue(argv: list[str], cwd: str = "") -> int:
-    """Queue one gh command to run at the GraphQL reset. Returns the queue length."""
-    if not argv or os.path.basename(argv[0]) != "gh":
-        raise ValueError("only gh commands are queued")
-    home().mkdir(parents=True, exist_ok=True)
+@contextmanager
+def _locked_queue():
+    """Open the queue file for append and read under an exclusive lock, and release the lock on exit."""
     with open(home() / QUEUE, "a+", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
-        fh.write(json.dumps({"id": uuid.uuid4().hex, "argv": argv, "cwd": cwd or os.getcwd(), "queued": time.time()}) + "\n")
+        try:
+            yield fh
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def enqueue(argv: list[str], cwd: str = "", lane: str = "") -> int:
+    """Queue one gh command to run at the GraphQL reset. `lane` is the share its write counts against when it is replayed.
+    Returns the queue length."""
+    if not argv or os.path.basename(argv[0]) != "gh":
+        raise ValueError("only gh commands are queued")
+    with _locked_queue() as fh:
+        fh.write(json.dumps({"id": uuid.uuid4().hex, "argv": argv, "cwd": cwd or os.getcwd(), "queued": time.time(), "lane": lane}) + "\n")
         fh.seek(0)
         return len(fh.read().splitlines())
 
@@ -193,22 +221,17 @@ def _read() -> list[dict]:
 def _settle(row_id: str, attempts: int | None = None) -> None:
     """Under the queue's lock, drop the row with this id, or record its failed attempts when `attempts` is given. The file is read
     again here, so a command queued while the replay runs is kept."""
-    home().mkdir(parents=True, exist_ok=True)
-    with open(home() / QUEUE, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            rows = _parse(fh.read())
-            if attempts is None:
-                rows = [r for r in rows if r["id"] != row_id]
-            else:
-                rows = [{**r, "attempts": attempts} if r["id"] == row_id else r for r in rows]
-            fh.seek(0)
-            fh.truncate()
-            fh.write("".join(json.dumps(r) + "\n" for r in rows))
-            fh.flush()
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    with _locked_queue() as fh:
+        fh.seek(0)
+        rows = _parse(fh.read())
+        if attempts is None:
+            rows = [r for r in rows if r["id"] != row_id]
+        else:
+            rows = [{**r, "attempts": attempts} if r["id"] == row_id else r for r in rows]
+        fh.seek(0)
+        fh.truncate()
+        fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        fh.flush()
 
 
 def _to_owner(argv: list[str], err: str) -> bool:
@@ -227,12 +250,17 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
     return subprocess.run(argv, cwd=cwd if os.path.isdir(cwd) else None, capture_output=True, text=True, timeout=120)
 
 
+def sends_a_write(argv: list[str]) -> bool:
+    """True when a gh command changes GitHub, by the rule the guard counts a session's writes with."""
+    return _guard()._step_writes(argv, " ".join(argv))
+
+
 def replay(run=None) -> str:
     """Run the queued gh commands once GraphQL is free. A command that succeeds leaves the queue at once, so it is never sent
-    twice. One that fails stays queued with the failure counted, and after OWNER_AFTER failures it moves to the owner queue. A rate
-    limit stops the run and counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
-    in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs. An empty queue returns '' and makes no gh call."""
-    home().mkdir(parents=True, exist_ok=True)
+    twice. One refused because its card is archived can never be sent, so it leaves the queue at once as dropped (#1810). Any other
+    failure stays queued and counted, and after OWNER_AFTER failures it moves to the owner queue. A rate limit stops the run and
+    counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
+    in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs, and while REST is held no REST write does. An empty queue returns '' and makes no gh call."""
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -249,13 +277,21 @@ def _replay(run) -> str:
     if not rows:
         return ""
     if blocked_until("graphql"):
-        when = time.strftime("%H:%M", time.localtime(blocked_until("graphql")))
+        when = _clock(blocked_until("graphql"))
         return f"{len(rows)} queued gh command(s) wait for the GraphQL reset at about {when}."
     run = run or _run_gh
     lines, sent, owned = [], 0, 0
     for row in rows:
         argv = row.get("argv", [])
         cmd = " ".join(argv)[:80]
+        if not _guard().spends_points(" ".join(argv)) and blocked_until("rest"):
+            lines.append(f"held: {cmd} (REST is held until about {_clock(blocked_until('rest'))}, so it stays queued)")
+            continue
+        if sends_a_write(argv):
+            why = reserve_write(lane=row.get("lane", ""))  # before the send, so a record that fails sends nothing
+            if why:
+                lines.append(f"held: {cmd} ({why} The next replay continues from here.)")
+                break
         try:
             done = run(argv, row.get("cwd", ""))
             failed, err = done.returncode != 0, (done.stderr or done.stdout or "").strip()
@@ -270,6 +306,10 @@ def _replay(run) -> str:
             note_limit(who="replay", resources=limit_resources(cmd, err))
             lines.append(f"held: {cmd} (GitHub's limit stopped the run, so nothing more was sent and this failure is not counted)")
             break
+        if "The item is archived and cannot be updated" in err:
+            _settle(row["id"])
+            lines.append(f"dropped: {cmd} (its card is archived, so GitHub refuses the write)")
+            continue
         attempts = row.get("attempts", 0) + 1
         if attempts >= OWNER_AFTER and _to_owner(argv, err):
             _settle(row["id"])
@@ -284,46 +324,88 @@ def _replay(run) -> str:
     return report
 
 
-def _reserve(name: str, window: int, cap: int, now: float) -> float:
-    """Record one call in a rolling window shared by every agent. Returns 0 when it may go ahead, or the time the
-    oldest call leaves the window when the cap is reached (and records nothing)."""
-    home().mkdir(parents=True, exist_ok=True)
+def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count: int = 1,
+             burst: int = 0) -> tuple[float, int, str]:
+    """Record `count` calls in a rolling window shared by every agent. Returns (0, 0, "") when they may go ahead. When
+    they would pass the cap it records nothing and returns the time enough old calls have left the window, the calls
+    made, and "cap". A `share` marks the drain's calls, which are also stopped at that many drain calls: then the time
+    and the number are the drain's, and the kind "share". A `burst` also stops the calls once that many are in the last
+    60 seconds, returning "minute" and the time that minute has room. When more than one of these stops the calls, the
+    one that clears last is returned, which is the first time the calls would fit. `count` is never above the cap, the
+    share or the burst.
+    shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
+    code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
     with open(home() / name, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
             fh.seek(0)
             try:
-                stamps = [t for t in json.loads(fh.read() or "[]") if now - t < window]
+                stamps = sorted(t for t in json.loads(fh.read() or "[]") if now - t < window)
             except ValueError:
                 stamps = []
-            if len(stamps) >= cap:
-                return stamps[0] + window
-            stamps.append(now)
+            mine = [t for t in stamps if isinstance(t, int)]
+            recent = [t for t in stamps if now - t < 60]
+            full = [(held[len(held) + count - most - 1] + span, len(held), kind)
+                    for held, most, span, kind in ((stamps, cap, window, "cap"), (mine, share, window, "share"), (recent, burst, 60, "minute"))
+                    if most and len(held) + count > most]
+            if full:
+                return max(full, key=lambda stop: stop[0])
+            stamps += [int(now) if share else float(now)] * count
             fh.seek(0)
             fh.truncate()
             fh.write(json.dumps(stamps))
             fh.flush()
-            return 0.0
+            return 0.0, 0, ""
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def reserve_write(now: float | None = None) -> str:
-    """Count one GitHub write against the rolling hourly cap shared by every agent. Returns '' when the write may
-    go ahead (and records it), or the text that stops it, naming when the oldest write falls out of the hour."""
-    free_at = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now or time.time())
+def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> str:
+    """Count `count` GitHub writes against the rolling hourly cap and the per-minute cap shared by every agent. Returns ''
+    when they may all go ahead (and records them), or the text that stops them and records none, naming when enough old
+    writes fall out of the hour or the minute. The "drain" lane is also stopped at its share of the hourly cap; a
+    board-queue write or an owner session names no lane."""
+    share = min(DRAIN_WRITES_PER_HOUR, WRITES_PER_HOUR) if lane == "drain" else 0
+    limit = min(share or WRITES_PER_HOUR, WRITES_PER_MINUTE)
+    if count > limit:
+        return (f"This command holds {count} GitHub writes, more than the {limit} one command may make. Send fewer writes per "
+                "command. See docs/RULES.md, Execution.")
+    now = now or time.time()
+    free_at, made, kind = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now, share, count, WRITES_PER_MINUTE)
     if not free_at:
         return ""
-    when = time.strftime("%H:%M", time.localtime(free_at))
-    return (f"This machine has made {WRITES_PER_HOUR} GitHub writes in the last hour, the cap under GitHub's burst limit. "
-            f"Write again after about {when}. See docs/RULES.md, Execution.")
+    when = _clock(free_at)
+    more = "one more" if count == 1 else f"{count} more"
+    if kind == "minute":
+        return (f"This machine has made {made} GitHub writes in the last minute, and {more} would pass the cap of "
+                f"{WRITES_PER_MINUTE} a minute under GitHub's limit. Try again in {math.ceil(free_at - now)} seconds. "
+                "See docs/RULES.md, Execution.")
+    if kind == "share":
+        return (f"The drain has made {made} GitHub writes in the last hour, and {more} would pass its share of {share} of this "
+                f"machine's {WRITES_PER_HOUR}. It may write again after about {when}. See docs/RULES.md, Execution.")
+    return (f"This machine has made {made} GitHub writes in the last hour, and {more} would pass the cap of {WRITES_PER_HOUR} "
+            f"under GitHub's burst limit. Write again after about {when}. See docs/RULES.md, Execution.")
+
+
+def record_write(lane: str = "") -> None:
+    """Count one GitHub write that is sent whatever the caps say, such as the comment on a landed story, so the count shows
+    what GitHub receives. The "drain" lane counts it in the drain's share too. A later `reserve_write` sees it."""
+    _reserve("gh-writes.json", 3600, sys.maxsize, time.time(), share=sys.maxsize if lane == "drain" else 0)
+
+
+def record_if_write(argv: list[str], lane: str = "") -> None:
+    """Record the write a gh command is about to send, in `lane` or else the lane LANE_ENV names. A read records nothing, and
+    a count that cannot be saved stops no send."""
+    if sends_a_write(argv):
+        with suppress(OSError):
+            record_write(lane or os.environ.get(LANE_ENV, ""))
 
 
 def reserve_call(now: float | None = None) -> str:
     """Count one gh call of any kind against a per-minute cap shared by every agent, so a burst from several agents
     slows down before GitHub refuses it. Returns '' when the call may go ahead, or the text naming the wait."""
     now = now or time.time()
-    free_at = _reserve("gh-calls.json", 60, CALLS_PER_MINUTE, now)
+    free_at, _, _ = _reserve("gh-calls.json", 60, CALLS_PER_MINUTE, now)
     if not free_at:
         return ""
     return (f"This machine has made {CALLS_PER_MINUTE} gh calls in the last minute, the cap under GitHub's limit. "
@@ -331,159 +413,61 @@ def reserve_call(now: float | None = None) -> str:
 
 
 def _fetch_points() -> dict:
-    """GraphQL points left and their reset, plus the REST (core) requests left. Reading the rate limit costs nothing."""
-    out = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                          "[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining]|@tsv"],
-                         capture_output=True, text=True, timeout=5, check=True).stdout.split()
-    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2])}
+    """GraphQL points left and their reset, plus the REST (core) requests left and their reset. Reading the rate limit costs nothing."""
+    out = _rate_limit(".resources|[.graphql.remaining,.graphql.reset,.core.remaining,.graphql.limit,.core.reset]|@tsv")
+    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2]), "limit": int(out[3]), "rest_reset": int(out[4])}
 
 
-def points_reading(fetch=None, now: float | None = None) -> dict:
-    """The GraphQL points and REST requests left, from the reading cached for a minute in ~/.olivercode/gh-points.json, or a
-    fresh one saved over it. Every gh hook call reads this, so a minute holds one `gh api rate_limit` call however many calls
-    run. A failed read is saved as an empty reading for the same minute, so calls do not retry it. Fails open."""
+def _floor() -> int:
+    """The GraphQL points floor. OLIVERCODE_GH_POINTS_FLOOR overrides it, 0 switches it off (so
+    _env_int, which treats 0 as invalid, cannot be reused here), and a value that fails to parse
+    falls back to POINTS_FLOOR."""
+    try:
+        return int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    except ValueError:
+        return POINTS_FLOOR
+
+
+def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:
+    """The GraphQL points and REST requests GitHub reports left, saved in ~/.olivercode/gh-points.json. A `fresh` reading asks
+    `gh api rate_limit` (which costs no points) and saves the answer. Without `fresh` the saved reading is used while it is under
+    POINTS_TTL old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
+    allows the call. OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all, so a test or offline run uses only the saved reading.
+    Fails open."""
     now = now or time.time()
     path = home() / "gh-points.json"
+    saved = failure_log.read_json(path)
+    recent = now - saved.get("at", 0) <= POINTS_TTL
+    if os.environ.get("OLIVERCODE_GH_PROBE", "1") == "0":
+        return saved if recent else {}
+    if recent and not fresh:
+        return saved
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    if now - data.get("at", 0) > POINTS_TTL:
-        try:
-            data = {"at": now, **(fetch or _fetch_points)()}
-        except Exception:  # noqa: BLE001 -- fail open, and remember the failure for the same minute so every call does not retry it
-            data = {"at": now}
-        try:
-            home().mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data), encoding="utf-8")
-        except OSError:
-            pass
+        data = {"at": now, **(fetch or _fetch_points)()}
+    except Exception:  # noqa: BLE001 -- fail open: the last reading if it is under a minute old, else nothing to refuse on
+        return saved if recent else {}
+    try:
+        failure_log.write_private(path, json.dumps(data))
+    except OSError:
+        pass
     return data
 
 
 def points_refusal(fetch=None, now: float | None = None) -> str:
-    """Stop gh calls while the account's GraphQL points are under the floor, before GitHub refuses them. It reads the cached
-    points reading, so a hook that runs on every call usually reads one file. Fails open."""
-    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    """Stop a GraphQL call while GitHub reports the account's GraphQL points under the floor, before GitHub refuses it. Each
+    call reads GitHub's own count, so agents outside this session that spend the points are seen. Fails open."""
+    floor = _floor()
     if floor <= 0:
         return ""
     now = now or time.time()
-    data = points_reading(fetch, now)
+    data = points_reading(fetch, now)  # a reading the last call saved seconds ago stands
+    if now - data.get("at", 0) > REREAD_SECONDS:
+        data = points_reading(fetch, now, fresh=True)
     if data.get("remaining", floor) < floor and data.get("reset", 0) > now:
-        when = time.strftime("%H:%M", time.localtime(data["reset"]))
+        when = _clock(data["reset"])
         return (f"GitHub has {data['remaining']} GraphQL points left, under the shared reserve of {floor}, so gh calls hold "
                 f"until about {when}. Queue the pending work. See docs/RULES.md, Execution.")
     return ""
-
-
-COST_LOG = "gh-cost.jsonl"
-COST_KEEP = 86400
-GRAPHQL_HOURLY = 5000
-REST_HOURLY = 5000
-
-
-def _read_rows(now: float, window: int) -> list[dict]:
-    rows = []
-    try:
-        for line in (home() / COST_LOG).read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if now - row.get("t", 0) <= window:
-                rows.append(row)
-    except OSError:
-        pass
-    return rows
-
-
-def note_before(key: str, fetch=None, now: float | None = None) -> None:
-    """Remember the GraphQL points and REST requests left before a gh call, keyed by the tool call. The reading is the cached one
-    from points_reading, so this adds no rate-limit call of its own. Fails open."""
-    try:
-        now = now or time.time()
-        path = home() / "gh-pending.json"
-        try:
-            pending = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pending = {}
-        pending = {k: v for k, v in pending.items() if now - v["t"] < 600}
-        left = points_reading(fetch, now)
-        if "remaining" not in left:  # the read failed, so there is nothing to measure this call against
-            return
-        pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest")}
-        home().mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(pending), encoding="utf-8")
-    except Exception:  # noqa: BLE001 -- fail open
-        pass
-
-
-def note_after(key: str, session: str, command: str, fetch=None, now: float | None = None) -> None:
-    """Log what a finished gh call spent: the drop in GraphQL points and in REST requests since note_before. The readings come
-    from the one-minute cache, so a call that finishes within a minute of its start can show no spend, and the figures are
-    approximate when other agents spend at the same moment. One line per call in ~/.olivercode/gh-cost.jsonl, kept for 24 hours."""
-    try:
-        now = now or time.time()
-        path = home() / "gh-pending.json"
-        pending = json.loads(path.read_text(encoding="utf-8"))
-        before = pending.pop(key)
-        path.write_text(json.dumps(pending), encoding="utf-8")
-        left = points_reading(fetch, now)
-        if "remaining" not in left:
-            return
-        points = max(0, before["remaining"] - left["remaining"])
-        rest = max(0, before["rest"] - left["rest"]) if before.get("rest") is not None and left.get("rest") is not None else 0
-        row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
-        log = home() / COST_LOG
-        kept = _read_rows(now, COST_KEEP)
-        try:
-            total = len(log.read_text(encoding="utf-8").splitlines())
-        except OSError:
-            total = 0
-        if total != len(kept):  # a line is older than 24 hours, so rewrite the file without it
-            log.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
-        with log.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
-    except Exception:  # noqa: BLE001 -- fail open
-        pass
-
-
-def share_refusal(session: str, now: float | None = None) -> str:
-    """Hold a session that has spent more than its fair share of the hour's points while others are also active."""
-    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
-    if not session or floor <= 0:
-        return ""
-    rows = _read_rows(now or time.time(), 3600)
-    sessions = {r["session"] for r in rows} | {session}
-    if len(sessions) < 2:
-        return ""
-    share = (GRAPHQL_HOURLY - floor) // len(sessions)
-    mine = sum(r["points"] for r in rows if r["session"] == session)
-    if mine <= share:
-        return ""
-    return (f"This session has spent {mine} GraphQL points this hour, over its share of {share} among {len(sessions)} "
-            "active sessions, so it holds. See docs/RULES.md, Execution.")
-
-
-def report(now: float | None = None) -> str:
-    """GraphQL points and REST requests spent in the last hour, each on its own line, then by session and by command."""
-    rows = _read_rows(now or time.time(), 3600)
-    if not rows:
-        return "No gh calls were costed in the last hour."
-    graphql = sum(r.get("points", 0) for r in rows)
-    rest = sum(r.get("rest", 0) for r in rows)
-    out = [f"{len(rows)} gh calls were costed in the last hour.",
-           f"GraphQL: {graphql} of the {GRAPHQL_HOURLY:,} hourly points, shared by gh project, gh issue and gh api graphql",
-           f"REST: {rest} of the {REST_HOURLY:,} hourly requests, used by gh api repos/..."]
-    for title, key in (("By session", "session"), ("By command", "cmd")):
-        totals: dict[str, list[int]] = {}
-        for r in rows:
-            pair = totals.setdefault(r[key], [0, 0])
-            pair[0] += r.get("points", 0)
-            pair[1] += r.get("rest", 0)
-        out.append(f"{title} (GraphQL points, REST requests):")
-        out += [f"  {g:5d}  {q:5d}  {name[:60]}" for name, (g, q) in sorted(totals.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:8]]
-    return "\n".join(out)
 
 
 def is_limit(text: str) -> bool:

@@ -28,6 +28,13 @@ class RunTestsSnapshot(unittest.TestCase):
         (self.repo / "tests" / "test_new.py").write_text(FAILING)
         result = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stderr)
+        # The runner is read from the commit too: a committed runner that exits 3 wins over this checkout's live one.
+        runner = self.repo / "scripts" / "lib" / "smoke_runner.py"
+        runner.parent.mkdir(parents=True)
+        runner.write_text("raise SystemExit(3)\n")
+        git(self.repo, "add", "scripts/lib/smoke_runner.py")
+        git(self.repo, "commit", "-q", "-m", "runner")
+        self.assertEqual(self.run_runner().returncode, 3)
 
     def test_the_report_names_the_commit_on_pass_and_on_failure(self):
         self.assertIn(self.sha, self.run_runner().stdout)
@@ -40,7 +47,7 @@ class RunTestsSnapshot(unittest.TestCase):
 
 
 class RunTestsSeparateProcesses(unittest.TestCase):
-    """Two modules named test_sweep (tests/ and skills/audit/scripts/) run green because each module has its own process (#770)."""
+    """Two modules with the same file name in different folders run green because each module has its own process (#770)."""
 
     def test_same_named_modules_both_run(self):
         repo = scratch_repo(temp_dir(self) / "repo")

@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Claude Code SessionStart hook: tells the session, once, what would silently fail here.
+"""Claude Code SessionStart hook: tells the session what would silently fail here.
 
-`olivercode conform` only sees the repos in its registry and only when someone runs it.
+`olivercode health` only sees OliverCode and the adopted repos under repoRoot or in privateRepos, and only when someone runs it.
 This runs in every session, in whatever folder it starts, and names these gaps:
 
 - the repo ships commit gates but git is not pointed at them (commits will be refused
   by commit_guard until it is fixed, so the session learns the fix up front)
 - the repo is a git repo with no commit gates of its own
+- a main checkout holds uncommitted changes whose oldest edit is over two days old (#2005)
 - a link that loads OliverCode's rules into ~/.claude is broken
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
-- the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward and the board groom belong to `olivercode maintain --fix`)
+- the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
+- the checkout trails its upstream: `N OliverCode updates are available`
+- the checkout's install code, hook registrations or shipped skills changed since install last finished, in a session that is not headless (#1824)
+- a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
+- GitHub's shared rate-limit hold is on
 
-In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
-count, the last story landed and the digest to read before acting (#985).
+A run in this repo that is active adds one line naming its story, since a request is filed as a story and joins the queue (#992).
+The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
 
 It prints nothing else when nothing is wrong, so a healthy session pays no context for it.
 """
@@ -20,75 +25,94 @@ It prints nothing else when nothing is wrong, so a healthy session pays no conte
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import repo_gates  # noqa: E402
-
-RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
+from lib import failure_log, gh_budget, gitfiles, repo_gates  # noqa: E402
 
 
-def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
+class Note(str):
+    """A note that says whether the owner sees it too, and not only the session."""
+
+    def __new__(cls, text: str, shown: bool = False):
+        self = super().__new__(cls, text)
+        self.shown = shown
+        return self
+
+
+def notes(cwd: Path, claude_dir: Path) -> list[str]:
     out = []
-    for name in RULE_LINKS:
-        link = claude_dir / name
-        if link.is_symlink() and not link.exists():
-            out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
-                       "Run `scripts/olivercode install` from the OliverCode folder.")
-    out += ([] if headless() else placement_notes()) + gh_notes() + checkout_notes()
-    root = repo_gates.repo_root(cwd)
-    if root:
-        if repo_gates.has_gates(root):
-            problem = repo_gates.gate_problem(root)
-            if problem:
-                out.append(f"In {root.name}, the gates are not running: {problem}. Commits are refused until it is fixed. "
-                           f"Run `{repo_gates.fix_command(root)}`" + ("" if (root / ".git").is_file() else ", or `olivercode sync-hooks` for a fleet repo") + ".")
-        else:
-            out.append(f"{root.name} has no commit gates of its own (no .githooks/pre-commit), "
-                       "so nothing checks a commit here for secrets or broken rules.")
+    try:
+        from lib.cmd_install import RULE_LINKS
+        from lib.local_config import OC_ROOT
+        from lib.skill_links import link_state
+        for name, rel in RULE_LINKS.items():
+            if link_state(claude_dir / name, OC_ROOT / rel) == "broken":
+                out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
+                           "Run `scripts/olivercode install` from the OliverCode folder.")
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: rule link check", exc)
+    out += ([] if failure_log.headless() else  # a builder starts near its token budget, so it skips the placement scan (#911)
+            placement_notes()) + job_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
+    try:
+        root = repo_gates.repo_root(cwd)
+        if root:
+            out += old_changes(root)
+            if repo_gates.has_gates(root):
+                problem = repo_gates.gate_problem(root)
+                if problem:
+                    out.append(f"In {root.name}, the gates are not running: {problem}. Commits are refused until it is fixed. "
+                               f"Run `{repo_gates.fix_command(root)}`" + ("" if (root / ".git").is_file() else ", or `olivercode sync-hooks` for a fleet repo") + ".")
+            else:
+                out.append(f"{root.name} has no commit gates of its own (no .githooks/pre-commit), "
+                           "so nothing checks a commit here for secrets or broken rules.")
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: commit gate check", exc)
     return out
 
 
-def headless() -> bool:
-    """True inside a session that run_cli started. A builder starts near its token budget, so it skips the placement scan (#911)."""
-    return os.environ.get("OLIVERCODE_HEADLESS") == "1"  # model.HEADLESS_ENV
-
-
-def digest_notes(cwd: Path) -> list[str]:
-    """The three session-start lines from a refreshed status digest, or nothing in a headless builder, an ungoverned folder or a failed read (#985)."""
-    if headless():
+def old_changes(root: Path) -> list[str]:
+    """One line when a main checkout (not a worktree) holds changed files and the oldest edit is over two days old (#2005).
+    A deleted file has no edit time, so it is not counted."""
+    if not (root / ".git").is_dir():
         return []
+    paths = gitfiles.changed_paths(root)
+    times = [(root / p).stat().st_mtime for p in paths if (root / p).exists()]
+    days = int((time.time() - min(times)) // 86400) if times else 0
+    if days < 2:
+        return []
+    return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
+            f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE origin/main`, "
+            "move the changes there, commit and run `olivercode land WORKTREE STORY`. "
+            f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
+            f"`git -C {root} checkout -- . && git -C {root} clean -fd`, where `clean -fd` deletes untracked files for good."]
+
+
+def failed_open(what: str, exc: Exception) -> None:
+    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which bug intake reads (#1731)."""
+    print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
-        root = repo_gates.repo_root(cwd)
-        if not root or not repo_gates.has_gates(root):
-            return []
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from lib import cmd_status, repo_state
-        done = cmd_status.write_digest(repo_state.origin(root), out=lambda _text: None)
-    except Exception as exc:  # noqa: BLE001 -- a digest bug never blocks a session
-        print(f"session_check: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return []
-    return done[2] if done else []
+        failure_log.record("hook-crash", f"{what}: {exc!r}")
+    except Exception:  # noqa: BLE001 -- the record is best effort
+        pass
 
 
 def run_notes(cwd: Path) -> list[str]:
     """One line while a run is active in this repo: the story in flight, and that requests are filed as stories and join the queue (#992)."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         root = repo_gates.repo_root(cwd)
         if not root:
             return []
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import repo_state, run_lock
         slug = repo_state.origin(root)
         rec = run_lock.active(slug) if slug else {}
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: run lock check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: run lock check", exc)
         return []
     if not rec:
         return []
@@ -97,14 +121,29 @@ def run_notes(cwd: Path) -> list[str]:
             "Start no builder here. A request that changes files is filed as a story and joins the queue."]
 
 
+def run_report() -> tuple[str, list[str]]:
+    """(an ended heads down run's report that no chat has shown, the line that gives the session its path to repeat), or ('', []) and in a headless
+    builder (#1662, #1722)."""
+    if failure_log.headless():
+        return "", []
+    try:
+        from lib import cmd_status  # before the claim, so a failed import leaves the report unshown
+        text = cmd_status.claim_report()
+        if not text:
+            return "", []
+        return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. A saved file is no message to the user, so read it, put what it reports in your reply and send the file with your file-send tool if you have one."]
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: run report", exc)
+        return "", []
+
+
 def placement_notes() -> list[str]:
     """One note naming the repos, worktrees and backups outside repoRoot, or nothing."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import placement
         stray = placement.findings()
     except Exception as exc:  # noqa: BLE001 -- a placement bug never blocks a session
-        print(f"session_check: placement check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: placement check", exc)
         return []
     if not stray:
         return []
@@ -113,53 +152,68 @@ def placement_notes() -> list[str]:
             "Run `olivercode place` for the fix for each, and `olivercode clean` for merged worktrees."]
 
 
+def job_notes() -> list[str]:
+    """One line per job install schedules that is not loaded, and nothing in a headless builder (#1597)."""
+    if failure_log.headless():
+        return []
+    try:
+        from lib.health_machine import job_lines
+        return [Note(f"{line}.", shown=True) for line in job_lines()[0]]
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: scheduled job check", exc)
+        return []
+
+
 def checkout_notes() -> list[str]:
     """Names an OliverCode checkout that holds commits origin/main lacks (#785); runs no git merge, since scheduled maintenance does the fast-forward (#901)."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from lib import main_checkout, maintain
-        ahead = main_checkout.ahead_refusal(maintain.OC_ROOT) or main_checkout.stale_refusal(maintain.OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
+        from lib import main_checkout
+        from lib.local_config import OC_ROOT
+        ahead = main_checkout.ahead_refusal(OC_ROOT) or main_checkout.stale_refusal(OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: checkout fast-forward failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: checkout fast-forward", exc)
         return []
     return ([ahead] if ahead else []) + update_notes()
+
+
+def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
+    """One line when install last ran on other setup code than this checkout holds (#1824). It reads local files only and never runs install."""
+    if failure_log.headless():
+        return []
+    try:
+        from lib import cmd_install
+        behind = cmd_install.install_is_behind(claude_dir, root or Path(__file__).resolve().parent.parent.parent)
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: install check", exc)
+        return []
+    return [Note("OliverCode changed and install has not run. Run `olivercode update`.", shown=True)] if behind else []
 
 
 STALE_FETCH_SECONDS = 24 * 60 * 60
 
 
-def _git(root: Path, *args: str) -> str | None:
-    """Stdout of a local git call, or None when it fails or takes over 3 seconds."""
-    try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout.strip() if done.returncode == 0 else None
-
-
 def update_notes(root: Path | None = None) -> list[str]:
     """One line when this checkout trails its upstream branch by its local refs (#1285). It never waits on the network:
     a fetch older than a day starts one detached `git fetch`, tried at most once a day, and the next session sees its result."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         root = root or Path(__file__).resolve().parent.parent.parent
-        behind = _git(root, "rev-list", "--count", "HEAD..@{upstream}")  # fails with no upstream or a detached HEAD
-        if behind is None or _git(root, "status", "--porcelain", "--untracked-files=no") != "":
+        behind = gitfiles.run(root, "rev-list", "--count", "HEAD..@{upstream}", timeout=3)  # fails with no upstream or a detached HEAD
+        if behind.returncode or gitfiles.run(root, "status", "--porcelain", "--untracked-files=no", timeout=3).stdout.strip():
             return []
-        git_dir = _git(root, "rev-parse", "--git-dir")
+        git_dir = gitfiles.out(root, "rev-parse", "--git-dir", timeout=3).strip()
         if git_dir:
             _fetch_if_stale(root, root / git_dir / "FETCH_HEAD")
-        count = int(behind)
+        count = int(behind.stdout)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: update check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: update check", exc)
         return []
-    return [f"{count} OliverCode update{' is' if count == 1 else 's are'} available. Run `olivercode update`."] if count > 0 else []
+    return [Note(f"{count} OliverCode update{' is' if count == 1 else 's are'} available. Run `olivercode update`.", shown=True)] if count > 0 else []
 
 
 def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
     """Start one background fetch when the last fetch and the last attempt are both over a day old."""
-    import failure_log
     stamp = failure_log.home() / "update-fetch-attempt"
     now = time.time()
     for path in (fetch_head, stamp):
@@ -170,18 +224,16 @@ def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
 
 
 def start_fetch(root: Path) -> None:
-    """Detach one `git fetch` that outlives the hook; the hook never waits on it."""
-    subprocess.Popen(["git", "-C", str(root), "fetch", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    """Start one `git fetch` that outlives the hook; the hook never waits on it."""
+    subprocess.Popen(["git", "-C", str(root), "fetch", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def gh_notes() -> list[str]:
     """A note while the shared GitHub rate-limit hold is on, else nothing."""
     try:
-        import gh_budget
         why = gh_budget.refusal()
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: rate-limit note failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: rate-limit note", exc)
         return []
     return [why] if why else []
 
@@ -192,20 +244,22 @@ def main() -> int:
     except json.JSONDecodeError:
         data = {}
     cwd = Path(data.get("cwd") or ".")
-    found = notes(cwd, Path.home() / ".claude", str(data.get("session_id") or ""))
-    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd)
+    found = notes(cwd, Path.home() / ".claude")
+    report, told = run_report()
+    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + told
     if parts:
-        print(json.dumps(payload(parts, found)))
+        print(json.dumps(payload(parts, found, report)))
     return 0
 
 
-def payload(parts: list[str], found: list[str]) -> dict:
-    """The hook's output: every note goes to the session as context, and the update line also goes to the user as a system message,
-    since context alone reaches only the model (#1285)."""
+def payload(parts: list[str], found: list[str], report: str = "") -> dict:
+    """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a
+    system message, since context alone reaches only the model (#1285, #1597). A run's report is a system message too, and its text stays out of the
+    context, which gets only the path (#1662, #1722)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
-    update = next((n for n in found if "`olivercode update`" in n), "")
-    if update:
-        out["systemMessage"] = update
+    shown = [n for n in found if getattr(n, "shown", False)]
+    if shown or report:
+        out["systemMessage"] = "\n".join(shown + ([report] if report else []))
     return out
 
 
@@ -213,5 +267,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- a broken check must never stop a session from starting
-        print(f"session_check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check", exc)
         raise SystemExit(0)

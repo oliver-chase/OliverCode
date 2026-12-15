@@ -1,43 +1,94 @@
 #!/usr/bin/env python3
-"""Record an agent action on its story as an issue comment. A builder entry is refused while its commit is not on origin/main (#533).
+"""Record an agent action on its story as an issue comment.
 
-Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (claim a story)
-       log_action.py --config CONFIG --story N --check-claim   (prints "claimed by NAME at TIME" or "free")
+Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim
+       log_action.py --config CONFIG --story N --check-claim
        log_action.py --config CONFIG --story N --agent NAME --role builder
                      --commit HASH --files N --result TEXT [--dry-run]
        log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
-Posts one comment on the story through the gh REST API: agent, role, commit, files changed
-and result. --dry-run prints the comment and calls nothing. The repo comes from the backlog
-config (repoOwner and repoName), or from --repo OWNER/NAME. A comment on OliverCode that names another repo from the local registry is refused before the post. Exits 1 when the comment could
-not be posted and 2 on a usage error.
+--check-claim prints "claimed by NAME at TIME" or "free". --repo OWNER/NAME replaces --config.
+A builder entry is refused unless its commit is pushed and its message names #STORY.
+A comment that names another repo from the local registry is refused.
+A comment is refused unless this checkout's origin is that repo and the account can push to it.
+Exits 2 on a bad argument or commit, 1 on a refusal or a failed post.
 """
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 
-import repo_name_guard  # noqa: E402
+from lib import agent_loop, backlog_setup, gh_budget, repo_name_guard  # noqa: E402
 
 ROLES = ("builder", "claim")
 CLAIM_HOURS = 2
+OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
-COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
+
+
+_guard_write_used = False  # True once this run has left out the one write the guard counted for its command
+
+
+GH_TIMEOUT = 120  # seconds before a gh call fails, so a hung call cannot stall an unattended run (#2435)
+
+
+def gh(args, lane: str | None = "", refuse: bool = False):
+    """The one gh runner: `gh ARGS` with a timeout, a hung call returning a failed CompletedProcess. With `refuse` the call is refused first
+    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), and nothing is recorded.
+    Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
+    if refuse:
+        if why := gh_budget.refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql"):
+            return subprocess.CompletedProcess(args, 1, "", why)
+    elif lane is not None:
+        gh_budget.record_if_write(["gh", *args], lane)
+    try:
+        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", f"gh timed out after {GH_TIMEOUT}s")
 
 
 def gh_api(args):
-    """Run `gh api ARGS` and return the CompletedProcess. Tests pass their own runner instead."""
-    return subprocess.run(["gh", "api"] + args, capture_output=True, text=True)
+    """Run `gh api ARGS` through `gh` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
+    Outside the drain's lane the run's first write is left out, since the session guard counted one for the command.
+    shortcut: a run by hand in a terminal has no guard and records one write fewer, upgrade when the guard marks the commands it counted."""
+    global _guard_write_used
+    counted = not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(["gh", "api", *args])
+    _guard_write_used |= counted
+    return gh(["api", *args], None if counted else "")
+
+
+def write_refusal(repo, folder=None, runner=gh_api):
+    """Why OliverCode writes no issue or comment in REPO (OWNER/NAME), or "" when it may: the origin of FOLDER, the config's folder, is
+    REPO in any host form and letter case, and the account can push to REPO. With no FOLDER only the push access is read."""
+    own = "point origin at your own repo, then run `olivercode backlog-setup --apply`"
+    if folder is not None:
+        origin = "/".join(backlog_setup.origin_owner_name(folder) or ()).lower()
+        if not origin:
+            return f"this checkout has no origin, so {repo} is not shown to be yours: {own}"
+        if origin != repo.lower():
+            return f"this checkout's origin is {origin}, not {repo}: run `olivercode backlog-setup --apply` to name your own repo"
+    why = gh_budget.refusal("rest")
+    if not why:
+        try:
+            done = runner([f"repos/{repo}"])
+            if done.returncode == 0:
+                may = (json.loads(done.stdout).get("permissions") or {}).get("push") is True
+                return "" if may else f"this account cannot push to {repo}: {own}"
+            why = done.stderr or "gh api failed"
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
+            why = str(exc)
+    return f"push access to {repo} could not be read: {' '.join(why.split())}"
 
 
 def commit_pushed(commit, root=None):
-    """None when `commit` is on the repo's default branch at origin in the checkout at `root`, else the reason it is not (#533, #1012)."""
+    """None when `commit` is on the repo's default branch at origin, or on the owner's engineBranch for an OliverCode checkout, in the checkout at `root`,
+    else the reason it is not."""
     git = ["git"] + (["-C", str(root)] if root else [])
     done = subprocess.run(git + ["branch", "-r", "--contains", commit], capture_output=True, text=True)
     if done.returncode != 0:
@@ -45,13 +96,16 @@ def commit_pushed(commit, root=None):
     head = subprocess.run(git + ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True).stdout.strip()
     base = head or "origin/main"
     holds = {line.strip() for line in done.stdout.splitlines()}
-    if not (holds & ({base} if head else {"origin/main", "origin/master", "origin/develop"})):
+    accepted = {base} if head else {"origin/main", "origin/master", "origin/develop"}
+    if (engine := agent_loop.setting("engineBranch")) and agent_loop.is_engine_repo(root or "."):
+        accepted.add(f"origin/{engine}")
+    if not (holds & accepted):
         return f"commit {commit} is not on {base}; push it first: git push origin HEAD:{base.removeprefix('origin/')}"
     return None
 
 
 def commit_names_story(commit, story, root=None):
-    """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit (#1011)."""
+    """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit."""
     git = ["git"] + (["-C", str(root)] if root else [])
     done = subprocess.run(git + ["log", "-1", "--format=%B", commit], capture_output=True, text=True)
     if done.returncode != 0:
@@ -59,6 +113,11 @@ def commit_names_story(commit, story, root=None):
     if not re.search(rf"#{story}(?!\d)", done.stdout):
         return f"commit {commit} does not name #{story} in its message, so it is not this story's commit"
     return None
+
+
+def own_people(row):
+    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build, or hold or free a claim."""
+    return row.get("author_association") in OWN_PEOPLE
 
 
 def build_comment(agent, role, commit, files, result):
@@ -92,14 +151,18 @@ def _expired(claimed_at, now):
 
 def claim_status(repo, story, runner=gh_api, now=None):
     """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment, else 'free'
-    (no claim, a stale claim or a claim followed by a commit). Reads comments over REST. Raises RuntimeError."""
+    (no claim, a stale claim or a claim followed by a commit). Only comments by the repo's own people count.
+    Reads comments over REST. Raises RuntimeError."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body}"])
+    done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body, author_association}"])
     if done.returncode != 0:
         raise RuntimeError((done.stderr or "gh api failed").strip())
     claim = None
     for line in done.stdout.splitlines():
-        body = json.loads(line)["body"] if line.strip() else ""
+        row = json.loads(line) if line.strip() else {}
+        if not own_people(row):
+            continue
+        body = row["body"]
         m = re.match(r"Claim\n- Session: (.+)\n- Time: (\S+)$", body)
         if m:
             if claim is None or claim[0] == m.group(1) or _expired(claim[1], _parse_time(m.group(2)) or now):
@@ -121,16 +184,11 @@ def post_comment(repo, story, body, runner=gh_api):
     return result.stdout.strip()
 
 
-def git_author(commit):
-    """The author name of `commit`, from git in the current directory. Tests pass their own."""
-    done = subprocess.run(["git", "log", "-1", "--format=%an", commit], capture_output=True, text=True)
+def git_author(commit, root=None):
+    """The author name of `commit`, from git in the checkout at `root`. Tests pass their own."""
+    git = ["git"] + (["-C", str(root)] if root else [])
+    done = subprocess.run(git + ["log", "-1", "--format=%an", commit], capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
-
-
-def repo_from_config(path):
-    with open(path, encoding="utf-8") as handle:
-        config = json.load(handle)
-    return f"{config['repoOwner']}/{config['repoName']}"
 
 
 def parse_args(argv):
@@ -159,18 +217,37 @@ def parse_args(argv):
     return args
 
 
-def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author, pushed=commit_pushed, names=None, names_story=commit_names_story):
-    args = parse_args(argv)
+def name_refusal(body, repo, names=None):
+    """Why `body` may not be posted on `repo`: it names a repo but its own, or ''."""
+    return repo_name_guard.refusal(body, repo_name_guard.others(repo) if names is None else names)
+
+
+def config_repo(config, problems):
+    """OWNER/NAME from the backlog config at `config`, else a reason added to `problems`."""
+    if not config:
+        problems.append("pass --config or --repo so the comment has a repo to go to")
+        return ""
+    try:
+        data = json.loads(Path(config).read_text(encoding="utf-8"))
+        return repo_name_guard.own_repo(data)
+    except (OSError, KeyError, ValueError) as exc:
+        problems.append(f"cannot read the repo from {config}: {exc}")
+        return ""
+
+
+def check_args(args, git, pushed, names_story):
+    """(problems, agent, repo) for the parsed arguments."""
     problems = []
+    root = Path(args.config).resolve().parent.parent if args.config else None  # config: <repo>/docs
     plain = args.check_claim or args.role == "claim"
     if not plain and not HASH.match(args.commit):
         problems.append(f"--commit {args.commit!r} is not a commit hash (7 to 40 hex characters)")
     if args.role == "builder" and not args.dry_run and HASH.match(args.commit or ""):
-        reason = pushed(args.commit)
+        reason = pushed(args.commit, root)
         if reason:
             problems.append(reason)
         elif args.story is not None:
-            reason = names_story(args.commit, args.story)
+            reason = names_story(args.commit, args.story, root)
             if reason:
                 problems.append(reason)
     if not plain and args.files < 0:
@@ -180,24 +257,39 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
         if args.role != "builder" or args.agent:
             problems.append("--agent-from-commit needs --role builder and no --agent")
         elif HASH.match(args.commit):
-            agent = git(args.commit)
+            agent = git(args.commit, root)
             if not agent:
                 problems.append(f"git found no author for commit {args.commit}")
-    if args.check_claim and args.role:
+    if args.check_claim and (args.role or args.agent or args.commit or args.result):
         problems.append("--check-claim takes only --story")
     if args.result is not None and ("\n" in args.result or not args.result.strip()):
         problems.append("--result must be one non-empty line")
-    repo = args.repo
-    if not repo:
-        if not args.config:
-            problems.append("pass --config or --repo so the comment has a repo to go to")
-        else:
-            try:
-                repo = repo_from_config(args.config)
-            except (OSError, KeyError, ValueError) as exc:
-                problems.append(f"cannot read the repo from {args.config}: {exc}")
+    repo = args.repo or config_repo(args.config, problems)
     if repo and not REPO.match(repo):
         problems.append(f"repo {repo!r} is not OWNER/NAME")
+    return problems, agent, repo
+
+
+def post_and_confirm(repo, story, body, role, agent, runner):
+    """(url, "") once posted, and for a claim confirmed as earliest, else ("", why)."""
+    try:
+        url = post_comment(repo, story, body, runner)
+    except RuntimeError as exc:
+        return "", f"the comment on {repo}#{story} was not posted: {exc}"
+    if role == "claim":  # two sessions can both claim a free story: reread, earliest wins
+        try:
+            holder = claim_status(repo, story, runner)
+        except RuntimeError as exc:
+            return "", f"the claim on {repo}#{story} at {url} was not confirmed: {exc}"
+        if not holder.startswith(f"claimed by {agent} at "):
+            return "", f"the claim on {repo}#{story} lost to {holder}; do not build it"
+    return url, ""
+
+
+def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author,
+         pushed=commit_pushed, names=None, names_story=commit_names_story):
+    args = parse_args(argv)
+    problems, agent, repo = check_args(args, git, pushed, names_story)
     if problems:
         for line in problems:
             print(f"log_action: {line}", file=err)
@@ -213,27 +305,21 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
         body = build_claim(agent, datetime.datetime.now(datetime.timezone.utc))
     else:
         body = build_comment(agent, args.role, args.commit, args.files, args.result)
-    reason = repo_name_guard.refusal(body, names) if repo_name_guard.is_olivercode(repo) else ""
+    reason = name_refusal(body, repo, names)
     if reason:
         print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
         return 1
     if args.dry_run:
         print(f"Dry run: would comment on {repo}#{args.story}\n\n{body}", file=out)
         return 0
-    try:
-        url = post_comment(repo, args.story, body, runner)
-    except RuntimeError as exc:
-        print(f"log_action: the comment on {repo}#{args.story} was not posted: {exc}", file=err)
+    config_root = Path(args.config).resolve().parent if args.config else None
+    if reason := write_refusal(repo, config_root, runner):
+        print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
         return 1
-    if args.role == "claim":  # two sessions can both read a story as free, so reread and let the earliest claim win
-        try:
-            holder = claim_status(repo, args.story, runner)
-        except RuntimeError as exc:
-            print(f"log_action: the claim on {repo}#{args.story} was posted at {url} but not confirmed: {exc}", file=err)
-            return 1
-        if not holder.startswith(f"claimed by {agent} at "):
-            print(f"log_action: the claim on {repo}#{args.story} lost to an earlier one ({holder}); do not build it", file=err)
-            return 1
+    url, error = post_and_confirm(repo, args.story, body, args.role, agent, runner)
+    if error:
+        print(f"log_action: {error}", file=err)
+        return 1
     print(f"Logged on {repo}#{args.story}: {url}", file=out)
     return 0
 

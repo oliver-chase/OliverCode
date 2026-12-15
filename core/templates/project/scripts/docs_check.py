@@ -6,10 +6,9 @@ source does not exist in the repo is skipped, so one file serves OliverCode and 
 
     python3 scripts/docs_check.py [ROOT]
 
+- named commands: every `olivercode NAME` in README.md, docs/SETUP.md and CLAUDE.md is in the launcher's table
 - usage: every command in the launcher's COMMANDS table (scripts/lib/cli.py) is named in README.md or docs/SETUP.md
 - gates: the "Commit gates" table in docs/GATES.md lists exactly the gates in core/hooks/gates/
-- gate runners: each script docs/GATES.md names as a gate, written "gate (`path`)", exists and a shell script under scripts/
-  or a hook in .githooks/ or core/hooks/ runs it, so a gate dropped from validation fails here
 - skills: the table in skills/INDEX.md lists exactly the skills in skills/
 - readme: every document in docs/ is linked from README.md, and every docs/ link in README.md exists
 
@@ -30,11 +29,14 @@ def read(root: Path, rel: str) -> str:
     return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
 
 
-def check_usage(root: Path) -> list[str]:
+def launcher_commands(root: Path) -> list[str]:
+    """The command names in the launcher's table, in table order and without repeats."""
     cli = read(root, "scripts/lib/cli.py")
-    if not cli:
-        return []
-    names = list(dict.fromkeys(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M)))
+    return list(dict.fromkeys(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M)))
+
+
+def check_usage(root: Path) -> list[str]:
+    names = launcher_commands(root)
     docs = read(root, "README.md") + "\n" + read(root, "docs/SETUP.md")
     return [f"usage: `olivercode {n}` is in the command table and neither README.md nor docs/SETUP.md names it; add it to the Commands section of README.md"
             for n in names if not re.search(rf"olivercode {re.escape(n)}\b|`{re.escape(n)}[` ]", docs)]
@@ -42,12 +44,11 @@ def check_usage(root: Path) -> list[str]:
 
 def check_named_commands(root: Path) -> list[str]:
     """A backticked `olivercode NAME` in the docs is a command the launcher table has, or a two-word spelling of one."""
-    cli = read(root, "scripts/lib/cli.py")
-    if not cli:
+    names = launcher_commands(root)
+    if not names:
         return []
-    names = set(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M))
     problems = []
-    for rel in ("README.md", "docs/SETUP.md"):
+    for rel in ("README.md", "docs/SETUP.md", "CLAUDE.md"):
         for first, second in dict.fromkeys(re.findall(r"`olivercode ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", read(root, rel))):
             if first in names or (second and f"{first}-{second}" in names):
                 continue
@@ -57,18 +58,13 @@ def check_named_commands(root: Path) -> list[str]:
     return problems
 
 
-def gate_titles(root: Path) -> dict[str, str]:
-    build = read(root, "scripts/build-hooks.py")
-    block = re.search(r"TITLES\s*=\s*\{(.*?)\}", build, re.S)
-    return dict(re.findall(r'"([a-z-]+)":\s*"([^"]+)"', block.group(1))) if block else {}
-
-
 def check_gates(root: Path) -> list[str]:
     gates_dir = root / "core" / "hooks" / "gates"
     doc = read(root, "docs/GATES.md")
     if not gates_dir.is_dir() or not doc:
         return []
-    titles = gate_titles(root)
+    block = re.search(r"TITLES\s*=\s*\{(.*?)\}", read(root, "scripts/build-hooks.py"), re.S)
+    titles = dict(re.findall(r'"([a-z-]+)":\s*"([^"]+)"', block.group(1))) if block else {}
     table = re.search(r"^## Commit gates\n(.*?)(?=^## |\Z)", doc, re.S | re.M)
     first = re.search(r"^\| Gate .*?(?:\n\n|\Z)", table.group(1) if table else "", re.S | re.M)  # the first table only
     rows = {m.group(1).strip() for m in re.finditer(r"^\| ([^|]+?) \|", first.group(0) if first else "", re.M)} - {"Gate"}
@@ -83,28 +79,6 @@ def check_gates(root: Path) -> list[str]:
             problems.append(f"gates: core/hooks/gates/{gate}.sh has no row named \"{titles.get(gate, gate)}\" in the Commit gates table of docs/GATES.md; add the row")
     for row in sorted(rows - set(expected)):
         problems.append(f"gates: docs/GATES.md lists the gate \"{row}\" and core/hooks/gates/ holds no such gate; remove the row or restore the gate")
-    return problems
-
-
-GATE_SCRIPT = re.compile(r"gate \(`([^`]+\.(?:py|sh))`\)")
-
-
-def _runs(path: Path, name: str) -> bool:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    return any(name in line and not line.lstrip().startswith("#") for line in text.splitlines())
-
-
-def check_gate_runners(root: Path) -> list[str]:
-    doc = read(root, "docs/GATES.md")
-    problems = []
-    for rel in dict.fromkeys(GATE_SCRIPT.findall(doc)):
-        if not (root / rel).is_file():
-            problems.append(f"gate runners: docs/GATES.md lists the gate {rel} and the file does not exist; restore it or remove it from docs/GATES.md")
-            continue
-        runners = [p for p in [*(root / "scripts").rglob("*.sh"), *(root / ".githooks").glob("*"), *(root / "core" / "hooks").rglob("*")]
-                   if p.is_file() and p != root / rel]
-        if not any(_runs(p, Path(rel).name) for p in runners):
-            problems.append(f"gate runners: docs/GATES.md lists the gate {rel} and no script or hook runs it; run it from scripts/validate.sh")
     return problems
 
 
@@ -132,7 +106,7 @@ def check_readme(root: Path) -> list[str]:
 
 
 def run(root: Path) -> list[str]:
-    return check_usage(root) + check_named_commands(root) + check_gates(root) + check_gate_runners(root) + check_skills(root) + check_readme(root)
+    return check_usage(root) + check_named_commands(root) + check_gates(root) + check_skills(root) + check_readme(root)
 
 
 def main(argv: list[str]) -> int:

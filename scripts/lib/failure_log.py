@@ -1,23 +1,42 @@
-"""The local failure log that the commit hooks write, and the gate-block report built on it.
+"""The local failure log that the commit hooks write, and repeated(), which finds the blockers it holds REPEAT or more times.
 
 One line per blocked commit or audit finding: time, repo, gate, reason, tab separated. The file sits in
 ~/.olivercode (OLIVERCODE_HOME overrides it), outside every repo, so no commit can carry it.
+
+It also holds the private-home helpers that every state file uses: home() makes the folder mode 700, locked() takes
+a flock for one writer at a time, write_private() replaces a file at mode 600, and headless() reads the session flag.
 """
 
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+HEADLESS_ENV = "OLIVERCODE_HEADLESS"  # "1" in every headless call's environment (model.run_cli sets it); kept here so a hook reads it without loading model (#911)
+
+
+def headless() -> bool:
+    """True inside a session that model.run_cli started."""
+    return os.environ.get(HEADLESS_ENV) == "1"
+
+
+def home_path() -> Path:
+    """Where the OliverCode home is, whether or not it exists yet."""
+    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode")
+
 
 def home() -> Path:
     """The OliverCode home. It holds the owner's words and repo names, so only its user can read it:
-    the folder is made mode 700 and every file in it is tightened to 600."""
-    path = Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode")
+    the folder is made mode 700. Only the folder's mode is enforced here, once, the first time it is
+    not yet 700: a file in it is private only where its own writer uses write_private or
+    append_private (both mode 600); a plain open() leaves a file at the OS default instead."""
+    path = home_path()
     try:
         if not path.is_dir() or (path.stat().st_mode & 0o777) != 0o700:  # a folder already private was walked on an earlier call
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -27,13 +46,13 @@ def home() -> Path:
     return path
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """Write through a temporary file and a rename, so two writers never leave a half file. Raises OSError."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+def read_json(path: Path) -> dict:
+    """The JSON object in `path`, or {} when it is absent, unreadable or not an object."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def privatize(path: Path) -> None:
@@ -70,24 +89,27 @@ def locked(path: Path):
         yield
 
 
-def write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str | bytes) -> None:
     """Replace a file with text through a temp file and a rename, so a reader sees the old or the new file, never half of one. Mode 600."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(text if isinstance(text, bytes) else text.encode("utf-8"))
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 
-def stamp() -> str:
-    """The UTC second a log line carries. Stamps of one format compare as text, so a window of lines is read by comparing them."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def stamp(at: float | None = None) -> str:
+    """The UTC second a log line carries, now or AT. Stamps of one format compare as text,
+    so a window of lines is read by comparing them."""
+    when = datetime.now(timezone.utc) if at is None else datetime.fromtimestamp(at, timezone.utc)
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def record(gate: str, reason: str, repo: str = "") -> None:
-    """Append one finding, the way the hooks do."""
-    path = log_path()
+    """Append one finding, the way the hooks do. A maintain row is a health note, kept beside the
+    failure log in health-notes.log, so that log holds gate blocks only."""
+    path = log_path().with_name("health-notes.log") if gate == "maintain" else log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     when = stamp()
     clean = " ".join(reason.split())[:200]
@@ -99,16 +121,37 @@ def record(gate: str, reason: str, repo: str = "") -> None:
 KEEP_LINES = 1000
 
 
-def trim(path: Path, keep: int = KEEP_LINES) -> None:
-    """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite."""
+def cut(path: Path, kept: bytes, removed: bytes) -> None:
+    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into the backups folder beside it under a name no later cut overwrites (#1622).
+    If either write fails, the log keeps every line and the saved copy is removed, so a line is never in both places or in neither."""
+    folder = path.parent / "backups"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    saved = folder / f"{path.name}.{time.time_ns()}"
+    fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: a taken name raises, it is never overwritten
     try:
-        if path.stat().st_size < 2 * keep * 8:  # a line is never under 8 bytes, so a smaller file cannot hold twice `keep`
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(removed)
+        write_private(path, kept)
+    except OSError:
+        saved.unlink(missing_ok=True)
+        raise
+
+
+def trim(path: Path, keep: int = KEEP_LINES) -> None:
+    """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite. The cut lines are kept in the backups folder (#1622),
+    and a cut that cannot keep them leaves the log whole."""
+    try:
+        # shortcut: a line is taken as 40 bytes or more, so a log of shorter lines is cut late, never not at all; upgrade if real lines run under 40 bytes
+        if path.stat().st_size < 2 * keep * 40:
             return
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     except OSError:
         return
     if len(lines) > 2 * keep:
-        write_atomic(path, "".join(lines[-keep:]))
+        try:
+            cut(path, "".join(lines[-keep:]).encode("utf-8"), "".join(lines[:-keep]).encode("utf-8"))
+        except OSError:
+            pass
 
 
 def entries() -> list[tuple[str, str, str, str]]:
@@ -127,10 +170,10 @@ def since(repo: str, start: str) -> list[tuple[str, str, str, str]]:
 REPEAT = 3
 
 
-def repeated(minimum: int = REPEAT) -> dict[tuple[str, str], list[str]]:
-    """(gate, reason) -> times, for each blocker the log holds `minimum` or more times. No model call; maintain findings are left out."""
+def repeated() -> dict[tuple[str, str], list[str]]:
+    """(gate, reason) -> times, for each blocker the log holds REPEAT or more times. No model call; maintain findings are left out."""
     seen: dict[tuple[str, str], list[str]] = {}
     for when, _repo, gate, reason in entries():
         if gate != "maintain":
             seen.setdefault((gate, reason), []).append(when)
-    return {k: v for k, v in seen.items() if len(v) >= minimum}
+    return {k: v for k, v in seen.items() if len(v) >= REPEAT}

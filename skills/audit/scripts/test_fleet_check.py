@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_check  # noqa: E402
+
+REAL_VOICE_CONFIGURED = fleet_check.voice_configured  # setUpModule mocks the name for the other tests
 
 BASELINE_FILE = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
 BASELINE = json.loads(BASELINE_FILE.read_text(encoding="utf-8")) if BASELINE_FILE.is_file() else None
@@ -43,15 +46,15 @@ def fields(lanes):
                        single("Area", ["Core"])]}
 
 
-class Tests(unittest.TestCase):
-    def setUp(self):
-        patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # these tests run the voice scan; the next class covers its absence
-        patcher.start()
-        self.addCleanup(patcher.stop)
+def setUpModule():
+    patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # the voice scan needs a voice file, which a clean home lacks; test_the_scan_is_skipped covers its absence
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
+
+class Tests(unittest.TestCase):
     def test_time_runs_the_repos_validation_once_and_reports_failure(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fleet_check.os, "getloadavg", return_value=(0, 0, 0)), \
-                mock.patch.object(fleet_check, "queued", side_effect=lambda c: c):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fleet_check.os, "getloadavg", return_value=(0, 0, 0)):
             repo = make_repo(tmp, {"scripts/validate.sh": "echo run >> ran.txt\n"})
             code, out = run("--time", str(repo))
             self.assertEqual(code, 0)
@@ -80,13 +83,26 @@ class AloneBoard(unittest.TestCase):
             self.assertIn("board: not checked", out)
             self.assertIn("voice:", out)
 
+    def test_a_repo_without_a_backlog_config_skips_the_board(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp, {"README.md": "ok\n"})
+            _, out = run(str(repo))
+            self.assertIn("board: no backlog config, not checked", out)
+            # A failed board read is reported and the other measures still print.
+            (repo / "docs").mkdir()
+            (repo / "docs" / "backlog-config.json").write_text(json.dumps(
+                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}), encoding="utf-8")
+            gh_dir = Path(tmp) / "bin"
+            gh_dir.mkdir()
+            (gh_dir / "gh").write_text("#!/bin/sh\necho 'rate limit' >&2\nexit 1\n")
+            (gh_dir / "gh").chmod(0o755)
+            with mock.patch.dict("os.environ", {"PATH": f"{gh_dir}:/usr/bin:/bin"}):
+                _, out = run(str(repo))
+            self.assertIn("board: not checked", out)
+            self.assertIn("voice:", out)
+
 
 class Voice(unittest.TestCase):
-    def setUp(self):
-        patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # the scan runs only with a voice file, which a clean home lacks
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
     def test_the_scan_is_skipped_when_no_voice_file_is_configured(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp, {"A.md": "It is a guide, not a rule.\n"})
@@ -95,36 +111,53 @@ class Voice(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("voice: skipped, no voice file is configured", out)
 
+    def test_voice_configured_is_true_for_a_repo_with_docs_voice_or_a_named_or_home_voice_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".claude").mkdir()
+            repo = home / "repo"
+            (repo / "docs").mkdir(parents=True)
+            gone = str(home / "gone.md")
+            with mock.patch.dict(os.environ, {"HOME": tmp, "OLIVERCODE_VOICE_FILE": gone}, clear=True), \
+                    mock.patch.object(fleet_check, "load_local", return_value={"voiceFile": gone}):
+                self.assertFalse(REAL_VOICE_CONFIGURED(str(repo)))
+                (repo / "docs" / "VOICE.md").write_text("x\n")
+                self.assertTrue(REAL_VOICE_CONFIGURED(str(repo)))
+                (repo / "docs" / "VOICE.md").unlink()
+                (home / ".claude" / "VOICE.md").write_text("x\n")
+                self.assertTrue(REAL_VOICE_CONFIGURED(str(repo)))
+
     def test_names_the_file_and_line_of_each_violation(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp, {"docs/A.md": "# Title\n\nIt is fast, not slow, but steady.\n- ends with a period.\n- fine\n"
-                                   "\n```\nnot this, but that.\n```\n"})
+                                   "\n```\nnot this, but that.\n```\n",
+                                   "docs/T.py": "def test_reads_instead_of_writes(self):\n# reads the cache, not the disk\n"
+                                   "def test_reads_the_cache(self):\n# Reads The Cache\n"})
             code, out = run(str(repo))
             self.assertEqual(code, 1)
             self.assertIn("docs/A.md:3: contrast framing", out)
             self.assertIn("docs/A.md:4", out)
             self.assertNotIn("docs/A.md:8", out)
             self.assertNotIn("docs/A.md:5", out)
+            # a test name with _instead_of_ and a Python comment are not reader text
+            self.assertNotIn("docs/T.py", out)
 
     def test_a_quoted_phrase_list_is_not_contrast_framing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": 'Never use "not X, but Y" or "rather than" here.\nIt is fast rather than slow.\n'})
-            _, out = run(str(repo))
-            self.assertNotIn("A.md:1", out)
-            self.assertIn("A.md:2: contrast framing", out)
-        # The common forms: ", not a ..." and "not X but Y" without a comma.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": "It is a guide, not a rule.\nIt is not slow but fast.\nIt is fine.\n"})
-            _, out = run(str(repo))
-            self.assertIn("A.md:1: contrast framing", out)
-            self.assertIn("A.md:2: contrast framing", out)
-            self.assertNotIn("A.md:3", out)
-        # "and not the ..." is the same framing without a comma.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": "It reads the scopes and not the remote URL.\nIt runs and nothing else.\n"})
-            _, out = run(str(repo))
-            self.assertIn("A.md:1: contrast framing", out)
-            self.assertNotIn("A.md:2", out)
+        # (text, lines flagged, lines not flagged): a quoted list is skipped; ", not a ...", "not X but Y" without a comma
+        # and "and not the ..." are flagged.
+        cases = (
+            ('Never use "not X, but Y" or "rather than" here.\nIt is fast rather than slow.\n', ["A.md:2: contrast framing"], ["A.md:1"]),
+            ("It is a guide, not a rule.\nIt is not slow but fast.\nIt is fine.\n",
+             ["A.md:1: contrast framing", "A.md:2: contrast framing"], ["A.md:3"]),
+            ("It reads the scopes and not the remote URL.\nIt runs and nothing else.\n", ["A.md:1: contrast framing"], ["A.md:2"]),
+        )
+        for text, flagged, clean in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                _, out = run(str(make_repo(tmp, {"A.md": text})))
+                for line in flagged:
+                    self.assertIn(line, out)
+                for line in clean:
+                    self.assertNotIn(line, out)
 
     def test_flags_title_case_headings_and_curly_quotes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,31 +201,17 @@ class Board(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("board: matches the baseline", out)
 
-    def test_a_repo_without_a_backlog_config_skips_the_board(self):
+    def test_the_checker_comes_from_the_backlog_skill_beside_audit_not_the_fleet_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp, {"README.md": "ok\n"})
-            _, out = run(str(repo))
-            self.assertIn("board: no backlog config, not checked", out)
-            # A failed board read is reported and the other measures still print.
-            (repo / "docs").mkdir()
-            (repo / "docs" / "backlog-config.json").write_text(json.dumps(
-                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}), encoding="utf-8")
-            gh_dir = Path(tmp) / "bin"
-            gh_dir.mkdir()
-            (gh_dir / "gh").write_text("#!/bin/sh\necho 'rate limit' >&2\nexit 1\n")
-            (gh_dir / "gh").chmod(0o755)
-            with mock.patch.dict("os.environ", {"PATH": f"{gh_dir}:/usr/bin:/bin"}):
-                _, out = run(str(repo))
-            self.assertIn("board: not checked", out)
-            self.assertIn("voice:", out)
-
-
-
+            saved = Path(tmp) / "fields.json"
+            saved.write_text(json.dumps(fields(BASELINE["lanes"])), encoding="utf-8")
+            done = subprocess.run([sys.executable, fleet_check.__file__, "--fields-file", str(saved), str(repo)],
+                                  capture_output=True, text=True, env={**os.environ, "SKILL_FLEET_ROOT": tmp})
+            self.assertIn("board: matches the baseline", done.stdout)
 
 class BoardDriftEdges(unittest.TestCase):
     def test_a_config_missing_its_owner_reports_instead_of_crashing(self):
-        import json, tempfile
-        from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "docs").mkdir()
             (Path(tmp) / "docs" / "backlog-config.json").write_text(json.dumps({"repoName": "x"}))

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from lib import failure_log
-from lib.cli import newer_python
+from lib.cli import MIN_PYTHON, newer_python
 from lib.local_config import OC_ROOT
 
 
@@ -25,15 +25,35 @@ def agents_dir(home: Path | None = None) -> Path:
     return (home or Path.home()) / "Library" / "LaunchAgents"
 
 
-def plist_path(label: str, home: Path | None = None) -> Path:
-    return agents_dir(home) / f"{label}.plist"
+def loaded(label: str) -> bool:
+    """True when launchd holds the job LABEL for this user."""
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
+
+
+def removed_path(label: str) -> Path:
+    """The marker the unschedule command leaves for LABEL, in the OliverCode home (OLIVERCODE_HOME overrides it)."""
+    return failure_log.home_path() / "unscheduled" / label
+
+
+def is_removed(label: str) -> bool:
+    """True when the user ran LABEL's unschedule command and has not run its schedule command since, so install and health leave it off (#1609)."""
+    return removed_path(label).exists()
+
+
+def job_arguments(plist_file: Path) -> list:
+    """The ProgramArguments of the job file PLIST_FILE, or [] when the file is missing, corrupt or has none."""
+    try:
+        args = plistlib.loads(plist_file.read_bytes()).get("ProgramArguments")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return args or []
 
 
 def cron_line(plist: dict) -> str:
     """The crontab line that does what the plist's job does, from its interval or calendar timing."""
     if "StartInterval" in plist:
-        minutes = max(1, plist["StartInterval"] // 60)
-        when = f"*/{minutes} * * * *" if minutes < 60 else f"0 */{max(1, minutes // 60)} * * *"
+        minutes = plist["StartInterval"] // 60
+        when = f"*/{minutes} * * * *"
     else:
         cal = plist.get("StartCalendarInterval", {})
         when = f"{cal.get('Minute', 0)} {cal.get('Hour', 0)} * * *"
@@ -49,31 +69,44 @@ def job_path() -> str:
     return os.pathsep.join(dict.fromkeys(folders))
 
 
+def job_python() -> str:
+    """The python3 every scheduled job runs: one that meets the minimum, else the system python3 so the job still installs."""
+    if sys.version_info[:2] >= MIN_PYTHON:
+        return sys.executable
+    return newer_python() or shutil.which("python3") or "/usr/bin/python3"
+
+
 def job(label: str, args: list[str], log: str, **timing) -> dict:
     """The plist of a job that runs `olivercode ARGS` and writes its output to LOG in the failure-log folder."""
     out = str(failure_log.home() / log)
-    return {"Label": label, "ProgramArguments": [newer_python() or sys.executable, str(OC_ROOT / "scripts" / "olivercode"), *args],
+    return {"Label": label, "ProgramArguments": [job_python(), str(OC_ROOT / "scripts" / "olivercode"), *args],
             "StandardOutPath": out, "StandardErrorPath": out, **timing}
 
 
 def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
-    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false."""
-    domain, path = f"gui/{os.getuid()}", plist_path(label)
-    if not supported():
-        return _schedule_without_launchd(on, label, build, removed)
+    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false. Removing it leaves a marker that install and
+    health read, and turning it on clears the marker (#1609)."""
+    domain, path = f"gui/{os.getuid()}", agents_dir() / f"{label}.plist"
+    if not supported():  # off macOS nothing is installed: print the crontab line to add, or the one to remove
+        if not on:
+            print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
+            return 1
+        print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
+        print(cron_line(build()))
+        return 1
+    marker = removed_path(label)
+    if on:
+        marker.unlink(missing_ok=True)
     subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
     if not on:
         path.unlink(missing_ok=True)
+        failure_log.home()  # creates the home folder private, before the marker goes in
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         print(f"Removed the {removed} ({label}).")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    failure_log.home().mkdir(parents=True, exist_ok=True)
     plist = build()
-    from lib import schedules
-    why = schedules.refusal(label, plist)
-    if why:
-        print(why)
-        return 1
     plist.setdefault("EnvironmentVariables", {}).setdefault("PATH", job_path())
     path.write_bytes(plistlib.dumps(plist))
     ran = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
@@ -83,22 +116,3 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     print(f"Installed {label}: {installed}")
     return 0
 
-
-def _schedule_without_launchd(on: bool, label: str, build, removed: str) -> int:
-    """Off macOS nothing is installed: print the crontab line to add, or the one to remove, and exit 1."""
-    if not on:
-        print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
-        return 1
-    print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
-    print(cron_line(build()))
-    return 1
-
-
-def command_with_schedule(argv: list[str], usage: str, schedule_job, run) -> int:
-    """The shared body of a command that runs once or installs and removes its daily job."""
-    if argv in (["--schedule"], ["--unschedule"]):
-        return schedule_job(argv == ["--schedule"])
-    if argv:
-        print(usage)
-        return 1
-    return run()

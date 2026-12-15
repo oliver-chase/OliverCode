@@ -3,7 +3,7 @@
 `.olivercode/policy.json` lists the commands and paths an agent may use and the moments it must
 stop and ask. `scripts/hooks/policy_guard.py` calls `evaluate_bash` and `evaluate_path` on every
 Bash, Edit and Write call, and each deny or ask is written to the failure log. A repo with no
-policy file is not restricted, and `olivercode health` reports it.
+policy file gets the headless download rule only, and `olivercode health` reports it.
 
 Standard library only: the hook runs on every tool call.
 """
@@ -11,6 +11,7 @@ Standard library only: the hook runs on every tool call.
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import json
 import os
 import re
@@ -18,6 +19,8 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from lib import failure_log
 
 POLICY_FILE = ".olivercode/policy.json"
 # A wrapper runs the command that follows it. VALUE_OPTIONS lists the options that take a value, and
@@ -29,13 +32,21 @@ OPERANDS = {"timeout": 1, "gtimeout": 1}
 WRAPPERS = set(VALUE_OPTIONS)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 OPERATOR_CHARS = ";&|()`\n"
+REDIRECT_CHARS = "();<>|&\n"  # for a write guard: `<` and `>` also stand as their own words
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # A redirect such as 2>&1, >&2 or &>file holds `&`, which the lexer would read as an operator. A descriptor
 # copy writes no file and is dropped, and &> and &>> become the file redirects > and >>.
 FD_COPY = re.compile(r"\d*[<>]&(?:\d+-?|-)(?=\s|$|[;&|)])")
 FD_FILE = re.compile(r"&(>>?)")
-# A heredoc's body is data for the command, unless a shell reads it as its script (_shell_heredoc_bodies).
+# A heredoc's body is data for the command, unless a shell reads it as its script (shell_heredoc_bodies).
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
+# The shell words that stand before the command they run, or close a compound command ahead of its redirects.
+KEYWORDS = {"do", "then", "if", "elif", "else", "while", "until", "!", "{", "}", "fi", "done", "esac"}
+COMMENT = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""")  # group 1 is quoted or escaped text, which stays
+# Group 1 is quoted or escaped text, which stays, and group 2 the inside of a backtick substitution outside it.
+BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
+# A `NAME()` header declares a function and runs nothing, so only its body is read. Group 1 is quoted or escaped text.
+DEFINITION = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|(){}])(?:function[ \t]+)?[^\s;&|()<>'"\\=$]+[ \t]*\(\)(?=\s*[{(])""")
 
 DEFAULT = {
     "version": 1,
@@ -43,7 +54,8 @@ DEFAULT = {
         "allow": [],
         # A downloaded script piped into a shell, and a command that points git's hooks anywhere but .githooks.
         "deny": [
-            r"(curl|wget)\s+.*\|\s*(ba|z)?sh",
+            r"(curl|wget)\b.*\|\s*(\S*/)?((sudo|env)\s+)*(ba|z|da|k)?sh\b",
+            r"(ba|z)?sh\s+<\s*\(\s*(curl|wget)",  # the view spaces out <(
             r"git\s+-c\s+core\.hooksPath=(?!(\./)?\.githooks\b)",
             r"git\s+config\s+(\S+\s+)*--unset(-all)?\s+core\.hooksPath",
             r"git\s+config\s+(\S+\s+)*core\.hooksPath\s+(?!(\./)?\.githooks\b)[^\s;&|]",
@@ -66,17 +78,42 @@ class Decision:
     reason: str
 
 
+KINDS = ("code", "skills", "files")
+# The default for a key a repo's policy does not set, by its declared kind. A "code" repo (or one that names no
+# kind) keeps every behavior as it was before kinds existed, so it holds no row here.
+KIND_TESTS_DEFAULT = {"skills": {"allow": []}, "files": {"allow": []}}
+
+
 def load(root: Path) -> dict | None:
     """The repo's policy, or None when it has none. A policy file that does not parse gives the default policy,
-    so a broken file never lifts every rule."""
+    so a broken file never lifts every rule. A declared "kind" (KINDS) fills in the keys the repo's own policy
+    does not set with that kind's default (KIND_TESTS_DEFAULT for "tests"), and the repo's own keys always win."""
     try:
         text = (root / POLICY_FILE).read_text(encoding="utf-8")
     except OSError:
         return None
     try:
-        return json.loads(text)
+        data = json.loads(text)
     except ValueError:
         return DEFAULT
+    if not isinstance(data, dict):
+        return DEFAULT
+    default = KIND_TESTS_DEFAULT.get(data.get("kind"))
+    return {**data, "tests": default} if default is not None and "tests" not in data else data
+
+
+def repo_kind(policy: dict | None) -> str:
+    """The repo's declared kind (KINDS), or "code" when its policy names none or an unknown one."""
+    kind = (policy or {}).get("kind")
+    return kind if kind in KINDS else "code"
+
+
+def tests_allow(policy: dict | None) -> set[str] | None:
+    """The repo's allow list of test files, when its policy sets `tests.allow`, else None for a repo with no such
+    setting, which holds its tests as every repo did before this key existed. `load` already fills this from the
+    repo's kind when it names one and sets no `tests` key of its own."""
+    tests = (policy or {}).get("tests")
+    return set(tests.get("allow") or []) if isinstance(tests, dict) and "allow" in tests else None
 
 
 def write_default(root: Path) -> Path:
@@ -87,16 +124,21 @@ def write_default(root: Path) -> Path:
 
 
 def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
-    """(environment assignments, the words from the command a wrapper runs). `nice -n 5 timeout 9 git x`
-    gives ([], ["git", "x"]), so a guard sees the command and not the wrapper's own arguments."""
+    """(environment assignments, the words from the command that runs). Shell keywords, braces, `function NAME` and
+    wrappers are stepped past, so `then nice -n 5 timeout 9 git x` gives ([], ["git", "x"])."""
     env: list[str] = []
     while words:
         w = words[0]
+        name = os.path.basename(w)
         if ASSIGNMENT.match(w):
             env.append(w)
             words = words[1:]
-        elif w in WRAPPERS:
-            name, words = w, words[1:]
+        elif w in KEYWORDS:
+            words = words[1:]
+        elif w == "function":
+            words = words[2:]
+        elif name in WRAPPERS:
+            words = words[1:]
             while words and words[0].startswith("-"):
                 option, words = words[0], words[1:]
                 if option in VALUE_OPTIONS[name] and words:
@@ -108,19 +150,60 @@ def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
     return env, words
 
 
+def _drop_heredoc_comments(command: str) -> str:
+    """The text without the comments that hold `<<`, which open no heredoc and must not swallow the lines after them."""
+    return COMMENT.sub(lambda m: m.group(1) or ("" if "<<" in m.group(0) else m.group(0)), command)
+
+
+def _cut_heredocs(command: str) -> str:
+    """The line with each heredoc body cut to its first line."""
+    return HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], _drop_heredoc_comments(command))
+
+
+def _drop_fd(command: str) -> str:
+    return FD_FILE.sub(r"\1", FD_COPY.sub("", command))
+
+
+def _uncomment(command: str) -> str:
+    """The text with comments and function headers dropped and continued lines joined."""
+    command = COMMENT.sub(lambda m: m.group(1) or "", command).replace("\\\n", "")
+    return DEFINITION.sub(lambda m: m.group(1) or "", command)
+
+
+def spell_backticks(command: str) -> str:
+    """The text without comments and with backticks written as $(...), for a guard that must see where a substitution
+    cut a word: it then ends in `$`. The others split at the backtick, so `rm -rf ~/`x`` still names `~/`."""
+    return BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", COMMENT.sub(lambda m: m.group(1) or "", command))
+
+
+def read_line(command: str, bodies: bool = False) -> str:
+    """The line as every guard reads it. A heredoc body is data and is cut, unless `bodies` keeps it for a guard that
+    reads it as lines."""
+    return _drop_fd(_uncomment(command if bodies else _cut_heredocs(command)))
+
+
 def _segments(command: str):
-    command = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
-    return lex(FD_FILE.sub(r"\1", FD_COPY.sub("", command)))
+    return lex(read_line(command))
+
+segments = _segments  # the public name for the hooks outside this module that split a command
 
 
-def lex(command: str):
+def _c_script(rest: list[str]) -> str | None:
+    """The command string after -c, alone or in a flag cluster such as -lc or -ic, in a shell's words."""
+    idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
+    return rest[idx + 1] if idx is not None and idx + 1 < len(rest) else None
+
+
+def lex(command: str, punctuation: str = OPERATOR_CHARS):
     """The simple commands in `command`, each as its list of words. A quoted separator stays in its word."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=OPERATOR_CHARS)
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=punctuation)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
     words: list[str] = []
-    for token in lex:
+    # A newline lexes as one token with the punctuation beside it, such as `\n>`, so it is split off again.
+    tokens = (part for t in lexer for part in (re.findall(r"\n|[^\n]+", t) if t and set(t) <= set(punctuation) else [t]))
+    for token in tokens:
         if token and set(token) <= set(OPERATOR_CHARS):
             if words:
                 yield words
@@ -131,71 +214,89 @@ def lex(command: str):
         yield words
 
 
-def lex_uncommented(command: str):
-    """`lex` after dropping each unquoted `# comment` to the line end, so only command words remain."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, "#"
-    return lex("".join(f" {shlex.quote(t)}" if t.strip(OPERATOR_CHARS) else f" {t}" for t in lexer))
+def _body(heredoc: re.Match) -> str:
+    return heredoc.group(0).partition("\n")[2].rsplit("\n", 1)[0]
+
+
+def write_segments(command: str, depth: int = 0):
+    """The simple commands a write guard reads, each redirect operator its own word. A heredoc body no shell runs is
+    read too, with its newlines inside the words, since a `>` there may write through a pipe or a substitution. Its
+    first words are data after `:` and run nothing."""
+    found = list(lex(read_line(command), REDIRECT_CHARS))
+    run = list(shell_heredoc_bodies(command))
+    for match in HEREDOC.finditer(_drop_heredoc_comments(command)):
+        body = _body(match)
+        try:  # an odd quote in one body must not hide the writes of the line and the other bodies
+            if body in run and depth < 2:
+                found += write_segments(body, depth + 1)
+            else:
+                data = lex(_uncomment(body), REDIRECT_CHARS.rstrip("\n"))
+                found += [words if i else [":", *words] for i, words in enumerate(data)]
+        except ValueError:
+            continue
+    for words in found:
+        rest = unwrap(words)[1]
+        # A line that starts with its redirect gets `:` as its command, so the target is not read as the command's name.
+        yield [":", *rest] if rest and REDIRECT.match(rest[0]) else words
 
 
 def _head(words: list[str]) -> tuple[str, list[str]]:
-    """The command a simple command runs, past assignments and wrappers, with the words that follow it."""
-    _, words = unwrap(words)
-    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+    """The command a simple command runs, with the words that follow it."""
+    _, rest = unwrap(words)
+    if not rest:
+        return "", []
+    if REDIRECTION.match(rest[0]) and KEYWORDS & set(words[:len(words) - len(rest)]):
+        return "", rest  # `} > file` runs no command, and its redirect still writes
+    return os.path.basename(rest[0]), rest[1:]
+
+head = _head  # the public name for the hooks outside this module that read a simple command
 
 
-def _shell_heredoc_bodies(command: str):
+def shell_heredoc_bodies(command: str):
     """The body of each heredoc that a shell reads as its script, such as `bash <<EOF`."""
+    command = _drop_heredoc_comments(command).replace("\\\n", "")
     for match in HEREDOC.finditer(command):
-        rest = match.group(0).partition("\n")[2]
-        head = command[command.rfind("\n", 0, match.start()) + 1 : match.start()]
+        line = command[command.rfind("\n", 0, match.start()) + 1 : match.start()]
         try:
-            feeding = list(_segments(head))
+            feeding = list(_segments(line))
         except ValueError:
             continue
         if feeding and _head(feeding[-1])[0] in SHELLS:
-            yield rest.rsplit("\n", 1)[0]
+            yield _body(match)
 
 
-def _simple_commands(command: str, depth: int = 0):
-    for _env, name, rest in _commands_with_env(command, depth):
-        yield name, rest
-
-
-def _commands_with_env(command: str, depth: int = 0):
-    """(environment assignments, command name, words after it) for each simple command, nested shell bodies included."""
+def commands_with_env(command: str, depth: int = 0, spell: bool = False):
+    """(words stepped past, environment assignments, command name, words after it) for each simple command, nested shell
+    bodies included. The name is empty for a bare assignment or a closer. `spell` reads backticks as spell_backticks
+    does, at every depth."""
     try:
-        segments = list(_segments(command))
+        # heredoc data is cut before backticks pair up, so an apostrophe in it opens no quote over the lines after it
+        segments = list(_segments(spell_backticks(_cut_heredocs(command)) if spell else command))
     except ValueError:
         return
     # A heredoc is data, except when a shell reads it as its script, so that body is judged like a command.
     if depth < 2:
-        for body in _shell_heredoc_bodies(command):
-            yield from _commands_with_env(body, depth + 1)
+        for body in shell_heredoc_bodies(command):
+            yield from commands_with_env(body, depth + 1, spell)
     for words in segments:
         env, unwrapped = unwrap(words)
-        if not unwrapped:
-            continue
-        name, rest = os.path.basename(unwrapped[0]), unwrapped[1:]
-        yield env, name, rest
+        name, rest = _head(words)
+        yield words[:len(words) - len(unwrapped)], env, name, rest
         if depth >= 2:
             continue
         if name == "eval":
-            yield from _commands_with_env(" ".join(rest), depth + 1)
+            yield from commands_with_env(" ".join(rest), depth + 1, spell)
         elif name in SHELLS:
-            # -c alone or in a flag cluster such as -lc or -ic: the next word is the command string.
-            idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
-            if idx is not None and idx + 1 < len(rest):
-                yield from _commands_with_env(rest[idx + 1], depth + 1)
+            script = _c_script(rest)
+            if script is not None:
+                yield from commands_with_env(script, depth + 1, spell)
 
 
 def _view(command: str) -> str:
     """The command line as its parsed words, operators kept. A quoted word that holds a space or an operator has them
     replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure
     of the line, while an option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
-    command = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
-    command = FD_FILE.sub(r"\1", FD_COPY.sub("", command))
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=OPERATOR_CHARS)
+    lexer = shlex.shlex(_drop_fd(_cut_heredocs(command)), posix=True, punctuation_chars=OPERATOR_CHARS)
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     out = []
     for token in lexer:
@@ -215,10 +316,10 @@ def _pattern_views(command: str, depth: int = 0) -> list[str]:
                 if name == "eval":
                     views += _pattern_views(" ".join(rest), depth + 1)
                 elif name in SHELLS:
-                    idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
-                    if idx is not None and idx + 1 < len(rest):
-                        views += _pattern_views(rest[idx + 1], depth + 1)
-            for body in _shell_heredoc_bodies(command):
+                    script = _c_script(rest)
+                    if script is not None:
+                        views += _pattern_views(script, depth + 1)
+            for body in shell_heredoc_bodies(command):
                 views += _pattern_views(body, depth + 1)
         return views
     except ValueError:
@@ -271,17 +372,18 @@ def evaluate_path(policy: dict, root: Path, file_path: str) -> Decision | None:
     for rel in rels:
         for pattern in paths.get("deny", []):
             if _matches(pattern, rel):
-                return Decision("deny", f"paths.deny {pattern}", f"The policy in {POLICY_FILE} denies edits to {rel} (paths.deny {pattern}). See docs/RULES.md, Execution.")
+                return Decision("deny", f"paths.deny {pattern}", f"The policy in {POLICY_FILE} denies edits to {rel} (paths.deny {pattern}). See docs/GATES.md, Permission policy.")
     allow = paths.get("allow", [])
     if allow and not any(_glob(p).match(rels[0]) for p in allow):
-        return Decision("deny", "paths.allow", f"{rels[0]} is not listed in paths.allow of {POLICY_FILE}. See docs/RULES.md, Execution.")
+        return Decision("deny", "paths.allow", f"{rels[0]} is not listed in paths.allow of {POLICY_FILE}. See docs/GATES.md, Permission policy.")
     return None
 
 
 # The pre-tool guards and the maintenance run log their own refusals under these names. Only a commit gate that blocked a commit is
 # a commit-gate failure, which drain reads to name the gate behind a policy stop.
 NON_COMMIT_GATES = {"policy", "commit_guard", "archived_guard", "placement_guard", "reset_guard", "main_checkout_guard", "model_guard",
-                    "gh_guard", "memory_guard", "maintain", "pre-push"}
+                    "watch_guard", "gh_guard", "memory_guard", "helper_guard", "suite_guard",
+                    "maintain", "pre-push", "hook-crash"}
 
 REDIRECT = re.compile(r"^(?:\d*>>?|&>>?|>\|)$")
 WRITERS_ALL = {"tee", "touch", "rm", "mv", "truncate", "chmod", "chown"}
@@ -289,20 +391,21 @@ WRITERS_LAST = {"cp", "install", "ln"}
 HOME_FORMS = {"", "~", "$HOME", "${HOME}"}
 
 
+def redirect_targets(words: list[str]) -> list[str]:
+    """The files the redirects among a simple command's words write."""
+    targets = []
+    for i, w in enumerate(words):
+        if REDIRECT.match(w):
+            targets += words[i + 1:i + 2]
+        elif ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
+            targets.append(re.split(r">+\|?", w)[-1])
+    return targets
+
+
 def _write_targets(name: str, rest: list[str]) -> list[str]:
     """Paths a simple command writes: redirect targets, tee/touch/rm/mv targets, the destination of cp, install
     and ln, `sed -i` files and `dd of=`."""
-    targets, i = [], 0
-    while i < len(rest):
-        w = rest[i]
-        if REDIRECT.match(w) and i + 1 < len(rest):
-            targets.append(rest[i + 1])
-            i += 1
-        elif ">" in w and len(w) > 1 and not w.endswith(">") and not re.search(r"\s", w):  # a word holding a space is quoted text
-            targets.append(re.split(r">+\|?", w)[-1])
-        elif name == "dd" and w.startswith("of="):
-            targets.append(w[3:])
-        i += 1
+    targets = redirect_targets(rest) + [w[3:] for w in rest if name == "dd" and w.startswith("of=")]
     words = [w for w in rest if not w.startswith("-") and not REDIRECT.match(w) and not w.startswith(">")]
     if name in WRITERS_ALL or (name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in rest)):
         targets += words
@@ -334,19 +437,31 @@ def _skips_hooks(rest: list[str]) -> bool:
     return any(w == "--no-verify" or w.startswith("--no-verify=") for w in rest)
 
 
-def _branch_override(env: list[str]) -> bool:
-    """ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`. The text inside an
-    echo or a commit message, and the prefix of another command in the line, does not lift the branch gate."""
-    return "ALLOW_BRANCH_PUSH=1" in env
+def command_dir(command: str) -> tuple[str, str]:
+    """The first folder a command line aims at as (`cd` or `-C`, folder), from `cd DIR` or `git -C DIR`; empty when it names none."""
+    for _, _, name, rest in commands_with_env(command):
+        if name == "cd" and rest and not rest[0].startswith("-"):
+            return "cd", rest[0]
+        if name == "git" and "-C" in rest[:-1]:
+            return "-C", rest[rest.index("-C") + 1]
+    return "", ""
 
 
-def _current_branch(repo: str, rest: list[str]) -> str:
-    """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
+def _push_dir(repo: str, rest: list[str]) -> str:
+    """The folder a push runs in, honouring `git -C dir`."""
     where = repo or "."
     before = rest[:rest.index("push")] if "push" in rest else []
     if "-C" in before and before.index("-C") + 1 < len(before):
         where = os.path.join(where, before[before.index("-C") + 1])
-    done = subprocess.run(["git", "-C", where, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True)
+    return where
+
+
+def _current_branch(repo: str, rest: list[str]) -> str:
+    """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
+    try:
+        done = subprocess.run(["git", "-C", _push_dir(repo, rest), "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return done.stdout.strip()
 
 
@@ -364,15 +479,22 @@ def _deleted_branches(rest: list[str]) -> list[str]:
     return [w[1:].removeprefix("refs/heads/") for w in positional if w.startswith(":")]
 
 
+def _without_push_options(rest: list[str]) -> list[str]:
+    """The push words with each `-o VALUE` and `--push-option VALUE` pair removed, so a value is never read as a remote or branch."""
+    return [w for i, w in enumerate(rest) if w not in ("-o", "--push-option") and not (i and rest[i - 1] in ("-o", "--push-option"))]
+
+
 def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
     """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so
     `local:refs/heads/x` names x. A push with no refspec, such as a bare `git push`, updates the checked-out branch.
-    A delete (`--delete`, `-d` or `:x`) and a tag push name none."""
-    whole, rest = rest, rest[rest.index("push") + 1:] if "push" in rest else rest
-    if any(w in ("--delete", "-d", "--tags") for w in rest):
+    A delete (`--delete`, `-d` or `:x`) and a tag push with no refspec name none."""
+    whole, rest = rest, _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
+    if any(w in ("--delete", "-d") for w in rest):
         return []
     positional = [w for w in rest if not w.startswith("-")]
     if len(positional) < 2:
+        if "--tags" in rest:  # --tags adds every tag to the named refspecs, so alone it pushes no branch
+            return []
         current = _current_branch(repo, whole)
         return [current] if current else []
     names = []
@@ -389,20 +511,21 @@ def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
 
 def _other_remote(rest: list[str]) -> bool:
     """True when a `git push` names a remote besides origin or rewrites history with a lease. A bare push and a push to origin go to the repo's own remote."""
-    rest = rest[rest.index("push") + 1:] if "push" in rest else rest
+    rest = _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
     if any(w.startswith("--force-with-lease") for w in rest):
         return True
     words = [w for w in rest if not w.startswith("-")]
     return bool(words) and words[0] != "origin"
 
 
-def _default_branch(repo: str) -> str:
-    done = subprocess.run(["git", "-C", repo or ".", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True)
-    return done.stdout.strip().removeprefix("origin/") or "main"
+def _default_branch(repo: str, rest: list[str]) -> str:
+    """The branch a push lands on: engineBranch for an OliverCode checkout, else origin/HEAD."""
+    from lib import agent_loop  # local: only a push needs it, not every tool call
+    return agent_loop.default_branch(_push_dir(repo, rest))
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "
-                       "ALLOW_BRANCH_PUSH=1 overrides one command. See docs/RULES.md, Execution.")
+                       "ALLOW_BRANCH_PUSH=1 overrides one command. See docs/GATES.md, Permission policy.")
 
 
 INSTALL_SUBCOMMANDS = {"pip": {"install"}, "pipx": {"install", "inject"}, "brew": {"install", "reinstall", "upgrade"},
@@ -449,39 +572,168 @@ def _forbidden_install(policy: dict, name: str, rest: list[str]) -> Decision | N
     return None
 
 
+ALLOWED_HOSTS = "api.github.com and the loopback addresses (localhost, 127.0.0.0/8 and ::1)"
+# The options of curl 8.7 and GNU wget that take a value, so a value is never read as an address.
+VALUE_SHORT = {"curl": set("AbcCdDeEFHKmoPQrtTuUwxXyYz"), "wget": set("aABDeiIloOPQRtTUwX")}
+VALUE_LONG = {
+    "curl": set("""abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to
+        continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary data-raw data-urlencode
+        delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header egd-file engine etag-compare
+        etag-save expect100-timeout form form-string ftp-account ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode
+        happy-eyeballs-timeout-ms haproxy-clientip header hostpubmd5 hostpubsha256 hsts interface ipfs-gateway json
+        keepalive-time key key-type krb libcurl limit-rate local-port login-options mail-auth mail-from mail-rcpt max-filesize
+        max-redirs max-time netrc-file noproxy oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy proto
+        proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile
+        proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers
+        proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote random-file range rate referer
+        request request-target resolve retry retry-delay retry-max-time sasl-authzid service-name socks4 socks4a socks5
+        socks5-gssapi-service socks5-hostname speed-limit speed-time stderr telnet-option tftp-blksize time-cond tls-max
+        tls13-ciphers tlsauthtype tlspassword tlsuser trace trace-ascii trace-config unix-socket upload-file url url-query
+        user user-agent variable write-out""".split()),
+    "wget": set("""accept accept-regex append-output backups base bind-address body-data body-file ca-certificate ca-directory
+        certificate certificate-type ciphers compression config connect-timeout crl-file cut-dirs default-page
+        directory-prefix dns-timeout domains egd-file exclude-directories exclude-domains execute follow-tags ftp-password
+        ftp-user header hsts-file http-password http-user ignore-tags include-directories input-file input-metalink level
+        limit-rate local-encoding max-redirect method output-document output-file password pinnedpubkey post-data post-file
+        prefer-family private-key private-key-type progress proxy-password proxy-user quota random-file read-timeout referer
+        regex-type reject reject-regex rejected-log remote-encoding report-speed restrict-file-names secure-protocol timeout
+        tries use-askpass user user-agent wait waitretry warc-dedup warc-file warc-header warc-max-size warc-tempdir""".split()),
+}
+# An option that reads addresses from a file, or sends the request somewhere besides the host the URL names.
+HIDING_SHORT = {"curl": set("Kx"), "wget": set("ei")}  # wget's -x only makes folders
+HIDING_LONG = {
+    "curl": {"abstract-unix-socket", "alt-svc", "config", "connect-to", "dns-servers", "doh-url", "ipfs-gateway", "preproxy",
+             "proxy", "proxy1.0", "resolve", "socks4", "socks4a", "socks5", "socks5-hostname", "unix-socket"},
+    "wget": {"config", "execute", "input-file", "input-metalink", "proxy"},
+}
+# A variable that points curl or wget at a proxy or at another config file. no_proxy only narrows a proxy.
+REDIRECTING_ENV = re.compile(r"(?!(?i:no_proxy)=)(?:\w+_(?i:proxy)|CURL_HOME|WGETRC|SYSTEM_WGETRC|XDG_CONFIG_HOME|HOME)\+?=")
+REDIRECTION = re.compile(r"^\d*(?:<<<|<<-?|<>|>>|>\||>|<)(.*)$", re.S)
+# A command the parser cut at the ( of $(...) or <(...) ends in one of these.
+CUT_WORD = re.compile(r"\$$|(?:^|[@=])[<>]$")
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+AUTHORITY = re.compile(r"(?:[^@\s$`{}]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::\d*)?")
+
+
+def _allowed_host(host: str) -> bool:
+    if host in ("api.github.com", "localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _download_addresses(name: str, rest: list[str]) -> tuple[list[str], str]:
+    """(the addresses a curl or wget command names, why they cannot all be read). A call for help or the version
+    names none."""
+    if rest and CUT_WORD.search(rest[-1]):
+        return [], "it takes a word from a command substitution"
+    addresses, words, options = [], iter(rest), True
+    for word in words:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("--"):
+            option, equals, value = word[2:].partition("=")
+            if option in ("help", "version"):
+                return [], ""
+            known = option in VALUE_LONG[name]
+            # Both programs accept a shortened long option, so the start of a hiding one counts as it.
+            if option in HIDING_LONG[name] or option.startswith("expand-") or (not known and any(h.startswith(option) for h in HIDING_LONG[name])):
+                return [], f"--{option} can send it elsewhere"
+            if known and not equals:
+                value = next(words, None)
+                if value is None:
+                    return [], f"--{option} has no value on the line"
+            if option == "url":
+                addresses.append(value)
+        elif options and word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:], 1):
+                if letter in HIDING_SHORT[name]:
+                    return [], f"-{letter} can send it elsewhere"
+                if letter in "hV":
+                    return [], ""
+                if letter in VALUE_SHORT[name]:
+                    if i == len(word) - 1 and next(words, None) is None:
+                        return [], f"-{letter} has no value on the line"
+                    break
+        else:
+            redirect = REDIRECTION.match(word)
+            if not redirect:
+                addresses.append(word)
+            elif not redirect.group(1):
+                next(words, None)  # the file or text the redirect names
+    return addresses, ""
+
+
+def headless_download(command: str) -> Decision | None:
+    """In a headless session, deny a curl or wget that names a host outside ALLOWED_HOSTS or whose host cannot be
+    read, so text that steers a build cannot make it fetch from anywhere. Only the process environment says the
+    session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
+    if not failure_log.headless():
+        return None
+    commands = list(commands_with_env(command, spell=True))
+    assigned = [w for _, env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
+    redirected = next((w.partition("=")[0] for w in assigned if REDIRECTING_ENV.match(w)), "")
+    for _, _, name, rest in commands:
+        if name not in VALUE_LONG:
+            continue
+        addresses, unread = _download_addresses(name, rest)
+        if redirected:
+            unread = f"{redirected} is set on the line and can send it elsewhere"
+        for address in addresses if not unread else []:
+            scheme, separator, after = address.partition("://")
+            authority = re.split(r"[/?#]", after if separator else address, maxsplit=1)[0]
+            if scheme.lower() == "file" and separator and not authority:
+                continue
+            match = AUTHORITY.fullmatch(authority)
+            if not match or address.startswith("@") or (separator and not SCHEME.fullmatch(scheme)):
+                unread = f"`{address[:80]}` holds a variable, a pattern or a form the guard does not parse"
+                break
+            host = match.group(1).strip("[]").rstrip(".").lower()
+            if not _allowed_host(host):
+                return Decision("deny", "headless download host", f"A headless session downloads only from {ALLOWED_HOSTS}, and this {name} names {host}. See docs/GATES.md, Headless downloads.")
+        if unread:
+            return Decision("deny", "headless download unreadable", f"The host of this {name} cannot be read: {unread}. Write the URL on the line, with no proxy, input file or config file. A headless session downloads only from {ALLOWED_HOSTS}. See docs/GATES.md, Headless downloads.")
+    return None
+
+
 def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None = None) -> Decision | None:
-    """A decision for a Bash command line: deny a command outside the policy, a recursive delete of the
-    home or root folder, a force push or a write to a denied path, ask at a trigger, else None."""
-    commands = policy.get("commands", {})
-    allow, deny = commands.get("allow", []), commands.get("deny", [])
-    triggers = policy.get("triggers", {})
+    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy."""
+    commands = policy.get("commands") or {}
+    allow, deny = commands.get("allow") or [], commands.get("deny") or []
+    triggers = policy.get("triggers") or {}
     views = _pattern_views(command)
     for pattern in deny:
         if any(re.search(pattern, view) for view in views):
-            return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/RULES.md, Execution.")
+            return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/GATES.md, Permission policy.")
+    download = headless_download(command)
+    if download:
+        return download
     ask = None
-    for env, name, rest in _commands_with_env(command):
-        if allow and name not in allow:
-            return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/RULES.md, Execution.")
+    for _, env, name, rest in commands_with_env(command):
+        if allow and name not in {*allow, "", "for", "select"}:  # a loop header runs nothing
+            return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/GATES.md, Permission policy.")
         sub = _subcommand(name, rest)
         hit = _forbidden_install(policy, name, rest)
         if hit:
             return hit
         if name == "rm" and _recursive_rm_of_home_or_root(rest):
-            return Decision("deny", "rm home or root", "A recursive delete of the root or home folder is always denied. See docs/RULES.md, Execution.")
+            return Decision("deny", "rm home or root", "A recursive delete of the root or home folder is always denied. See docs/GATES.md, Permission policy.")
         if name == "git" and sub == "push" and _force_push(rest):
-            return Decision("deny", "git push --force", "A force push rewrites shared history, so the policy denies it. Use --force-with-lease and ask the owner. See docs/RULES.md, Execution.")
+            return Decision("deny", "git push --force", "A force push rewrites shared history, so the policy denies it. Use --force-with-lease and ask the owner. See docs/GATES.md, Permission policy.")
         if name == "git" and sub == "push" and _skips_hooks(rest):
             return Decision("deny", "git push --no-verify", "`git push --no-verify` skips every pre-push gate, so the policy refuses it. Run the push without the flag and fix what the gates report. See docs/GATES.md, Pre-push gates.")
         if name == "git" and sub == "push" and _pushes_every_branch(rest):
-            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/RULES.md, Execution.")
+            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all`, `--branches` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
+        default = _default_branch(repo, rest) if name == "git" and sub == "push" else ""  # one git call per push
         if name == "git" and sub == "push":
-            default = _default_branch(repo)
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:
-                return Decision("deny", "git push --delete", f"A push that deletes {gone[0]} destroys the default branch on the remote, so the policy denies it. See docs/RULES.md, Execution.")
-        if name == "git" and sub == "push" and not _branch_override(env):
-            default = _default_branch(repo)
+                return Decision("deny", "git push --delete", f"A push that deletes {gone[0]} destroys the default branch on the remote, so the policy denies it. See docs/GATES.md, Permission policy.")
+        # ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`, lifts the
+        # branch gate. The text inside an echo or a commit message, and the prefix of another command, does not.
+        if name == "git" and sub == "push" and "ALLOW_BRANCH_PUSH=1" not in env:
             stray = [b for b in _pushed_branches(rest, repo) if b not in (default, "main", "master")]
             if stray:
                 return Decision("deny", "git push branch", BRANCH_PUSH_MESSAGE.format(branch=stray[0], default=default))
@@ -491,13 +743,33 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
                 if hit and hit.kind == "deny":
                     return Decision("deny", hit.rule, hit.reason.replace("denies edits to", "denies writes from Bash to"))
         if name == "git" and sub == "push" and triggers.get("push") and not ask and _other_remote(rest):
-            ask = Decision("ask", "triggers.push", "This push goes to a remote besides origin, so the policy asks first. A push to origin passes, because the pre-push gates validate it. See docs/GATES.md, Pre-push gates.")
+            ask = Decision("ask", "triggers.push",
+                           "This is a push to a remote besides origin or a lease push, so the "
+                           "policy asks first. A plain push to origin passes, because the pre-push "
+                           "gates validate it. See docs/GATES.md, Pre-push gates.")
         limit = triggers.get("deleteFiles")
         if limit and not ask:
             targets = [w for w in rest if not w.startswith("-")]
+            if name == "git" and sub == "rm" and _headless_worktree_rm(rest):
+                continue
             if (name == "rm" and (_recursive(rest) or len(targets) > limit)) or (name == "git" and sub == "rm" and len(targets) - 1 > limit):
-                ask = Decision("ask", "triggers.deleteFiles", "This deletes a folder or more than " + str(limit) + " files, so the policy asks first. See docs/RULES.md, Execution.")
+                if failure_log.headless():
+                    return Decision("deny", "triggers.deleteFiles", "This deletes a folder or more than " + str(limit) +
+                                     " files, and a headless session cannot answer the policy's ask, so it is refused instead. Use "
+                                     "Python's shutil or tempfile for a fixture, or `git rm` by named path for tracked files, never "
+                                     "`rm -rf`. See docs/GATES.md, Permission policy.")
+                ask = Decision("ask", "triggers.deleteFiles", "This deletes a folder or more than " + str(limit) + " files, so the policy asks first. See docs/GATES.md, Permission policy.")
     return ask
+
+
+def _headless_worktree_rm(rest: list[str]) -> bool:
+    """True for `git rm` in a headless session whose paths all stay inside the working folder, since git restores
+    every tracked file it removes. -C or -c, an absolute, home or parent path and a variable keep the ask. Only the
+    process environment counts, so a prefix on the command cannot grant itself the exemption."""
+    if not failure_log.headless() or any(w in ("-C", "-c") for w in rest):
+        return False
+    paths = [w for w in rest[rest.index("rm") + 1:] if not w.startswith("-")]
+    return all(not (p.startswith(("/", "~")) or "$" in p or ".." in Path(p).parts) for p in paths)
 
 
 def _subcommand(name: str, rest: list[str]) -> str:
@@ -513,7 +785,7 @@ def _subcommand(name: str, rest: list[str]) -> str:
     return ""
 
 
-def log_block(decision: Decision, repo: str) -> None:
-    """Write the decision to the failure log, in the format failure_log.record writes."""
-    from lib import failure_log
-    failure_log.record("policy", f"{decision.kind} {decision.rule}", repo)
+def log_block(decision: Decision, repo: str, command: str = "") -> None:
+    """Write the decision to the failure log, in the format failure_log.record writes: the rule, then ` | ` and the first 120 characters of the command (#1473)."""
+    cmd = " ".join(command.split())[:120]
+    failure_log.record("policy", f"{decision.kind} {decision.rule}" + (f" | {cmd}" if cmd else ""), repo)

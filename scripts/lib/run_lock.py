@@ -1,6 +1,6 @@
 """The run lock: one run per repo at a time, whichever thread or terminal starts it (#992).
 
-`olivercode drain REPO` and `olivercode dispatch N` take the lock before they build. A second one that finds the lock live starts no builder: it appends its
+`olivercode drain REPO` takes the lock before it builds. A second one that finds the lock live starts no builder: it appends its
 stories to the holder's queue and says who holds the run. The record sits in `runs/OWNER__REPO.json` in the OliverCode home and holds the process, who started
 it, when, what it is building, the queued stories and the time of its last heartbeat. A holder whose process is gone, or whose heartbeat is older than
 STALL_MINUTES, is dead, and the next run takes the lock over. Different repos have different locks, so runs in two repos go side by side. No model call.
@@ -8,7 +8,6 @@ STALL_MINUTES, is dead, and the next run takes the lock over. Different repos ha
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import threading
@@ -16,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import gh_budget
+from lib import failure_log, gh_budget
 
 STALL_MINUTES = 30  # a lock that has not reported for this long is dead (#987 reports the same limit as a stall)
 BEAT_SECONDS = 60
@@ -30,31 +29,22 @@ def path(slug: str) -> Path:
 def _exclusive(slug: str):
     """Serialize every read-modify-write of one repo's record across processes."""
     target = path(slug)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target.with_suffix(".lock"), "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield target
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _read(target: Path) -> dict:
-    try:
-        rec = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return rec if isinstance(rec, dict) else {}
+    with failure_log.locked(target):
+        yield target
 
 
 def _write(target: Path, rec: dict) -> None:
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rec), encoding="utf-8")
-    os.replace(tmp, target)
+    """Save the record, and remove one with nothing left in it."""
+    if rec:
+        failure_log.write_private(target, json.dumps(rec))
+    else:
+        target.unlink(missing_ok=True)
 
 
 def pid_alive(pid: int) -> bool:
     try:
+        if int(pid or 0) <= 0:  # no pid, or 0/negative: os.kill would signal a process group, not a run (#2053)
+            return False
         os.kill(int(pid), 0)
     except ProcessLookupError:
         return False
@@ -77,7 +67,7 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
 
 def active(slug: str, now: float | None = None, alive=None) -> dict:
     """The live run's record for a repo, or {} when none holds it. It reads and changes nothing."""
-    rec = _read(path(slug))
+    rec = failure_log.read_json(path(slug))
     return {} if dead_reason(rec, now if now is not None else time.time(), alive) else rec
 
 
@@ -87,31 +77,42 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     own = path(slug).name
     total = 0
     for record in path(slug).parent.glob("*.json"):
-        rec = _read(record)
+        rec = failure_log.read_json(record)
         if record.name != own and not dead_reason(rec, now, alive):
             total += len(rec.get("building") or [])
     return total
 
 
-def acquire(slug: str, who: str, now: float, page: str = "", want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
+def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
     """Take the repo's lock. Returns (held, taken, why): `held` is the live holder's record when another run holds it, and then `want` is appended to its queue
-    and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, '')."""
+    and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, ''). A live run still finishing stays on the record."""
     pid = pid or os.getpid()
     with _exclusive(slug) as target:
-        rec = _read(target)
+        rec = failure_log.read_json(target)
+        kept = _finishing(rec, alive)
+        if set(rec) == {"finishing"}:  # no holder, only the run still finishing
+            rec = {}
         why = dead_reason(rec, now, alive)
+        if rec and not why and rec.get("pid") != pid and rec.get("handing"):  # its code moved
+            old = {"pid": rec.get("pid"), "building": rec.get("building") or [], "stories": rec.get("stories") or []}
+            _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [],
+                            "queue": rec.get("queue") or [], "finishing": old})
+            return {}, {}, ""
         if rec and not why and rec.get("pid") != pid:
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
             _write(target, rec)
             return rec, {}, ""
-        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": [], "page": page})
+        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": [], **({"finishing": kept} if kept else {})})
         return {}, (rec if rec else {}), (why if rec else "")
 
 
 def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> None:
     """Report that the holder is alive, and what it is building when `building` is given. A record another run took over is left alone."""
     with _exclusive(slug) as target:
-        rec = _read(target)
+        rec = failure_log.read_json(target)
+        if (rec.get("finishing") or {}).get("pid") == pid and building is not None:
+            rec["finishing"]["building"] = sorted(building)
+            _write(target, rec)
         if rec.get("pid") != pid:
             return
         rec["beat"] = now
@@ -120,38 +121,50 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
         _write(target, rec)
 
 
-def take_queue(slug: str, pid: int) -> list[int]:
-    """The stories other runs appended since the last call, which the holder works next. The queue empties."""
+def release(slug: str, pid: int) -> list[int]:
+    """Drop the lock when this process holds it. Returns the stories other runs appended since the last call, which the caller works before it leaves; the lock stays until a call finds the queue empty."""
     with _exclusive(slug) as target:
-        rec = _read(target)
-        if rec.get("pid") != pid or not rec.get("queue"):
+        rec = failure_log.read_json(target)
+        if (rec.get("finishing") or {}).get("pid") == pid:  # the run that handed over has finished
+            del rec["finishing"]
+            _write(target, rec)
+        if rec.get("pid") != pid:
             return []
-        queued, rec["queue"] = list(rec["queue"]), []
+        queued = list(rec.get("queue") or [])
+        if queued:
+            rec["queue"] = []
+        else:  # a run that handed over outlasts this one, so its stories stay on record
+            rec = {key: value for key, value in rec.items() if key == "finishing"}
         _write(target, rec)
         return queued
 
 
-def release(slug: str, pid: int) -> list[int]:
-    """Drop the lock when this process holds it. Returns the stories appended after the last `take_queue`, which the caller works before it leaves."""
+def hand_off(slug: str, pid: int, stories=()) -> None:
+    """Let the next run take the lock while this one, the holder, finishes `stories`, which no other run takes until it ends."""
     with _exclusive(slug) as target:
-        rec = _read(target)
-        if rec.get("pid") != pid:
-            return []
-        queued = list(rec.get("queue") or [])
-        if not queued:
-            target.unlink(missing_ok=True)
-        else:
-            rec["queue"] = []
-            _write(target, rec)
-        return queued
+        rec = failure_log.read_json(target)
+        if rec.get("pid") == pid:
+            _write(target, {**rec, "handing": True, "stories": sorted(stories)})
+
+
+def finisher(slug: str, alive=None) -> dict:
+    """The live run that handed this repo over and still finishes its stories, as
+    {"pid", "building", "stories"}, else {}."""
+    return _finishing(failure_log.read_json(path(slug)), alive)
+
+
+def _finishing(rec: dict, alive=None) -> dict:
+    # its process alone says it lives: it beats no time of its own, however long it waits to validate
+    kept = rec.get("finishing") or {}
+    return kept if kept and (alive or pid_alive)(kept.get("pid", 0)) else {}
 
 
 def describe(rec: dict, now: float) -> str:
-    """Who holds the run, since when, what it is building and where to watch it."""
+    """Who holds the run, since when and what it is building."""
     since = time.strftime("%H:%M", time.localtime(float(rec.get("since", now))))
     building = ", ".join(f"#{n}" for n in rec.get("building") or [])
     return (f"{rec.get('who', 'A run')} (process {rec.get('pid')}) holds the run since {since}, "
-            f"{'building ' + building if building else 'building nothing yet'}." + (f" Status page: {rec['page']}" if rec.get("page") else ""))
+            f"{'building ' + building if building else 'building nothing yet'}.")
 
 
 class Heartbeat:
@@ -168,7 +181,7 @@ class Heartbeat:
                 beat(self.slug, self.pid, self.clock())
                 if self.also:
                     self.also()
-            except (OSError, RuntimeError):
+            except Exception:  # noqa: BLE001 -- a thread that ends here leaves a live run to read as dead
                 pass
 
     def __enter__(self):

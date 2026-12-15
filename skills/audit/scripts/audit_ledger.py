@@ -3,19 +3,18 @@
 
 Usage:
     audit_ledger.py [repo] --pending            # files new or changed since the ledger, then their count, total lines and the paths gone
-    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader
+    audit_ledger.py [repo] --pending --all      # every tracked file, ignoring the ledger, for a read of everything
+    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader (--all batches every file)
     audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD
     audit_ledger.py [repo] --mark FILE --findings N   # also add a run line with today's date and the finding count
-    audit_ledger.py [repo] --mark-all           # record every tracked file at HEAD (after a full audit)
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
     audit_ledger.py [repo] --check-claim FILE --claim TEXT   # exit 1 and name the earlier rejection when FILE is unchanged since
 The ledger is docs/AUDITED.txt: `# run DATE findings N files M` lines, oldest first, then one `blob-hash path`
-line per file read, sorted. A file counts as read
+line per file read, sorted. It is written in the audit's own worktree when the audit runs in a linked worktree of the target's repo. A file counts as read
 while its blob hash is unchanged, so an edit, a rename or a new file is pending and nothing else is.
 Tests: python3 -m unittest test_audit_ledger
 """
 
-import codecs
 from datetime import date
 import re
 import sys
@@ -27,12 +26,12 @@ LEDGER = "docs/AUDITED.txt"
 SKIP = (LEDGER,)
 
 
-def blobs(repo, rev="HEAD"):
-    """{path: blob hash} for every file at `rev`."""
+def blobs(repo):
+    """{path: blob hash} for every file at HEAD."""
     out = {}
     # -z keeps a non-ASCII path as its real name; without it git prints an octal-quoted form
     # that a --mark listing of real names never matches.
-    for line in git(repo, "ls-tree", "-r", "-z", rev).split("\0"):
+    for line in git(repo, "ls-tree", "-r", "-z", "HEAD").split("\0"):
         if "\t" not in line:
             continue
         meta, path = line.split("\t", 1)
@@ -40,22 +39,28 @@ def blobs(repo, rev="HEAD"):
     return {p: h for p, h in out.items() if p not in SKIP and not p.endswith((".png", ".jpg", ".ico", "package-lock.json"))}
 
 
-def _unquote(path):
-    """A ledger line written before ls-tree used -z may hold git's quoted form, such as "AI\\342\\200\\231s.md"."""
-    if len(path) > 1 and path[0] == path[-1] == '"':
-        return codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8", errors="replace")
-    return path
+def _common_dir(path):
+    return git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+
+
+def ledger_file(repo):
+    """The ledger's file. An audit run in a linked worktree of the target's repo, such as its story worktree, writes the
+    ledger there, so the record lands with the story and never dirties the installed checkout. Else it is the target's own."""
+    here = git(".", "rev-parse", "--show-toplevel").strip()
+    if here and Path(here).resolve() != Path(repo).resolve() and _common_dir(here) == _common_dir(repo):
+        return Path(here) / LEDGER
+    return Path(repo) / LEDGER
 
 
 def read_ledger(repo):
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     pairs = [l.split(" ", 1) for l in f.read_text(encoding="utf-8").splitlines() if " " in l and not l.startswith("#")] if f.exists() else []
-    return {_unquote(path): h for h, path in pairs}
+    return {path: h for h, path in pairs}
 
 
 def run_lines(repo):
     """The ledger's `# run` lines, oldest first. They record each audit's date and finding count."""
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     return [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("# run ")] if f.exists() else []
 
 
@@ -65,7 +70,7 @@ def _claim(text):
 
 def rejections(repo):
     """[(blob, path, claim)] from the ledger's `# rejected BLOB PATH :: CLAIM` lines."""
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     out = []
     for l in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
         if l.startswith("# rejected ") and " :: " in l:
@@ -91,11 +96,12 @@ def reject(repo, path, claim):
     return True
 
 
-def write_ledger(repo, entries, run=None, extra=()):
-    """Write the entries, keeping every earlier run line and every rejection whose file is unchanged, and appending `run` when given."""
-    f = Path(repo) / LEDGER
+def write_ledger(repo, entries, run=None, extra=(), live=None):
+    """Write the entries, keeping every earlier run line and every rejection whose file is unchanged, and appending `run` when given.
+    `live` is HEAD's blobs, read here when the caller has not read them."""
+    f = ledger_file(repo)
     runs = run_lines(repo) + ([run] if run else [])
-    live = blobs(repo)
+    live = blobs(repo) if live is None else live
     kept = [r for r in rejections(repo) + list(extra) if live.get(r[1]) == r[0]]
     kept = [r for i, r in enumerate(kept) if r not in kept[:i]]
     f.parent.mkdir(exist_ok=True)
@@ -103,8 +109,9 @@ def write_ledger(repo, entries, run=None, extra=()):
                  + "".join(f"{h} {p}\n" for p, h in sorted(entries.items())), encoding="utf-8")
 
 
-def pending(repo):
-    have, now = read_ledger(repo), blobs(repo)
+def pending(repo, everything=False):
+    """The files new or changed since the ledger. `everything` ignores the ledger and lists every file."""
+    have, now = ({} if everything else read_ledger(repo)), blobs(repo)
     return sorted(p for p, h in now.items() if have.get(p) != h)
 
 
@@ -113,11 +120,11 @@ def line_count(repo, path):
     return len(f.read_text(encoding="utf-8", errors="ignore").splitlines()) if f.is_file() else 0
 
 
-def batches(repo, size):
+def batches(repo, size, everything=False):
     """The pending files as [(paths, lines)], in path order so a folder's files stay together. A batch closes
     before it passes `size` lines, and a file longer than `size` gets a batch of its own."""
     out, cur, n = [], [], 0
-    for p in pending(repo):
+    for p in pending(repo, everything):
         k = line_count(repo, p)
         if cur and n + k > size:
             out.append((cur, n))
@@ -135,17 +142,17 @@ def gone(repo):
     return sorted(p for p in read_ledger(repo) if p not in now)
 
 
-def mark(repo, paths, rev="HEAD", findings=None, today=None):
-    """Record each listed path that exists at `rev`, and return how many were recorded. With `findings`,
+def mark(repo, paths, findings=None, today=None):
+    """Record each listed path that exists at HEAD, and return how many were recorded. With `findings`,
     also add a run line holding today's date, the finding count and the number of files read."""
-    now, have, live = blobs(repo, rev), read_ledger(repo), blobs(repo)
+    now, have = blobs(repo), read_ledger(repo)
     recorded = [p for p in paths if p in now]
     for p in recorded:
         have[p] = now[p]
     run = None
     if findings is not None:
         run = f"# run {today or date.today().isoformat()} findings {int(findings)} files {len(recorded)}"
-    write_ledger(repo, {p: h for p, h in have.items() if p in live}, run)
+    write_ledger(repo, {p: h for p, h in have.items() if p in now}, run, live=now)
     return len(recorded)
 
 
@@ -153,17 +160,19 @@ def main(argv):
     args = argv[1:]
     repo = scan_root([a for i, a in enumerate(args) if not (a.startswith("--") or (i and args[i - 1] in ("--mark", "--findings", "--batches", "--reject", "--check-claim", "--claim")))], Path("."))
     if "--pending" in args:
-        rows = pending(repo)
+        everything = "--all" in args
+        rows = pending(repo, everything)
         lines = sum(line_count(repo, p) for p in rows)
         print("\n".join(rows))
         total = len(blobs(repo))
-        print(f"pending: {len(rows)} of {total} files, {lines} lines" + ("" if read_ledger(repo) else " (no ledger yet: a full audit)"))
+        note = " (--all: ignored the ledger)" if everything else ("" if read_ledger(repo) else " (no ledger yet: a full audit)")
+        print(f"pending: {len(rows)} of {total} files, {lines} lines{note}")
         for p in gone(repo):
             print(f"gone since the audit: {p}")
         return 0
     if "--batches" in args:
         size = int(args[args.index("--batches") + 1])
-        found = batches(repo, size)
+        found = batches(repo, size, "--all" in args)
         for i, (paths, n) in enumerate(found, 1):
             print(f"# batch {i}: {len(paths)} files, {n} lines")
             print("\n".join(paths))
@@ -184,9 +193,6 @@ def main(argv):
         found = earlier_rejection(repo, path, claim)
         print(found or "no earlier rejection")
         return 1 if found else 0
-    if "--mark-all" in args:
-        print(f"marked {mark(repo, list(blobs(repo)))} file(s)")
-        return 0
     print(__doc__.strip())
     return 2
 

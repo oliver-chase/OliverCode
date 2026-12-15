@@ -1,0 +1,834 @@
+"""#1651: a heads down run over several repos, with fake drains and a fake clock."""
+
+import os
+import shutil
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _support import REPO_ROOT, load_script, quiet, temp_dir
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status,  # noqa: E402
+                 drain_story, run_lock, settle_stopped)
+from lib import cmd_repo  # noqa: E402
+from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
+
+session = load_script("scripts/hooks/session_check.py")
+
+
+class TestHeadsDown(HeadsDownCase):
+    def test_a_start_writes_the_record_and_starts_each_drain_detached_in_the_order_named(self):
+        io = FakeDrains()
+        self.start(io, repos=self.repos[::-1], hours=2, goal="clear the P1s")
+        record = cmd_headsdown.read()
+        self.assertEqual(("clear the P1s", None, io.clock, None),
+                         (record["goal"], record["cap"], record["start"], record["ended"]))
+        self.assertTrue(io.runs[0][1]["start_new_session"])
+        self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
+        self.assertEqual([], io.grooms, "a start grooms nothing; the run does, before any drain")
+        quiet(cmd_headsdown.run, io)
+        self.assertEqual(["b", "a", "b", "a"], io.started())
+        self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 3), ("b", 4), ("a", 4)], io.sent)  # a send before each of the four drains, and one before each repo's reread at its end (#2096)
+        # a promote before each repo's first drain, and again at each drain that builds nothing
+        self.assertEqual([("b", 0), ("a", 0), ("b", 2), ("a", 2), ("b", 4), ("a", 4)], io.promoted)
+        for _, kwargs in io.drains:
+            self.assertTrue(kwargs["start_new_session"])
+            self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])
+        self.assertAlmostEqual(record["start"] + 7200, self.end_time(), places=3)
+
+    def test_a_run_with_no_hours_gives_its_drains_an_end_time_that_never_passes(self):
+        io = FakeDrains()
+        self.start(io)
+        state = {"end_file": str(cmd_headsdown.end_path())}
+        self.assertFalse(cmd_drain.past_end(io, state, say=self.fail))
+
+    def test_a_drain_starts_again_after_a_landing_until_two_drains_in_a_row_land_nothing(self):  # #1952
+        # the empty drain after the first landing counts toward the end: its stopped stories go back to Ready once, and the landing before it restarts the count (#1783, #1952)
+        io = FakeDrains({"a": [(0, 0), (1, 1), (0, 3, 1), (0, 0)]}, stops={"a": [[], [], [9, 8], [7]]})
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", "a", "b", "a", "a"], io.started())
+        a, b = record["repos"]
+        self.assertEqual((1, 3, 4, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
+        self.assertEqual((2, cmd_headsdown.NO_PROGRESS), (b["starts"], b["why"]))
+        # the landing drain of a, started at 3, promotes nothing
+        self.assertEqual([("a", 0), ("b", 0), ("a", 2), ("b", 2),
+                          ("b", 4), ("a", 5), ("a", 6)], io.promoted)
+        self.assertEqual([("a", [9, 8])], io.relaunched)  # the second empty drain ends the repo without returning its stopped story
+        self.assertEqual([9, 8], a["relaunched"])
+
+    def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
+        asked = []
+
+        class Judging(FakeDrains):
+            def settle(self, record, repo, may_review):
+                asked.append((repo["name"], may_review()))
+                return []
+
+        def limited(io):
+            run_end("a", stopped=1, usage_limit=True)
+            io.live.pop("a").code = 0
+            return True
+
+        def spend(io):
+            cost_row(5.0)
+            return False
+
+        self.run_it(Judging(ticks=[limited, lambda io: True]), repos=self.repos[:1], hours=0.1)
+        self.assertEqual([("a", False)], asked)
+        del asked[:]
+        self.run_it(Judging({"a": [(0, 1)]}), repos=self.repos[:1])
+        self.assertEqual([("a", True), ("a", True)], asked)  # its second, empty drain is judged too
+        del asked[:]
+        self.run_it(Judging({"a": [(0, 1)]}, ticks=[spend]), repos=self.repos[:1], cap=1.0)
+        self.assertEqual([("a", False)], asked)
+
+    def test_a_drain_that_restarted_on_new_code_is_followed_with_none_started_beside_it(self):
+        def restart(io):
+            agent_loop.log_stage("run-a", "a", "restarting")
+            run_end("a", landed=1)
+            io.live.pop("a").code, io.successor = 0, True
+            return True
+
+        def still_building(io):
+            self.assertEqual(["a"], io.started())
+            run_lock.acquire("o/a", "drain a", io.clock, pid=os.getpid())
+            io.successor = False
+            agent_loop.log_stage("story-3", "a", "claimed")
+            return True
+
+        def ends(io):
+            self.assertEqual(["a"], io.started())
+            run_lock.release("o/a", os.getpid())
+            run_end("a", landed=2)
+            return True
+
+        io = FakeDrains(ticks=[restart, still_building, ends])
+        record = self.run_it(io, repos=self.repos[:1])
+        self.assertEqual(["a", "a", "a"], io.started())  # once more after the chain, since it landed, and once more when that drain lands nothing
+        self.assertEqual(3, record["repos"][0]["landed"])
+
+    def test_a_run_with_a_refused_story_waiting_ends_stopped_and_names_it(self):  # #2095
+        io = FakeDrains()
+        io.open_stories = lambda repo: ([{"number": 7}, {"number": 8}], "")  # story 9 closed
+        stop = {"stage": "stopped", "runner": "drain", "slug": "o/a", "at": "2999-01-01T00:00:00"}
+        rows = [{**stop, "story": "story-7", "reason": "Landing refused: weakened-test"},
+                {**stop, "story": "story-8", "reason": "Close refused: no commit\nmore"},
+                {**stop, "story": "story-9", "reason": "Close refused: gone"}]
+        with mock.patch.object(cmd_headsdown.settle_stopped.agent_loop, "run_log_rows", return_value=rows), \
+                mock.patch.object(cmd_headsdown.settle_stopped.intake, "runner", return_value="drain"):
+            record = self.run_it(io, repos=self.repos[:1])
+        self.assertTrue(record["why"].startswith("Stopped, not done"))
+        self.assertIn("#7 (o/a) needs the skip or `" + "|" + "| true`", record["why"])
+        self.assertIn("#8 (o/a) landed and stays open: Close refused: no commit.",
+                      record["why"])
+        self.assertNotIn("#9", record["why"])
+
+    def test_the_run_ends_at_its_time_after_the_work_in_progress_with_no_restart(self):
+        def late(io):
+            io.clock += 3600
+            return True
+
+        io = FakeDrains({"a": [(1, 1)], "b": [(1, 1)]}, ticks=[late])
+        record = self.run_it(io, hours=1)
+        self.assertEqual(["a", "b"], io.started())
+        self.assertEqual((cmd_headsdown.TIME_REACHED, 1), (record["why"], record["repos"][0]["landed"]))
+        self.assertGreater(record["ended"], record["until"])
+
+    def test_a_stop_starts_no_new_story_and_ends_the_run_after_the_work_in_progress(self):
+        def tell(io):
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io)[0])
+            io.clock += 1
+            self.assertTrue(cmd_drain.past_end(io, {"end_file": str(cmd_headsdown.end_path())}))  # the drain's own check
+            return True
+
+        def working(io):
+            self.assertIsNone(cmd_headsdown.read()["ended"])
+            return True
+
+        io = FakeDrains({"a": [(1, 1)]}, ticks=[tell, working])
+        record = self.run_it(io, hours=5)
+        self.assertEqual(["a", "b"], io.started())
+        self.assertEqual((cmd_headsdown.STOPPED, 1), (record["why"], record["repos"][0]["landed"]))
+        self.assertEqual(1, quiet(cmd_headsdown.stop, io)[0])  # nothing is left to stop
+
+    def test_a_start_after_a_run_whose_process_is_gone_is_taken(self):
+        io = FakeDrains()
+        self.start(io)
+        for key in ("goal:1", "other:1"):
+            cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", key=key)
+        still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
+        code, out = self.start(io)
+        self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain
+        self.assertIn("already holds o/a, o/b", out)
+        self.assertEqual(["goal:1", "other:1"], still_open())  # a refused start closes nothing
+        with mock.patch.object(run_lock, "pid_alive", return_value=False):
+            self.assertEqual(0, self.start(io)[0])
+        self.assertEqual(["other:1"], still_open())
+        self.assertEqual("a newer heads down run started", cmd_headsdown.cmd_owner.items()[0]["reason"])
+
+    def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
+        for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
+            self.assertEqual(1, self.start(FakeDrains(), **kwargs)[0])
+        self.assertEqual({}, cmd_headsdown.read())
+
+    def test_a_start_while_a_run_is_live_adds_new_repos_to_that_run(self):
+        io = FakeDrains()
+        code, out = self.start(io, repos=self.repos[:1])  # start on a only
+        self.assertEqual(0, code)
+        self.assertIn("Heads down run started", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a"], [r["slug"] for r in record["repos"]])
+        code, out = self.start(io, repos=self.repos[1:])  # start on b while a run is live
+        self.assertEqual(0, code)
+        self.assertIn("The run now holds o/a, o/b", out)
+        self.assertNotIn("second process", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
+
+    def test_a_start_on_a_repo_the_live_run_already_holds_is_refused(self):
+        io = FakeDrains()
+        code, _ = self.start(io, repos=self.repos)  # start on both
+        self.assertEqual(0, code)
+        code, out = self.start(io, repos=self.repos[:1])  # start on a again while run holds both
+        self.assertEqual(1, code)
+        self.assertIn("already holds o/a, o/b", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
+
+
+class TestHeadsDownReport(HeadsDownCase):
+    def test_the_end_writes_one_report_prints_its_path_and_the_next_chat_shows_it_once(self):
+        io = FakeDrains()
+        self.start(io)
+        with mock.patch.object(cmd_repo, "command_clean", return_value=0) as clean:
+            code, out = quiet(cmd_headsdown.main, [], io)
+        clean.assert_called_once_with(apply=True)
+        path = cmd_status.report_path()
+        self.assertEqual(0, code)
+        self.assertEqual(cmd_headsdown.record_path().parent / "report.md", path)
+        self.assertIn(f"Report written to {path}", out)
+        text = path.read_text()
+        self.assertIn("### o/a", text)
+        self.assertIn("### o/b", text)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual(("", []), session.run_report())
+        shown, told = session.run_report()
+        self.assertEqual(text, shown)
+        self.assertIn(str(path), told[0])
+        self.assertEqual(text, session.payload(told, [], shown)["systemMessage"])
+        self.assertNotIn(text, session.payload(told, [], shown)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(("", []), session.run_report())
+
+    def test_a_board_that_raises_still_ends_in_a_report(self):
+        io = FakeDrains()
+        io.open_stories = mock.Mock(side_effect=OSError("no network"))
+        self.run_it(io, repos=self.repos[:1])
+        self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
+
+class FakeCaffeinate:
+    """A `caffeinate` on PATH that writes its arguments to a file and exits, so the hold is seen without a Mac."""
+
+    def __init__(self, case):
+        self.dir = temp_dir(case)
+        self.seen = self.dir / "argv.txt"
+        command = self.dir / "caffeinate"
+        command.write_text(f'#!/bin/sh\necho "$@" > "{self.seen}"\n')
+        command.chmod(0o755)
+
+    def path(self):
+        return os.pathsep.join([str(self.dir), os.path.dirname(shutil.which("git"))])  # git names the repos; the fake comes first
+
+    def args(self):
+        for _ in range(100):  # the fake runs as its own process, so wait for it to write
+            if self.seen.exists() and self.seen.read_text().strip():
+                return self.seen.read_text().split()
+            time.sleep(0.05)
+        raise AssertionError("caffeinate was never run")
+
+
+class RealHold(FakeDrains):
+    """Fake drains, but the real hold: `Io.keep_awake` runs the fake caffeinate."""
+    keep_awake = cmd_headsdown.Io.keep_awake
+
+
+class TestKeepAwake(HeadsDownCase):
+    def mac(self):
+        return mock.patch.object(cmd_headsdown.sys, "platform", "darwin")
+
+    def test_a_start_holds_the_computer_awake_on_the_run_process_and_says_so(self):
+        caffeinate, io = FakeCaffeinate(self), RealHold()
+        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), self.mac():
+            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
+        record = cmd_headsdown.read()
+        self.assertEqual(0, code)
+        self.assertTrue(record["awake"])
+        self.assertEqual(["-i", "-s", "-w", str(record["pid"])], caffeinate.args())
+        self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
+        self.assertIn("Sleep is prevented while it runs.", out)
+
+    def test_an_ended_run_gives_its_held_time_and_its_hold_is_tied_to_the_run_process(self):
+        def still(io):  # the hold stays while the run waits, and is taken once
+            self.assertEqual([os.getpid()], io.holds)
+            self.assertTrue(cmd_headsdown.read()["awake"])
+            return True
+
+        io = FakeDrains({"a": [(1, 0)]}, ticks=[still, still])
+        record = self.run_it(io, repos=self.repos[:1])
+        self.assertEqual(round(record["ended"] - record["start"]), record["held_seconds"])
+        self.assertEqual([record["pid"]], io.holds)
+
+    def end_dead_run(self, io, answer, repos=None):
+        """Start a run, let its process die and read its state: each claim its drain left is released, and `answer(attempt)` says whether GitHub took
+        the release. Returns the record and each release attempted (#2158)."""
+        self.start(io, repos=repos)
+        attempts = []
+        with mock.patch.object(run_lock, "pid_alive", return_value=False), mock.patch.object(cmd_drain, "local_claims", return_value=[5]), \
+                mock.patch.object(cmd_headsdown.Io, "release_claim", lambda _io, repo, n: attempts.append(n) or answer(len(attempts))), \
+                mock.patch.object(cmd_headsdown.Io, "open_stories", staticmethod(lambda repo: ([], ""))):
+            self.assertEqual({}, cmd_headsdown.active(io.now()))
+        return cmd_headsdown.read(), attempts
+
+    def test_a_release_github_refuses_is_retried_three_times_then_left_to_the_timeout(self):
+        for refusals, calls in ((0, 1), (2, 3), (9, 4)):  # a dead run's claim is released, then retried on each refusal
+            with self.subTest(refusals=refusals):
+                record, attempts = self.end_dead_run(FakeDrains(), lambda attempt: attempt > refusals, repos=self.repos[:1])
+                self.assertEqual((calls, "#5 keeps its claim until the timeout" in record["why"]), (len(attempts), refusals > 3))
+                self.assertEqual(([5] * calls, None, True),
+                                 (attempts, record["held_seconds"], "its process died" in record["why"] and record["ended"] is not None))
+
+    def test_no_caffeinate_runs_on_and_says_sleep_is_not_prevented(self):
+        path = temp_dir(self)
+        (path / "git").symlink_to(shutil.which("git"))  # git is needed to name the repos; caffeinate is not on this PATH
+        with mock.patch.dict(os.environ, {"PATH": str(path)}), self.mac():
+            io = RealHold()
+            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
+        self.assertEqual((0, False, 1), (code, cmd_headsdown.read()["awake"], len(io.runs)))
+        self.assertIn("Sleep is not prevented", out)
+
+
+HOLD_END = "The run stopped: GitHub's rate-limit hold was still on after the reset it named, about 10:00."
+LIMITED = {"usage_limit": True}
+
+
+def finish(io, name, **row):
+    """End the live drain of `name` with a run-end row of these fields."""
+    run_end(name, clock=io.clock, **row)
+    io.live.pop(name).code = 0
+
+
+def ending(**drains):
+    """A tick: each drain named ends with its row. A `reset` in a row counts seconds from the tick."""
+    def tick(io):
+        for name, row in drains.items():
+            finish(io, name, **({**row, "reset": int(io.clock + row["reset"])} if "reset" in row else row))
+        return True
+
+    return tick
+
+
+def passes(seconds):
+    """A tick: the fake clock moves on, and the next look at the drains follows."""
+    def tick(io):
+        io.clock += seconds
+        return True
+
+    return tick
+
+
+def sees(case, *started):
+    """A tick: these drains, and no others, have started so far."""
+    def tick(io):
+        case.assertEqual(list(started), io.started())
+        return True
+
+    return tick
+
+
+def low(seconds):
+    """A tick: a fresh reading now shows GitHub's points under the reserve, with the reset `seconds` away."""
+    def tick(io):
+        io.reading = {"remaining": 10, "reset": int(io.clock + seconds)}
+        return False
+
+    return tick
+
+
+def both(*ticks):
+    """One tick that runs each in turn."""
+    def tick(io):
+        return any([each(io) for each in ticks])
+
+    return tick
+
+
+def recovered(io):
+    io.reading = {"remaining": 5000, "reset": int(io.clock + 3600)}
+
+
+def told(io):
+    """A tick: the owner's stop arrives, as `olivercode drain --stop` sends it."""
+    quiet(cmd_headsdown.stop, io)
+    return True
+
+
+HOUR = cmd_headsdown.RETRY_SECONDS
+
+
+class TestHeadsDownLimit(HeadsDownCase):  # #1681
+    def test_no_drain_starts_until_the_latest_reset_and_then_each_held_back_repo_starts_again(self):
+        def waiting(io):
+            record = cmd_headsdown.read()
+            self.assertEqual(["paused", "paused"], [r["state"] for r in record["repos"]])
+            self.assertEqual(record["limit"]["reset"], record["waits"][1]["reset"])
+            return True
+
+        io = FakeDrains(ticks=[ending(a={**LIMITED, "reset": 600}, b={**LIMITED, "reset": 7200}), waiting, passes(3600), sees(self, "a", "b"), passes(3600)])
+        record = self.run_it(io, hours=5)
+        self.assertEqual(["a", "b", "a", "b", "a", "b"], io.started())
+        self.assertEqual([[]] * 6, [flags[:-1] for flags in io.flags])  # only --foreground
+        self.assertEqual([("o/a", cmd_headsdown.LIMIT), ("o/b", cmd_headsdown.LIMIT)], [(w["slug"], w["cause"]) for w in record["waits"]])
+        self.assertEqual((None, cmd_headsdown.ALL_DONE), (record["limit"], record["why"]))
+        self.assertIn("the usage limit resets", record["repos"][0]["waited"][0])
+
+    def test_a_repo_that_landed_beside_a_later_repos_limit_waits_for_the_reset_too(self):
+        io = FakeDrains(ticks=[ending(a={"landed": 1}, b={**LIMITED, "reset": 3600}), sees(self, "a", "b"), passes(3600)])
+        self.run_it(io)
+        self.assertEqual(["a", "b", "a", "b", "a", "b"], io.started())
+
+    def test_with_no_usable_reset_one_builder_tries_each_hour_until_a_try_lands(self):
+        def tries(io):
+            self.assertEqual((["a", "b", "a"], ["--parallel", "1", "--foreground"]), (io.started(), io.flags[-1]))
+            return True
+
+        io = FakeDrains(ticks=[ending(a=LIMITED, b={**LIMITED, "reset": -600}),  # b names a reset earlier than its own start
+                               passes(HOUR - 60), sees(self, "a", "b"), passes(60), tries, sees(self, "a", "b", "a"),
+                               ending(a=LIMITED), passes(HOUR - 60), sees(self, "a", "b", "a"), passes(60), sees(self, "a", "b", "a", "a"),
+                               ending(a={**LIMITED, "landed": 1})])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", "a", "a", "a", "b", "a", "b"], io.started())
+        self.assertEqual([["--foreground"]] * 2, io.flags[-2:])
+        self.assertEqual([None] * 4, [w["reset"] for w in record["waits"][:4]])
+
+    def test_buildable_stories_are_the_open_ones_no_hold_or_blocker_keeps_back(self):  # #2027
+        io = mock.Mock()
+        io.open_stories.return_value = ([{"number": 4, "held": "", "blocked_by": []}, {"number": 5, "held": "owner-gated", "blocked_by": []},
+                                         {"number": 6, "held": "", "blocked_by": [4]}], "")
+        self.assertEqual([4], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+        io.open_stories.side_effect = OSError("no network")
+        self.assertEqual([], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+
+    def test_a_try_that_ends_for_another_reason_starts_the_other_repos(self):
+        io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), passes(HOUR), sees(self, "a", "b", "a"), ending(a={})])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", "a", "a", "b", "b"], io.started())
+        self.assertEqual(cmd_headsdown.NO_PROGRESS, record["repos"][0]["why"])
+
+    def test_the_other_repos_start_as_soon_as_a_try_lands_a_story(self):
+        def lands(io):
+            agent_loop.log_stage("story-3", "a", "landed", slug="o/a")
+            return True
+
+        def others(io):
+            self.assertEqual((["a", "b", "a", "b"], ["a", "b"]), (io.started(), sorted(io.live)))
+            return False
+
+        io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), passes(HOUR), lands, others])
+        self.run_it(io)
+
+    def test_a_try_goes_to_the_first_held_back_repo_no_other_drain_holds(self):
+        def held(io):
+            run_lock.acquire("o/a", "drain a", io.clock + HOUR, pid=os.getpid())
+            io.clock += HOUR
+            return True
+
+        def release(io):
+            self.assertEqual(["a", "b", "b"], io.started())
+            run_lock.release("o/a", os.getpid())
+            finish(io, "b")
+            return True
+
+        io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), held, release])
+        self.run_it(io)
+        self.assertEqual(["a", "b", "b", "a", "b", "a"], io.started())
+
+    def test_a_try_that_names_a_reset_is_waited_for_until_it(self):
+        io = FakeDrains(ticks=[ending(a=LIMITED), passes(HOUR), ending(a={**LIMITED, "reset": 7200}), passes(7100), sees(self, "a", "a"), passes(100)])
+        self.run_it(io, repos=self.repos[:1])
+        self.assertEqual(["a", "a", "a", "a"], io.started())
+        self.assertEqual(["--foreground"], io.flags[-1])
+
+    def test_the_sixth_try_at_the_limit_ends_the_run_with_the_limit_in_its_record(self):
+        io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), *[passes(HOUR), ending(a=LIMITED)] * 6])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", *["a"] * cmd_headsdown.MOST_TRIES], io.started())
+        self.assertEqual((cmd_headsdown.LIMIT_SPENT, 6), (record["why"], record["limit"]["tries"]))
+        self.assertEqual(8, len(record["waits"]))
+
+    def test_no_try_is_waited_for_beyond_the_runs_time(self):
+        io = FakeDrains(ticks=[ending(a=LIMITED)])
+        record = self.run_it(io, repos=self.repos[:1], hours=0.5)
+        self.assertEqual((["a"], cmd_headsdown.NO_TIME), (io.started(), record["why"]))
+        self.assertLess(record["ended"], record["until"])
+
+    def test_a_reset_after_the_runs_end_is_recorded_and_not_waited_for(self):
+        io = FakeDrains(ticks=[ending(a={**LIMITED, "reset": 7200}, b={"landed": 1})])
+        record = self.run_it(io, hours=1)
+        self.assertEqual((["a", "b"], cmd_headsdown.LIMIT_LATE), (io.started(), record["why"]))
+        self.assertGreater(record["waits"][0]["reset"], record["until"])
+        self.assertLess(record["ended"], record["until"])
+
+    def test_a_stop_or_the_cap_ends_the_wait_with_no_drain(self):
+        def spend(io):
+            cost_row(10)
+            io.clock += HOUR  # the wait ends at the same look that reads the cost
+            return True
+
+        for tick, why in ((told, cmd_headsdown.STOPPED), (spend, cmd_headsdown.CAP_REACHED)):
+            for limit in (LIMITED, {**LIMITED, "reset": HOUR}):
+                (Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl").unlink(missing_ok=True)  # an earlier case's cost would count again
+                io = FakeDrains(ticks=[ending(a=limit), tick])
+                record = self.run_it(io, repos=self.repos[:1], cap=10)
+                self.assertEqual((["a"], why, cmd_headsdown.ENDING), (io.started(), record["why"], record["repos"][0]["why"]))
+
+
+class TestHeadsDownHold(HeadsDownCase):  # #1681
+    def one(self, io, **kwargs):
+        return self.run_it(io, repos=self.repos[:1], **kwargs)
+
+    def test_points_under_the_reserve_start_the_drain_again_once_at_the_reset(self):
+        io = FakeDrains(ticks=[both(low(1800), ending(a={})), passes(1700), sees(self, "a"), both(recovered, passes(100)), sees(self, "a", "a")])
+        record = self.one(io, hours=2)
+        self.assertEqual((["a", "a", "a"], cmd_headsdown.NO_PROGRESS), (io.started(), record["repos"][0]["why"]))
+        self.assertEqual([cmd_headsdown.HOLD], [w["cause"] for w in record["waits"]])
+        self.assertIn("GitHub is held until", record["repos"][0]["waited"][0])
+
+    def test_a_recorded_hold_is_waited_for_and_other_repos_go_on(self):
+        def hold(io):
+            with mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"}):
+                cmd_headsdown.gh_budget.note_limit(seconds=1800)
+            finish(io, "a")
+            return True
+
+        def lifted(io):
+            self.assertEqual(["a", "b"], io.started())
+            cmd_headsdown.gh_budget.clear()
+            finish(io, "b", landed=1)
+            io.clock += 1800
+            return True
+
+        io = FakeDrains(ticks=[hold, lifted])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b"], sorted(io.started()[:2]))
+        self.assertEqual((3, 3), tuple(r["starts"] for r in record["repos"]))
+
+    def test_a_reason_that_names_a_hold_starts_no_wait_when_gh_budget_reports_none(self):
+        record = self.one(FakeDrains(ticks=[ending(a={"reason": HOLD_END})]))
+        self.assertEqual((2, [], cmd_headsdown.NO_PROGRESS), (record["repos"][0]["starts"], record["waits"], record["repos"][0]["why"]))
+
+    def test_a_drain_that_lands_nothing_while_github_is_still_held_gets_no_further_drain(self):
+        io = FakeDrains(ticks=[both(low(600), ending(a={})), passes(600), both(low(600), ending(a={}))])
+        record = self.one(io)
+        self.assertEqual((["a", "a"], cmd_headsdown.STILL_HELD, 2), (io.started(), record["repos"][0]["why"], len(record["waits"])))
+
+    def test_a_drain_that_landed_after_a_reset_waits_for_the_next_one(self):
+        io = FakeDrains(ticks=[both(low(600), ending(a={})), passes(600), both(low(600), ending(a={"landed": 1})), passes(500), sees(self, "a", "a"),
+                               both(recovered, passes(100))])
+        self.one(io)
+        self.assertEqual(["a", "a", "a", "a"], io.started())
+
+    def test_a_github_hold_reset_after_the_runs_end_is_recorded_and_the_repo_is_done_not_waited_for(self):
+        io = FakeDrains(ticks=[both(low(7200), ending(a={"landed": 1}))])
+        record = self.one(io, hours=1)
+        self.assertEqual(["a"], io.started())
+        self.assertIn("after the run's end", record["repos"][0]["why"])
+        self.assertGreater(record["waits"][0]["reset"], record["until"])
+        self.assertLess(record["ended"], record["until"])
+
+
+class TestHeadsDownHeld(HeadsDownCase):
+    def test_a_repo_another_run_held_gets_its_drain_when_that_run_ends(self):
+        def held(io):
+            record = cmd_headsdown.read()["repos"][0]
+            self.assertEqual((["b"], "held", [cmd_headsdown.HELD]), (io.started(), record["state"], record["waited"]))
+            return True
+
+        def release(io):
+            run_lock.release("o/a", os.getpid())
+            return True
+
+        io = FakeDrains(ticks=[held, held, release])
+        run_lock.acquire("o/a", "drain a", io.clock, pid=os.getpid())
+        repo = self.run_it(io, hours=1)["repos"][0]
+        self.assertEqual(["b", "a", "a", "b"], io.started())
+        self.assertEqual((2, cmd_headsdown.NO_PROGRESS, [cmd_headsdown.HELD]), (repo["starts"], repo["why"], repo["waited"]))
+
+    def test_a_repo_still_held_at_the_runs_time_gets_no_drain(self):
+        io = FakeDrains(ticks=[passes(3600)])
+        run_lock.acquire("o/a", "drain a", io.clock + 10_000, pid=os.getpid())
+        record = self.run_it(io, repos=self.repos[:1], hours=1)
+        self.assertEqual([], io.started())
+        self.assertEqual((cmd_headsdown.TIME_REACHED, cmd_headsdown.HELD), (record["why"], record["repos"][0]["why"]))
+
+    def test_a_drain_that_lost_the_lock_to_another_run_starts_again_when_that_run_ends(self):
+        def lose(io):
+            run_lock.acquire("o/a", "drain a", io.clock, pid=os.getpid())
+            io.live.pop("a").code = 0  # it found the lock held, so it logged no run-end row
+            return True
+
+        def release(io):
+            self.assertEqual(["a"], io.started())
+            run_lock.release("o/a", os.getpid())
+            return True
+
+        repo = self.run_it(FakeDrains(ticks=[lose, release]), repos=self.repos[:1])["repos"][0]
+        self.assertEqual((3, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
+
+    def test_a_backlog_story_a_drain_can_build_goes_to_ready_and_the_rest_stay(self):  # #2040
+        rows = [{"number": 4, "status": "Backlog", "labels": [], "body": ""},
+                {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
+                {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
+                {"number": 7, "status": "Ready", "labels": [], "body": ""},
+                {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]}]
+        for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
+            with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
+                board = cmd_headsdown.Io()
+                board.open_stories = lambda repo, issues=issues: (issues, "")
+                result, printed = quiet(board.promote, {"slug": "o/r", "path": "/repo"})
+                self.assertEqual(moved, result)
+                self.assertEqual([mock.call(n, {"status": "Ready"}) for n in moved], card.call_args_list)
+                self.assertEqual(bool(moved), send.called)
+                self.assertIn(said, printed)
+
+    def test_a_fault_in_the_judging_never_ends_the_run(self):
+        with mock.patch.object(settle_stopped, "settle", side_effect=ValueError("boom")), mock.patch.object(sys, "stderr") as err:
+            self.assertEqual([], cmd_headsdown.Io().settle({"start": time.time(), "repos": []}, {"name": "r", "slug": "o/r", "path": "/repo"}, lambda: True))
+        self.assertIn("boom", "".join(c.args[0] for c in err.write.call_args_list))
+        with mock.patch.object(cmd_repo, "command_clean", side_effect=OSError("disk")), \
+                mock.patch.object(sys, "stderr") as err:
+            cmd_headsdown.Io().clean()
+        self.assertIn("disk", "".join(c.args[0] for c in err.write.call_args_list))
+
+class TestHeadsDownCap(HeadsDownCase):
+    def test_the_cap_ends_the_drains_now_and_starts_nothing_more(self):
+        def spend(io):
+            cost_row(60)
+            cost_row(40, slug="", story="bug-intake-review")  # a reader that names no repo counts
+            return True
+
+        def capped(io):
+            record = cmd_headsdown.read()
+            self.assertEqual((True, cmd_headsdown.CAP_REACHED, None), (record["cap_reached"], record["why"], record["ended"]))
+            self.assertLessEqual(self.end_time(), io.clock)
+            cost_row(5)  # the work in progress finishes, and its cost is counted
+
+        io = FakeDrains({"a": [(1, 1)], "b": [(1, 1)]}, ticks=[spend, capped])
+        record = self.run_it(io, hours=5, cap=100.0)
+        self.assertEqual(["a", "b"], io.started())
+        self.assertEqual((105.0, False, cmd_headsdown.CAP_REACHED), (record["spent"], record["partial"], record["why"]))
+
+    def test_a_run_with_no_cap_says_so_and_keeps_going_past_100_dollars(self):
+        io = FakeDrains({"a": [(1, 1)]}, ticks=[lambda io: cost_row(150)])
+        said = self.start(io, hours=5)[1]
+        self.assertIn("no spending cap", said)
+        quiet(cmd_headsdown.run, io)
+        record = cmd_headsdown.read()
+        self.assertEqual((150.0, False), (record["spent"], record["cap_reached"]))
+        self.assertIn("with no cap.", cmd_status._speed_lines(record, None, {}, 0, 60)[1])
+        self.assertEqual("", drain_story.at_cap({"spend": dict(record), "counted": set()}))
+
+    def test_a_cap_raised_during_a_run_lets_it_go_on_past_the_old_cap(self):
+        def spend(io):
+            cost_row(30)
+            return True
+
+        def raise_cap(io):
+            self.assertEqual(0, quiet(cmd_headsdown.main, ["cap", "100"], io)[0])
+            return True
+
+        def more(io):
+            cost_row(40)  # 70 in all, past the first cap of 50
+            return True
+
+        io = FakeDrains({"a": [(1, 0)]}, ticks=[spend, raise_cap, more])
+        record = self.run_it(io, repos=self.repos[:1], cap=50.0, hours=5)
+        self.assertEqual((70.0, 100.0, False, cmd_headsdown.ALL_DONE),
+                         (record["spent"], record["cap"], record["cap_reached"], record["why"]))
+        text = cmd_status.report_path().read_text()  # the report lists each cap and when it was set
+        self.assertRegex(text, r"The spending cap was \$50\.00 from .+, then \$100\.00 from .+\.")
+
+    def test_a_cap_below_the_spend_or_with_no_run_is_refused_and_names_the_spend(self):
+        self.assertEqual(1, quiet(cmd_headsdown.cap_change, 10.0, FakeDrains())[0])  # no run
+        io = FakeDrains()
+        self.start(io, repos=self.repos[:1], cap=100.0, hours=5)
+        cmd_headsdown.write({**cmd_headsdown.read(), "spent": 60.0})
+        code, out = quiet(cmd_headsdown.cap_change, 50.0, io)
+        self.assertEqual((1, True, 100.0), (code, "$60.00" in out, cmd_headsdown.read()["cap"]))
+        code, out = quiet(cmd_headsdown.cap_change, 60.0, io)  # equal to the spend is refused too
+        self.assertEqual((1, True), (code, "must be higher" in out))
+        cmd_headsdown.write({**cmd_headsdown.read(), "cap_reached": True})
+        self.assertEqual(1, quiet(cmd_headsdown.cap_change, 200.0, io)[0])
+
+    def test_a_cost_written_as_a_drain_ends_stops_its_restart(self):
+        def last_round(io):
+            cost_row(12)
+
+        io = FakeDrains({"a": [(1, 1)]}, ticks=[last_round])
+        record = self.run_it(io, repos=self.repos[:1], cap=10)
+        self.assertEqual((["a"], True), (io.started(), record["cap_reached"]))
+
+    def test_the_total_counts_the_scope_since_the_start_and_outlives_the_log(self):
+        record = {"start": time.time(), "spent": 0.0, "partial": False, "repos": [{"slug": "o/a"}]}
+        counted = set()
+        cost_row(1000, at=record["start"] - 60)
+        cost_row(1000, slug="o/other")
+        cost_row(3)
+        cost_row(2, story="story-1-review")
+        loop = cmd_headsdown.agent_loop
+        with mock.patch.object(loop, "run_log_rows", wraps=loop.run_log_rows) as parsed:
+            cmd_headsdown.read_spend(record, counted)
+            cmd_headsdown.read_spend(record, counted)
+        self.assertEqual(1, parsed.call_count)  # an unchanged log is parsed once
+        self.assertEqual((5.0, False), (record["spent"], record["partial"]))
+        (Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl").unlink()
+        cost_row(None, story="story-2")
+        cmd_headsdown.read_spend(record, counted)
+        self.assertEqual((5.0, True), (record["spent"], record["partial"]))
+
+
+class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain and as each drain ends
+    def test_each_repo_is_groomed_before_any_drain_starts_and_again_when_a_drain_ends(self):
+        io = FakeDrains(plan={"a": [(1, 0)], "b": [(0, 0)]})
+        self.run_it(io)
+        before = [(name, started) for name, started in io.grooms if started == 0]
+        self.assertEqual([("a", 0), ("b", 0)], before, "every repo is groomed before its first drain, and no drain has started")
+        self.assertTrue(any(started > 0 for _, started in io.grooms[len(before):]), "a drain's end asks again, for the growth groom")
+
+
+class TestHeadsDownPhrase(HeadsDownCase):
+    def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
+        for said, hours, cap in (([], None, None), (["--hours", "2"], 2, None),
+                                 (["--cap", "5"], None, 5.0),
+                                 (["--cap", "5", "--hours", "2"], 2, 5.0),
+                                 (["--autonomous"], None, None)):
+            cmd_headsdown.record_path().unlink(missing_ok=True)
+            io_ = FakeDrains()
+            self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
+            record = cmd_headsdown.read()
+            expect = (hours and record["start"] + hours * 3600, cap, "--autonomous" in said)
+            self.assertEqual(expect, (record["until"], record["cap"], record["autonomous"]), said)
+
+    def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
+        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"],
+                     ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
+                     ["follow", self.repos[0]], ["follow", "--after", "x"],
+                     ["follow", "--hours", "1"], ["cap", "0"]):
+            code, out = quiet(cmd_headsdown.main, argv, FakeDrains())
+            self.assertEqual((2, True), (code, "Usage:" in out), argv)
+        self.assertEqual({}, cmd_headsdown.read())
+
+
+class Following(cmd_headsdown.Io):
+    """A fake clock for `follow`: one of `ticks` runs at each sleep, and the run's process lives until `gone`."""
+
+    def __init__(self, *ticks):
+        self.clock, self.ticks, self.gone, self.slept = cmd_headsdown.read()["start"], list(ticks), False, 0
+
+    def now(self):
+        return self.clock
+
+    def alive(self, pid):
+        return not self.gone
+
+    def sleep(self, seconds):
+        self.slept += 1
+        self.ticks.pop(0)(self)
+
+
+class TestFollow(HeadsDownCase):
+    def setUp(self):
+        super().setUp()
+        self.start(FakeDrains())
+
+    def follow(self, io_, after=0):
+        return quiet(cmd_headsdown.follow, after, io_)[1]
+
+    def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
+        def others(io_):
+            cmd_owner.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
+            cmd_owner.add("s1", "Pick a price")
+
+        quiet_so_far = []
+
+        def question(io_):
+            quiet_so_far.append(sys.stdout.getvalue())
+            ask(recommend="Allow it once.", waits="#7, #8")
+
+        io_ = Following(others, question)
+        out = self.follow(io_)
+        self.assertEqual([""], quiet_so_far)
+        for part in ("Question 3: Story #7 waits on your answer", "Recommendation: Allow it once.", "Waits on it: #7, #8 in o/a", "follow --after 3"):
+            self.assertIn(part, out)
+        self.assertNotIn("Pick a price", out)
+        self.assertNotIn("Story #5", out)
+        self.assertIsNone(cmd_headsdown.read()["ended"])
+
+    def test_an_asked_question_wakes_no_one_again_and_the_end_is_said_once_the_process_is_gone(self):
+        first = ask()
+
+        def ended(io_):
+            cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
+            cmd_status.report_path().write_text("report")
+
+        io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
+        out = self.follow(io_, after=first["id"])
+        self.assertEqual(2, io_.slept)
+        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
+
+    def test_a_run_that_died_is_said(self):
+        io_ = Following()
+        io_.gone = True
+        self.assertIn("stopped without ending: its process", self.follow(io_))
+        code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted
+        self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
+
+
+class TestAutonomous(HeadsDownCase):
+    def test_an_autonomous_run_answers_recommended_questions_and_holds_the_rest(self):
+        self.start(FakeDrains(), autonomous=True)
+        io_ = FakeDrains()
+        held = []
+        io_.hold = lambda repo, n, why: held.append((n, why)) or True
+        question = "Story #8 needs your decision: should it still delete a.txt?"
+        scope = cmd_owner.add("headsdown", question,
+                              extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."})
+        owner = ask(recommend="Allow it once.")
+        bare = cmd_owner.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
+                             extra={"key": "groom:o/a#9", "story": 9})
+        bare_owner = cmd_owner.add("headsdown", "Story #10 waits on your answer (release): ship?",
+                                   extra={"key": "settle:o/a#10", "story": 10})
+        fix = cmd_owner.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
+        plain = cmd_owner.add("maintain", "maintain branches: y is stale")
+        cmd_headsdown.answer_own(io_, {**cmd_headsdown.read(), "autonomous": False})
+        ids = [scope["id"], owner["id"], bare["id"], bare_owner["id"], fix["id"], plain["id"]]
+        # off unless the flag is given
+        self.assertEqual(ids, [i["id"] for i in cmd_owner.open_items()])
+        record = cmd_headsdown.read()
+        cmd_headsdown.answer_own(io_, record)
+        open_ids = [i["id"] for i in cmd_owner.open_items()]
+        # owner-only items, and items with no story, stay open
+        self.assertEqual([owner["id"], bare_owner["id"], plain["id"]], open_ids)
+        # the story of a question with no recommendation is held once, and its question closes
+        self.assertEqual([(9, "Story #9 needs your decision: merge 9 into 10?")], held)
+        self.assertEqual([(scope["id"], "Keep it."), (fix["id"], "git config a b")],
+                         [(a["id"], a["answer"]) for a in record["answered"]])
+        boards = {r["slug"]: ([], "") for r in record["repos"]}
+        record["ended"] = record["start"] + 60
+        report = cmd_status.build_report(record, None, boards, [], [])
+        self.assertIn("- Answered itself: " + question + " Recommendation given: Keep it.", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

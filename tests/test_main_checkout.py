@@ -8,23 +8,16 @@ import unittest
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, scratch_repo
+from _support import REPO_ROOT, git
 
 import sys
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
-from lib import main_checkout  # noqa: E402
+from lib import main_checkout, maintain, placement  # noqa: E402
 
 
 class TestMainCheckout(Base):
     def repo(self):
-        origin = self.root / "origin.git"
-        scratch_repo(origin, bare=True, branch="main")
-        work = self.root / "work"
-        scratch_repo(work, branch="main")
-        git(work, "remote", "add", "origin", str(origin))
-        (work / "a.txt").write_text("a\n")
-        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
+        self.origin, work = self.origin_and_work("a.txt", "a\n")
         git(work, "fetch", "-q", "origin")
         return work
 
@@ -33,35 +26,52 @@ class TestMainCheckout(Base):
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
             def why(command):
                 return main_checkout.reason({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(work)})
-            for command in ("sed -i s/a/b/ a.txt", "echo hi > a.txt", "echo hi >> a.txt", "printf x | tee a.txt", "cp /etc/hosts a.txt"):
+            for command in ("sed -i s/a/b/ a.txt", "echo hi > a.txt", "echo hi >> a.txt", "printf x | tee a.txt", "cp /etc/hosts a.txt",
+                            "if true\nthen\n  printf x | tee a.txt\nfi", "{ echo hi; } > a.txt", "function f { touch b.txt; }",
+                            "cat <<EOF | sh\necho hi > a.txt\nEOF", ". /dev/stdin <<EOF\necho hi > a.txt\nEOF", "cat <<EOF\n$(echo hi > a.txt)\nEOF",
+                            "bash <<EOF\necho\ntee a.txt\nEOF",
+                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF",
+                            "echo ok # <<EOF\necho hi > a.txt\nEOF",
+                            "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB"):
                 self.assertIn("git worktree add", why(command), command)
-            for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr"):
+            for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr",
+                            'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF"):
                 self.assertEqual("", why(command), command)
 
     def test_an_edit_or_commit_in_a_fleet_main_checkout_is_refused_and_names_the_fix(self):
         work = self.repo()
-        with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
+        with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]), mock.patch.object(placement, "load_local", return_value={"repoRoot": str(self.root)}):
             edit = {"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}, "cwd": str(work)}
             commit = {"tool_name": "Bash", "tool_input": {"command": "git commit -am x"}, "cwd": str(work)}
             for data in (edit, commit):
                 why = main_checkout.reason(data)
-                self.assertIn("git worktree add", why)
+                self.assertIn(f"git worktree add -b story/N {self.root}/_worktrees.noindex/work-N", why)
                 self.assertIn("olivercode land", why)
             self.assertEqual("", main_checkout.reason({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(work)}))
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[]):
             self.assertEqual("", main_checkout.reason(edit))
 
-    def test_a_git_ignored_file_under_claude_optimization_is_not_refused(self):
-        """#846: the hook handover writes under .claude-optimization/memory/state, which git ignores and which holds no landed work."""
+    def test_reason_loads_its_helpers_with_only_scripts_on_the_path(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from lib import main_checkout; "
+                "data = {'tool_input': {'command': 'git commit -m x'}, 'cwd': sys.argv[2]}; "
+                "main_checkout.reason(data)")
+        argv = [sys.executable, "-c", code, str(REPO_ROOT / "scripts"), str(self.root)]
+        done = subprocess.run(argv, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+
+    def test_a_git_ignored_state_file_is_not_refused(self):
+        """#846: a file under .claude-optimization/memory/state is git ignored and holds no landed work, so it is not refused."""
         work = self.repo()
         (work / ".gitignore").write_text(".claude-optimization/memory/\n")
         git(work, "add", "."); git(work, "commit", "-q", "-m", "ignore")
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
             def refused(name):
                 return main_checkout.reason({"tool_name": "Write", "tool_input": {"file_path": str(work / name)}, "cwd": str(work)})
-            self.assertEqual("", refused(".claude-optimization/memory/state/builder-handover-1.md"))
+            self.assertEqual("", refused(".claude-optimization/memory/state/current_state.md"))
             self.assertIn("git worktree add", refused(".claude-optimization/tracked.md"))
             self.assertIn("git worktree add", refused("a.txt"))
+            with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+                self.assertIn("origin/staging", refused("a.txt"))
 
     def test_a_clean_checkout_reports_no_drift(self):
         self.assertEqual([], main_checkout.drift(self.repo()))
@@ -79,7 +89,9 @@ class TestMainCheckout(Base):
 
     def _origin_moves_on(self, work):
         other = self.root / "other"
-        git(self.root, "clone", "-q", str(self.root / "origin.git"), str(other))
+        git(self.root, "clone", "-q", str(self.origin), str(other))
+        git(other, "config", "user.email", "test@example.invalid")  # a clone has no identity; the CI runner has no global one
+        git(other, "config", "user.name", "Test")
         (other / "b.txt").write_text("b\n")
         git(other, "add", "."); git(other, "commit", "-q", "-m", "fix"); git(other, "push", "-q", "origin", "main")
         git(work, "fetch", "-q", "origin")
@@ -103,6 +115,23 @@ class TestMainCheckout(Base):
         self.assertIn("olivercode update", line)
         self.assertEqual([line], main_checkout.drift(work))
 
+    def test_a_checkout_on_its_engine_branch_is_judged_against_that_branch(self):
+        work = self.repo()
+        git(work, "push", "-q", "origin", "main:staging")
+        git(work, "checkout", "-q", "-B", "staging", "origin/staging")
+        self._origin_moves_on(work)  # main moves on, staging does not
+        with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+            self.assertEqual("", main_checkout.stale_refusal(work))
+            self.assertEqual("", main_checkout.ahead_refusal(work))  # on staging and level with it
+            self.assertEqual([], maintain.check_main_checkout(False, work))  # no drift naming main
+            (work / "a.txt").write_text("b\n")
+            git(work, "commit", "-qam", "local")
+            self.assertIn("origin/staging lacks", main_checkout.ahead_refusal(work))
+            git(work, "reset", "-q", "--hard", "origin/staging")
+            git(work, "checkout", "-q", "-b", "side")
+            line = main_checkout.stale_refusal(work)
+        self.assertEqual("", line)  # side is level with staging, so nothing trails it
+
     def test_a_checkout_off_main_behind_origin_names_the_checkout_command(self):
         work = self.repo()
         self._origin_moves_on(work)
@@ -124,9 +153,6 @@ class TestMainCheckout(Base):
         git(work, "commit", "-qam", "story work")
         self.assertEqual([], main_checkout.drift(work))
         self.assertEqual("", main_checkout.ahead_refusal(work))
-
-    def test_a_checkout_level_with_origin_names_no_ahead_commit(self):
-        self.assertEqual("", main_checkout.ahead_refusal(self.repo()))
 
     def test_a_rebase_folder_is_stale_without_a_git_process_and_mid_rebase_with_one(self):
         work = self.repo()

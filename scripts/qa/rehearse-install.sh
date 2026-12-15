@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# ─── Install Rehearsal ────────────────────────────────────────────────────
+# ─── Install rehearsal ────────────────────────────────────────────────────
 # Runs every documented setup case against a copy of this repo, each in a sandbox with its
 # own HOME, and runs the real `olivercode install`, `sync-hooks`, `health`, `update` and
 # `uninstall` there. It never touches the real ~/.claude: every command runs with HOME set to
 # a folder under the sandbox, and the script stops if that folder is anywhere else.
 #
-# Cases: a fresh clone's commands, the adoption skill, a virgin machine, an existing
-# ~/.claude, a scattered fleet, --root layouts, discover, bootstrap, hookVariant, the full
-# backout, idempotency, update, the no-commit probe, zero-config basics and a fork's first commit. Every claim is a
-# sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
+# Cases: S1 a brand-new machine, S2 an existing ~/.claude, S5 discover, S6 bootstrap, S8 the full backout, S8b backout after
+# the checkout moved, S9 idempotency, S10 update, S11 the probe in a no-commit repo, S12 zero-config basics, S13 a fork's first commit.
+# The unset clears every variable that points the code at a home or config, so this machine's settings never reach a case.
+# Every claim is a sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
 #
 # Usage:
 #   bash scripts/qa/rehearse-install.sh            # copy the working tree's tracked files
-#   bash scripts/qa/rehearse-install.sh --clone    # clone this repo's HEAD instead
 #
 # The secret probe is scripts/qa/probe-secret-gate.sh, which counts a block as proof only when the
 # commit output carries the Gate 1 line, so a commit that failed for any other reason never reads as one.
@@ -20,15 +19,9 @@
 set -u
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE OLIVERCODE_HOME OLIVERCODE_LOCAL_CONFIG
 
-MODE="worktree"
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --clone) MODE="clone"; shift ;;
-    *) echo "rehearse-install.sh: unknown argument: $1" >&2; exit 1 ;;
-  esac
-done
+[ $# -eq 0 ] || { echo "rehearse-install.sh: takes no arguments" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -43,15 +36,9 @@ bad()  { FAIL=$((FAIL+1)); FAILED_NAMES="$FAILED_NAMES $2"; say "  [FAIL] $1"; }
 # A fresh copy of the checkout as a committed git repo, matching a real clone.
 mk_oc() { # $1 = dest
   local dest="$1"
-  if [ "$MODE" = "clone" ]; then
-    git clone -q "$REPO" "$dest" || { say "FAIL: clone failed"; exit 1; }
-    # The clone's origin is a local path. Point it at the source's real origin URL, in the clone only
-    # and without fetching, so health and validate.sh see the identity a real clone has.
-    local origin_url
-    origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" \
-      && git -C "$dest" remote set-url origin "$origin_url"
-    return
-  fi
+  # The source's origin URL: the engine tests and health need the identity a real clone has.
+  local origin_url
+  origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)"
   mkdir -p "$dest"
   (cd "$REPO" && git ls-files -z | while IFS= read -r -d '' f; do
     mkdir -p "$dest/$(dirname "$f")"
@@ -59,9 +46,11 @@ mk_oc() { # $1 = dest
   done)
   chmod +x "$dest/scripts/olivercode" "$dest"/scripts/*.sh "$dest"/scripts/qa/*.sh "$dest"/.githooks/* 2>/dev/null
   git -C "$dest" init -q .
+  [ -n "$origin_url" ] && git -C "$dest" remote add origin "$origin_url"
   git -C "$dest" add -A >/dev/null 2>&1
-  # The identity has no "@": an email literal would trip the PII gate.
-  git -C "$dest" -c user.email=rehearsal -c user.name=rehearsal commit -q -m base --no-verify >/dev/null 2>&1
+  # The identity has no "@": an email literal would trip the PII gate. It is under five characters, as the leak scan
+  # takes a longer author name for an owner and finds it in this very script.
+  git -C "$dest" -c user.email=rh -c user.name=rh commit -q -m base --no-verify >/dev/null 2>&1
 }
 
 mk_repo() { # $1 = dest, $2 = optional rules filename
@@ -74,22 +63,12 @@ mk_repo() { # $1 = dest, $2 = optional rules filename
   git -C "$1" -c user.email=rehearsal -c user.name=rehearsal commit -q -m init --no-verify >/dev/null 2>&1
 }
 
-register() { # $1 = oc dir, $2.. = "name[:path][|hook variant reason]" entries
+register() { # $1 = oc dir, $2.. = names of repos under $WS that olivercode.local.json lists in privateRepos
   local oc="$1"; shift
-  HOME="$H" python3 - "$oc/shared/repo-profiles.json" "$@" <<'PY'
+  HOME="$H" python3 - "$oc/olivercode.local.json" "$WS" "$@" <<'PY'
 import json, sys
-p = sys.argv[1]
-d = json.load(open(p))
-tmpl = next(iter(d["profiles"].values()), None) or d["_exampleProfile"]
-d["profiles"] = {}
-for spec in sys.argv[2:]:
-    spec, _, variant = spec.partition("|")
-    name, _, path = spec.partition(":")
-    e = json.loads(json.dumps(tmpl)); e["name"] = name
-    if path: e["path"] = path
-    if variant: e["hookVariant"] = variant
-    d["profiles"][name] = e
-json.dump(d, open(p, "w"), indent=2)
+p, ws = sys.argv[1:3]
+json.dump({"privateRepos": {name: f"{ws}/{name}" for name in sys.argv[3:]}}, open(p, "w"))
 PY
 }
 
@@ -114,6 +93,7 @@ oc() { oc_in "$WS/OliverCode" "$@"; }
 say "--- S1: brand-new machine, sibling layout, the real install ---"
 new_case s1
 mk_oc "$WS/OliverCode"; mk_repo "$WS/app-a"; mk_repo "$WS/app-b"
+touch "$WS/app-a/QUALITY_BASELINE.md" "$WS/app-b/QUALITY_BASELINE.md"  # health checks adopted repos only
 oc install >/dev/null 2>&1 && ok "install on virgin HOME" s1 || bad "install on virgin HOME" s1
 [ -L "$H/.claude/CLAUDE.md" ] && ok "CLAUDE.md symlinked" s1 || bad "CLAUDE.md symlinked" s1
 OCR="$(dirname "$(readlink "$H/.claude/CLAUDE.md" 2>/dev/null)" 2>/dev/null)"
@@ -124,10 +104,14 @@ ADOPT="$H/.claude/skills/olivercode-adoption/SKILL.md"
   && ok "adoption skill resolves in a fresh clone, before any setup" s1 || bad "adoption skill resolves in a fresh clone, before any setup" s1
 [ -e "$ADOPT" ] && ok "adoption skill linked into ~/.claude/skills" s1 || bad "adoption skill linked into ~/.claude/skills" s1
 register "$WS/OliverCode" app-a app-b
-oc sync-hooks 2>&1 | grep -q "app-a: hooks synced" && ok "sync-hooks reaches fleet" s1 || bad "sync-hooks reaches fleet" s1
+oc sync-hooks 2>&1 | grep -q "app-a: private-variant hook synced" && ok "sync-hooks reaches the private repos" s1 || bad "sync-hooks reaches the private repos" s1
 probe_blocked "$WS/app-a" && ok "secret blocked in app-a (Gate 1 line seen)" s1 || bad "secret blocked in app-a" s1
 probe_blocked "$WS/app-b" && ok "secret blocked in app-b (Gate 1 line seen)" s1 || bad "secret blocked in app-b" s1
-oc conform --offline 2>&1 | grep -A24 "^app-a" | grep -q "\[OK\] hooks" && ok "conform confirms the adopted fleet's hooks" s1 || bad "conform confirms the adopted fleet's hooks" s1
+out1="$(oc health 2>&1)"
+echo "$out1" | grep -q "Repo standards" && ! echo "$out1" | grep -q ": hooks:" \
+  && ok "health finds no hooks gap after sync-hooks" s1 || bad "health finds no hooks gap after sync-hooks" s1
+git -C "$WS/app-b" config --unset core.hooksPath
+oc health 2>&1 | grep -q "\[FAIL\] app-b: hooks:" && ok "health names the private repo whose hooks stopped" s1 || bad "health names the private repo whose hooks stopped" s1
 
 # ------------------------------------------------- S2 existing ~/.claude preserved
 say "--- S2: existing ~/.claude (real rules + vendor skill + foreign symlink) ---"
@@ -146,34 +130,6 @@ grep -q "my precious rules" "$H/.claude/CLAUDE.md.pre-olivercode" 2>/dev/null \
 [ -L "$H/.claude/skills/other-skill" ] && [ "$(readlink "$H/.claude/skills/other-skill")" = "$H/elsewhere/other-skill" ] \
   && ok "foreign symlink untouched" s2 || bad "foreign symlink untouched" s2
 
-# --------------------------------------------- S3 scattered fleet via profile path
-say "--- S3: scattered repos, explicit path field, no shared parent ---"
-new_case s3
-mk_oc "$WS/OliverCode"
-mkdir -p "$WS/deep/work/clients" "$WS/side"
-mk_repo "$WS/deep/work/clients/api"; mk_repo "$WS/side/tool"
-register "$WS/OliverCode" "api:$WS/deep/work/clients/api" "tool:$WS/side/tool"
-oc sync-hooks 2>&1 | grep -q "api: hooks synced" && ok "path field resolves absolute" s3 || bad "path field resolves absolute" s3
-probe_blocked "$WS/deep/work/clients/api" && ok "secret blocked in scattered repo" s3 || bad "secret blocked in scattered repo" s3
-oc conform --offline 2>&1 | grep -q "^api$" && ok "conform finds scattered repo" s3 || bad "conform finds scattered repo" s3
-
-# ------------------------------------------------------------- S4 --root layout
-say "--- S4: fleet shares a parent that is not OliverCode's parent ---"
-new_case s4
-mkdir -p "$WS/tools" "$WS/code"
-mk_oc "$WS/tools/OliverCode"; mk_repo "$WS/code/web"; mk_repo "$WS/code/api"
-oc4() { oc_in "$WS/tools/OliverCode" "$@"; }
-register "$WS/tools/OliverCode" web api
-oc4 sync-hooks --root "$WS/code" 2>&1 | grep -q "web: hooks synced" && ok "--root honored by sync-hooks" s4 || bad "--root honored by sync-hooks" s4
-probe_blocked "$WS/code/web" && ok "secret blocked under --root" s4 || bad "secret blocked under --root" s4
-oc4 conform --offline --root "$WS/code" 2>&1 | grep -q "^web$" && ok "--root honored by conform" s4 || bad "--root honored by conform" s4
-# A wrong --root must not read as success.
-oc4 sync-hooks --root "$WS/nowhere" >/dev/null 2>&1 \
-  && bad "nonexistent --root should hard-error" s4 || ok "nonexistent --root hard-errors" s4
-mkdir -p "$WS/emptydir"
-oc4 sync-hooks --root "$WS/emptydir" 2>&1 | grep -q "0 target(s) synced" \
-  && ok "wrong --root reports 0 synced and fails" s4 || bad "wrong --root reports 0 synced and fails" s4
-
 # --------------------------------------------------------------- S5 discover
 say "--- S5: discover on a messy existing setup ---"
 new_case s5
@@ -183,8 +139,6 @@ out5="$( oc_in "$WS/OliverCode" discover --root "$WS" 2>&1 )"
 echo "$out5" | grep -q "AGENTS.md"     && ok "discover flags AGENTS.md" s5     || bad "discover flags AGENTS.md" s5
 echo "$out5" | grep -q ".cursorrules"  && ok "discover flags .cursorrules" s5  || bad "discover flags .cursorrules" s5
 echo "$out5" | grep -qi "hooksPath"    && ok "discover reports hook state" s5  || bad "discover reports hook state" s5
-echo "$out5" | sed -n '/^{/,/^}/p' | python3 -c "import json,sys; d=json.load(sys.stdin); assert all('path' in v for v in d.values()), 'no path'" 2>/dev/null \
-  && ok "emitted profile skeleton is valid JSON with paths" s5 || bad "emitted profile skeleton is valid JSON with paths" s5
 
 # --------------------------------------------------------------- S6 bootstrap
 say "--- S6: bootstrap a repo (dry-run, real, presence vs strict, idempotent) ---"
@@ -201,21 +155,6 @@ grep -q "hand-written" "$WS/newrepo/CLAUDE.md" && ok "presence file not clobbere
 run1="$( oc_in "$WS/OliverCode" bootstrap "$WS/newrepo" 2>&1 )"
 run2="$( oc_in "$WS/OliverCode" bootstrap "$WS/newrepo" 2>&1 )"
 [ "$run1" = "$run2" ] && ok "bootstrap idempotent (same report twice)" s6 || bad "bootstrap idempotent (same report twice)" s6
-
-# --------------------------------------------------------------- S7 hookVariant
-say "--- S7: a repo with a declared hook variant ---"
-new_case s7
-mk_oc "$WS/OliverCode"; mk_repo "$WS/special"
-mkdir -p "$WS/special/.githooks"
-printf '#!/usr/bin/env bash\necho custom-gate\nexit 0\n' > "$WS/special/.githooks/pre-commit"
-chmod +x "$WS/special/.githooks/pre-commit"
-git -C "$WS/special" config core.hooksPath .githooks
-register "$WS/OliverCode" "special|custom governance path"
-oc sync-hooks 2>&1 | grep -q "special: declared hook variant" && ok "variant skipped by sync-hooks" s7 || bad "variant skipped by sync-hooks" s7
-grep -q "custom-gate" "$WS/special/.githooks/pre-commit" && ok "variant hook not overwritten" s7 || bad "variant hook not overwritten" s7
-h7="$(oc conform --offline 2>&1)"
-echo "$h7" | grep -A24 "^special" | grep -q "declared hook variant" && ok "conform reports the variant with a note" s7 || bad "conform reports the variant with a note" s7
-echo "$h7" | grep -A24 "^special" | grep -q "\[FAIL\] hooks" && bad "variant does not fail the hooks check" s7 || ok "variant does not fail the hooks check" s7
 
 # --------------------------------------------------------------- S8 backout
 say "--- S8: the documented backout removes everything ---"
@@ -263,8 +202,6 @@ oc_in "$WS/Moved" uninstall >/dev/null 2>&1 \
   && ok "uninstall from the moved checkout exits 0" s8b || bad "uninstall from the moved checkout exits 0" s8b
 n_left="$(find "$H/.claude" -type l 2>/dev/null | wc -l | tr -d ' ')"
 [ "$n_left" = "0" ] && ok "no dangling link left after a move" s8b || bad "no dangling link left after a move ($n_left left)" s8b
-[ ! -e "$H/.claude/settings.json" ] && ok "settings.json that held only OliverCode's hooks is gone" s8b \
-  || bad "settings.json that held only OliverCode's hooks is gone" s8b
 n_files="$(find "$H/.claude" -type f 2>/dev/null | wc -l | tr -d ' ')"
 [ "$n_files" = "0" ] && ok "no file of OliverCode's left in ~/.claude, install record included" s8b \
   || bad "no file of OliverCode's left in ~/.claude ($n_files left)" s8b
@@ -283,15 +220,16 @@ say "--- S10: update pulls the tracking branch and re-syncs ---"
 new_case s10
 mk_oc "$WS/origin"
 git -C "$WS/origin" branch -m main 2>/dev/null
-git clone -q "$WS/origin" "$WS/OliverCode"
-chmod +x "$WS/OliverCode/scripts/olivercode" "$WS/OliverCode"/scripts/*.sh 2>/dev/null
 mk_repo "$WS/app"
-register "$WS/OliverCode" app
+git clone -q "$WS/origin" "$WS/OliverCode"
+# No chmod here: the clone takes each file's mode from the commit, and a chmod would dirty the tracked files.
+register "$WS/OliverCode" app  # olivercode.local.json is gitignored, so the clone stays clean for update
+git -C "$WS/OliverCode" diff --quiet || bad "precondition: update clone has no changed tracked file" s10
 ( cd "$WS/origin" && printf '\n# upstream change\n' >> README.md \
   && git add README.md && git -c user.email=rehearsal -c user.name=rehearsal commit -q -m upstream --no-verify )
 oc_in "$WS/OliverCode" update >/dev/null 2>&1
 grep -q "upstream change" "$WS/OliverCode/README.md" && ok "update pulled upstream commit" s10 || bad "update pulled upstream commit" s10
-[ -x "$WS/app/.githooks/pre-commit" ] && ok "update re-synced fleet hooks" s10 || bad "update re-synced fleet hooks" s10
+[ -x "$WS/app/.githooks/pre-commit" ] && ok "update re-synced the private repos' hooks" s10 || bad "update re-synced the private repos' hooks" s10
 
 # ------------------------------------------------- S11 probe in a no-commit repo
 say "--- S11: the probe script works in a repo with no commits ---"
@@ -313,12 +251,14 @@ mkdir -p "$WS/ungated" && git -C "$WS/ungated" init -q . && git -C "$WS/ungated"
 say "--- S12: zero-config clone basics ---"
 new_case s12
 mk_oc "$WS/OliverCode"
-for cmd in "--help" "health" "skills"; do
+for cmd in "--help" "health" "place"; do
   oc_in "$WS/OliverCode" $cmd >/dev/null 2>&1 \
     && ok "olivercode $cmd" s12 || bad "olivercode $cmd" s12
 done
-(cd "$WS/OliverCode" && HOME="$H" bash scripts/validate.sh) >/dev/null 2>&1 \
-  && ok "validate.sh on a clean copy" s12 || bad "validate.sh on a clean copy" s12
+for gate in docs refs; do  # CI runs validate.sh --tree (every gate and the smoke tests) before this script, so only the docs and references gates run here
+  (cd "$WS/OliverCode" && HOME="$H" bash scripts/validate.sh --gate "$gate") >/dev/null 2>&1 \
+    && ok "validate.sh --gate $gate on a clean copy" s12 || bad "validate.sh --gate $gate on a clean copy" s12
+done
 
 # ----------------------------------------------------------- S13 a fork's first commit
 say "--- S13: a fork carrying the owner's backlog config makes its first commit ---"

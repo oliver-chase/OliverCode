@@ -2,7 +2,7 @@
   "_comment": "This checkout's own live backlog config, read by the `backlog` skill. Not a secret -- repo name, project number, and field IDs are all discoverable via `git remote -v` and `gh project view` anyway. Named in this repo's own CLAUDE.md -- never restate an ID anywhere else. A fork must not use this file: the skill refuses a config whose repo is not the checkout's own origin.",
   "repoOwner": "oliver-chase",
   "repoName": "OliverCode",
-  "errorEpic": 722,
+  "errorEpic": 2561,
   "projectOwner": "oliver-chase",
   "projectNumber": 15,
   "projectId": "PVT_kwHOCyeGV84BoY_x",
@@ -41,20 +41,8 @@
         "Epic": "fa49b04e",
         "Story": "1f939005"
       }
-    },
-    "area": {
-      "id": "PVTSSF_lAHOCyeGV84BoY_xzhoOR-Y",
-      "options": {
-        "audit": "1a0353b5",
-        "backlog": "f3fc0a77",
-        "diagnosing-bugs": "469888f6",
-        "olivercode-adoption": "a3f959e2",
-        "plan": "6af407dd",
-        "skill-creation": "e71ffeff",
-        "growth": "6acde981",
-        "fleet-wide": "dcbe21ce"
-      }
     }
   },
-  "closeGateFromIssue": 836
+  "closeGateFromIssue": 1291,
+  "ownerHeld": ["release", "permission", "spending", "deleting", "public change", "account change", "outside write"]
 }

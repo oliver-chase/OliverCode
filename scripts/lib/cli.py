@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 # The oldest Python the code runs on. The tests use unittest's enterContext (3.11), and the
@@ -17,7 +18,7 @@ MIN_PYTHON_TEXT = ".".join(map(str, MIN_PYTHON))
 MIN_GH = (2, 48)
 MIN_GH_TEXT = ".".join(map(str, MIN_GH))
 if sys.platform == "darwin":
-    PYTHON_FIX = f"brew install python@{MIN_PYTHON_TEXT}, then put its bin folder first on PATH (brew --prefix python@{MIN_PYTHON_TEXT})/libexec/bin"
+    PYTHON_FIX = f"brew install python@{MIN_PYTHON_TEXT}, then put its bin folder first on PATH $(brew --prefix python@{MIN_PYTHON_TEXT})/libexec/bin"
     GH_FIX = "brew upgrade gh"
 else:
     PYTHON_FIX = (f"sudo apt install python{MIN_PYTHON_TEXT} (Debian or Ubuntu) or sudo dnf install python{MIN_PYTHON_TEXT} (Fedora), "
@@ -25,25 +26,18 @@ else:
     GH_FIX = "update gh from https://github.com/cli/cli/blob/trunk/docs/install_linux.md"
 
 
-def gh_version(run=subprocess.run) -> tuple[int, int] | None:
-    """The (major, minor) of the installed gh, or None when it is missing or unreadable."""
+def gh_problem(run=subprocess.run) -> str | None:
+    """Why the installed gh is too old, or None when it is new enough, absent or unreadable (a missing gh has its own message)."""
     try:
-        text = run(["gh", "--version"], capture_output=True, text=True, timeout=10).stdout
-        found = re.search(r"gh version (\d+)\.(\d+)", text)
-        return (int(found.group(1)), int(found.group(2))) if found else None
+        found = re.search(r"gh version (\d+)\.(\d+)", run(["gh", "--version"], capture_output=True, text=True, timeout=10).stdout)
     except (OSError, subprocess.SubprocessError):
         return None
-
-
-def gh_problem(run=subprocess.run) -> str | None:
-    """Why the installed gh is too old, or None when it is new enough or absent (a missing gh has its own message)."""
-    found = gh_version(run)
-    if found is None or found >= MIN_GH:
+    if not found or (found := (int(found.group(1)), int(found.group(2)))) >= MIN_GH:
         return None
     return f"gh is {found[0]}.{found[1]} and OliverCode needs {MIN_GH_TEXT} or newer for `--paginate --slurp`: {GH_FIX}"
 
 
-_SEARCH_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/opt/python@3.12/libexec/bin", "/usr/local/bin")
+_SEARCH_DIRS = ("/opt/homebrew/bin", f"/opt/homebrew/opt/python@{MIN_PYTHON_TEXT}/libexec/bin", "/usr/local/bin")
 
 
 def python_version(exe: str) -> tuple[int, int] | None:
@@ -70,49 +64,86 @@ def newer_python() -> str | None:
 
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
-    ("olivercode backlog-setup [DIR] [--apply]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action and program labels and commit-msg hook. Dry run unless --apply"),
-    ("olivercode discover --root DIR [--register]", "Scan for git repos and report what governance they already have. --register adds the new ones to the registry with the validation command each repo names"),
-    ("olivercode install", "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to settings.json (backs up anything it replaces)"),
+    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
+    ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
+    ("olivercode install [--show-allow|--maintainer]",
+     "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to "
+     "settings.json (backs up anything it replaces). --show-allow prints the permission rules it "
+     "adds and changes nothing. --maintainer makes this owner computer a maintainer"),
     ("olivercode uninstall", "Remove the links and settings.json hooks install wrote, restoring what it backed up"),
-    ("olivercode conform [DIR] [--root DIR] [--offline] [--hooks-only]", "Check a repo, or every registered repo, against docs/CONTRACT.md. Prints pass, fail, exception, manual or skip per requirement with the fix command, and exits non-zero on any fail. --offline skips the checks that call GitHub, and --hooks-only checks only that git runs the gates"),
     ("olivercode place", "Check that every repo, worktree and backup on this machine lives under repoRoot (olivercode.local.json). Exits non-zero on any stray and names the fix"),
     ("olivercode commit-check FILE_OR_TEXT", "Run the commit-msg gate on a draft message in this repo and print every finding at once: each blocking one and each voice warning. It exits non-zero on a blocking finding, commits nothing, queues no card and logs no refusal. Run it before git commit"),
-    ("olivercode worktree add N | fix [PATH]", "add creates story N's worktree from origin/main under _worktrees, sets core.hooksPath for that worktree, builds the hooks and links the virtualenv, so its first commit passes. fix does the same for a worktree made with git worktree add. A builder subagent needs no config step"),
-    ("olivercode clean [--apply]", "List the worktrees that are merged and clean and so reclaimable, and the ones kept with the reason. --apply removes the reclaimable ones with git worktree remove"),
+    ("olivercode worktree add N | fix [PATH]", "add creates story N's worktree from the default branch under _worktrees.noindex, sets core.hooksPath for that worktree, builds the hooks and links the virtualenv, so its first commit passes. fix does the same for a worktree made with git worktree add. A builder subagent needs no config step"),
+    ("olivercode clean [--apply]", "Clear closed and merged work with --apply, else list it"),
     ("olivercode policy init [DIR]", "Write the default permission policy (.olivercode/policy.json) into a repo. The policy_guard hook then denies commands and paths outside it and asks first at a push or a mass delete, which the runner leaves for the owner"),
     ("olivercode validated record|check SHA", "Record a passing full validation of the working tree in ~/.olivercode/validated.jsonl, or check that a commit's tree has one under 7 days old. The pre-push hook refuses a push to main without it; OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1 overrides"),
-    ("olivercode queue run -- CMD", "Run CMD holding a validation slot; the pretool guard routes validate, test and pytest commands through it"),
-    ("olivercode queue show", "List the validation runs holding a slot in the per-user queue (OLIVERCODE_VALIDATE_SLOTS, default 2)"),
     ("olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]", "Show whether the shared GitHub rate-limit hold is on and until when. clear lifts the hold early, report shows what each session spent, queue holds a gh command for the reset and replay or --schedule runs the queue"),
-    ("olivercode board groom|sync [FLAGS]", "Everything that reads or repairs a fleet board, with no model call. groom only reports: it lists drifted and missing cards, a blank Priority or Size, stories with no files area, duplicate pairs, imported priorities nobody judged, the intake check and each repeated gate failure, and it changes no issue, label, link, status or field (--config FILE | --all | --force; maintain --fix runs it, the session hook starts it when the last success is over 24 hours old, and health fails after 48). sync moves the card of a closed issue to Status Complete and adds each open issue with no card through batch_project.py, because GitHub has no API for the built-in board workflows (--dry-run reports without writing). sync takes --schedule or --unschedule and runs every thirty minutes through launchd"),
-    ("olivercode run \"TASK\" [--max-turns N] [--model NAME]", "Run Claude Code headless on a task in the current repo, then run the repo's own validation through the queue and send a failure back for another round, up to three rounds. It uses the signed-in claude command, so no API key and no per-token billing are involved"),
-    ("olivercode dispatch N [--from SID] [--dry-run]", "Build story N in one fresh headless session through the same code drain uses: refuse a closed, claimed or over-load case, claim it, build in its worktree, validate and land the commit, comment, close the story and release the claim"),
-    ("olivercode drain REPO [--parallel N] [--foreground]", "Start a detached process, with its log under the OliverCode home, that works a repo's open stories until none remain: REST-list them (epics, claimed and owner-gated skipped), P0 first, start builders up to the machine-wide limit (`maxBuilders`, or exactly N with `--parallel N`) and never two on the same files, drive each through run, validate and `olivercode land`, restart an early-exited builder up to 3 times then comment the blocker on the story. Ends with one summary line and a run-end row in the run log. Closing the chat or terminal does not stop it; `--foreground` keeps it in the current terminal"),
-    ("olivercode watch [REPO]", "Print one line per new stage row of the run log, such as `#169 in repo: validating`, and exit when a run ends or no drain holds the repo's run lock. Reads only the run log, with no model or GitHub call"),
-    ("olivercode decisions record|verify|show|import", "The decision ledger in ~/.olivercode/relays.jsonl: record --decision ID --thread ID [--words TEXT] --option A --option B --choice A [--by NAME] keeps the owner's exact words for one decision, verify ID proves a record is complete, show [ID] prints the records, and import FILE adopts a markdown decisions log as one record per ## heading or top-level bullet, the file left unchanged and a second run adding nothing. Entries older than 90 days, or citing a number that a later entry changed, are flagged for the owner to re-confirm"),
-    ("olivercode fleet-sync [--schedule | --unschedule]", "Bring each fleet repo on its default branch with a clean tree level with origin: pull with rebase, run its own validation when it holds unpushed commits, push, and queue every repo it could not bring level for the owner. No model call. --schedule runs it at 03:30"),
-    ("olivercode init-fleet [--owner LOGIN] [--name REPO] [--dir PATH]", "Scaffold your private fleet repo from core/templates/fleet: copy the template, create the repo through gh REST, confirm it is private with no collaborators and only then push"),
-    ("olivercode owner add|list|done|summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, then prints the Owner · title and pin steps, and done prints the steps that undo them. summary prints what is open and what changed in seven days, with no model call"),
-    ("olivercode gated [--job NAME] CHECK -- COMMAND...", "Run CHECK first with no model call and start COMMAND only when CHECK exits 0. Exit 1 means no work, so the run is logged as skipped and no model starts. Put it in front of any scheduled job that starts a Claude session; health names the line for each job that lacks one, install refuses to load a job without it, and status prints the runs skipped and the model sessions avoided in the last 7 days"),
-    ("olivercode version-cut --story REF [--day YYYY-MM-DD] [--schedule | --unschedule]", "Cut a version in its own worktree: read every commit on main since the previous cut, pick MAJOR, MINOR or PATCH from docs/VERSIONING.md, set VERSION and write that version's CHANGELOG.md section grouped by story. Nothing new on main makes no version. --story names the story the cut files under, and --schedule runs it nightly at 23:50 through launchd"),
+    ("olivercode board fit BODY_FILE --title TITLE --config FILE", "Reads a story body for its fit, with no model call: adds a Related line to a story body for each open story whose Files area overlaps and names each Files area path that is not on the branch stories land on (origin's copy, fetched first; the engineBranch on an OliverCode checkout) and that no Creates line names, and it changes no issue"),
+    ("olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | REPO... "
+     "[--hours H] [--cap DOLLARS] [--goal TEXT] | --stop [--now]",
+     "Start a detached process, with its log under the OliverCode home, that works a "
+     "repo's open stories until none remain: REST-list them (epics, claimed and owner-"
+     "gated skipped), P0 first, start builders one at a time while the computer has room, "
+     "up to the machine-wide limit (`maxBuilders`, or up to N with `--parallel N`), and "
+     "never two on the same files, drive each through run, validate and `olivercode land`,"
+     " restart a builder once after a crash, a timeout or a refusal of its work, and "
+     "comment the reason on a story that stops. Ends with one summary line and a run-end "
+     "row in the run log. Closing the chat or terminal does not stop it; `--foreground` "
+     "keeps it in the current terminal. Once the spend recorded since it started reaches "
+     "100 US dollars at API prices, or what `--cap` names, it starts no new story or "
+     "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
+     " works the named repos, the first named first, until the hours pass (no end time "
+     "unless `--hours` names one), no repo has work left or the spending cap is reached "
+     "(no cap unless `--cap` names one), and `--goal` names what the run is for, and one "
+     "reviewer judges it when the run ends. `--stop` tells the run to stop, so no new "
+     "story starts and it ends after the work in progress, or at once with `--now`. "
+     "While a run is in progress, "
+     "only the run starts a drain for a repo it names"),
+    ("olivercode watch [REPO] [--until-exit]", "Print one line per new stage row of the run log, such as `#169 in repo: validating`, and exit when a run ends or no drain holds the repo's run lock. With --until-exit, which needs REPO, print nothing while the drain runs and one line when it ends, with its landed and stopped counts and why. A session runs that form in the background. Reads only the run log, with no model or GitHub call"),
+    ("olivercode owner add --session SID --step TEXT (--command CMD --error ERROR | --decision | --tab URL --after TEXT [--check TEXT]) | list | done ID|KIND [--answer TEXT] [--always ACTION] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, and done keeps the words --answer gives, and --always ACTION makes that kind of line a standing rule in .olivercode/policy.json; neither changes a session's title or pin. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
+    ("olivercode report [--days N]",
+     "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
+     " for the last N days (7 unset), catching up any day not yet saved. With --days named,"
+     " also print each tracked repo's speed and cost for that window: stories closed on"
+     " GitHub, this machine's active time and cost, rework and chat session spend, the same"
+     " figures `watch` reads"),
     ("olivercode docs-check", "Compare the launcher's command table, the gates table and the skills index against README.md and the docs, and fail on every miss with its fix"),
-    ("olivercode health [--root DIR]", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, remotes and file sizes"),
-    ("olivercode status [--root DIR]", "Print this repo's open story count, the stories landed per day over the last seven days, the tokens per closed story from the run log and the date the count reaches zero at that pace, or that the date is not reachable when opens match or exceed closes. Reads GitHub REST only, with no model call"),
-    ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync fleet hooks, committing them under the story with --story"),
-    ("olivercode sync-hooks [--root DIR] [--commit [--story REF]]", "Converge hooks + core.hooksPath across the fleet and the private repos, and with --commit commit the changed hook files"),
+    ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
+    ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
+    ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),
     ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
-    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over and exits 0 always"),
-    ("olivercode wip save|list|restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
-    ("olivercode land WORKTREE STORY", "Land a story's worktree on main: rebase on origin/main, validate (twice at most), push HEAD:main (4 tries), then fast-forward a clean main checkout and delete the story's worktree, local branch and remote branch. Work that does not land gets a handover file and no pushed branch. The log is ~/.olivercode/land/landN.log and ends RESULT pushed SHA"),
-    ("olivercode guide [NAME]","Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives"),
+    ("olivercode never-ship", "Print each term listed under neverShip in olivercode.local.json, one per line. The owner-identifiers gate refuses a file that holds one"),
+    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
+    ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
+    ("olivercode land WORKTREE STORY [--session SESSION_ID]",
+     "Land a story's worktree on main: rebase on the default branch, validate (twice at most),"
+     " push HEAD to the default branch (4 tries, then a paused retry for up to 10 minutes "
+     "while main keeps moving), then fast-forward a clean main checkout and delete the story's"
+     " worktree, local branch and remote branch. Work that does not land stays in its worktree"
+     " with no pushed branch. The log is ~/.olivercode/land/land-REPO-N.log and ends RESULT "
+     "pushed SHA, or a refusal word such as dirty-worktree or no-validate"),
+    ("olivercode promote [--rollback]", "Move the owner's staging branch to main: with no drain running, no open P0 story, every changed file read by the audit, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, and tag main's old head archive/main-DATE and fast-forward main to it so every story keeps its commit, then label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were. --rollback undoes the last release: it validates the previous release's content (the nearest archive/main-DATE tag) and pushes it to main as a new commit, so no history is rewritten"),
+    ("olivercode guide [NAME | tour | skills | design]", "Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives. tour lists every feature and setting, skills the phrases that load each skill and design how to link your design file"),
 ]
+
+
+def first_sentence(desc: str) -> str:
+    """The description up to its first full stop. `olivercode guide NAME` prints the rest."""
+    match = re.match(r"(.*?\.)(?=\s|$)", desc)
+    return match.group(1) if match else desc
 
 
 def print_usage() -> None:
     print("OliverCode Terminal Launcher\n")
     print("Commands:")
-    for cmd, desc in COMMANDS:
-        print(f"  {cmd:<32} {desc}")
+    for cmd, desc in COMMANDS:  # one short line each; `olivercode guide NAME` has the rest
+        summary = first_sentence(desc)
+        if len(summary) > 64:
+            summary = summary[:63].rsplit(" ", 1)[0] + "…"
+        if len(cmd) > 32:
+            lines = textwrap.wrap(cmd, 98, initial_indent="  ", subsequent_indent="      ")
+            print("\n".join(lines))
+        print(f"  {'' if len(cmd) > 32 else cmd:<32} {summary}")
     print("\nNew here? Run: olivercode guide")
 
 
@@ -136,6 +167,16 @@ def take_flag(argv: list[str], flag: str) -> tuple[bool, list[str]]:
     return flag in argv, [a for a in argv if a != flag]
 
 
+def take_value(argv: list[str], flag: str) -> tuple[str | None, list[str]]:
+    """Pull `flag VALUE` out of argv. Returns (the value, or None when there is none, the remaining args); a caller tells a missing value from an absent flag by whether the flag is in argv."""
+    if flag not in argv:
+        return None, argv
+    at = argv.index(flag)
+    if at + 1 >= len(argv):
+        return None, argv[:at]
+    return argv[at + 1], argv[:at] + argv[at + 2:]
+
+
 def require_dir(path: Path) -> bool:
     """True when `path` is a directory; otherwise prints the launcher's one error line and returns False."""
     if path.is_dir():
@@ -156,8 +197,7 @@ def reject_extra(cmd: str, rest: list[str]) -> None:
     """Unknown arguments must fail loudly.
 
     Rejecting them beats ignoring them: `sync-hooks --root /somewhere` would otherwise
-    sync the DEFAULT fleet and print "6 targets synced", giving a fork with a different
-    layout a success message for work done on the wrong repos. The error is one line with
+    sync the default repos and print a success message for work done on the wrong ones. The error is one line with
     the command's usage and the guide command, so a typo costs a line, not the whole table.
     """
     if rest:
@@ -166,29 +206,21 @@ def reject_extra(cmd: str, rest: list[str]) -> None:
         sys.exit(1)
 
 
-def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
-    """(values by flag, repeated --option list, positionals, plain flags seen), or None for an unknown or valueless flag."""
+def flags(argv: list[str], valued: set[str]):
+    """(values by flag, positionals), or None for an unknown or valueless flag."""
     vals: dict[str, str] = {}
-    options: list[str] = []
     pos: list[str] = []
-    seen: set[str] = set()
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in valued:
             if i + 1 >= len(argv):
                 return None
-            if a == "--option":
-                options.append(argv[i + 1])
-            else:
-                vals[a] = argv[i + 1]
+            vals[a] = argv[i + 1]
             i += 2
-        elif a in plain:
-            seen.add(a)
-            i += 1
         elif a.startswith("--"):
             return None
         else:
             pos.append(a)
             i += 1
-    return vals, options, pos, seen
+    return vals, pos

@@ -12,7 +12,6 @@ Tests: python3 -m unittest test_fleet_check   (from this scripts/ folder)
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -22,9 +21,10 @@ import time
 from pathlib import Path
 
 import load_guard
-from _fleet import FLEET_ROOT, archived_state, load_local, read, tracked, validation_command
+from _fleet import BACKLOG_SKILL, load_local, read, tracked, validation_command
 
-BASELINE_SCRIPT = FLEET_ROOT / "backlog" / "scripts" / "check_kanban_baseline.py"
+BASELINE_SCRIPT = BACKLOG_SKILL / "scripts" / "check_kanban_baseline.py"
+sys.path.append(str(BASELINE_SCRIPT.parent))  # the backlog checkers import each other by name, and the folder may be absent
 
 CONTRAST = re.compile(
     r"\b(?:not\b[^.\n]{1,60}?,?\s*\bbut\b|rather than\b|instead of\b|less\b[^.\n]{1,40}?,\s*more\b|it is not about\b)"
@@ -35,21 +35,13 @@ SMALL = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "
 CURLY = "‘’“”"
 
 
-def queued(command):
-    """The command behind the machine's validation queue helper (the same neutral `validate-queue` shim every repo's validate.sh
-    uses), so a timing run waits for a slot like any validation. Inside a held slot, or with no helper, the command runs as given."""
-    shim = Path.home() / ".local" / "bin" / "validate-queue"
-    inside = any(os.environ.get(v, "").endswith(".json") for v in ("OLIVERCODE_VALIDATE_SLOT", "VALIDATE_QUEUE_SLOT"))
-    return command if inside or not shim.is_file() else f"{shim} run {command}"
-
-
 def run_validation(repo):
     """(seconds, passed, last line of output) for the repo's own validation, run once while the machine has room,
     or None when load_guard says to wait."""
     if load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0] == 0:
         return None
     start = time.monotonic()
-    done = subprocess.run(queued(validation_command(repo)), cwd=repo, shell=True, capture_output=True, text=True)
+    done = subprocess.run(validation_command(repo) or "false", cwd=repo, shell=True, capture_output=True, text=True)
     last = ((done.stdout + done.stderr).strip().splitlines() or [""])[-1][:120]
     return round(time.monotonic() - start, 1), done.returncode == 0, last
 
@@ -66,17 +58,19 @@ def names_the_repo(text, repo, stripped):
     return stripped.startswith("# ") and squash(text) == squash(Path(repo).resolve().name)
 
 
-def voice_configured():
-    """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md (#719)."""
-    if os.environ.get("OLIVERCODE_VOICE_FILE"):
-        return Path(os.environ["OLIVERCODE_VOICE_FILE"]).expanduser().is_file()
-    if load_local().get("voiceFile"):
+def voice_configured(repo):
+    """True when the repo ships docs/VOICE.md, or the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
+    if (Path(repo) / "docs" / "VOICE.md").is_file():
         return True
+    for named in (os.environ.get("OLIVERCODE_VOICE_FILE"), load_local().get("voiceFile")):
+        if named and Path(named).expanduser().is_file():
+            return True
     return (Path.home() / ".claude" / "VOICE.md").is_file()
 
 
 def voice_findings(repo, files):
-    """(file, line, kind) for each violation in a tracked markdown file, skipping fenced code."""
+    """(file, line, kind) for each violation in a tracked markdown file, skipping fenced code.
+    Python files are not scanned: their comments and test names are not text a person reads."""
     found = []
     for rel in files:
         if not rel.endswith(".md"):
@@ -114,20 +108,12 @@ def board_drift(repo, fields_file):
     if not Path(BASELINE_SCRIPT).is_file():
         return name, None, "the backlog skill is not installed beside this one"
     try:
-        spec = importlib.util.spec_from_file_location("check_kanban_baseline", BASELINE_SCRIPT)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        import check_kanban_baseline as mod
         if config:
-            check = importlib.util.spec_from_file_location("check_board_hygiene", Path(BASELINE_SCRIPT).with_name("check_board_hygiene.py"))
-            hygiene = importlib.util.module_from_spec(check)
-            sys.path.insert(0, str(Path(BASELINE_SCRIPT).parent))
-            check.loader.exec_module(hygiene)
-            hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board (#687)
+            import check_board_hygiene as hygiene
+            hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board
         fields = json.loads(Path(fields_file).read_text(encoding="utf-8")) if fields_file else mod.read_fields_from_gh(config)
-    except (SystemExit, OSError, ValueError) as exc:
-        return name, None, str(exc)
-    try:
-        return name, mod.check_baseline(fields, mod.load_baseline(), config), ""
+        return name, mod.check_baseline(fields, mod.load_baseline()), ""
     except (SystemExit, OSError, ValueError) as exc:
         return name, None, str(exc)
 
@@ -139,7 +125,17 @@ def main(argv=None):
     parser.add_argument("--fields-file", help="saved board field list, in place of a gh call")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
-    state = archived_state(repo)
+    # "archived" when GitHub says the repo is. It runs OliverCode's scripts/lib/repo_state.py when this skill sits in a
+    # checkout of it; a copy elsewhere has no lookup and skips nothing.
+    script = Path(__file__).resolve().parents[3] / "scripts" / "lib" / "repo_state.py"
+    state = None
+    if script.is_file():
+        try:
+            done = subprocess.run([sys.executable, str(script), str(repo)], capture_output=True, text=True, timeout=60)
+            last = done.stdout.strip().splitlines()[-1:] or [""]
+            state = last[0] if done.returncode == 0 and last[0] == "archived" else None
+        except (OSError, subprocess.SubprocessError):
+            state = None
     if state:
         print(f"skip {repo.name}: {state} on GitHub")
         return 0
@@ -157,12 +153,18 @@ def main(argv=None):
             problems += 0 if passed else 1
 
     print("== Voice")
-    findings = voice_findings(repo, files) if voice_configured() else []
+    configured = voice_configured(repo)
+    findings = voice_findings(repo, files) if configured else []
     kinds = {}
     for rel, n, kind in findings:
         print(f"{rel}:{n}: {kind}")
         kinds[kind] = kinds.get(kind, 0) + 1
-    print("voice: " + ("skipped, no voice file is configured" if not voice_configured() else ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())) if kinds else "no violations found"))
+    if not configured:
+        print("voice: skipped, no voice file is configured")
+    elif kinds:
+        print("voice: " + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
+    else:
+        print("voice: no violations found")
     problems += len(findings)
 
     print("== Board")

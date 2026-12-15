@@ -20,10 +20,9 @@ def title_words(title):
     return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words if len(w) > 2 and w not in STOPWORDS}
 
 
-def overlapping_titles(items, open_statuses, min_shared=3, ratio=0.6, jaccard=0.7):
-    """Pairs of open stories whose titles share most of the shorter title's content words and at least
-    70% of all their words, so one template with two different subjects is no pair. An epic
-    shares words with its own stories by design, so epics are left out."""
+def overlapping_titles(items, open_statuses, min_shared=3, jaccard=0.7):
+    """Pairs of open stories whose titles share at least 70% of all their words, so one template with two
+    different subjects is no pair. An epic shares words with its own stories by design, so epics are left out."""
     open_items = [(i["content"]["number"], title_words(i["content"].get("title", "")))
                   for i in items if i.get("status") in open_statuses and i.get("content", {}).get("number")
                   and field(i, "work type") != "Epic"]
@@ -32,7 +31,7 @@ def overlapping_titles(items, open_statuses, min_shared=3, ratio=0.6, jaccard=0.
         for b in range(a + 1, len(open_items)):
             (na, wa), (nb, wb) = open_items[a], open_items[b]
             shared = wa & wb
-            if len(shared) >= min_shared and len(shared) / min(len(wa), len(wb)) >= ratio and len(shared) / len(wa | wb) >= jaccard:
+            if len(shared) >= min_shared and len(shared) / len(wa | wb) >= jaccard:
                 problems.append(f"#{na} and #{nb} share {', '.join(sorted(shared))}: "
                                 "possible duplicate or superseded pair, close one or link them")
     return problems

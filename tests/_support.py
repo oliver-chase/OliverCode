@@ -1,33 +1,29 @@
 """Helpers the tests share: loading a script as a module and building scratch git repos.
 
-Importing this module sets GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and OLIVERCODE_LOCAL_CONFIG=/dev/null and a temporary HOME for the whole
-test process. A machine's global git config (a signing key, a commit template, a `core.hooksPath`,
+Importing this module sets GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1, a temporary HOME, an empty
+repo root and the New York zone for the whole test process (its local config names that root, so no test walks real folders). A machine's global git config (a signing key, a commit template, a `core.hooksPath`,
 a different default branch) would otherwise change what a scratch repo does, and a test could pass
 or fail because of the machine and not the code.
 """
 
 import atexit
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ISOLATION = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-# olivercode.local.json lists this machine's real repos, and a command that reaches them
-# (sync-hooks, health) would write there. Pointing the config at /dev/null keeps every test on scratch paths.
-os.environ["OLIVERCODE_LOCAL_CONFIG"] = os.devnull
-
-os.environ.update(ISOLATION)
-# repo_state asks GitHub whether a repo is archived; no test reaches the network, so a test that wants an answer injects one.
-os.environ["OLIVERCODE_ARCHIVED"] = "off"
-# The session hook starts a background groom when the last one is old; no test starts one.
-os.environ["OLIVERCODE_NO_BACKGROUND"] = "1"
-os.environ["OLIVERCODE_NO_STARTUP_CHECK"] = "1"  # manager check skips the start-up checklist (#726); its own tests unset this
 
 # The suite runs with a throwaway HOME, so no test can back up, relink or rewrite the owner's
 # real ~/.claude. A test that needs a home of its own still sets one.
@@ -35,6 +31,26 @@ REAL_HOME = os.environ.get("HOME")
 TEST_HOME = tempfile.mkdtemp(prefix="olivercode-test-home-")
 atexit.register(shutil.rmtree, TEST_HOME, ignore_errors=True)
 os.environ["HOME"] = TEST_HOME
+# uninstall moves the OliverCode home to the Trash, so no test may reach the owner's real one.
+os.environ["OLIVERCODE_HOME"] = os.path.join(TEST_HOME, ".olivercode")
+# The default timeZone is this computer's zone, so the suite pins New York, as its expected times assume (#1904).
+os.environ["TZ"] = "America/New_York"
+time.tzset()
+
+# olivercode.local.json lists this machine's real repos, and a command that reaches them
+# (sync-hooks, health) would write there. The config names an empty repo root instead, so placement.config()
+# and placement.checkouts() read a folder the harness made, whatever folder the checkout sits in (#1435).
+TEST_REPO_ROOT = Path(TEST_HOME) / "repos"
+TEST_REPO_ROOT.mkdir()
+TEST_LOCAL_CONFIG = Path(TEST_HOME) / "olivercode.local.json"
+TEST_LOCAL_CONFIG.write_text(json.dumps({"repoRoot": str(TEST_REPO_ROOT), "watchRoots": [str(TEST_REPO_ROOT)]}))
+os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(TEST_LOCAL_CONFIG)
+
+os.environ.update(ISOLATION)
+# repo_state asks GitHub whether a repo is archived; no test reaches the network, so a test that wants an answer injects one.
+os.environ["OLIVERCODE_ARCHIVED"] = "off"
+os.environ["OLIVERCODE_NO_BACKGROUND"] = "1"
+os.environ["OLIVERCODE_NO_STARTUP_CHECK"] = "1"  # manager check skips the start-up checklist (#726); its own tests unset this
 
 # No test reaches the real gh, claude or osascript (#1271). A guard directory comes first on PATH, and each guard
 # names the call on stderr and exits 97. A test that needs one puts its own fake ahead of this directory.
@@ -46,6 +62,23 @@ for _tool in ("gh", "claude", "osascript"):
     _guard.write_text(f'#!/bin/sh\necho "test guard: unexpected call to {_tool} $*; supply a fake or patch it" >&2\nexit {GUARD_STATUS}\n')
     _guard.chmod(0o755)
 os.environ["PATH"] = GUARD_DIR + os.pathsep + os.environ.get("PATH", "")
+
+# A sandbox that refuses `ps` fails no test: every reader of the process table goes through process_table._ps, and here a refused
+# `ps` reads as an empty table. A test that wants rows patches _ps itself, and where `ps` runs the real table is read.
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import process_table  # noqa: E402
+
+_real_ps = process_table._ps
+
+
+def _ps_or_nothing(*args):
+    try:
+        return _real_ps(*args)
+    except PermissionError:
+        return ""
+
+
+process_table._ps = _ps_or_nothing
 
 # The built hooks are untracked (HOOK-OUTPUTS-1), and many tests copy or run them, so a fresh clone
 # builds them before any test reads one. The build rewrites only a hook that changed.
@@ -59,10 +92,28 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def started(test, patch):
+    """Start PATCH now and stop it when TEST ends; returns what starting it returns."""
+    value = patch.start()
+    test.addCleanup(patch.stop)
+    return value
+
+
+def access(args, push=True):
+    """The reply to the read of the account's push access (log_action.write_refusal, #1744), or None for any other `gh api` call."""
+    if len(args) == 1 and args[0].startswith("repos/") and args[0].count("/") == 2:
+        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
+    return None
+
+
+def recorded_writes(home):
+    """The stamps of the GitHub writes recorded in the OliverCode `home` (gh-writes.json), or [] when none were."""
+    path = Path(home) / "gh-writes.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
 def quiet(fn, *args, **kwargs):
     """Run fn with stdout captured; return (result, printed text)."""
-    import contextlib
-    import io
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         result = fn(*args, **kwargs)
@@ -90,6 +141,12 @@ def git(repo, *args, check=True):
                           capture_output=True, text=True)
 
 
+def commit_paths(repo, message, *paths):
+    """Stage PATHS, every file when none is given, and commit them."""
+    git(repo, "add", *(paths or ["-A"]))
+    git(repo, "commit", "-q", "--no-verify", "-m", message)
+
+
 def scratch_repo(path, *, bare=False, branch=None, identity=True):
     """Make a git repo at `path` that no machine setting can change, and return the path.
 
@@ -112,6 +169,49 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True):
     return path
 
 
+class RepoCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = temp_dir(self, "olivercode-claudehooks-", resolve=True)
+        self.repo = scratch_repo(self.tmp / "repo")
+
+    def gates(self, point_git_at_them: bool):
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+        (self.repo / ".githooks" / "pre-commit").chmod(0o755)
+        if point_git_at_them:
+            git(self.repo, "config", "core.hooksPath", ".githooks")
+
+
+def refusing_git(verb, code, stderr):
+    """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))  # lib.* is importable only once scripts/ is on the path, as in run_install
+    from lib import gitfiles
+    real = gitfiles.run
+
+    def run(repo, *args, **kwargs):
+        if args[:1] == (verb,):
+            return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
+        return real(repo, *args, **kwargs)
+
+    return mock.patch.object(gitfiles, "run", run)
+
+
+def tree_bytes(repo, git=False):
+    """Every file in the checkout at REPO with its bytes; the files under .git too when GIT is set."""
+    return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*")
+            if p.is_file() and (git or ".git" not in p.relative_to(repo).parts)}
+
+
+def ship_earlier_runner(oc, current, text):
+    """Give the fake OliverCode a history holding TEXT as an earlier runner and CURRENT as its copy (#1645)."""
+    path = oc / "scripts" / "lib" / "smoke_runner.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    git(oc, "add", "-A"); git(oc, "commit", "-q", "--allow-empty", "-m", "Ship an earlier runner")
+    shutil.copy(current, path)
+    git(oc, "add", "-A"); git(oc, "commit", "-q", "--allow-empty", "-m", "Ship the runner")
+
+
 def load_script(relative, name=None):
     """Load a script under the repo root as a module, whether or not it ends in .py.
 
@@ -131,6 +231,59 @@ def load_script(relative, name=None):
 
 def run_hook(script, payload, env=None, raw=False):
     """Run a hook script with `payload` (a dict, or text when raw) on stdin and return the CompletedProcess."""
-    import json
     return subprocess.run([sys.executable, str(script)], input=payload if raw else json.dumps(payload),
                           capture_output=True, text=True, env=env if env is not None else os.environ.copy())
+
+
+def run_install(claude, owner=False, **extra_patches):
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board and inherit steps patched out and no input to read.
+
+    Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import claude_settings, cmd_install
+    patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
+               "_inherit_memory": None, **extra_patches}
+    with contextlib.ExitStack() as stack:
+        for name, value in patches.items():
+            target = claude_settings if name == "keeps_memory" else cmd_install
+            if value is None:
+                stack.enter_context(mock.patch.object(target, name))
+            elif isinstance(value, mock.Mock):
+                stack.enter_context(mock.patch.object(target, name, value))
+            else:
+                stack.enter_context(mock.patch.object(target, name, return_value=value))
+        stack.enter_context(mock.patch("builtins.input", side_effect=AssertionError("install read input")))
+        stack.enter_context(mock.patch("sys.stdin", io.StringIO("")))
+        return quiet(cmd_install.command_install, REPO_ROOT)
+
+
+def run_uninstall(claude, trash):
+    """Run `olivercode uninstall` on REPO_ROOT into CLAUDE, the trash at TRASH, with the launcher, jobs and hooks steps patched out. Returns (code, printed text)."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import cmd_install
+    with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), mock.patch.object(cmd_install, "_trash_dir", return_value=trash), \
+            mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), mock.patch.object(cmd_install, "_launcher"), \
+            mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
+        return quiet(cmd_install.command_uninstall, REPO_ROOT)
+
+
+def gh_auth_answer(code, scopes="'project', 'repo'"):
+    """The `gh auth status` result: signed in with SCOPES when CODE is 0, signed out otherwise."""
+    stdout = f"account github (keyring)\nToken scopes: {scopes}\n" if code == 0 else ""
+    stderr = "not logged in" if code != 0 else ""
+    return subprocess.CompletedProcess(["gh", "auth", "status"], code, stdout, stderr)
+
+
+def clean_compact_env():
+    """The environment without the variables that set or turn off Claude Code's auto-compaction."""
+    return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
+
+
+class HomeCase(unittest.TestCase):
+    """A test with its own OLIVERCODE_HOME and no headless flag."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patcher.start()
+        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch when the test ends
+        self.addCleanup(patcher.stop)

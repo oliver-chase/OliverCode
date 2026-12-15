@@ -49,4 +49,4 @@ A candidate that fails the gate is a hardening note. A missing header, an absent
 
 ## 5. Report
 
-Use the standard report headings. The findings table carries the principal, boundary, `file:line`, the observed effect and the smallest fix. Run each reproduction in a scratch copy and never against production or a real credential. File each finding by the standard procedure.
+Use the standard report headings, except the map and history and target design sections, which the whole-target route alone needs. The findings table carries the principal, boundary, `file:line`, the observed effect and the smallest fix. Pipe the report to `python3 $OC/skills/audit/scripts/check_report.py - --route security`, fix each line it prints, and run it again. Run each reproduction in a scratch copy and never against production or a real credential. File each finding by the standard procedure.

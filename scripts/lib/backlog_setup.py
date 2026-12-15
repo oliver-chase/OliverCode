@@ -1,7 +1,6 @@
 """One repeatable setup and repair for a repo's GitHub Project board.
 
-`olivercode backlog-setup [DIR] [--apply]` calls `run_setup`, and `olivercode conform` calls
-`boards_health`. The baseline itself lives once in `shared/kanban-baseline.json`, and the
+`olivercode backlog-setup [DIR] [--apply]` calls `run_setup`. The baseline itself lives once in `shared/kanban-baseline.json`, and the
 comparison lives once in `skills/backlog/scripts/check_kanban_baseline.py`, which this module imports.
 
 Every GitHub call goes through the injectable `Api` in `lib/board_api.py`, so the unit tests run with a fake runner and no network.
@@ -20,51 +19,50 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.local_config import OC_ROOT  # noqa: E402
+from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, repo_gates  # noqa: E402
+from lib import board_api, repo_gates, repo_state  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
-    gh_field_list, plan_board, read_board, read_fields, restore_values, snapshot_board,
+    gh_field_list, plan_board, read_board, restore_values, snapshot_board,
     update_field)
 
-FIX = "olivercode backlog-setup {path} --apply"
-WORKFLOWS = (("Item closed", "set Status to Complete"), ("Auto-add to project", "set the filter to is:issue is:open"))
-WORKFLOW_URL = "https://github.com/users/{owner}/projects/{number}/workflows"
+
+def workflow_steps(project_url: str) -> list[str]:
+    """The two built-in board workflows, which are optional and cover issues opened or closed elsewhere."""
+    return [f"Filing a story adds its card, and closing it sets Status to Complete. Two built-in board workflows are optional: "
+            f"they cover issues opened or closed elsewhere, as does a board sweep once you approve its fixes. "
+            f"To turn them on, open {project_url}/workflows, pick each workflow in the left list, set the value and save:",
+            "  - Item closed: set Status to Complete",
+            "  - Auto-add to project: choose this repo and set the filter to is:issue is:open"]
 
 
-def workflow_steps(owner: str, number: int) -> list[str]:
-    """The two workflow toggles GitHub offers no API for, with the board's page and the clicks."""
-    return [f"Two board workflows need you, because GitHub has no API for them. Open {WORKFLOW_URL.format(owner=owner, number=number)}, "
-            "pick each workflow in the left list, set the value, save, then reload to check it is on:",
-            "  - Item closed: turn it on and " + WORKFLOWS[0][1],
-            "  - Auto-add to project: choose this repo, " + WORKFLOWS[1][1] + ", then turn it on"]
+def uncommitted_lines(target: Path, paths: list[Path]) -> list[str]:
+    """One line naming each written file that git does not yet have committed, or [] when all are committed."""
+    names = [str(p.relative_to(target)) if p.is_relative_to(target) else str(p) for p in paths if p.exists()]
+    if not names:
+        return []
+    done = subprocess.run(["git", "-C", str(target), "status", "--porcelain", "--untracked-files=all", "--", *names],
+                          capture_output=True, text=True)
+    left = [ln[3:].strip() for ln in done.stdout.splitlines() if ln.strip()]
+    if not left:
+        return []
+    return ["These files were written and are not committed yet. Commit them so the board setup travels with the repo:"] + \
+           [f"  - {n}" for n in left]
 
 
-def workflow_problems(target: Path, api: Api) -> list[str]:
-    """Names each readable workflow that is off on the repo's board. An unreadable board or workflow list reports nothing."""
-    slug = origin_owner_name(target)
-    try:
-        config = load_config(config_path(target))
-    except SetupError:
-        return []
-    if slug is None or config is None:
-        return []
-    state = board_api.read_workflows(api, config["projectId"])
-    if not state:
-        return []
-    by_lower = {k.lower(): v for k, v in state.items()}
-    off = [name for name, _ in WORKFLOWS if by_lower.get(name.lower()) is False]
-    if not off:
-        return []
-    try:
-        number = read_fields(api, config["projectId"])["number"]
-    except SetupError:
-        return []
-    return [f"the board {slug[0]}/{slug[1]} has the workflow '{name}' off. Turn it on at "
-            f"{WORKFLOW_URL.format(owner=slug[0], number=number)}" for name in off]
+def unsized_line(board: dict) -> str:
+    """A next step when open issues sit on the board with no Size, or "" when every card has one."""
+    size = next((f for f in board["fields"] if f["name"].lower() == "size"), None)
+    if not size:
+        return ""
+    n = sum(1 for i in board["items"] if i.get("state") == "OPEN" and size["id"] not in i["values"])
+    if not n:
+        return ""
+    return (f"{n} issue{' has' if n == 1 else 's have'} no Size yet. An issue is built only in Ready with a Size, "
+            "so set a Size on each one and move it to Ready when it is wanted.")
 
 
 def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
@@ -78,11 +76,8 @@ def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
 
 
 def origin_owner_name(target: Path) -> tuple[str, str] | None:
-    p = subprocess.run(["git", "-C", str(target), "remote", "get-url", "origin"], capture_output=True, text=True)
-    if p.returncode != 0:
-        return None
-    m = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?/?$", p.stdout.strip())
-    return (m.group(1), m.group(2)) if m else None
+    found = repo_state.origin(target, timeout=30, any_host=True)
+    return tuple(found.split("/")) if found else None
 
 
 def config_path(target: Path) -> Path:
@@ -110,8 +105,8 @@ def load_config(path: Path) -> dict | None:
         raise SetupError(f"{path.name} cannot be read as JSON. Fix the file or delete it, then run backlog-setup again.")
     if not isinstance(config, dict) or not (config.get("repoOwner") and config.get("repoName")):
         raise SetupError(f"{path.name} names no repoOwner and repoName. Copy shared/backlog-config.example.json over it.")
-    text = json.dumps(config)
-    if "your-github-org-or-user" in text or '"PVT_..."' in text or '"..."' in text or not config.get("projectId"):
+    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_dispatch
+    if check_board_hygiene.placeholder_values(config) or not config.get("projectId"):
         return None
     return config
 
@@ -129,24 +124,6 @@ def config_from_board(board: dict, owner: str, repo: str, existing: dict | None)
     return config
 
 
-def config_problems(config: dict, board: dict) -> list[str]:
-    """Differences between a config's IDs and the live board. Empty means every ID is real."""
-    problems = []
-    if config.get("projectId") != board["id"]:
-        problems.append("projectId differs from the board")
-    for key, entry in config.get("fields", {}).items():
-        live = next((f for f in board["fields"] if f["id"] == entry.get("id")), None)
-        if live is None:
-            problems.append(f"{key}: field id {entry.get('id')} is not on the board")
-            continue
-        ids = {o["name"]: o["id"] for o in live["options"]}
-        for name, oid in (entry.get("options") or {}).items():
-            if ids.get(name) != oid:
-                problems.append(f"{key}: option {name} id does not match the board")
-        problems += [f"{key}: board option {n} is missing from the config" for n in ids if n not in (entry.get("options") or {})]
-    return problems
-
-
 def write_config(path: Path, config: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -159,9 +136,9 @@ def hooks_dir_for(target: Path) -> tuple[Path, bool]:
     return (path if path.is_absolute() else target / path), not configured
 
 
-def commit_msg_problem(target: Path, oc_root: Path) -> str:
+def commit_msg_problem(target: Path, templates: Path) -> str:
     """Why the repo's commit-msg hook would not run or differs from the template, or "" when it is right."""
-    template = repo_gates.hook_templates(oc_root) / "commit-msg"
+    template = templates / "commit-msg"
     hooks, _ = hooks_dir_for(target)
     hook = hooks / "commit-msg"
     if not hook.is_file():
@@ -176,6 +153,114 @@ def deploy_hook(hooks_dir: Path, templates_dir: Path, name: str) -> None:
     dst = hooks_dir / name
     dst.write_bytes((templates_dir / name).read_bytes())
     dst.chmod(0o755)
+
+
+ERROR_EPIC_TITLE = "Epic: Errors and repairs"
+ERROR_WORDS = re.compile(r"\b(errors?|bugs?|defects?)\b", re.IGNORECASE)
+ERROR_EPIC_BODY = """**As a repo owner**, I want bugs and repairs filed under one epic, so that OliverCode can file them without a config edit by hand.
+
+```gherkin
+Feature: Bugs and repairs have an epic
+  Scenario: A filed bug or repair names this epic
+    Given the repo's backlog config names this epic as errorEpic
+    When OliverCode files a bug or a repair story
+    Then the story is filed under this epic
+```
+
+Priority: P1. Size: L. Work type: Epic.
+"""
+
+
+def own_error_epic(target: Path, config: dict | None) -> int | None:
+    """The errorEpic this checkout's own configs name. The git-ignored local config overrides the tracked one, which is None when inherited."""
+    try:
+        local = json.loads((target / LOCAL_BACKLOG_CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        local = None
+    for source in (local, config):
+        number = source.get("errorEpic") if isinstance(source, dict) else None
+        if isinstance(number, int) and not isinstance(number, bool):
+            return number
+    return None
+
+
+def _rest(api: Api, args: list[str], stdin: str | None = None):
+    """One `gh api` REST call's parsed JSON. A failed call raises SetupError with gh's words."""
+    code, out, err = api.runner(["api", *args], stdin)
+    try:
+        data = json.loads(out) if code == 0 and out.strip() else None
+    except ValueError:
+        data = None
+    if data is None:
+        raise SetupError((err or out).strip() or "gh api gave no output")
+    return data
+
+
+def _process(api: Api):
+    """The Api runner as the subprocess result that batch_project.py reads."""
+    def run(args):
+        code, out, err = api.runner(args, None)
+        return subprocess.CompletedProcess(args, code, out, err)
+    return run
+
+
+def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_cfg: str, apply: bool,
+                    changes: list[str], out) -> int | None:
+    """The number to write as errorEpic, or None (#1721). A key the repo's configs already name is kept. Otherwise the repo's own
+    issue with the exact title is reused, a hand-made open epic is named instead of making a second one, and the epic is created
+    when the account can push. A failure is one line and never a SetupError, so the other steps and the exit status stay as without it."""
+    if own_error_epic(target, config) is not None:
+        return None
+    from lib import cmd_dispatch, cmd_drain  # noqa: PLC0415 -- cmd_dispatch imports this module, so the drain's helpers load here
+    try:
+        repo = _rest(api, [f"repos/{slug}"])
+        issues = [i for page in _rest(api, ["--paginate", "--slurp", f"repos/{slug}/issues?state=all&per_page=100"]) for i in page
+                  if "pull_request" not in i]
+        same = [i["number"] for i in issues if i.get("title") == ERROR_EPIC_TITLE and cmd_dispatch.own_people(i)]
+        if same:
+            changes.append(f"write {rel_cfg} with errorEpic #{min(same)}, the existing '{ERROR_EPIC_TITLE}' issue")
+            return min(same)
+        hand = sorted(i["number"] for i in issues if i.get("state") == "open" and cmd_dispatch.own_people(i) and cmd_drain.is_epic(i)
+                      and ERROR_WORDS.search(i.get("title") or ""))
+        if hand:
+            names = ", ".join(f"#{n}" for n in hand)
+            out(f"{slug} has open epic(s) {names} whose titles name errors, bugs or defects, so no error epic was created. "
+                f"Set errorEpic to the one OliverCode should file under in {rel_cfg}.")
+            return None
+        if not repo.get("permissions", {}).get("push"):
+            out(f"This account cannot push to {slug}, so no error epic was created. Set errorEpic to an epic's issue number in {rel_cfg}.")
+            return None
+        if not apply:
+            changes.append(f"create the error epic '{ERROR_EPIC_TITLE}' in {slug} and write its number to {rel_cfg} as errorEpic")
+            return None
+        made = _rest(api, ["-X", "POST", f"repos/{slug}/issues", "--input", "-"],
+                     json.dumps({"title": ERROR_EPIC_TITLE, "body": ERROR_EPIC_BODY}))
+        number = made["number"]
+        changes.append(f"created the error epic #{number}, '{ERROR_EPIC_TITLE}', in {slug}")
+        # The card is queued and sent now. A held or refused send stays queued for the next board write, so setup still succeeds.
+        job = {"cfg": config, "issues": [{"number": number, "fields": {"status": "Backlog", "workType": "Epic"}}]}
+        import batch_project  # noqa: PLC0415 -- on the path from this module's skills import above
+        batch_project.with_queue(lambda queue: (None, queue + [job]))
+        outcome, dropped = batch_project.send(config, _process(api))
+        for line in dropped:
+            out(line)
+        if isinstance(outcome, RuntimeError):
+            out(f"The card for error epic #{number} is queued and the next board write sends it: {outcome}")
+        return number
+    except (SetupError, OSError) as exc:
+        out(f"backlog-setup did not set up the error epic: {exc}. Run backlog-setup again to set errorEpic.")
+        return None
+
+
+def _merge_step(api, owner: str, repo: str, apply: bool, changes: list[str], out) -> None:
+    """Step 5: GitHub deletes a merged pull request's branch (#2855). A failure is said and, like the error epic's, stops no setup."""
+    try:
+        on = board_api.delete_on_merge(owner, repo, apply, api.runner)
+    except ValueError as exc:
+        out(f"Delete branch after merge was not checked or changed: {exc}. Run backlog-setup again.")
+        return
+    if on is False:
+        changes.append("turn on delete branch after merge")
 
 
 def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=print) -> int:
@@ -195,6 +280,9 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     if not slug:
         raise SetupError(f"{target} has no origin remote, so the repo and its owner are unknown. "
                          "Add one with git remote add origin <url>.")
+    # Setup sets an unset core.hooksPath to .githooks, which stops the hooks git runs from .git/hooks, so refuse before any write.
+    if apply and hooks_dir_for(target)[1] and (lost := repo_gates.stranded_hooks(target)):
+        raise SetupError("nothing was changed, because setup would switch these hooks off:\n" + "\n".join(f"  - {line}" for line in lost))
     owner, repo = slug
     baseline = kanban.load_baseline()
     cfg_path = config_path(target)
@@ -232,11 +320,10 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         config = load_config(cfg_path)
 
     # 2. Fields
-    plans = plan_board(board, baseline, config)
+    plans = plan_board(board, baseline)
     field_lines = describe_plans(plans)
     needs_write = [p for p in plans if p["action"] != "ok"]
     changes += field_lines
-    backup = None
     remap: dict[str, dict[str, str]] = {}
     if apply and needs_write:
         snapshot = snapshot_board(board, {"id": board["id"], "number": board["number"], "title": board["title"]},
@@ -272,31 +359,39 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         changes.append(f"write {rel_cfg} with the new Project's field and option IDs")
 
     # 3b. Labels
-    try:
-        absent = board_api.missing_labels(api, f"{owner}/{repo}")
-    except SetupError:
-        absent = []
+    absent = board_api.missing_labels(api, f"{owner}/{repo}")
     if absent:
-        changes.append("create the label" + ("s " if len(absent) > 1 else " ") + " and ".join(n for n, _, _ in absent))
+        changes.append("create the label" + ("s " if len(absent) > 1 else " ") + ", ".join(n for n, _, _ in absent))
         if apply:
             board_api.create_labels(api, f"{owner}/{repo}", absent)
 
+    # 3c. Error epic
+    number = error_epic_step(api, target, f"{owner}/{repo}", config, rel_cfg, apply, changes, out)
+    if apply and number and config is not None:
+        config = {**config, "errorEpic": number}
+        write_config(cfg_path, config)
+
     # 4. Hook
     hooks, unset = hooks_dir_for(target)
-    if commit_msg_problem(target, oc_root):
+    templates = repo_gates.hook_templates(oc_root)
+    own = hooks / "commit-msg"
+    if own.is_file() and own.read_bytes() != (templates / "commit-msg").read_bytes():
+        out(f"Kept {own}, the repo's own commit-msg hook. It differs from the story-reference template, so add the template's story check to it by hand.")
+    elif commit_msg_problem(target, templates):
         changes.append(f"install the story-reference commit-msg hook in {hooks}")
         if apply:
-            deploy_hook(hooks, repo_gates.hook_templates(oc_root), "commit-msg")
+            deploy_hook(hooks, templates, "commit-msg")
     if unset:
         changes.append("set core.hooksPath to .githooks")
         if apply:
             done = subprocess.run(["git", "-C", str(target), "config", "core.hooksPath", ".githooks"], capture_output=True, text=True)
             if done.returncode != 0:
                 raise SetupError(f"git could not set core.hooksPath: {done.stderr.strip()}. Run git -C {target} config core.hooksPath .githooks yourself.")
-    # 5. Report
+    _merge_step(api, owner, repo, apply, changes, out)
+    # 6. Report
     verdict = 0
     if apply and board:
-        problems = kanban.check_baseline(gh_field_list(board), baseline, config)
+        problems = kanban.check_baseline(gh_field_list(board), baseline)
         if problems:
             verdict = 1
             out(f"The board is still {len(problems)} difference(s) from the baseline:")
@@ -310,9 +405,14 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
             out(f"  - {c}")
     else:
         out("Nothing to change. The repo is already set up.")
-    out(kanban.NOT_VISIBLE)
     if apply and board:
-        for line in workflow_steps(owner, board["number"]):
+        written = [cfg_path, hooks / "commit-msg"]
+        for line in uncommitted_lines(target, written):
+            out(line)
+        line = unsized_line(board)
+        if line:
+            out(line)
+        for line in workflow_steps(board_api.project_url(board["ownerType"], board["owner"] or owner, board["number"])):
             out(line)
     if not apply and changes:
         out(f"Next: run `olivercode backlog-setup {target} --apply` to make these changes.")
@@ -344,55 +444,3 @@ def _create_project(api, owner, repo, cfg_path, out) -> dict:
     api.graphql("mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{id}}}",
                 p=made["id"], r=repo_id)
     return read_board(api, made["id"])
-
-
-def board_status(target: Path, api: Api, oc_root: Path = OC_ROOT) -> tuple[str, list[str]]:
-    """('ok'|'fail'|'warn', problems) for one repo's board against the baseline."""
-    slug = origin_owner_name(target)
-    if slug is None:
-        return "warn", ["board check skipped: the checkout has no origin remote, so there is no board to verify"]
-    cfg_path = config_path(target)
-    try:
-        config = load_config(cfg_path)
-    except SetupError as exc:
-        return "fail", [str(exc)]
-    if config is None:
-        return "fail", [f"no usable backlog config at {cfg_path.relative_to(target) if cfg_path.is_relative_to(target) else cfg_path}"]
-    if f"{config['repoOwner']}/{config['repoName']}".lower() != f"{slug[0]}/{slug[1]}".lower():
-        return "fail", ["the backlog config names another repo's Project"]
-    baseline = kanban.load_baseline()
-    try:
-        board = read_fields(api, config["projectId"])
-    except SetupError as exc:
-        return "warn", [f"board not read ({exc})"]
-    problems = kanban.check_baseline(gh_field_list(board), baseline, config) + config_problems(config, board)
-    return ("fail" if problems else "ok"), problems
-
-
-def boards_health(repos: list[tuple[str, Path]], api: Api, oc_root: Path = OC_ROOT, out=print, check_hook: bool = True) -> tuple[int, int, int]:
-    """Per repo: does its board match the baseline and, with `check_hook`, does it carry the commit-msg hook. Lists the fix. conform passes
-    check_hook=False, because its hooks row already reports the hook."""
-    passed = failed = skipped = 0
-    seen: set[Path] = set()
-    for name, path in repos:
-        if Path(path).resolve() in seen:
-            continue
-        seen.add(Path(path).resolve())
-        fix = FIX.format(path=path)
-        status, problems = board_status(path, api, oc_root)
-        hook = commit_msg_problem(path, oc_root) if check_hook else ""
-        optout = (hooks_dir_for(path)[0] / "commit-msg.optout").exists()
-        if status == "ok" and (not hook or optout):
-            out(f"  [OK] {name}: board matches the baseline" + (", commit-msg hook present" if check_hook else ""))
-            passed += 1
-            continue
-        if status == "warn" and not hook:
-            out(f"  [WARN] {name}: {problems[0]}")
-            skipped += 1
-            continue
-        detail = ([hook] if hook and not optout else []) + [p.split(". Fix:")[0] for p in problems]
-        shown = "; ".join(detail[:4]) + (f"; and {len(detail) - 4} more" if len(detail) > 4 else "")
-        out(f"  [FAIL] {name}: {shown}")
-        out(f"         Fix: {fix}")
-        failed += 1
-    return passed, failed, skipped

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a `git commit` that would skip the repo's gates.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates.
 
 Git's own pre-commit hook cannot catch the case where it never runs. This hook sits one
-level up, in Claude Code, and refuses a commit in four cases:
+level up, in Claude Code, and refuses a commit in five cases:
 
 - the repo ships `.githooks/pre-commit` but git is not pointed at it (see repo_gates)
 - the commit passes `--no-verify` or `-n`, which skips every hook
 - the commit is wrapped in `bash -c`, `sh -c`, `zsh -c` or `eval`; the wrapped string is read as a command line
 - the command overrides `core.hooksPath`: `git -c`, `--config-env`, a `GIT_CONFIG_*` variable, or an earlier `git config` in the same line
+- an alias chain is deeper than 200 expansions, too deep to follow to its end
 
 A repo with no gates of its own commits normally, with any flags, since there is nothing to
 skip; the session-start check names that gap.
@@ -17,19 +18,13 @@ its own bug costs more than the rare case it misses.
 
 from __future__ import annotations
 
-import json
 import shlex
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import repo_gates  # noqa: E402
-from lib import policy  # noqa: E402
+from lib import policy, repo_gates  # noqa: E402
 
-# The whole command is tokenized once, so a separator inside a quoted message stays part of
-# that message; splitting on the raw text first dropped any commit whose message held a
-# `;`, `|` or `&&`, which is most of them.
 # git's global options whose value is the next word; read as a subcommand, the value hid the commit.
 GLOBAL_VALUE_OPTIONS = {"--git-dir", "--work-tree", "--namespace", "--super-prefix"}
 
@@ -43,24 +38,26 @@ def _located(where: Path, option: str, value: str) -> Path:
 
 
 def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
-             seen: frozenset = frozenset(), verbs: tuple = ("commit",)) -> list[tuple[Path, list[str], list[str], list[str]]]:
+             seen: frozenset = frozenset(), verbs: tuple = ("commit",)
+             ) -> list[tuple[Path, list[str], list[str], list[str] | None]]:
     """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory it runs in, config keys it sets,
-    environment assignments before it, commit args). Anything unparseable yields nothing."""
+    environment assignments before it, commit args). Anything unparseable yields nothing.
+    Args None means an alias chain too deep to follow, which the caller refuses."""
     found = []
     here = cwd
     exported: list[str] = []  # `export NAME=value` reaches every later command in the line
     hooks_path_changed = False  # an earlier `git config core.hooksPath ...` reaches every later commit
     try:
-        segments = list(policy.lex(command))
+        segments = list(policy.segments(command))  # a heredoc body is data; keep its first line
     except ValueError:
         return found
     if depth > 200:
-        return found  # far past any real alias chain; loops end below by name
+        return [(here, [], [], None)]  # far past any real alias chain; a None args entry is refused
+    if depth < 2:
+        for body in policy.shell_heredoc_bodies(command):  # `bash <<EOF` runs its body
+            found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
     for words in segments:
-        # A shell function definition wraps its body: `f() { git commit -n; }; f`.
-        while words and (words[0] in ("{", "}") or words[0].endswith("()")):
-            words = words[1:]
-        env, words = policy.unwrap(words)  # past `env`, `sudo`, `nice -n 5`, `timeout 9` and the like
+        env, words = policy.unwrap(words)  # past `then`, `{`, `function f`, `env`, `sudo`, `timeout 9` and the like
         if words and words[0] == "export":
             exported += [w for w in words[1:] if policy.ASSIGNMENT.match(w)]
             continue
@@ -69,9 +66,9 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
             continue
         if words and Path(words[0]).name in policy.SHELLS:
             # `bash -c "git commit ..."` hides the commit inside a string; read that string as a command line.
-            flags = [k for k, w in enumerate(words[1:], 1) if w.startswith("-") and not w.startswith("--") and "c" in w]
-            if flags and flags[0] + 1 < len(words):
-                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(words[flags[0] + 1], here, aliases_in, depth + 1, seen, verbs)]
+            script = policy._c_script(words[1:])
+            if script is not None:
+                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(script, here, aliases_in, depth + 1, seen, verbs)]
             continue
         if words and Path(words[0]).name == "eval":
             found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(" ".join(words[1:]), here, aliases_in, depth + 1, seen, verbs)]
@@ -219,6 +216,10 @@ def reason(command: str, cwd: Path) -> str:
         root = repo_gates.repo_root(where)
         if not (root and repo_gates.has_gates(root)):
             continue
+        if args is None:
+            return ("Refused: an alias chain is too deep to check whether it skips the repo's "
+                    "commit gates. Shorten the chain and commit again. "
+                    "See docs/GATES.md, Commit guard limits.")
         if _skips_hooks(args):
             return "This commit passes --no-verify, which skips the repo's commit gates. Commit without it and fix what the gates report. See docs/GATES.md, Commit guard limits."
         if _overrides_hooks_path(keys, env):
@@ -227,27 +228,3 @@ def reason(command: str, cwd: Path) -> str:
         if problem:
             return f"Refused: {problem}. Fix it, then commit again. See docs/GATES.md, Repo-local hook."
     return ""
-
-
-def main() -> int:
-    try:
-        data = json.load(sys.stdin)
-        command = (data.get("tool_input") or {}).get("command") or ""
-        cwd = Path(data.get("cwd") or ".")
-    except (json.JSONDecodeError, AttributeError):
-        return 0
-    if "commit" not in command:
-        return 0
-    why = reason(command, cwd)
-    if why:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": why}}))
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception:  # noqa: BLE001 -- fail open, never block on the hook's own bug
-        raise SystemExit(0)

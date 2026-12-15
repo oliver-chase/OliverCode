@@ -17,55 +17,50 @@ import time
 from pathlib import Path
 
 try:
-    from lib import gh_budget
+    from lib import failure_log, gh_budget
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
+    import failure_log  # type: ignore[no-redef]
     import gh_budget  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
 FILE = "repo-state.json"
 GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")
+ANY_ORIGIN = re.compile(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")  # a host alias or a local path, as a fleet clone may have
 _said: set[str] = set()
 
 
-def _gh(args: list[str]) -> tuple[int, str, str]:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=20)
-    return done.returncode, done.stdout, done.stderr
+def _gh(args: list[str]) -> tuple[int, str]:
+    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=3)
+    return done.returncode, done.stdout
 
 
-def origin(repo_path: Path | str) -> str | None:
-    """`owner/name` of the checkout's GitHub origin, or None when it has no GitHub origin."""
+def origin(repo_path: Path | str, *, timeout: float = 1.5, any_host: bool = False) -> str | None:
+    """`owner/name` of the checkout's GitHub origin, or of any origin with `any_host`, else None."""
     try:
         done = subprocess.run(["git", "-C", str(repo_path), "remote", "get-url", "origin"],
-                              capture_output=True, text=True, timeout=10)
+                              capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
-    found = GITHUB_ORIGIN.search(done.stdout.strip()) if done.returncode == 0 else None
+    found = (ANY_ORIGIN if any_host else GITHUB_ORIGIN).search(done.stdout.strip()) if done.returncode == 0 else None
     return f"{found.group(1)}/{found.group(2)}" if found else None
 
 
 def _cache() -> dict:
-    try:
-        data = json.loads((gh_budget.home() / FILE).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(gh_budget.home() / FILE)
 
 
 def _remember(slug: str, state: str, now: float) -> None:
     try:
         entries = _cache()
         entries[slug] = {"state": state, "at": now}
-        gh_budget.home().mkdir(parents=True, exist_ok=True)
-        whole = gh_budget.home() / (FILE + ".tmp")
-        whole.write_text(json.dumps(entries) + "\n", encoding="utf-8")
-        os.replace(whole, gh_budget.home() / FILE)
+        failure_log.write_private(gh_budget.home() / FILE, json.dumps(entries) + "\n")
     except OSError:
         pass  # an unwritable cache only costs the next call another lookup
 
 
 def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
-    """"archived" when GitHub says so, else None. `runner(args)` returns (code, stdout, stderr)."""
+    """"archived" when GitHub says so, else None. `runner(args)` returns (code, stdout)."""
     if os.environ.get(OFF_ENV, "").lower() == "off":
         return None
     slug = origin(repo_path)
@@ -77,7 +72,7 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     if isinstance(hit, dict) and hit.get("state") in ("active", "archived") and now - float(hit.get("at", 0)) < TTL_SECONDS:
         return None if hit.get("state") == "active" else hit.get("state")
     try:
-        code, out, err = (runner or _gh)(["repo", "view", slug, "--json", "isArchived"])
+        code, out = (runner or _gh)(["repo", "view", slug, "--json", "isArchived"])
     except (OSError, subprocess.SubprocessError):
         return None
     if code != 0:
@@ -93,23 +88,15 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     return None if state == "active" else state
 
 
-def skip_line(name: str, state: str) -> str:
-    return f"skip {name}: {state} on GitHub"
-
-
-def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
-    """True when the repo is archived or deleted; says so once per repo per process, on `out`."""
-    state = archived(repo_path, runner=runner)
+def skipped(name: str, repo_path: Path | str) -> bool:
+    """True when the repo is archived; says so once per repo per process, on stdout."""
+    state = archived(repo_path)
     if not state:
         return False
     if str(repo_path) not in _said:
         _said.add(str(repo_path))
-        out(f"  {skip_line(name, state)}")
+        print(f"  skip {name}: {state} on GitHub")
     return True
-
-
-def forget_said() -> None:
-    _said.clear()
 
 
 if __name__ == "__main__":

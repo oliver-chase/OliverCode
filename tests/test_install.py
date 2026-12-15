@@ -1,206 +1,62 @@
-"""Install asks nothing and makes no fleet repo, a local fleet folder passes health only as a repo, and init-fleet reuses it (#993, #1282)."""
+"""Install and uninstall: links, settings, jobs, memory folders and the install log row.
 
+Every test here proves a harm the code must guard against: destroying the owner's rules or
+settings, overwriting an earlier backup or Trash entry, overriding a choice the owner made,
+removing a link, hook or job that is not install's own, setting or unsetting core.hooksPath
+outside this checkout or over the owner's own value, running the board step before gh is
+signed in, and leaking an exception's text into the session or the log.
+"""
+
+import contextlib
 import io
 import json
 import os
+import plistlib
 import shutil
-import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, temp_dir
+from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_initfleet, cmd_install, health_checks  # noqa: E402
-
-IDENTITY = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
-
-
-class FleetRepo(unittest.TestCase):
-    def setUp(self):
-        patch = mock.patch.dict(os.environ, IDENTITY)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def commits(self, dest: Path) -> int:
-        done = subprocess.run(["git", "-C", str(dest), "rev-list", "--count", "HEAD"], capture_output=True, text=True)
-        return int(done.stdout.strip()) if done.returncode == 0 else 0
-
-    def local_repo(self, dest: Path, scaffold: bool = False) -> None:
-        """A fleet folder that is already a git repo with one commit, as an earlier install left it."""
-        if scaffold:
-            shutil.copytree(cmd_initfleet.TEMPLATE, dest)
-        for step in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "Start"]):
-            subprocess.run(["git", "-C", str(dest), *step], check=True, capture_output=True)
-
-    def test_the_template_holds_config_only_and_no_board_config(self):
-        names = {p.name for p in cmd_initfleet.TEMPLATE.iterdir()}
-        self.assertEqual(names, {"repo-profiles.json", "owner-rules.json", "owner-queue.jsonl", "review-config.json", "CLAUDE.md"})
-
-    def test_a_loose_folder_fails_health_and_stays_untouched_until_made_a_repo(self):
-        dest = temp_dir(self) / "fleet"
-        dest.mkdir()
-        (dest / "repo-profiles.json").write_text('{"repos": []}')
-        self.assertEqual((0, 1, 0), quiet(health_checks._check_fleet_repo, dest)[0])
-        self.assertEqual('{"repos": []}', (dest / "repo-profiles.json").read_text())
-        self.assertFalse((dest / ".git").exists())
-        self.local_repo(dest)
-        self.assertEqual((1, 0, 0), quiet(health_checks._check_fleet_repo, dest)[0])
-        self.assertEqual(1, self.commits(dest))
-
-    def test_a_local_fleet_repo_takes_the_owner_and_name_in_its_placeholders(self):
-        dest = temp_dir(self) / "fleet"
-        shutil.copytree(cmd_initfleet.TEMPLATE, dest)
-        self.assertTrue(cmd_initfleet.fill_placeholders(dest, "me", "fleet"))
-        self.assertIn('"me/fleet"', (dest / "review-config.json").read_text())
-        self.assertFalse(cmd_initfleet.fill_placeholders(dest, "me", "fleet"))
-
-    def test_init_fleet_on_the_local_repo_adds_a_remote_and_nests_no_repo(self):
-        dest = temp_dir(self) / "fleet"
-        self.local_repo(dest, scaffold=True)
-        calls = []
-
-        def runner(args):
-            calls.append(args)
-            if args[:3] == ["gh", "api", "repos/me/olivercode-fleet"] and ".name" in args:
-                return 1, "gh: Not Found (HTTP 404)"
-            if args[:3] == ["gh", "api", "repos/me/olivercode-fleet"] and args[-1] == ".private":
-                return 0, "true"
-            if args[:3] == ["gh", "api", "repos/me/olivercode-fleet/collaborators?affiliation=direct"]:
-                return 0, "[]"
-            return 0, ""
-
-        code = quiet(cmd_initfleet.command_init_fleet, ["--owner", "me", "--dir", str(dest)], runner)[0]
-        self.assertEqual(0, code)
-        git = [args[3:] for args in calls if args[:2] == ["git", "-C"]]
-        self.assertIn(["remote", "add", "origin", "https://github.com/me/olivercode-fleet.git"], git)
-        self.assertNotIn("init", [step[0] for step in git])
-        self.assertEqual([dest / ".git"], list(dest.rglob(".git")))
+from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology  # noqa: E402
+from _fleet_case import CheckoutHomeCase  # noqa: E402
 
 
 class BoardStep(unittest.TestCase):
     """Install gives each registered repo its board once gh is ready, and stops before any board when it is not (#994)."""
 
     def gh(self, code, scopes="'project', 'repo'"):
-        stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
-        return mock.patch.object(health_checks, "_gh_auth_status", return_value=subprocess.CompletedProcess(["gh"], code, "", stderr))
+        return mock.patch.object(health_topology, "_gh_auth_status", return_value=gh_auth_answer(code, scopes))
 
     def test_a_signed_out_gh_stops_the_board_step_before_any_repo(self):
         repo = temp_dir(self) / "widget"
         repo.mkdir()
         with self.gh(1), mock.patch("lib.cmd_fleet.command_backlog_setup") as setup:
-            problem, out = quiet(cmd_install.board_step, [("widget", repo)])
-        setup.assert_not_called()
-        self.assertIn("gh auth login", problem)
-        self.assertIn("gh auth login", out)
-
-    def test_each_repo_without_a_config_gets_its_board_and_a_valid_one_is_left(self):
-        root = temp_dir(self)
-        widget, gadget = root / "widget", root / "gadget"
-        for repo in (widget, gadget):
-            repo.mkdir()
-        (widget / "CLAUDE.md").write_text("# widget\n")
-        valid = {"repoOwner": "me", "repoName": "gadget", "projectOwner": "me", "projectNumber": 3, "projectId": "PVT_x"}
-        applied = []
-        loaded = lambda path: valid if "gadget" in str(path) or applied else None  # noqa: E731
-        with self.gh(0), mock.patch("lib.backlog_setup.load_config", side_effect=loaded), \
-                mock.patch("lib.cmd_fleet.command_backlog_setup", side_effect=lambda argv: applied.append(argv) or 0) as setup:
-            problem, out = quiet(cmd_install.board_step, [("widget", widget), ("gadget", gadget)])
-        self.assertEqual("", problem)
-        setup.assert_called_once_with([str(widget), "--apply"])
-        self.assertIn("backlog-config.json", (widget / "CLAUDE.md").read_text())
-        self.assertIn("projects/3", out)
-
-    def test_a_config_naming_another_owners_repo_is_treated_as_absent_and_set_up(self):
-        repo = temp_dir(self) / "widget"
-        (repo / "docs").mkdir(parents=True)
-        (repo / "CLAUDE.md").write_text("# widget\n")
-        theirs = {"repoOwner": "someone", "repoName": "widget", "projectOwner": "someone", "projectNumber": 3, "projectId": "PVT_x"}
-        (repo / "docs" / "backlog-config.json").write_text(json.dumps(theirs))
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/me/widget.git"], check=True)
-        with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup", return_value=0) as setup:
-            problem, _ = quiet(cmd_install.board_step, [("widget", repo)])
-        self.assertEqual("", problem)
-        setup.assert_called_once_with([str(repo), "--apply"])
-
-    def test_a_config_naming_this_repo_is_left_alone(self):
-        repo = temp_dir(self) / "widget"
-        (repo / "docs").mkdir(parents=True)
-        mine = {"repoOwner": "me", "repoName": "widget", "projectOwner": "me", "projectNumber": 3, "projectId": "PVT_x"}
-        (repo / "docs" / "backlog-config.json").write_text(json.dumps(mine))
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:me/widget.git"], check=True)
-        with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup") as setup:
             quiet(cmd_install.board_step, [("widget", repo)])
         setup.assert_not_called()
 
-
-class WhoBuilds(unittest.TestCase):
-    """The install text, the guide, the README, RULES.md and CLAUDE.md state one rule for who builds a board story (#1013)."""
-
-    RULE = "A chat never builds a board story by hand"
-
-    def test_each_doc_and_the_guide_state_the_one_rule(self):
-        from lib import cmd_guide
-        for path in ("CLAUDE.md", "docs/RULES.md", "README.md"):
-            self.assertIn(self.RULE, (REPO_ROOT / path).read_text(encoding="utf-8"), path)
-        self.assertIn(self.RULE, " ".join(cmd_guide.HOW_WORK_RUNS))
-
-    def test_the_first_steps_end_on_building_a_story_in_install_and_the_guide(self):
-        from lib import cmd_guide
-        self.assertIn("3. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`", cmd_install.INTRODUCTION)
-        _, out = quiet(cmd_guide.command_guide, REPO_ROOT)
-        self.assertIn("3. File your first story: say what you want in Claude Code, then build it with olivercode dispatch N, or olivercode drain REPO", out)
-
-
-
-
-class DesignFile(unittest.TestCase):
-    """The guide names the design file, and a repo that follows it passes health (#995)."""
-
-    def setUp(self):
-        self.config = temp_dir(self) / "olivercode.local.json"
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.config)})
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def test_the_guide_names_design_file_and_the_relink_command(self):
-        from lib import cmd_guide
-        from lib.local_config import OC_ROOT
-        _, out = quiet(cmd_guide.command_guide, OC_ROOT)
-        line = next(l for l in out.splitlines() if "designFile" in l)
-        self.assertIn("olivercode install", line)
-        self.assertIn("~/.claude/DESIGN.md", line)
-
-    def test_a_repo_following_the_users_design_file_passes_and_one_matching_neither_fails(self):
-        root = temp_dir(self)
-        oc = root / "oc"
-        (oc / "docs").mkdir(parents=True)
-        (oc / "docs" / "VOICE.md").write_text("voice\n")
-        (oc / "docs" / "DESIGN.md").write_text("shipped\n")
-        own = root / "mine.md"
-        own.write_text("mine\nown rules\n")
-        suite = root / "suite"
-        (suite / "docs").mkdir(parents=True)
-        (suite / "docs" / "VOICE.md").write_text("voice\nsuite\n")
-        (suite / "docs" / "DESIGN.md").write_text("mine\nown rules\nmore\n")
-        (suite / "skills" / "x").mkdir(parents=True)
-        (suite / "skills" / "x" / "SKILL.md").write_text("x\n")
-        skills = root / "claude-skills"
-        skills.mkdir()
-        (skills / "x").symlink_to(suite / "skills" / "x")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_DESIGN_FILE": str(own)}):
-            _, out = quiet(health_checks._check_voice_copies, oc, skills)
-            self.assertIn("DESIGN.md keeps the shared text", out)
-            (suite / "docs" / "DESIGN.md").write_text("other\n")
-            _, out = quiet(health_checks._check_voice_copies, oc, skills)
-            self.assertIn("DESIGN.md changes the shared text", out)
-
-
-
+    def test_a_config_naming_another_owners_repo_is_set_up_and_one_naming_this_repo_is_left_alone(self):
+        cases = [("someone", "https://github.com/me/widget.git", True), ("me", "git@github.com:me/widget.git", False)]
+        for owner, remote, set_up in cases:
+            with self.subTest(owner=owner):
+                repo = temp_dir(self) / "widget"
+                (repo / "docs").mkdir(parents=True)
+                (repo / "CLAUDE.md").write_text("# widget\n")
+                config = {"repoOwner": owner, "repoName": "widget", "projectOwner": owner, "projectNumber": 3, "projectId": "PVT_x"}
+                (repo / "docs" / "backlog-config.json").write_text(json.dumps(config))
+                scratch_repo(repo)
+                git(repo, "remote", "add", "origin", remote)
+                with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup", return_value=0) as setup:
+                    problem, _ = quiet(cmd_install.board_step, [("widget", repo)])
+                self.assertEqual("", problem)
+                if set_up:
+                    setup.assert_called_once_with([str(repo), "--apply"])
+                else:
+                    setup.assert_not_called()
 
 
 class InstallAsksNothing(unittest.TestCase):
@@ -219,59 +75,614 @@ class InstallAsksNothing(unittest.TestCase):
         self.root = root
 
     def install(self, terminal: bool = True) -> str:
+        self.board = mock.Mock()
+        return run_install(self.claude, terminal, board_step=self.board)[1]
+
+    def test_the_maintainer_setup_moves_to_staging_and_keeps_a_main_checkout(self):
+        repo = scratch_repo(self.root / "engine", branch="main")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        git(repo, "branch", "staging")
+        quiet(cmd_install._maintainer, repo)
+        self.assertEqual("staging", git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+        view = self.root / "engine-main"
+        self.assertEqual("main", git(view, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+        self.assertEqual("staging", json.loads(self.config.read_text())["engineBranch"])
+
+    def test_an_existing_voice_and_design_file_are_not_replaced(self):
+        self.claude.mkdir()
+        (self.claude / "VOICE.md").write_text("my voice")
+        (self.claude / "DESIGN.md").write_text("my design")
+        self.install()
+        self.assertEqual((self.claude / "VOICE.md").read_text(), "my voice")
+        self.assertEqual((self.claude / "DESIGN.md").read_text(), "my design")
+        self.assertFalse((self.claude / "VOICE.md").is_symlink())
+        self.assertEqual(list(self.claude.glob("VOICE.md.pre-olivercode*")), [])
+
+    def test_the_settings_copy_follows_the_claude_link_and_never_overwrites_an_existing_file(self):
+        cases = [  # the CLAUDE.md link names the prior checkout or this one, the prior settings, this checkout's settings, the expected config, the copy count
+            ("prior", '{"maxBuilders": 3}', None, {"maxBuilders": 3}, 1),  # a second checkout copies the settings the link names
+            ("prior", '{"maxBuilders": 3}', '{"maxBuilders": 1}', {"maxBuilders": 1}, 0),  # an existing settings file is never overwritten
+            ("prior", None, None, None, 0),  # nothing is copied when the other has no settings
+            ("here", None, None, None, 0),  # nothing is copied when the link names this checkout
+        ]
+        for link, prior_settings, own, expected, copies in cases:
+            with self.subTest(link=link, prior=prior_settings, own=own):
+                shutil.rmtree(self.claude, ignore_errors=True)
+                self.config.unlink(missing_ok=True)
+                (self.prior / "olivercode.local.json").unlink(missing_ok=True)
+                self.claude.mkdir()
+                (self.claude / "CLAUDE.md").symlink_to((self.prior if link == "prior" else REPO_ROOT) / "CLAUDE.md")
+                if prior_settings:
+                    (self.prior / "olivercode.local.json").write_text(prior_settings)
+                if own:
+                    self.config.write_text(own)
+                out = self.install()
+                if expected is None:
+                    self.assertFalse(self.config.is_file())
+                else:
+                    self.assertEqual(expected, json.loads(self.config.read_text()))
+                self.assertEqual(copies, out.count("[COPIED]"))
+
+
+class MemoryFollowsCheckout(unittest.TestCase):
+    """Activating a checkout links its memory and state folders to the active checkout's, keeping one copy (#1554)."""
+
+    def setUp(self):
+        root = temp_dir(self)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.prior = root / "main"
+        self.oc = root / "worktree"
+        self.prior.mkdir()
+        self.oc.mkdir()
+        (self.prior / "CLAUDE.md").write_text("prior rules\n")
+        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
+
+    def test_a_checkout_with_its_own_memory_folder_keeps_it(self):
+        (self.prior / ".claude-optimization" / "memory").mkdir(parents=True)
+        (self.prior / ".claude-optimization" / "memory" / "MEMORY.md").write_text("theirs\n")
+        mine = self.oc / ".claude-optimization" / "memory"
+        mine.mkdir(parents=True)
+        (mine / "MEMORY.md").write_text("mine\n")
+        cmd_install._inherit_memory(self.oc, self.claude)
+        self.assertEqual("mine\n", (mine / "MEMORY.md").read_text())  # linking over it would read "theirs\n" instead
+
+
+class AutoMemoryOff(unittest.TestCase):
+    """Install sets Claude Code's autoMemoryEnabled false where the checkout keeps the memory sessions read, leaves a value
+    the owner set, and holds it back while auto memory already sits under ~/.claude/projects (#1686)."""
+
+    ABSENT = object()
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.settings = self.claude / "settings.json"
+        self.projects = self.claude / "projects"
+        self.record = root / "oc-home" / cmd_install.AUTO_MEMORY_RECORD
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def install(self, keeps: bool) -> str:
+        return run_install(self.claude, True, keeps_memory=keeps, _inherit_local_config=None)[1]
+
+    def settings_now(self) -> dict:
+        return json.loads(self.settings.read_text())
+
+    def test_the_owners_value_or_an_existing_auto_memory_folder_is_never_overridden(self):
+        cases = (  # name, keeps_memory, the owner's setting before install (or "held" for folders already holding memory), expected after, did install add it
+            ("nothing set, this checkout keeps the memory", True, None, False, True),
+            ("nothing set, a clone with no memory folder", False, None, self.ABSENT, False),
+            ("the owner already set it true", True, True, True, False),
+            ("the owner already set it false", True, False, False, False),
+            ("auto memory already written under ~/.claude/projects", True, "held", self.ABSENT, False),
+        )
+        for name, keeps, before, expected, added in cases:
+            with self.subTest(name):
+                self.settings.unlink(missing_ok=True)
+                shutil.rmtree(self.projects, ignore_errors=True)
+                self.record.unlink(missing_ok=True)
+                if before in (True, False):
+                    self.settings.write_text(json.dumps({claude_settings.AUTO_MEMORY: before}))
+                elif before == "held":
+                    (self.projects / "a" / "memory").mkdir(parents=True)
+                    (self.projects / "a" / "memory" / "MEMORY.md").write_text("x\n")
+                self.install(keeps=keeps)
+                now = self.settings_now()
+                if expected is self.ABSENT:
+                    self.assertNotIn(claude_settings.AUTO_MEMORY, now)
+                else:
+                    self.assertIs(expected, now[claude_settings.AUTO_MEMORY])
+                self.assertEqual(added, cmd_install._install_record().get("added") is True)
+
+    def test_uninstall_removes_only_the_setting_install_added(self):
+        kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
+        self.settings.write_text(json.dumps(kept))
+        self.install(keeps=True)
+        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._install_record().get("added") is True,
+                                                           allow=list(cmd_install._install_record().get("allow") or [])))
+        self.assertEqual(kept, self.settings_now())
+
+
+class AutoCompactWindow(unittest.TestCase):
+    """Install sets Claude Code's autoCompactWindow where nothing sets one or turns auto-compaction off, records it, and uninstall
+    takes out only the value it set (#1749)."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.settings = self.claude / "settings.json"
+        patches = (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")}, clear=True),
+                   mock.patch.object(health_chat, "MANAGED_SETTINGS", root / "managed.json"))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def install(self) -> str:
+        return run_install(self.claude, keeps_memory=False, _inherit_local_config=None)[1]
+
+    def uninstall(self) -> None:
+        quiet(cmd_install._remove_auto_compact, self.settings)
+
+    def settings_now(self) -> dict:
+        return json.loads(self.settings.read_text())
+
+    def test_the_owners_already_made_choice_is_named_and_never_overridden(self):
+        cases = (({"autoCompactWindow": 500000}, "autoCompactWindow 500000"),
+                 ({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}, 'modelSettings.claude-opus-5-5.autoCompactWindow "auto"'),
+                 ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+                 ({"env": {"DISABLE_AUTO_COMPACT": "1"}}, "DISABLE_AUTO_COMPACT"),
+                 ({"autoCompactEnabled": False}, "autoCompactEnabled false"))
+        for chosen, named in cases:
+            with self.subTest(chosen=chosen):
+                self.settings.write_text(json.dumps(chosen))
+                out = self.install()
+                self.assertEqual([f"  [KEPT] auto-compaction is already set ({named}), so install leaves it"],
+                                 [line for line in out.splitlines() if "auto-compaction" in line])
+                after = self.settings_now()
+                self.assertEqual(chosen, {k: after[k] for k in chosen})
+                self.assertEqual({}, health_chat.auto_compact_record())
+        self.settings.unlink()  # the last case's choice must not count for the environment checks below
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}):
+            self.assertIn("(CLAUDE_CODE_AUTO_COMPACT_WINDOW)", self.install())
+        (self.claude.parent / ".claude.json").write_text(json.dumps({"autoCompactEnabled": False}))
+        self.assertIn("(autoCompactEnabled false)", self.install())
+        self.assertNotIn("autoCompactWindow", self.settings_now())
+
+    def test_a_lower_window_the_owner_set_stays_with_its_fix_named(self):
+        self.settings.write_text(json.dumps({"autoCompactWindow": 200000}))
+        out = self.install()
+        self.assertEqual(200000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual({}, health_chat.auto_compact_record())
+        self.assertIn("[KEPT] autoCompactWindow 200000", out)
+        self.assertIn("delete the autoCompactWindow line", out)
+
+    def test_install_sets_the_window_once_and_moves_the_one_it_set_earlier(self):
+        out = self.install()
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertIn("[SET] autoCompactWindow 283000", out)
+        record = health_chat.auto_compact_record()
+        self.assertEqual(283000, record["window"])
+        out = self.install()  # a repeat with the window install already set writes and prints nothing more
+        self.assertNotIn("[SET] autoCompactWindow", out)
+        self.assertEqual(record, health_chat.auto_compact_record())
+
+        self.settings.write_text(json.dumps({"model": "opus", "autoCompactWindow": 183000}))
+        home = Path(os.environ["OLIVERCODE_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / health_chat.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 183000, "at": 1_700_000_000}))
+        out = self.install()
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual("opus", self.settings_now()["model"])
+        self.assertIn("replacing 183000", out)
+        record = health_chat.auto_compact_record()
+        self.assertEqual(283000, record["window"])
+        self.assertGreater(record["at"], 1_700_000_000)
+
+    def test_a_window_changed_since_install_set_it_stays_and_the_record_does_not_move(self):
+        self.install()
+        record = health_chat.auto_compact_record()
+        self.settings.write_text(json.dumps({**self.settings_now(), "autoCompactWindow": 400000}))
+        self.install()
+        self.assertEqual(400000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(record, health_chat.auto_compact_record())
+
+    def test_uninstall_removes_only_the_window_install_set(self):
+        self.install()
+        self.settings.write_text(json.dumps({"autoCompactWindow": 400000}))  # changed since install set it
+        self.uninstall()
+        self.assertEqual({"autoCompactWindow": 400000}, self.settings_now())
+        (Path(os.environ["OLIVERCODE_HOME"]) / health_chat.AUTO_COMPACT_RECORD).unlink()
+        self.settings.write_text(json.dumps({"autoCompactWindow": 183000}))  # install never set this one
+        self.uninstall()
+        self.assertEqual({"autoCompactWindow": 183000}, self.settings_now())
+
+        self.settings.unlink()  # a window install itself sets, removed by the full uninstall command
+        self.install()
+        _, out = run_uninstall(self.claude, self.claude.parent / "Trash")
+        self.assertIn("[REMOVED] autoCompactWindow 283000", out)
+        self.assertFalse(self.settings.exists())
+
+
+class UninstallLeavesNothing(unittest.TestCase):
+    """Uninstall unsets the hooksPath sync-hooks set in OliverCode, each private repo and each adopted repo, keeps an owner's own
+    value, and moves the OliverCode home to the Trash last, never overwriting an entry already there (#1375)."""
+
+    # Every test starts from the same five repos; built once per class instead of once per test.
+    _REPOS = (("oc", ".githooks"), ("private", ".githooks"), ("theirs", "custom-hooks"),
+              ("added", ".githooks"), ("added-theirs", "custom-hooks"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls._template = Path(tempfile.mkdtemp(prefix="olivercode-uninstall-leaves-"))
+        cls.addClassCleanup(shutil.rmtree, cls._template, ignore_errors=True)
+        for name, hooks_path in cls._REPOS:
+            repo = scratch_repo(cls._template / name)
+            git(repo, "config", "core.hooksPath", hooks_path)
+        for name in ("added", "added-theirs"):
+            (cls._template / name / "QUALITY_BASELINE.md").write_text("standards\n")
+
+    def setUp(self):
+        self.root = temp_dir(self, resolve=True)
+        self.claude, self.trash = self.root / ".claude", self.root / "Trash"
+        self.home = self.root / "oc-home"
+        self.home.mkdir()
+        (self.home / "run.log").write_text("ran\n")
+        self.oc, self.mine, self.theirs, self.added, self.added_theirs = (
+            self._copy(name) for name, _ in self._REPOS)
+        (self.root / "local.json").write_text(json.dumps({"repoRoot": str(self.root), "privateRepos": {"private": str(self.mine), "theirs": str(self.theirs)}}))
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.root / "local.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _copy(self, name):
+        dest = self.root / name
+        shutil.copytree(self._template / name, dest, symlinks=True)
+        return dest
+
+    def hooks_path(self, repo) -> str:
+        return git(repo, "config", "--get", "core.hooksPath", check=False).stdout.strip()
+
+    def uninstall(self, platform="darwin") -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=terminal), \
-                mock.patch.object(cmd_install, "_schedule_replay"), mock.patch.object(cmd_install, "_queue_shim"), \
-                mock.patch.object(cmd_install, "board_step"), \
-                mock.patch("builtins.input", side_effect=AssertionError("install read input")), \
-                mock.patch("sys.stdin", io.StringIO("")):
-            _, out = quiet(cmd_install.command_install, REPO_ROOT)
+                mock.patch.object(cmd_install, "_trash_dir", return_value=self.trash), \
+                mock.patch.object(cmd_install.sys, "platform", platform), \
+                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "_claude_settings"), \
+                mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
+            _, out = quiet(cmd_install.command_uninstall, self.oc)
         return out
 
-    def test_install_with_a_terminal_and_empty_stdin_finishes_and_links_the_shipped_design(self):
-        out = self.install()
-        self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
-        self.assertNotIn("designAsked", self.config.read_text() if self.config.is_file() else "")
-        self.assertNotIn("Path to your own design file", out)
+    def test_hooks_path_is_unset_only_where_this_checkout_set_it_and_an_owners_value_elsewhere_stays(self):
+        self.uninstall()
+        self.assertEqual("", self.hooks_path(self.oc))
+        self.assertEqual("", self.hooks_path(self.mine))
+        self.assertEqual("", self.hooks_path(self.added))
+        self.assertEqual("custom-hooks", self.hooks_path(self.theirs))
+        self.assertEqual("custom-hooks", self.hooks_path(self.added_theirs))
 
-    def test_a_design_file_in_the_config_is_linked_and_a_leftover_designAsked_is_tolerated(self):
-        own = self.root / "mine.md"
-        own.write_text("mine\n")
-        self.config.write_text(json.dumps({"designFile": str(own), "designAsked": True}))
-        self.install()
-        self.assertEqual(own.resolve(), (self.claude / "DESIGN.md").resolve())
+    def test_the_home_moves_to_the_trash_without_overwriting_an_earlier_entry_and_a_repeat_finds_it_gone(self):
+        (self.trash / "oc-home").mkdir(parents=True)  # an entry already sits in the Trash under that name
+        self.uninstall()
+        self.assertFalse(self.home.exists())
+        self.assertTrue((self.trash / "oc-home").is_dir(), "an earlier Trash entry of the same name was overwritten")
+        self.assertEqual("ran\n", (self.trash / "oc-home 2" / "run.log").read_text())
 
-    def test_install_makes_no_fleet_repo_and_writes_no_fleet_registry(self):
-        beside = REPO_ROOT.parent / "olivercode-fleet"
-        existed = beside.exists()
-        out = self.install()
-        self.assertEqual(existed, beside.exists())
-        self.assertNotIn("Fleet repo", out)
-        self.assertNotIn("fleetRegistry", self.config.read_text() if self.config.is_file() else "")
+        out = self.uninstall()  # a second uninstall finds no home left to move
+        self.assertFalse((self.trash / "oc-home 3").exists())
+        self.assertIn("[ABSENT] OliverCode home", out.splitlines()[-1])
 
-    def test_a_second_checkout_copies_the_settings_of_the_one_the_claude_link_names(self):
+    def test_off_a_mac_the_home_stays_and_no_trash_folder_is_made(self):
+        self.uninstall(platform="linux")
+        self.assertTrue(self.home.is_dir())
+        self.assertFalse(self.trash.exists())
+
+
+class InstallLeavesARow(unittest.TestCase):
+    """Every install writes one row with its exit code and, on a failure, a fixed word for the step, and nothing that names this computer (#1731).
+    An update from an older release runs this install, so it leaves the row too."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude, self.home = root / ".claude", root / "oc-home"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def install(self) -> tuple[int, str]:
+        return run_install(self.claude, keeps_memory=False)
+
+    def row(self) -> dict:
+        rows = [json.loads(line) for line in (self.home / "run-log.jsonl").read_text().splitlines()]
+        (row,) = [r for r in rows if r.get("check") == "install"]
+        self.assertLessEqual(set(row), {"commit", "check", "code", "step", "at"})
+        return row
+
+    def test_a_step_that_stops_install_is_named(self):
+        self.claude.write_text("a file where the folder belongs\n")
+        self.assertEqual(1, self.install()[0])
+        self.assertEqual((1, "claude-dir"), (self.row()["code"], self.row()["step"]))
+
+    def test_the_first_step_that_fails_while_install_goes_on_is_named(self):
         self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        (self.prior / "olivercode.local.json").write_text('{"maxBuilders": 3}')
-        out = self.install()
-        self.assertEqual({"maxBuilders": 3}, json.loads(self.config.read_text()))
-        self.assertEqual(1, out.count("[COPIED]"))
-        self.assertEqual((REPO_ROOT / "CLAUDE.md").resolve(), (self.claude / "CLAUDE.md").resolve())
+        (self.claude / "settings.json").write_text("not json")
+        with mock.patch.object(cmd_install, "_broken_links", return_value=["gone"]):
+            self.assertEqual(1, self.install()[0])
+        self.assertEqual((1, "settings"), (self.row()["code"], self.row()["step"]))
+        self.assertTrue(cmd_install.install_is_behind(self.claude, REPO_ROOT))
 
-    def test_an_existing_settings_file_is_never_overwritten(self):
-        self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        (self.prior / "olivercode.local.json").write_text('{"maxBuilders": 3}')
-        self.config.write_text('{"maxBuilders": 1}')
-        out = self.install()
-        self.assertEqual({"maxBuilders": 1}, json.loads(self.config.read_text()))
-        self.assertNotIn("[COPIED]", out)
+    def test_a_step_that_raises_is_named_without_its_error_text(self):
+        with mock.patch.object(cmd_install, "_retire_removed_jobs", side_effect=RuntimeError("secret path")), self.assertRaises(RuntimeError):
+            self.install()
+        self.assertEqual((1, "jobs"), (self.row()["code"], self.row()["step"]))
+        self.assertNotIn("secret", (self.home / "run-log.jsonl").read_text())
 
-    def test_nothing_is_copied_when_the_link_names_this_checkout_or_the_other_has_no_settings(self):
-        self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        self.assertNotIn("[COPIED]", self.install())
-        self.assertFalse(self.config.is_file())
+    def test_a_log_that_cannot_be_written_changes_neither_the_exit_status_nor_the_output(self):
+        self.install()  # the first run prints its links as new, so compare two later ones
+        expected = self.install()
+        (self.home / "run-log.jsonl").unlink()
+        (self.home / "run-log.jsonl").mkdir()
+        self.assertEqual(expected, self.install())
+
+    def test_a_home_that_cannot_be_made_ends_install_with_its_own_error(self):
+        self.home.write_text("a file where the folder belongs\n")
+        with self.assertRaises(FileExistsError):
+            self.install()
+
+
+class SessionCheckKeepsAFailure(unittest.TestCase):
+    """A session check that fails open keeps the session starting, and gains one hook-crash line that names it (#1731)."""
+
+    def setUp(self):
+        self.session = load_script("scripts/hooks/session_check.py", "session_check_1731")
+        self.log = temp_dir(self) / "failures.log"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(self.log)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def lines(self) -> list[list[str]]:
+        return [line.split("\t") for line in self.log.read_text().splitlines()]
+
+    def test_a_check_that_raises_is_named_and_the_rest_of_the_session_still_runs(self):
+        def aggregate():
+            return self.session.notes(REPO_ROOT, self.log.parent)
+
+        aggregate_mocks = (mock.patch.object(self.session.repo_gates, "has_gates", return_value=True),
+                           mock.patch.object(self.session.failure_log, "headless", return_value=True),
+                           mock.patch.object(self.session, "gh_notes", return_value=["held"]),
+                           mock.patch.object(self.session, "checkout_notes", return_value=[]))
+        cases = (
+            ("rule link check", (Path, "is_symlink"), aggregate, ["held"], aggregate_mocks),
+            ("commit gate check", (self.session.repo_gates, "gate_problem"), aggregate, ["held"], aggregate_mocks),
+            ("rate-limit note", (self.session.gh_budget, "refusal"), self.session.gh_notes, [], ()),
+            ("install check", (cmd_install, "install_is_behind"), lambda: self.session.install_notes(self.log.parent), [],
+             (mock.patch.object(self.session.failure_log, "headless", return_value=False),)),
+        )
+        boom = mock.Mock(side_effect=RuntimeError("boom"))
+        for check, target, call, expected, extra in cases:
+            self.log.unlink(missing_ok=True)
+            with self.subTest(check), mock.patch.object(*target, boom), mock.patch("sys.stderr", new_callable=io.StringIO), contextlib.ExitStack() as stack:
+                for patch in extra:
+                    stack.enter_context(patch)
+                self.assertEqual(expected, call())
+                self.assertEqual([f"session_check: {check}: RuntimeError('boom')"], [row[3] for row in self.lines()])
+
+    def test_a_failure_log_that_cannot_be_written_still_lets_the_check_fail_open(self):
+        self.log.mkdir()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.session.failed_open("session_check", ValueError("boom"))
+        self.assertIn("session_check failed open: ValueError: boom", err.getvalue())
+
+    def test_an_error_outside_each_check_still_starts_the_session_and_is_recorded(self):
+        done = run_hook(REPO_ROOT / "scripts" / "hooks" / "session_check.py", "[]", raw=True)  # a list has no .get
+        self.assertEqual((0, ""), (done.returncode, done.stdout))
+        self.assertEqual(["hook-crash"], [row[2] for row in self.lines()])
+
+
+class _CachesCheckout:
+    """A CheckoutHomeCase subclass whose tests share one scratch checkout, built for the class
+    and copied in per test, rather than running `git init` again for each one."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(tempfile.mkdtemp(prefix=f"olivercode-checkout-{cls.__name__}-"))
+        cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
+        cls._template = root / "checkout"
+        cls.__new__(cls)._make_checkout(cls._template)  # a bare instance: needs no self
+
+    def _copy_template(self, *_a, **_kw):
+        return shutil.copytree(self._template, self.tmp / "checkout", symlinks=True)
+
+    def setUp(self):
+        with mock.patch.object(self, "_make_checkout", self._copy_template):
+            super().setUp()
+
+
+class TestInstall(_CachesCheckout, CheckoutHomeCase):
+    """`install` activates a checkout. Its one hard property: never destroy rules
+    the operator already had -- that file is often their whole accumulated ruleset."""
+
+    def _install(self, root=None):
+        return quiet(cmd_install.command_install, root or self.root)
+
+    def test_an_existing_target_is_always_backed_up_not_destroyed_except_installs_own_dangling_link(self):
+        old = str(self.tmp / "old" / "OliverCode" / "CLAUDE.md")
+        fork = self.tmp / "fork"
+        (fork / "docs").mkdir(parents=True)
+        (fork / "CLAUDE.md").write_text("fork rules")
+
+        def real_file(claude_dir):
+            (claude_dir / "CLAUDE.md").write_text("my existing rules\n")
+
+        def own_dangling_recorded(claude_dir):  # the checkout moved; install's own link is healed in place, with no backup
+            (claude_dir / "CLAUDE.md").symlink_to(old)
+            cmd_install._write_record(claude_dir, {"CLAUDE.md": old})
+
+        def unmounted_no_record(claude_dir):  # dangles because a drive is not mounted; never destroyed on a guess
+            (claude_dir / "CLAUDE.md").symlink_to("/Volumes/Ext/dotfiles/CLAUDE.md")
+
+        def mismatched_record(claude_dir):  # the record names a path the link does not: never trusted blindly
+            cmd_install._write_record(claude_dir, {"CLAUDE.md": "/somewhere/else/CLAUDE.md"})
+            (claude_dir / "CLAUDE.md").symlink_to(old)
+
+        def live_link_elsewhere(claude_dir):
+            (claude_dir / "CLAUDE.md").symlink_to(fork / "CLAUDE.md")
+
+        cases = (
+            ("a real file", real_file, "backed-up"),
+            ("its own dangling link, recorded, after the checkout moved", own_dangling_recorded, "relinked"),
+            ("a dangling link to an unmounted drive, no record", unmounted_no_record, "backed-up"),
+            ("a dangling link whose record names a different path", mismatched_record, "backed-up"),
+            ("a live link into another checkout", live_link_elsewhere, "backed-up"),
+        )
+        for name, setup, status in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.tmp / ".claude", ignore_errors=True)
+                claude_dir = self._claude()
+                setup(claude_dir)
+                before = os.readlink(claude_dir / "CLAUDE.md") if (claude_dir / "CLAUDE.md").is_symlink() else (claude_dir / "CLAUDE.md").read_text()
+                self.assertEqual(cmd_install.command_install(self.root), 0)
+                backup = claude_dir / "CLAUDE.md.pre-olivercode"
+                self.assertEqual(status == "backed-up", backup.is_file() or backup.is_symlink())
+                if status == "backed-up":
+                    after = os.readlink(backup) if backup.is_symlink() else backup.read_text()
+                    self.assertEqual(before, after)
+                self.assertEqual((claude_dir / "CLAUDE.md").resolve(), (self.root / "CLAUDE.md").resolve())
+                # a second install on the same unchanged state never adds a second backup
+                self.assertEqual(cmd_install.command_install(self.root), 0)
+                self.assertEqual([backup] if status == "backed-up" else [], list(claude_dir.glob("CLAUDE.md.pre-olivercode*")))
+
+    def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
+        git(self.root, "config", "core.hooksPath", ".git/hooks")
+        self._install(self.root)
+        self.assertEqual(".git/hooks", git(self.root, "config", "--get", "core.hooksPath").stdout.strip())
+
+        parent = scratch_repo(self.tmp / "parent")
+        self._make_checkout(parent / "oc", init=False)
+        self._install(parent / "oc")
+        self.assertEqual("", git(parent, "config", "--get", "core.hooksPath", check=False).stdout.strip())
+
+    def test_removes_its_own_link_to_a_skill_the_checkout_no_longer_has(self):
+        skills = self.tmp / ".claude" / "skills"
+        skills.mkdir(parents=True)
+        (skills / "retired-skill").symlink_to(self.root / "skills" / "retired-skill")
+        (skills / "owners-skill").symlink_to(self.tmp / "nowhere" / "retired-skill")
+        self._install()
+        self.assertFalse((skills / "retired-skill").is_symlink())
+        self.assertTrue((skills / "owners-skill").is_symlink(), "a link into anywhere else is the owner's")
+
+
+class TestUninstall(_CachesCheckout, CheckoutHomeCase):
+    """`uninstall` removes what install wrote in ~/.claude and nothing of the owner's."""
+
+    def setUp(self):
+        super().setUp()
+        self.claude = self._claude()
+        (self.claude / "skills").mkdir()
+
+    def _quiet(self, fn):
+        return quiet(fn, self.root)[0]
+
+    def _plist(self, label, checkout):
+        agents = self.tmp / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True, exist_ok=True)
+        path = agents / f"{label}.plist"
+        path.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": ["/usr/bin/python3", str(checkout / "scripts" / "olivercode"), "x"]}))
+        return path
+
+    def _elsewhere(self):
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "their-skill").mkdir(parents=True)
+        return elsewhere
+
+    def test_a_link_hook_or_job_is_removed_only_when_it_is_installs_own(self):
+        (self.claude / "settings.json").write_text(json.dumps({"model": "opus"}))
+        elsewhere = self._elsewhere()
+        unrecorded = "/Volumes/Ext/dotfiles/CLAUDE.md"  # a drive not mounted, no install ever recorded it
+        (self.claude / "skills" / "borrowed").symlink_to(elsewhere / "their-skill")
+        self.assertEqual(self._quiet(cmd_install.command_install), 0)
+        skill = next(p.name for p in sorted((self.root / "skills").iterdir()) if (p / "SKILL.md").is_file())
+        moved = str(self.tmp / "old" / "OliverCode" / "skills" / skill)  # the checkout moved: install recorded the old path
+        (self.claude / "skills" / skill).unlink()
+        (self.claude / "skills" / skill).symlink_to(moved)
+        cmd_install._write_record(self.claude, {**cmd_install._read_record(self.claude), f"skills/{skill}": moved})
+        (self.claude / "CLAUDE.md").unlink()
+        (self.claude / "CLAUDE.md").symlink_to(unrecorded)
+
+        self.assertEqual(self._quiet(cmd_install.command_uninstall), 0)
+
+        self.assertFalse((self.claude / "VOICE.md").is_symlink(), "a link install wrote is removed")
+        self.assertFalse((self.claude / "skills" / skill).is_symlink(), "a recorded dangling link, from a checkout that moved, is removed")
+        self.assertTrue((self.claude / "CLAUDE.md").is_symlink(), "an unrecorded dangling link is kept: it may point at a drive that is not mounted")
+        self.assertTrue((self.claude / "skills" / "borrowed").is_symlink(), "a link install never wrote stays")
+        self.assertEqual({"model": "opus"}, json.loads((self.claude / "settings.json").read_text()))
+
+    def test_keeps_links_and_folders_that_are_not_this_checkouts(self):
+        elsewhere = self._elsewhere()
+        (elsewhere / "rules.md").write_text("theirs")
+        (self.claude / "skills" / "vendor-skill").mkdir(parents=True)
+        (self.claude / "skills" / "their-skill").symlink_to(elsewhere / "their-skill")
+        self._quiet(cmd_install.command_install)
+        for name in ("CLAUDE.md", "VOICE.md", "DESIGN.md"):  # the owner re-pointed all three after install
+            (self.claude / name).unlink()
+            (self.claude / name).symlink_to(elsewhere / "rules.md")
+        self._quiet(cmd_install.command_uninstall)
+        self.assertEqual({name: (self.claude / name).resolve() for name in ("CLAUDE.md", "VOICE.md", "DESIGN.md")},
+                         {name: (elsewhere / "rules.md").resolve() for name in ("CLAUDE.md", "VOICE.md", "DESIGN.md")})
+        self.assertEqual((self.claude / "skills" / "their-skill").resolve(), (elsewhere / "their-skill").resolve())
+        self.assertTrue((self.claude / "skills" / "vendor-skill").is_dir())
+
+    def test_the_newest_backup_restores_and_an_older_one_is_never_destroyed(self):
+        fork = self.tmp / "fork"
+        fork.mkdir()
+        (fork / "CLAUDE.md").write_text("fork rules")
+        cases = (
+            ("a plain-text backup", ["first\n"]),
+            ("a link backed up into another checkout", [lambda: (self.claude / "CLAUDE.md").symlink_to(fork / "CLAUDE.md")]),
+            ("two successive backups", ["first\n", "second\n"]),
+        )
+        for name, steps in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.claude, ignore_errors=True)
+                self.claude.mkdir()
+                (self.claude / "skills").mkdir()
+                for step in steps:
+                    if (self.claude / "CLAUDE.md").exists() or (self.claude / "CLAUDE.md").is_symlink():
+                        (self.claude / "CLAUDE.md").unlink()
+                    step() if callable(step) else (self.claude / "CLAUDE.md").write_text(step)
+                    self._quiet(cmd_install.command_install)
+                out = quiet(cmd_install.command_uninstall, self.root)[1]
+                newest = steps[-1]
+                if callable(newest):
+                    self.assertEqual((fork / "CLAUDE.md").resolve(), (self.claude / "CLAUDE.md").resolve())
+                else:
+                    self.assertEqual(newest, (self.claude / "CLAUDE.md").read_text())
+                leftover = list(self.claude.glob("CLAUDE.md.pre-olivercode*"))
+                if len(steps) > 1:
+                    self.assertTrue(leftover, "an older backup was destroyed instead of listed")
+                    self.assertIn("CLAUDE.md.pre-olivercode", out)
+                else:
+                    self.assertEqual(leftover, [])
+
+    def test_a_second_uninstall_on_an_uninstalled_checkout_changes_nothing(self):
+        self._quiet(cmd_install.command_install)
+        self.assertEqual(self._quiet(cmd_install.command_uninstall), 0)
+        tree = sorted((str(p.relative_to(self.tmp)), p.is_symlink()) for p in self.tmp.rglob("*"))
+        self.assertEqual(self._quiet(cmd_install.command_uninstall), 0)
+        self.assertEqual(sorted((str(p.relative_to(self.tmp)), p.is_symlink()) for p in self.tmp.rglob("*")), tree)
+
+    def test_install_removes_a_job_of_this_checkout_the_code_does_not_define(self):
+        stale = self._plist("com.olivercode.dropped-job", self.root)
+        kept = self._plist(cmd_ghreplay.LABEL, self.root)
+        other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.dict(os.environ, {"HOME": str(self.tmp)}), \
+                mock.patch.object(cmd_install.subprocess, "run") as ran:
+            gone, _ = quiet(cmd_install.remove_jobs, self.root, stale_only=True)
+        self.assertEqual(["com.olivercode.dropped-job"], gone)
+        self.assertEqual((False, True, True), (stale.exists(), kept.exists(), other.exists()))
+        self.assertEqual(["gui/%d/com.olivercode.dropped-job" % os.getuid()], [c.args[0][2] for c in ran.call_args_list])
 
 
 if __name__ == "__main__":

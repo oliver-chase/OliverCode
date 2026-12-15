@@ -1,13 +1,14 @@
 """OliverCode's issues, comments and commit messages never name the owner's other repos.
 
-The names come from the local registry through fleet_name_check.fleet_names, read from the main checkout when
-this is a linked worktree, so no repo name is ever written
+The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, which reads the main checkout's
+config file when this is a linked worktree, so no repo name is ever written
 in a tracked file. This module refuses a text that names one (a commit message, a story body, a comment) and
 lists the existing issues and comments that already do. It edits nothing on GitHub.
 
-Usage: python3 -m lib.repo_name_guard --text-file FILE      (exit 1 and the lines to reword when FILE names a repo)
+Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME]
+           (exit 1 and the lines to reword when FILE names another repo; --repo spares its own name)
        python3 -m lib.repo_name_guard --scan-issues [--repo OWNER/NAME]   (prints the numbers that name a repo)
-A checkout with an empty registry has no names, so it passes.
+A machine with no other checkout and no private repo has no names, so it passes.
 """
 
 from __future__ import annotations
@@ -15,42 +16,14 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from lib import outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
-REPLACEMENT = 'another repo'
-
-
-def _main_checkout(root: Path) -> Path | None:
-    """The main checkout behind a linked worktree, or None. Only the main checkout holds olivercode.local.json."""
-    done = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                          capture_output=True, text=True)
-    common = Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
-    if common is None or common.name != ".git":
-        return None
-    main = common.parent
-    return main if main.resolve() != Path(root).resolve() and (main / "scripts" / "lib").is_dir() else None
-
-
-def default_names(root: Path = ROOT) -> list[str]:
-    """The registry names for `root`. A worktree has no local registry, so it reads its main checkout's."""
-    names = fleet_names(root)
-    main = None if names else _main_checkout(root)
-    if main is None:
-        return names
-    code = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1] + '/scripts'); "
-            "from lib.fleet_name_check import fleet_names; print(json.dumps(fleet_names(Path(sys.argv[1]))))")
-    done = subprocess.run([sys.executable, "-c", code, str(main)], capture_output=True, text=True, timeout=60)
-    try:
-        found = json.loads(done.stdout or "[]")
-    except ValueError:
-        return []
-    return [n for n in found if isinstance(n, str)] if isinstance(found, list) else []
 
 
 def is_olivercode(repo: str) -> bool:
@@ -58,17 +31,27 @@ def is_olivercode(repo: str) -> bool:
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
 
 
-def _pattern(names: list[str]):
-    if not names:
-        return None
+def own_repo(config: dict) -> str:
+    """OWNER/NAME of the config's own repo."""
+    return f"{config['repoOwner']}/{config['repoName']}"
+
+
+def others(repo: str) -> list[str]:
+    """The names `repo` (OWNER/NAME) may not write: the fleet's and OliverCode's, but its own."""
+    own = repo.rsplit("/", 1)[-1].lower()
+    return sorted({*fleet_names(ROOT), "olivercode"} - {own}, key=lambda n: (-len(n), n))
+
+
+def _pattern(names: list[str]) -> re.Pattern:
     return re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
     """(line number, matched name) for each line of `text` that names a fleet repo."""
-    pattern = _pattern(default_names(root) if names is None else names)
-    if pattern is None:
+    names = fleet_names(root) if names is None else names
+    if not names:
         return []
+    pattern = _pattern(names)
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         match = pattern.search(line)
@@ -77,25 +60,33 @@ def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[t
     return found
 
 
-def refusal(text: str, names: list[str] | None = None, root: Path = ROOT) -> str:
+def scrub_count(text: str, names: list[str]) -> tuple[str, int]:
+    """(`text` with each name in `names` replaced by "another repo", the number replaced), so a caller that needs
+    the count (a close reporting how many it fixed) and a caller that needs only the text (#2554) share one substitution."""
+    if not names:
+        return text, 0
+    return _pattern(names).subn("another repo", text)
+
+
+def scrub(text: str, names: list[str]) -> str:
+    """`text` with each name in `names` replaced by "another repo", so a reviewer's reply that names one is still acted on (#2554)."""
+    return scrub_count(text, names)[0]
+
+
+def refusal(text: str, names: list[str] | None = None) -> str:
     """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found."""
-    found = hits(text, names, root)
+    found = hits(text, names)
     if not found:
         return ""
     lines = ", ".join(str(n) for n, _ in found[:10])
     return (f"this text names another repo on line {lines}. OliverCode issues, comments and commits "
-            f'write "{REPLACEMENT}" instead. Reword those lines and try again.')
-
-
-def redact(text: str, names: list[str] | None = None, root: Path = ROOT) -> str:
-    """`text` with each fleet repo name replaced by REPLACEMENT, so a candidate for OliverCode's board keeps its meaning and names no other repo (#978)."""
-    pattern = _pattern(default_names(root) if names is None else names)
-    return text if pattern is None else pattern.sub(REPLACEMENT, text)
+            f'write "another repo" instead. Reword those lines and try again.')
 
 
 def _gh_pages(path: str, params: list[str]) -> list[dict] | None:
-    done = subprocess.run(["gh", "api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
-                          capture_output=True, text=True, timeout=300)
+    from log_action import gh  # noqa: PLC0415 -- log_action imports this module
+    done = gh(["api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
+              refuse=True)
     if done.returncode:
         return None
     try:
@@ -126,25 +117,25 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
     p = argparse.ArgumentParser(description="Keep other repo names out of OliverCode's text.")
     p.add_argument("--text-file", help="a commit message, story body or comment to check")
     p.add_argument("--scan-issues", action="store_true", help="list the issue numbers that already name a repo")
-    p.add_argument("--repo", default="", help="OWNER/NAME for --scan-issues, default the origin of this checkout")
+    p.add_argument("--repo", default="",
+                   help="OWNER/NAME; --scan-issues defaults to this checkout's origin")
     args = p.parse_args(argv)
-    names = default_names(ROOT) if names is None else names
+    given, names = names, fleet_names(ROOT) if names is None else names
     if args.text_file:
         try:
             text = Path(args.text_file).read_text(encoding="utf-8")
         except OSError as exc:
             print(f"repo_name_guard: cannot read {args.text_file}: {exc}", file=err)
             return 2
-        reason = refusal(text, names)
+        reason = refusal(text, others(args.repo) if args.repo and given is None else names)
         if reason:
             print(f"repo_name_guard: {reason}", file=err)
         return 1 if reason else 0
     if args.scan_issues:
-        repo = args.repo
+        repo = args.repo or repo_state.origin(ROOT)
         if not repo:
-            url = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"], capture_output=True, text=True).stdout
-            repo = re.sub(r"\.git$", "", url.strip().rstrip("/"))
-            repo = "/".join(re.split(r"[/:]", repo)[-2:])
+            print("repo_name_guard: this checkout has no GitHub origin, so pass --repo OWNER/NAME.", file=err)
+            return 2
         if not names:
             print("No registry names to look for, so no issue can be listed.", file=out)
             return 0
@@ -157,7 +148,6 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
         print(f"{len(numbers)} issue(s) in {repo} name another repo. Reword them by hand.", file=err)
         return 1 if numbers else 0
     p.error("pass --text-file FILE or --scan-issues")
-    return 2
 
 
 if __name__ == "__main__":

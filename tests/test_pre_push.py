@@ -1,4 +1,5 @@
-"""The pre-push hook blocks a history rewrite and a secret in any commit the push sends."""
+"""The pre-push hook blocks a history rewrite, and a secret or a personal address in any commit the push sends."""
+import json
 import shutil
 import subprocess
 import tempfile
@@ -6,10 +7,26 @@ import unittest
 from pathlib import Path
 
 from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
+from test_precommit_gates import MINE, THEIRS
 
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
 # Built at runtime so this file never holds a value the secret gates would match.
 TOKEN = "ghp_" + "a" * 36
+Z, ONES = "0" * 40, "1" * 40
+MAIN = "refs/heads/main {sha} refs/heads/main "
+# (commits as (file, content), with None for an empty commit whose subject is the name; the ref line git hands the
+# hook; env, where None unsets; exit code, or None when only the words matter; words, where "!" must be absent).
+HOOK_ROWS = [
+    ([("WIP #642: partial commit-msg closes check, not validated", None)], MAIN + "{base}", {}, 1, ["WIP #642", "{short}"]),
+    ([("Wipe the cache (#12)", None), ("Add the check (#13)", None)], MAIN + "{base}", {}, 0, []),
+    *[([("w.txt", "w\n")], "refs/heads/main {sha} " + ref + " " + Z, {"ALLOW_BRANCH_PUSH": None}, 1,
+       ["land it on main", "discard it", "olivercode wip", "ALLOW_BRANCH_PUSH=1"]) for ref in ("refs/heads/wip-x", "refs/heads/story-1")],
+    ([("m.txt", "m\n")], MAIN + ONES, {"ALLOW_BRANCH_PUSH": None}, None, ["!not the default branch"]),
+    ([("m.txt", "m\n")], f"(delete) {Z} refs/heads/wip-x {{sha}}", {"ALLOW_BRANCH_PUSH": None}, 0, []),
+    # A remote commit this clone lacks is still scanned, and is not called a force push.
+    ([("s.txt", f"tok={TOKEN}\n")], MAIN + ONES, {"ALLOW_FORCE_PUSH": "1"}, 1, []),
+    ([("ok.txt", "fine\n")], MAIN + ONES, {}, None, ["!force-pushed", "!ALLOW_FORCE_PUSH"]),
+]
 
 
 class PrePush(unittest.TestCase):
@@ -25,7 +42,7 @@ class PrePush(unittest.TestCase):
         for args in (("add", "a.txt"), ("commit", "-q", "-m", "a.txt"),
                      ("remote", "add", "origin", str(remote)), ("push", "-q", "origin", "main")):
             subprocess.run(["git", *args], cwd=work, env=cls.env, check=True, capture_output=True)
-        # Gate 3 needs a launcher; this one reports a passing validation, since these tests cover Gates 0 to 3.
+        # Gate 5 needs a launcher; this one reports a passing validation, since these tests cover Gates 0 to 5.
         launcher = cls._template / "olivercode"
         launcher.write_text("#!/bin/sh\nexit 0\n")
         launcher.chmod(0o755)
@@ -67,31 +84,50 @@ class PrePush(unittest.TestCase):
         done = subprocess.run([str(hook), "origin", str(self.remote)], cwd=self.work, env=env, input=lines, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
 
-    def test_a_wip_subject_is_refused_and_named(self):
-        self.git("commit", "-q", "--allow-empty", "-m", "WIP #642: partial commit-msg closes check, not validated")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        base = self.git("rev-parse", "HEAD~1").stdout.strip()
-        code, out = self.run_hook(f"refs/heads/main {sha} refs/heads/main {base}\n")
-        self.assertNotEqual(code, 0, out)
-        self.assertIn("WIP #642", out)
-        self.assertIn(sha[:7], out)
+    def test_each_ref_line_gets_its_verdict(self):
+        for commits, line, env, code, words in HOOK_ROWS:
+            with self.subTest(line=line, commits=commits):
+                self.setUp()
+                for name, content in commits:
+                    if content is None:
+                        self.git("commit", "-q", "--allow-empty", "-m", name)
+                    else:
+                        self.commit(name, content)
+                sha = self.git("rev-parse", "HEAD").stdout.strip()
+                base = self.git("rev-parse", f"HEAD~{len(commits)}").stdout.strip()
+                got, out = self.run_hook(line.format(sha=sha, base=base) + "\n", **env)
+                if code is not None:
+                    self.assertEqual(code, 0 if got == 0 else 1, out)
+                for word in words:
+                    word = word.replace("{short}", sha[:7])
+                    (self.assertNotIn if word.startswith("!") else self.assertIn)(word.lstrip("!"), out)
 
-    def test_story_numbered_subjects_and_words_that_begin_with_wip_pass(self):
-        self.git("commit", "-q", "--allow-empty", "-m", "Wipe the cache (#12)")
-        self.git("commit", "-q", "--allow-empty", "-m", "Add the check (#13)")
+    def test_the_launcher_is_never_taken_from_the_repo_being_pushed(self):
+        planted = self.work / "scripts" / "olivercode"
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
+        planted.chmod(0o755)
+        home = self.tmp / "home"
+        home.mkdir()
         sha = self.git("rev-parse", "HEAD").stdout.strip()
-        base = self.git("rev-parse", "HEAD~2").stdout.strip()
-        code, out = self.run_hook(f"refs/heads/main {sha} refs/heads/main {base}\n")
-        self.assertEqual(code, 0, out)
-
-    def test_a_push_to_a_work_branch_is_refused_with_the_three_exits(self):
-        self.commit("w.txt", "w\n")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        for ref in ("refs/heads/wip-x", "refs/heads/story-1"):
-            code, out = self.run_hook(f"refs/heads/main {sha} {ref} {'0' * 40}\n", ALLOW_BRANCH_PUSH=None)
-            self.assertNotEqual(code, 0, out)
-            for words in ("land it on main", "discard it", "olivercode wip", "ALLOW_BRANCH_PUSH=1"):
-                self.assertIn(words, out)
+        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
+                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+        self.assertEqual(1, got, out)
+        self.assertIn("PUSH BLOCKED: the launcher is missing.", out)
+        self.assertFalse((self.work / "ran").exists())
+        # A linked CLAUDE.md still names the launcher, and the hook runs that one.
+        install = self.tmp / "install"
+        (install / "scripts").mkdir(parents=True)
+        linked = install / "scripts" / "olivercode"
+        linked.write_text(f"#!/bin/sh\ntouch {install}/used\nexit 0\n")
+        linked.chmod(0o755)
+        (home / ".claude").mkdir()
+        (home / ".claude" / "CLAUDE.md").symlink_to(install / "CLAUDE.md")
+        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
+                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+        self.assertEqual(0, got, out)
+        self.assertTrue((install / "used").exists())
+        self.assertFalse((self.work / "ran").exists())
 
     def test_a_real_push_of_a_refspec_to_a_work_branch_is_refused(self):
         self.commit("w.txt", "w\n")
@@ -109,20 +145,26 @@ class PrePush(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.output)
         self.assertIn("ALLOW_BRANCH_PUSH=1 used", result.output)
 
-    def test_a_push_of_main_and_a_branch_delete_pass_the_branch_gate(self):
-        self.commit("m.txt", "m\n")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        code, out = self.run_hook(f"refs/heads/main {sha} refs/heads/main {'1' * 40}\n", ALLOW_BRANCH_PUSH=None)
-        self.assertNotIn("not the default branch", out)
-        code, out = self.run_hook(f"(delete) {'0' * 40} refs/heads/wip-x {sha}\n", ALLOW_BRANCH_PUSH=None)
-        self.assertEqual(code, 0, out)
-
     def test_a_secret_on_a_new_branch_blocks(self):
-        self.git("checkout", "-q", "-b", "feat")
-        self.commit("s.txt", f"tok={TOKEN}\n")
-        result = self.push("feat")
-        self.assertNotEqual(result.returncode, 0, result.output)
-        self.assertIn("potential secret leak", result.output)
+        for name, setting in (("plain", None), ("color", ("config", "color.ui", "always")), ("-diff", ("attr", "*.txt -diff"))):
+            with self.subTest(name):
+                self.setUp()
+                if setting and setting[0] == "config":
+                    self.git(*setting)
+                elif setting:
+                    (self.work / ".gitattributes").write_text(setting[1] + "\n")
+                self.git("checkout", "-q", "-b", "feat")
+                self.commit("s.txt", f"x\ntok={TOKEN}\n")
+                result = self.push("feat")
+                self.assertNotEqual(result.returncode, 0, result.output)
+                self.assertIn("potential secret leak", result.output)
+                self.assertIn("s.txt:2", result.output)
+                self.assertNotIn(TOKEN, result.output)
+
+    def test_a_failed_log_read_blocks(self):
+        code, out = self.run_hook(f"refs/heads/main {ONES} refs/heads/main {Z}\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git log could not read", out)
 
     def test_a_secret_added_then_removed_inside_the_range_blocks(self):
         self.commit("s.txt", f"tok={TOKEN}\n")
@@ -142,24 +184,6 @@ class PrePush(unittest.TestCase):
         self.git("commit", "-q", "-m", "merge")
         self.assertNotEqual(self.push("main").returncode, 0)
 
-    def test_a_force_push_over_a_remote_commit_this_clone_lacks_still_scans(self):
-        self.commit("s.txt", f"tok={TOKEN}\n")
-        local = self.git("rev-parse", "HEAD").stdout.strip()
-        unknown = "1" * 40
-        hook = self.work / ".git" / "hooks" / "pre-push"
-        result = subprocess.run([str(hook), "origin", str(self.remote)], cwd=self.work, env={**self.env, "ALLOW_FORCE_PUSH": "1"},
-                                input=f"refs/heads/main {local} refs/heads/main {unknown}\n", capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-
-    def test_a_remote_commit_this_clone_lacks_gets_no_force_push_message(self):
-        self.commit("ok.txt", "fine\n")
-        local = self.git("rev-parse", "HEAD").stdout.strip()
-        hook = self.work / ".git" / "hooks" / "pre-push"
-        result = subprocess.run([str(hook), "origin", str(self.remote)], cwd=self.work, env=self.env,
-                                input=f"refs/heads/main {local} refs/heads/main {'1' * 40}\n", capture_output=True, text=True)
-        self.assertNotIn("force-pushed", result.stdout + result.stderr)
-        self.assertNotIn("ALLOW_FORCE_PUSH", result.stdout + result.stderr)
-
     def test_a_new_branch_is_scanned_against_the_remote_it_goes_to(self):
         self.git("checkout", "-q", "-b", "feat")
         self.commit("s.txt", f"tok={TOKEN}\n")
@@ -175,9 +199,100 @@ class PrePush(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.output)
         self.assertIn("history rewrite", result.output)
 
-    def test_a_clean_push_passes(self):
-        self.git("checkout", "-q", "-b", "feat")
-        self.commit("b.txt", "b\n")
-        result = self.push("feat")
+    def public_repo(self, variant="pre-commit"):
+        """My git settings, and the variant's pre-commit beside the push hook, not executable so only the push is checked."""
+        beside = self.work / ".git" / "hooks" / "pre-commit"
+        shutil.copy(HOOK.with_name(variant), beside)
+        beside.chmod(0o644)
+        self.git("config", "user.name", "Pat Example")
+        self.git("config", "user.email", "1+pat" + "@" + "users.noreply.github.com")
+
+    def made_by(self, role, name, address, *args):
+        """Run a git command that records NAME and ADDRESS as ROLE, and return the new commit's short hash."""
+        env = {**self.env, f"GIT_{role}_NAME": name, f"GIT_{role}_EMAIL": address}
+        subprocess.run(["git", *args], cwd=self.work, env=env, check=True, capture_output=True)
+        return self.git("rev-parse", "--short", "HEAD").stdout.strip()
+
+    def side_branch(self):
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("side.txt", "side\n")
+        self.git("checkout", "-q", "main")
+        self.commit("main.txt", "main\n")
+
+    def assertRefused(self, result, short, role):
+        self.assertNotEqual(result.returncode, 0, result.output)
+        for words in (f"commit {short} carries your personal {role} address", "git config user.email", "noreply",
+                      "unpushed commits", "publicAddresses"):
+            self.assertIn(words, result.output)
+        self.assertNotIn(MINE, result.output.lower())
+
+    def test_a_commit_that_ran_no_commit_check_is_refused_when_it_carries_my_address(self):
+        for command in (("merge", "-q", "--no-ff", "-m", "merge", "side"), ("cherry-pick", "side"),
+                        ("rebase", "-q", "side")):
+            for role, name, address in (("COMMITTER", "t", MINE), ("AUTHOR", "pat example", MINE)):
+                if role == "AUTHOR" and command[0] != "merge":
+                    continue   # a cherry-pick and a rebase keep the author
+                with self.subTest(command[0], role=role):
+                    self.setUp()
+                    self.public_repo()
+                    if role == "COMMITTER":   # mine by address here, by the name beside it for the author
+                        self.git("config", "user.email", MINE)
+                    self.side_branch()
+                    short = self.made_by(role, name, address, *command)
+                    self.assertRefused(self.push("main"), short, role.lower())
+
+    def test_another_persons_commit_is_merged_and_pushed(self):
+        self.public_repo()
+        self.git("checkout", "-q", "-b", "side")
+        self.made_by("AUTHOR", "Ada", THEIRS, "commit", "-q", "--allow-empty", "-m", "theirs")
+        self.made_by("COMMITTER", "Ada", THEIRS, "commit", "-q", "--allow-empty", "-m", "also theirs")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        result = self.push("main")
         self.assertEqual(result.returncode, 0, result.output)
-        self.assertIn("All gates passed", result.output)
+        self.assertIn("Gate 4 passed", result.output)
+
+    def test_published_commits_refuse_nothing(self):
+        self.public_repo()
+        self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "old")
+        held = self.git("rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.push("--no-verify", "main").returncode, 0)
+        self.commit("new.txt", "new\n")
+        for refspec in ("main", "HEAD:refs/heads/feat"):
+            result = self.push(refspec)
+            self.assertEqual(result.returncode, 0, result.output)
+        # A commit the remote holds counts as published with no tracking ref left.
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.git("update-ref", "-d", "refs/remotes/origin/feat")
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        code, out = self.run_hook(MAIN.format(sha=sha) + held + "\n")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_hook(MAIN.format(sha=sha) + Z + "\n")
+        self.assertNotEqual(code, 0, out)
+
+    def test_a_published_address_in_head_is_pushed(self):
+        for entry in (MINE.upper(), "@mail.example"):
+            with self.subTest(entry):
+                self.setUp()
+                self.public_repo()
+                (self.work / "docs").mkdir()
+                self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": [entry]}) + "\n")
+                self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+                result = self.push("main")
+                self.assertEqual(result.returncode, 0, result.output)
+        with self.subTest("the list at the pushed sha, not HEAD"):
+            self.setUp()
+            self.public_repo()
+            (self.work / "docs").mkdir()
+            self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": [MINE]}) + "\n")
+            self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+            self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": []}) + "\n")  # HEAD drops the entry
+            result = self.push("HEAD~1:refs/heads/main")
+            self.assertEqual(result.returncode, 0, result.output)
+
+    def test_a_private_repo_pushes_a_personal_address(self):
+        self.public_repo("pre-commit-private")
+        self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+        result = self.push("main")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertIn("Gate 4 not needed", result.output)

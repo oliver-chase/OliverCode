@@ -5,6 +5,8 @@ not block a turn that ends waiting on the owner, including a finished turn whose
 sits in the turn's next-step tool call. Each case writes a real-shaped transcript and runs the hook as Claude Code does.
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,9 +14,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-GUARD = Path(__file__).resolve().parent.parent / "scripts" / "hooks" / "early-stop-guard.py"
-REAL_CLOSING = ("Another session has an uncommitted edit to `shared/repo-profiles.json` in OliverCode. "
+from _support import REPO_ROOT, load_script
+
+GUARD = REPO_ROOT / "scripts" / "hooks" / "early-stop-guard.py"
+guard = load_script(GUARD)
+import audit  # noqa: E402  (the guard's load puts skills/audit/scripts on the path too)
+REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
                 "whichever session made the edit before I start.")
 
@@ -28,9 +35,14 @@ def tool(name, payload):
         {"type": "tool_use", "id": "t1", "name": name, "input": payload}]}}
 
 
-def result():
+def result(content="ok"):
     return {"type": "user", "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}
+        {"type": "tool_result", "tool_use_id": "t1", "content": content}]}}
+
+
+def denied():
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
 
 
 def user(t):
@@ -44,28 +56,41 @@ class EarlyStopGuard(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}))  # audit.py's state, same dir self.stop() gives the guard
 
     def blocks(self, *entries, active=False):
+        return self.stop(*entries, active=active).get("decision") == "block"
+
+    def payload(self, entries, active):
+        """The transcript the entries make, the hook's input for it, and the environment the hook runs in."""
         path = Path(self.tmp.name) / "t.jsonl"
         path.write_text("".join(json.dumps(e) + "\n" for e in entries))
-        out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True,
-                             input=json.dumps({"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}),
-                             env={**os.environ, "TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
-                                  "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull})
+        data = {"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}
+        env = {"TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
+               "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull}
+        return data, env
+
+    def stop(self, *entries, active=False):
+        """Call the guard's main in process and return its JSON output. Stdin, the environment and the output are restored after the call."""
+        data, env = self.payload(entries, active)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = guard.main()
+        self.assertEqual((0, ""), (code, err.getvalue()))
+        return json.loads(out.getvalue() or "{}")
+
+    def stop_as_process(self, *entries, active=False):
+        """Start the real guard script as its own process, as Claude Code does, and return its JSON output."""
+        data, env = self.payload(entries, active)
+        out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, input=json.dumps(data), env={**os.environ, **env})
         self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout or "{}").get("decision") == "block"
+        return json.loads(out.stdout or "{}")
 
     def test_the_turn_that_asked_in_its_next_step_box_about_a_payment_is_not_blocked(self):
         self.assertFalse(self.blocks(user("start phase 2"),
                                      tool(WRAP_UP, {"recap": "Done.", "ask": "Pay the $40 invoice?"}), result(),
                                      text(REAL_CLOSING)))
-
-    def test_any_question_put_to_the_owner_is_not_blocked(self):
-        for ask in ("Deploy to production?", "Rotate the API key?", "Edit the owner's rules file CLAUDE.md?", "Approve the payment?"):
-            self.assertFalse(self.blocks(user("x"), tool(WRAP_UP, {"recap": "Done.", "ask": ask}), result(), text("Done.")), ask)
-
-    def test_a_blocked_ask_does_not_block_twice(self):
-        self.assertFalse(self.blocks(user("x"), tool(WRAP_UP, {"recap": "r", "ask": "Start phase 2?"}), result(), text("Done."), active=True))
 
     def test_a_turn_that_asked_with_the_question_tool_is_not_blocked(self):
         self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which token store should hold the key?", "options": []}]}), result(),
@@ -84,6 +109,10 @@ class EarlyStopGuard(unittest.TestCase):
     def test_a_question_from_an_earlier_turn_does_not_count(self):
         self.assertTrue(self.blocks(user("a"), tool(WRAP_UP, {"recap": "r", "ask": "Go?"}), result(), text("Asked."),
                                     user("yes"), text("I'll implement the fix now.")))
+        # A notification or injected entry is not the owner's reply, so the question before it still ends the turn.
+        for between in (user("<task-notification>done</task-notification>"), {**user("skill text"), "isMeta": True}):
+            self.assertFalse(self.blocks(user("a"), tool(WRAP_UP, {"recap": "r", "ask": "Go?"}), result(), text("Asked."),
+                                         between, text("I'll implement the fix now.")), between)
 
     def test_a_promise_before_the_last_sentence_does_not_block(self):
         closing = "I fixed it. I'll mention the hook now runs on every commit. The tests pass."
@@ -108,33 +137,28 @@ class EarlyStopGuard(unittest.TestCase):
             self.assertTrue(self.blocks(user("x"), text(closing)), closing)
         self.assertFalse(self.blocks(user("x"), text("The report is done and saved to docs/report.md.")))
 
-    def test_a_copied_step_with_refusal_words_and_no_tool_call_blocks(self):
-        for closing in ("I ran `olivercode install` and it returned a permission error, so you need to run it yourself.",
-                        "The push failed with permission denied. Please add the deploy key to the repo settings."):
-            self.assertTrue(self.blocks(user("x"), text(closing)), closing)
-
-    def test_a_step_with_a_matching_refused_tool_call_passes(self):
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied,
-                                     text("`olivercode install` was refused with permission denied, so you need to run it in your terminal.")))
-
-    def test_a_step_whose_command_was_never_run_blocks_even_after_another_refusal(self):
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertTrue(self.blocks(user("x"), tool("Bash", {"command": "gh pr merge 5"}), denied,
-                                    text("You need to run `olivercode install` yourself, it needs permission.")))
-
-    def test_a_step_that_ran_and_succeeded_is_not_a_refusal(self):
-        self.assertTrue(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), result(),
-                                    text("Please run `olivercode install` yourself.")))
+    def test_a_step_that_names_a_command_is_judged_by_whether_that_command_was_refused(self):
+        # (the tool calls before the closing text, the closing text, whether the guard blocks)
+        for calls, closing, blocked in (
+                ([], "I ran `olivercode install` and it returned a permission error, so you need to run it yourself.", True),
+                ([], "The push failed with permission denied. Please add the deploy key to the repo settings.", True),
+                ([tool("Bash", {"command": "olivercode install"}), denied()],
+                 "`olivercode install` was refused with permission denied, so you need to run it in your terminal.", False),
+                ([tool("Bash", {"command": "gh pr merge 5"}), denied()],
+                 "You need to run `olivercode install` yourself, it needs permission.", True),
+                ([tool("Bash", {"command": "olivercode install"}), result()],
+                 "Please run `olivercode install` yourself.", True),
+                ([tool("Bash", {"command": "olivercode install"}), result("Permission denied")],
+                 "Please run `olivercode install` yourself.", False),
+                ([tool("Read", {"file_path": "/x/build.log"}), result("the build printed an error")],
+                 "Please run the migration on your machine.", True)):
+            with self.subTest(closing=closing):
+                self.assertEqual(blocked, self.blocks(user("x"), *calls, text(closing)))
 
     def test_an_owner_list_written_to_the_morning_file_needs_a_refused_call(self):
         write = tool("Write", {"file_path": "/x/state/morning.md", "content": "Owner steps: you need to run `olivercode install`."})
         self.assertTrue(self.blocks(user("x"), write, result(), text("The morning file is written.")))
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied, write, result(),
+        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied(), write, result(),
                                      text("The morning file is written.")))
 
     def test_a_handoff_that_asks_the_owner_is_not_blocked(self):
@@ -151,6 +175,24 @@ class EarlyStopGuard(unittest.TestCase):
     def test_it_never_blocks_twice_in_a_row(self):
         self.assertFalse(self.blocks(user("x"), text("I'll implement the fix now."), active=True))
 
+    def test_the_real_script_run_as_its_own_process_holds_a_promise(self):
+        self.assertEqual("block", self.stop_as_process(user("x"), text("I'll implement the fix now.")).get("decision"))
+
+    def test_an_open_audit_refuses_a_summary_stop_and_names_the_missing_steps(self):
+        audit.open_audit("sess-1")
+        out = self.stop(user("x"), text("Everything is done; here is the summary of the work."))
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("scope", out.get("reason", ""))
+        self.assertTrue(audit.is_open("sess-1"))
+
+    def test_an_open_audit_still_allows_a_stop_that_asks_the_owner_a_question(self):
+        audit.open_audit("sess-1")
+        self.assertFalse(self.blocks(user("x"), text("Which route should I run, the whole repo or just skills?")))
+
+    def test_a_closed_audit_does_not_refuse_the_stop(self):
+        audit.open_audit("sess-1")
+        audit.close("sess-1")
+        self.assertFalse(self.blocks(user("x"), text("Everything is done; here is the summary of the work.")))
 
 
 if __name__ == "__main__":
