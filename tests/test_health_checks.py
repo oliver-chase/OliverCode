@@ -247,6 +247,12 @@ class StandardsTally(HealthBase):
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         return result, text, hook, seen
 
+    def test_a_repo_with_a_backlog_config_and_no_baseline_is_checked_and_one_with_neither_is_info(self):
+        (self.repo / "QUALITY_BASELINE.md").unlink()
+        self.assertIn("no QUALITY_BASELINE.md", self.check()[1])
+        (self.repo / "docs" / "backlog-config.json").write_text("{}")
+        self.assertNotIn("no QUALITY_BASELINE.md", self.check()[1])
+
     def test_a_held_run_reads_a_tagged_repo_as_public_with_no_github_call_and_a_public_one_fails(self):
         for held, visibility in ((True, "public"), (False, "private"), (False, "public")):
             with self.subTest(held=held, visibility=visibility):

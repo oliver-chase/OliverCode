@@ -291,6 +291,8 @@ class TestRepoStandards(unittest.TestCase):
     def test_a_repo_that_did_not_adopt_gets_one_information_line(self):
         self.break_all()
         (self.repo / "QUALITY_BASELINE.md").unlink()
+        for config in (self.repo / "docs").glob("backlog-config*.json"):
+            config.unlink()  # a backlog config alone counts as adopted
         for private in ({}, {"widgets": self.repo}):
             result, out = self.check(private)
             (line,) = self.lines(out)

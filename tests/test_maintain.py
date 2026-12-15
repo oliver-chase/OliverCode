@@ -689,11 +689,27 @@ class TestRepoRepair(RepoRepairCase):
                     if not on:
                         self.assertEqual(0, code)
                         self.assertIn("[REPORTED] held:", out)  # the held line prints (#2047)
-                        for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
+                        for words in ("behind origin/main and clean", "a repair story would be filed in Ready. To turn this on",
                                       "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
+
+    def test_a_clean_gap_is_filed_in_ready_and_one_that_needs_the_owner_is_filed_nowhere(self):
+        self.gaps.return_value = self.GAP
+        repo_repair.check(self.cfg, True)
+        self.assertEqual("Ready", self.file.call_args.kwargs["status"])
+        self.file.reset_mock()
+        (self.mine / "scripts").mkdir()
+        (self.mine / "scripts" / "validate.sh").write_text("edit\n")  # an uncommitted edit of the gap's file
+        branches = health_standards.Gap("branches", "origin holds old", "olivercode clean --apply", ())
+        self.gaps.return_value = self.GAP + [branches]
+        problems = repo_repair.check(self.cfg, True)
+        self.file.assert_not_called()
+        ask = [p for p in problems if p.step == "setup"]
+        self.assertEqual(1, len(ask))
+        self.assertIn("scripts/validate.sh holds uncommitted work", ask[0].text)
+        self.assertIn("deletes a branch", ask[0].text)
 
     def test_a_repo_with_no_errorEpic_gets_one_and_its_repair_story_is_filed_under_it(self):
         self.gaps.return_value = self.GAP

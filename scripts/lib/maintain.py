@@ -857,6 +857,7 @@ RECOMMEND = {
     "tidy": KEEP, "branches": KEEP, "stashes": KEEP,
     "docs": "update the document to match the code, since the code is what runs",
     "dead weight": "archive them, since an archive can be undone and a delete cannot",
+    "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",
     "restart": "restart once your work is saved, since only a restart clears it",
 }

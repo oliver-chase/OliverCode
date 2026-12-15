@@ -17,7 +17,7 @@ from lib import gitfiles, hygiene, model, repo_gates, repo_state, saved_state, s
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.launcher import launcher_problem
-from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, setting
+from lib.local_config import OC_ROOT, belongs_to_other_device, claude_dir as _claude_dir, has_backlog_config, setting
 
 
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
@@ -341,7 +341,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     """The board and delete-on-merge gaps of one repo, each read from GitHub now (#1834). It only reads: the owner changes a board
     with `olivercode backlog-setup` and a setting with the command the gap names, and no repair story is filed for either."""
     from lib import board_api
-    from lib.local_config import backlog_config, has_backlog_config
+    from lib.local_config import backlog_config
 
     def board() -> Gap | None:
         config = backlog_config(repo)
@@ -371,8 +371,9 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
 def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
-    An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
-    information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
+    An adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos. A repo with
+    neither gets one information line, and one with only the config fails on its missing baseline
+    (a managed file). OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
     as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
     It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
     """
@@ -392,7 +393,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
         if not engine:
             if belongs_to_other_device(name, repo_state.origin(path)):
                 continue
-            if not (path / "QUALITY_BASELINE.md").is_file():
+            if not (path / "QUALITY_BASELINE.md").is_file() and not has_backlog_config(path):
                 problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
                 continue
             if repo_state.skipped(name, path):

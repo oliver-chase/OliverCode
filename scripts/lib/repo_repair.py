@@ -1,11 +1,12 @@
 """Daily repair of adopted repos: a clean fast-forward to the default branch, one repair story for their setup gaps (#1643), the repair
 of their managed files, permission policy and ignore rules (#1644) and the update of their hook files and test runner copy (#1645).
 
-An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
+An adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
 device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded; any other
 checkout is left as it is and the report says why. A checkout whose incoming hook files would drop a check, or cannot be compared,
 stays where it is too and gets no commit, and the report names the command that accepts the change (#1724). A repo with setup gaps
-(health_standards.file_gaps) gets one repair story in Backlog under its errorEpic, and none while a story of that title is open. A
+(health_standards.file_gaps) gets one repair story in Ready under its errorEpic, and none while a story of that title is open. A gap
+whose fix deletes a branch, or whose files hold uncommitted work, files no story and asks the owner once. A
 recorded contract exception leaves its gap out of both the story and the repair.
 
 With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
@@ -45,11 +46,11 @@ def handles(health_failure: str) -> bool:
 
 
 def adopted(cfg) -> list[Path]:
-    """Each adopted repo under repoRoot or in privateRepos, once. Archived and other-device repos are left out, and so is OliverCode's own checkout."""
+    """Each adopted repo (QUALITY_BASELINE.md or a backlog config) under repoRoot or in privateRepos, once. Archived and other-device repos are left out, and so is OliverCode's own checkout."""
     found, seen = [], set()
     for path in [*local_config.private_repos().values(), *repo_state.fleet_repos(cfg.root)]:
         key = path.resolve()
-        if key in seen or key == local_config.OC_ROOT.resolve() or not (path / ".git").exists() or not (path / STANDARDS_FILE).is_file():
+        if key in seen or key == local_config.OC_ROOT.resolve() or not (path / ".git").exists() or not (path / STANDARDS_FILE).is_file() and not local_config.has_backlog_config(path):
             continue
         seen.add(key)
         if repo_state.skipped(path.name, path) or placement.belongs_to_other_device(path.name, repo_state.origin(path)):
@@ -131,9 +132,24 @@ def _body(path: Path, gaps: list, epic: int) -> str:
             + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
+HOOK_PATHS = (".githooks", repo_gates.RUNNER)  # what `olivercode sync-hooks` rewrites
+
+
+def _owner_only(path: Path, gap) -> str:
+    """Why the fix of GAP is the owner's, or "" when it deletes nothing and overwrites no uncommitted edit."""
+    if gap.requirement == "branches":
+        return "its fix deletes a branch"
+    dirty = gitfiles.changed_paths(path, *(gap.paths or (HOOK_PATHS if gap.requirement == "hooks" else ())))
+    return f"{', '.join(dirty)} holds uncommitted work" if dirty else ""
+
+
 def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) -> int | None:
     """File one repair story for the setup gaps, under the repo's errorEpic, and return the number of the filed or already open one.
     A missing epic is named by its config key, a refusal by its reason. EACH files unheld gaps."""
+    mine = {gap.requirement: why for gap in gaps if (why := _owner_only(path, gap))}
+    if mine:
+        gaps = [gap for gap in gaps if gap.requirement not in mine]
+        problems.append(repo_state.Problem("setup", f"{path.name}: no repair story is filed for {'; '.join(f'{r} ({w})' for r, w in mine.items())}"))
     if not gaps:
         return None
     asked: dict = {}
@@ -166,11 +182,11 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
         problems.append(_problem(f"{path.name}: a repair story is already open, so none is filed"))
         return waiting[0].get("number")
     elif not fix:
-        problems.append(_problem(f"{path.name}: a repair story would be filed in Backlog (run with --fix)", fixable=True))
+        problems.append(_problem(f"{path.name}: a repair story would be filed in Ready (run with --fix)", fixable=True))
     else:
         number = board_api.file_story(slug, path, title, _body(path, new, epic),
-                                      board_api.gh_api, status="Backlog")
-        problems.append(_problem(f"{path.name}: filed repair story #{number} in Backlog" if number
+                                      board_api.gh_api, status="Ready")
+        problems.append(_problem(f"{path.name}: filed repair story #{number} in Ready" if number
                                          else f"{path.name}: the repair story could not be filed", fixable=True, fixed=bool(number)))
         return number
     return None
