@@ -307,6 +307,12 @@ class DrainCase(Patched):
         self.assertIn("Drain done: 3 stories closed", out)
         self.assertEqual(code, 0)
 
+    def test_a_story_with_an_open_owner_item_is_not_claimed_and_the_next_ready_story_is(self):
+        io = FakeIo([issue(1), issue(2)], cap=1)
+        with mock.patch.object(cmd_drain.owner_queue, "open_items", return_value=[{"key": "policy-stop:o/r#1", "step": "x"}, {"key": "settle:o/else#2", "step": "y"}]):
+            out = self.run_drain(io)[1]
+        self.assertEqual(([2], 1), (io.started, out.count("Skipped #1: an owner item for it is open")))
+
     def test_a_drain_that_ends_releases_a_claim_no_story_settled(self):
         io = FakeIo([issue(1)], cap=1)
         io.claimed_at[7] = 1.0  # taken, and left claimed by a held validation turn

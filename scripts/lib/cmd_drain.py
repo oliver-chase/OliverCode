@@ -512,12 +512,16 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
+            waiting_on_owner = {i["key"].rpartition("#")[2] for i in owner_queue.open_items() if str(i.get("key", "")).rpartition("#")[0].endswith(f":{io.slug}")}
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
                 if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
+                    continue
+                if str(issue["number"]) in waiting_on_owner:  # a story that waits on the owner's answer is not built again
+                    skip_once(issue["number"], (issue["number"], "owner"), "an owner item for it is open", "owner")
                     continue
                 if claim := io.claimed(issue):
                     taken.add(issue["number"])

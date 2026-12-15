@@ -36,7 +36,7 @@ from pathlib import Path
 
 from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard, spend_record
 from lib.open_issues import owner_gated, priority
-from lib.story_state import Story, move
+from lib.story_state import Story, close_lines, move
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
@@ -211,10 +211,12 @@ def unsafe(text: str, repo: dict) -> str:
     return ""
 
 def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
-    """Why only the owner may move this stopped story, or ''. An owner label and an open Blocked by line are `left_alone`'s."""
+    """Why only the owner may move this stopped story, or ''. An owner label and an open Blocked by line are `left_alone`'s. The drain's own
+    `policy-stop` line is no question the owner asked: a policy ask is held by `policy`, and any other stop it queued waits for this judgement."""
     if policy:
         return "a policy ask stopped it"
-    if any(i["status"] == "open" and str(i.get("key", "")).endswith(f":{slug}#{n}") for i in owner_queue.items()):
+    if any(i["status"] == "open" and str(i.get("key", "")).endswith(f":{slug}#{n}") and not str(i["key"]).startswith("policy-stop:")
+           for i in owner_queue.items()):
         return "a question for the owner is open"
     bodies = [body for body in (c.get("body") or "" for c in comments) if not body.startswith(drain_io.JUDGED)]
     if any(drain_story.SAVED in body for body in bodies):
@@ -329,6 +331,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
         return "not blocked, since GitHub refused the body", True
     if applied:
+        close_lines(io.slug, n, ("policy-stop",), "the new body replaced the story's", "")
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
     if blocker:
         record_change(repo, n, "Blocked by", edit[1], edit[2])

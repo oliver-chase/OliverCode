@@ -297,6 +297,18 @@ class TestRewrite(SettleStoppedCase):
                 self.assertEqual(1, len(self.asked))
                 self.assertKept(io)
 
+    def test_an_agreed_rewrite_is_applied_with_only_the_drains_own_stop_item_open_and_that_item_closes(self):
+        for name, label, row, applied in (("the run's own item", [], {}, True), ("a policy ask", [], {"reason": f"{drain_story.POLICY}: it asked."}, False),
+                                          ("a security label", [{"name": "security"}], {}, False)):
+            with self.subTest(name):
+                io = RewriteIo()
+                io.issues[0]["labels"] = label
+                self.repo.pop("judgements", None)
+                owner_queue.add("drain", "Story #1 waits on you: stuck.", extra={"story": 1}, key="policy-stop:o/r#1")
+                self.stop(1, **row)
+                self.judge(io, rewrite(), second_opinion())
+                self.assertEqual((applied, not applied), (bool(io.writes), any(i.get("key") == "policy-stop:o/r#1" for i in owner_queue.open_items())))
+
     def test_a_body_github_refuses_moves_no_card_and_the_story_says_so(self):
         io = RewriteIo()
         io.refuse = True
@@ -896,7 +908,7 @@ class SettleStopped(SettleStoppedCase):
 
     def test_a_retry_never_lifts_a_stop_only_the_owner_may_lift(self):
         saved = f"{drain_story.SAVED} story/1, which no drain lands by itself."
-        for name, note, key in (("saved work", saved, ""), ("an open question", "", "policy-stop:o/r#1")):
+        for name, note, key in (("saved work", saved, ""), ("an open question", "", "settle:o/r#1")):
             with self.subTest(name):
                 self.repo.pop("judgements", None)
                 io = SettleIo([issue(1, status="Backlog")])
