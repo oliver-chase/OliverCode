@@ -108,9 +108,7 @@
 "echo foo>bar": [
 "deny"
 ],
-"echo x\\>y": [
-"deny"
-],
+"echo x\\>y": [],
 "echo 'it's' > a.txt": [],
 "sed -i s/a/b/ a.txt": [
 "deny"

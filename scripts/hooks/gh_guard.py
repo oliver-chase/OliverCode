@@ -41,7 +41,7 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
     for m in policy.HEREDOC.finditer(command):
         opening, _, rest = m.group(0).partition("\n")
         line = command[command.rfind("\n", 0, m.start()) + 1:m.start()] + opening
-        if any(word in policy._write_targets(*policy.head(words)) for words in policy.write_segments(line)):
+        if any(word in policy._write_targets(*policy.head(words), True) for words in policy.write_segments(line)):
             text = rest.rsplit("\n", 1)[0]
     try:
         exists = path.is_file()

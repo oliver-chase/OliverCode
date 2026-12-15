@@ -382,7 +382,7 @@ def writes_by_folder(command: str, here: str = "."):
     and `pushd` moves the folders after it. A target is a path as written, so a relative one is read against its folder."""
     for words in write_segments(command):
         name, rest = _head(words)
-        yield here, name, rest, [t for t in _write_targets(name, rest) if t and not t.startswith("&")]
+        yield here, name, rest, [t for t in _write_targets(name, rest, True) if t and not t.startswith("&")]
         here = after_cd(here, name, rest)
 
 
@@ -523,10 +523,10 @@ def redirect_targets(words: list[str], own: bool = False) -> list[str]:
     return targets
 
 
-def _write_targets(name: str, rest: list[str]) -> list[str]:
-    """Paths a simple command writes: redirect targets, tee/touch/rm/mv targets, the destination of cp, install
+def _write_targets(name: str, rest: list[str], own: bool = False) -> list[str]:
+    """Paths a simple command writes (`own` as redirect_targets reads it): redirect targets, tee/touch/rm/mv targets, the destination of cp, install
     and ln, `sed -i` files and `dd of=`."""
-    targets = redirect_targets(rest) + [w[3:] for w in rest if name == "dd" and w.startswith("of=")]
+    targets = redirect_targets(rest, own) + [w[3:] for w in rest if name == "dd" and w.startswith("of=")]
     reading = {i + 1 for i, w in enumerate(rest) if w == "<"}  # the file after a lone `<` is read, not written
     words = [w for i, w in enumerate(rest) if i not in reading and not w.startswith(("-", ">", "<")) and not REDIRECT.match(w)]
     if name in WRITERS_ALL or (name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in rest)):
