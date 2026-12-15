@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import subprocess
 from pathlib import Path
 
 from lib import backlog_setup as _backlog_setup
-from lib import failure_log, gitfiles, placement, process_table, repo_gates, saved_state
+from lib import gitfiles, placement, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
-from lib.local_config import FROM_UPDATE_ENV, OC_ROOT, load_local
+from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
 from lib.local_config import private_repos as _private_repos
 
 
@@ -78,55 +76,6 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: t
     say(commit_changes(repo_path, changed, repo_gates.message(kind, story, f"This repo now matches OliverCode's current copy of its {kind}.")))
 
 
-def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
-    """Name each cloned repo in an older release's fleet registry that sync-hooks does not reach, so none goes stale unseen (#1595).
-
-    The registry is the first of these that exists, in the order that release read them.
-
-    The fleet folder, ~/.olivercode/fleet, is named with its archive command when it has a GitHub origin (#1804)."""
-    fleet = failure_log.home_path() / "fleet"
-    origin = _repo_state.origin(fleet) if (fleet / ".git").exists() else None
-    if origin:
-        print(f"  {fleet} is a fleet repo from an earlier release. To archive it on GitHub, run: gh repo archive {origin}")
-    private = _private_repos().values()
-    candidates = [fleet / "repo-profiles.json",
-                  *(root / "olivercode" / "repo-profiles.json" for root in private),
-                  oc_root / "shared" / "repo-profiles.local.json"]
-    registry = next((path for path in candidates if path.is_file()), None)
-    if registry is None:
-        return
-    reached = {root.resolve() for root in [oc_root, *private, *(adopted or [])]}
-    found = False
-    try:
-        moved = load_local().get("repoPaths") or {}
-        data = saved_state.read(registry)
-        if not data:
-            json.loads(registry.read_text(encoding="utf-8"))  # a file that is not an object raises its own error, as before
-        for name, profile in data["profiles"].items():
-            path = oc_root.parent / Path(moved.get(name) or profile.get("path") or name).expanduser()
-            if name.lower() != "olivercode" and (path / ".git").exists() and path.resolve() not in reached:
-                print(f"  [NOT SYNCED] {name}: the hooks in {path} are no longer synced")
-                found = True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        print(f"  [NOT SYNCED] {registry} could not be read ({exc!r}), so the repos it lists are no longer synced and are not named")
-        return
-    if found:
-        print(f"  {registry} lists them, and this release syncs the privateRepos in olivercode.local.json and the repos under repoRoot "
-              "that hold QUALITY_BASELINE.md. They keep the hooks they have. privateRepos names the private repos health reads.")
-
-
-UPDATE_COMMAND = re.compile(r"(?i)^\S*python.*[/ ]olivercode update( --story \S+)?$")
-
-
-def _run_by_update() -> bool:
-    """True when `olivercode update` started this process. An update from an older release, such as the one that brings
-    this code in, sets no variable, so the parent's command line is read too (#1599)."""
-    if os.environ.get(FROM_UPDATE_ENV):
-        return True
-    # shortcut: an older update on a machine with no usable ps syncs like sync-hooks, drop the ps read once no release lacks the variable
-    return bool(UPDATE_COMMAND.search(process_table.listing("-ww", "-o", "command=", "-p", str(os.getppid())).strip()))
-
-
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None, repo: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
@@ -151,7 +100,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     if story:
         story = gitfiles.story_ref(story)
     templates_dir = repo_gates.hook_templates(oc_root)
-    from_update = _run_by_update()
+    from_update = bool(os.environ.get(FROM_UPDATE_ENV))
     updated = current = skipped = unsynced = kept = 0
     failed_repos: list[str] = []
     adopted: list[Path] = []
@@ -222,8 +171,6 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"  [FAIL] {name}: {exc}")
             failed_repos.append(name)
-    if repo is None:
-        _name_unsynced(oc_root, adopted)
 
     print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))

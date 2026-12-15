@@ -1,17 +1,12 @@
-"""Promote rehearses the update a main user runs before it moves main, and tags main's old head first (#1389). That update
-finishes cleanly and names what it no longer syncs (#1595)."""
+"""Promote rehearses the update a main user runs before it moves main, and tags main's old head first (#1389)."""
 
-import json
 import os
 import subprocess
-import sys
 import time
 import unittest
-from unittest import mock
 
-from _support import REPO_ROOT, git, quiet, temp_dir
+from _support import REPO_ROOT, git, temp_dir
 import test_land
-from lib import cmd_fleet
 
 setUpModule = test_land.setUpModule  # unittest runs setUpModule only for the module that defines the class, so this file borrows test_land's template
 
@@ -75,45 +70,6 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertIn("Upgrade rehearsal passed", ran.stdout)
         self.assertIn("the adopted repo is named by update, left unchanged", ran.stdout)  # the adopted repo was checked (#1729)
-
-
-class SandboxHome(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_dir(self, resolve=True)
-        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.home / ".olivercode")}))
-
-
-class TestOldUpdateFinishes(SandboxHome):
-    def test_the_last_command_mains_update_runs_exits_0_with_no_unknown_command_error(self):
-        ran = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "conform"], capture_output=True, text=True)
-        self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
-        self.assertNotIn("is not a valid command", ran.stdout)
-
-
-class TestFleetRegistryRepos(SandboxHome):
-    def test_a_registry_repo_is_synced_when_private_and_named_as_no_longer_synced_otherwise(self):
-        root = self.home / "repos"
-        for name in ("listed", "kept"):
-            git(self.home, "init", "-q", str(root / name))
-        registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
-        registry.parent.mkdir(parents=True)
-        registry.write_text(json.dumps({"profiles": {"listed": {}, "kept": {}, "never-cloned": {}}}))
-        git(registry.parent, "init", "-q")
-        git(registry.parent, "remote", "add", "origin", "https://github.com/owner/fleet.git")
-        with mock.patch.object(cmd_fleet, "_private_repos", return_value={"kept": root / "kept"}):
-            out = quiet(cmd_fleet._name_unsynced, root / "OliverCode")[1]
-        self.assertIn("[NOT SYNCED] listed:", out)
-        self.assertNotIn("kept:", out)
-        self.assertNotIn("never-cloned", out)
-        self.assertIn("gh repo archive owner/fleet", out)
-
-    def test_an_unreadable_registry_is_named_and_never_stops_the_sync(self):
-        registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
-        registry.parent.mkdir(parents=True)
-        registry.write_text("not json")
-        out = quiet(cmd_fleet._name_unsynced, self.home / "OliverCode")[1]
-        self.assertIn(f"[NOT SYNCED] {registry} could not be read", out)
-        self.assertNotIn("gh repo archive", out)  # no git repo in the fleet folder, so no archive line
 
 
 if __name__ == "__main__":

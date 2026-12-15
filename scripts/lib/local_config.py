@@ -41,7 +41,7 @@ DEFAULTS: dict = {
     "dailyRepoChanges": False,
     "designFile": None, "engineBranch": None, "fixedLimits": [], "maxBuilders": None,
     "maxHelpers": None, "neverShip": [], "organizationNames": [],
-    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "rescuedDays": None,
+    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoRoot": None, "rescuedDays": None,
     "schedules": {},
     "skillsRoot": None, "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None,

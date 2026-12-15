@@ -138,13 +138,6 @@ class ConvergeLocalConfig(unittest.TestCase):
     def read(self):
         return json.loads(self.file.read_text())
 
-    def checkout(self, name, origin):
-        path = self.fleet / name
-        path.mkdir()
-        subprocess.run(["git", "init", "-q", str(path)], check=True)
-        subprocess.run(["git", "-C", str(path), "remote", "add", "origin", f"https://github.com/me/{origin}.git"], check=True)
-        return path
-
     def test_a_key_the_version_no_longer_reads_is_removed_once_backed_up_and_named(self):
         self.write({"retiredKey": ["old"], "maxBuilders": 3, "repoRoot": str(self.fleet)})
         lines = cmd_install._converge_local_config()
@@ -160,17 +153,6 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.write(saved)
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(self.read(), saved)
-
-    def test_a_repo_that_moved_points_at_its_checkout_and_one_with_no_checkout_is_kept_and_named_missing(self):
-        """#1873: a folder on an unmounted drive is not forgotten; one warning line names it and the file keeps it."""
-        moved = self.checkout("alpha", "alpha")
-        self.write({"repoRoot": str(self.fleet), "repoPaths": {"alpha": str(self.root / "gone-alpha"), "beta": str(self.root / "gone-beta")}})
-        lines = cmd_install._converge_local_config()
-        self.assertEqual(self.read()["repoPaths"], {"alpha": str(moved), "beta": str(self.root / "gone-beta")})
-        self.assertTrue(any(line.startswith("[MOVED] repoPaths.alpha") for line in lines), lines)
-        self.assertEqual(sum("repoPaths.beta" in line for line in lines), 1, lines)
-        self.assertTrue(any(line.startswith("[MISSING] repoPaths.beta") for line in lines), lines)
-        self.assertEqual(cmd_install._converge_local_config(), [f"[MISSING] repoPaths.beta: no folder at {self.root / 'gone-beta'} and no checkout of beta under {self.fleet}, so it is kept"])
 
     def test_a_list_names_each_repo_once(self):
         self.write({"repoRoot": str(self.fleet), "otherDeviceRepos": ["my-repo", "other", "My-repo"]})

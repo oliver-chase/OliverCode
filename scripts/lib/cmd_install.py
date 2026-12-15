@@ -19,7 +19,7 @@ from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, p
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state, saved_state
+from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, saved_state
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
@@ -478,19 +478,9 @@ def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
         print(f"  [LINKED] {name} to {source}")
 
 
-def _checkout_of(root: Path, name: str) -> Path | None:
-    """The main checkout under repoRoot whose GitHub origin is the repo `name`: where a repoPaths entry points once its folder has moved."""
-    for path in sorted(placement.checkouts(root)):
-        slug = repo_state.origin(path)
-        if slug and slug.split("/")[1].lower() == name.lower() and not placement.is_worktree(path):
-            return path
-    return None
-
-
 def _converge_local_config() -> list[str]:
-    """Bring olivercode.local.json in line with this version. A key the version does not read is removed, a repoPaths
-    entry whose folder is gone points at the checkout of that repo under repoRoot or is kept with a warning (an unmounted
-    drive must not drop a repo), and a list names each repo once.
+    """Bring olivercode.local.json in line with this version. A key the version does not read is removed
+    and a list names each repo once.
     The file is copied to the backups folder before the first change. Returns one line per change and warning, or none."""
     path = local_path()
     if str(path) == os.devnull or not path.is_file():
@@ -501,22 +491,10 @@ def _converge_local_config() -> list[str]:
         return [f"[FAIL] {path} is not a JSON object, so it was left as it is ({exc})"]
     if not isinstance(data, dict):
         return [f"[FAIL] {path} is not a JSON object, so it was left as it is"]
-    lines, warnings = [], []
+    lines = []
     for key in [k for k in data if k not in DEFAULTS]:
         del data[key]
         lines.append(f"[REMOVED] {key} in olivercode.local.json: this version reads no such key")
-    paths = data.get("repoPaths")
-    if isinstance(paths, dict):
-        root = placement.config().root
-        for name, value in list(paths.items()):
-            if isinstance(value, str) and Path(value).expanduser().is_dir():
-                continue
-            moved = _checkout_of(root, name)
-            if moved:
-                paths[name] = str(moved)
-                lines.append(f"[MOVED] repoPaths.{name} now points at {moved}")
-            else:
-                warnings.append(f"[MISSING] repoPaths.{name}: no folder at {value} and no checkout of {name} under {root}, so it is kept")
     for key, value in list(data.items()):
         if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             continue
@@ -529,7 +507,7 @@ def _converge_local_config() -> list[str]:
             data[key] = kept
             lines.append(f"[DEDUPED] {key}: listed once (repeats: {len(value) - len(kept)})")
     if not lines:
-        return warnings
+        return []
     backups = failure_log.home() / "backups"
     backups.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d%H%M%S")
@@ -538,7 +516,7 @@ def _converge_local_config() -> list[str]:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
-    return [*lines, *warnings, f"previous olivercode.local.json kept at {backup}"]
+    return [*lines, f"previous olivercode.local.json kept at {backup}"]
 
 
 def board_config(path: Path) -> dict | None:

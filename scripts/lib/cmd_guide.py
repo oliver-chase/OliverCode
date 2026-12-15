@@ -75,7 +75,6 @@ SETTING_LINES = {
     "otherDeviceOwners": "GitHub accounts whose repos belong on another device, so cloning one here is refused",
     "otherDeviceRepos": "Repos that belong on another device, so cloning one here is refused",
     "privateRepos": "Your private repos, which health checks and sync-hooks reach outside repoRoot",
-    "repoPaths": "Moved folders of the repos in an older release's repo list",
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",

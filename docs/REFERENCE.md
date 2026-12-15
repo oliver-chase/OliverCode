@@ -30,10 +30,9 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `fixedLimits`: the limits a run may not adjust, any of `"maxBuilders"` and `"validationTurns"`
 - `neverShip`: terms, such as a company name, that the owner-identifiers gate refuses in a file of any repo. `olivercode never-ship` prints them
 - `rescuedDays`: how many days a rescued patch stays unchanged before `olivercode maintain --fix` prunes it. Unset, no rescued patch is removed by age
-- `repoPaths`: the moved folders of repos in an older release's list. `install` re-points an entry whose folder is gone to the checkout under `repoRoot` with that origin, and warns when there is none
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`
-- `~/.olivercode/skills`: your own skills, which win over a shipped skill of the same name. `install` removes allow rules it retired, and `uninstall` names this folder before the home folder goes to the Trash
+- `~/.olivercode/skills`: your own skills, which win over a shipped skill of the same name. `uninstall` names this folder before the home folder goes to the Trash
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
 

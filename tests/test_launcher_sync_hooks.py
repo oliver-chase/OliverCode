@@ -678,14 +678,6 @@ class TestSyncHooksAdopted(FleetCase):
             quiet(update_state.command_update, self.oc)
         self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(local_config.FROM_UPDATE_ENV)])
 
-    def test_an_update_from_an_older_release_is_known_by_its_command_line(self):
-        for command, expected in (("python3 /x/olivercode update", True), ("python3 /x/olivercode update --story acme/widgets#7", True),
-                                  ("python3 /x/olivercode sync-hooks", False)):
-            with self.subTest(command=command), mock.patch.dict(os.environ, {}, clear=False), \
-                    mock.patch.object(cmd_fleet.process_table, "_ps", return_value=command + "\n"):
-                os.environ.pop(local_config.FROM_UPDATE_ENV, None)
-                self.assertEqual(expected, cmd_fleet._run_by_update())
-
     def test_a_synced_repo_refuses_a_planted_key_and_takes_an_ordinary_change(self):
         repo = self.repo("sandbox")
         self.sync()
