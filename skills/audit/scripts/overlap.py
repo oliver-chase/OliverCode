@@ -13,6 +13,7 @@ It edits nothing in the repo and exits 0 on a finished run.
 """
 
 import ast
+import concurrent.futures
 import hashlib
 import importlib.util
 import inspect
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -149,10 +151,37 @@ def run_break(scratch, root, test_file, cut, ids):
     return failing(run, ids)
 
 
+def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks_to_run, every, results_lock, results_file):
+    """Worker function to run breaks in parallel. Returns list of (cut, hit_ids) tuples."""
+    worker_scratch = scratch_base / f"w{worker_id}"
+    worker_scratch.mkdir(parents=True, exist_ok=True)
+
+    for f in files_to_copy:
+        src = Path(root, f)
+        if src.is_file():
+            (worker_scratch / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, worker_scratch / f)
+
+    results_local = []
+    for cut in breaks_to_run:
+        ids = [i for i, seen in every.items() if any(f == cut[0] and cut[1] <= n <= cut[2] for f, n in seen)]
+        hit = sorted(run_break(str(worker_scratch), root, path, cut, ids))
+        results_local.append((cut, hit))
+        with results_lock:
+            with open(results_file, "a") as out:
+                out.write(json.dumps([cut, hit]) + "\n")
+
+    return results_local
+
+
 def screen(path):
     """(rows, report) for one test file: each spare test with the kept test that covers it, or None with a reason."""
-    if not advice(os.getloadavg()[0], os.cpu_count() or 1)[1]:
+    load_avg, cores = os.getloadavg()[0], os.cpu_count() or 1
+    if not advice(load_avg, cores)[1]:
         return None, "no result: load_guard.py does not allow mutations now"
+
+    available_cores = max(1, cores - int(load_avg))
+
     with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
         module, root, tests = load(path)
         reached = {t.id(): covered(t, root) for t in tests}
@@ -164,28 +193,53 @@ def screen(path):
         caught = {i: set() for i in reached}
         scratch = Path(tempfile.gettempdir(), "overlap-" + hashlib.sha1(subprocess.run(
             ["git", "-C", root, "diff", "HEAD"], capture_output=True, text=True).stdout.encode() + f"{path}{subprocess.run(['git', '-C', root, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout}".encode()).hexdigest()[:12])
-        results = scratch / "results.jsonl"  # one line per finished break, so a killed run resumes from them
+        results = scratch / "results.jsonl"
         done = {}
         if results.is_file():
             for line in results.read_text().splitlines():
                 cut, hit = json.loads(line)
                 done[tuple(cut)] = hit
-        for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]:
-            if Path(root, f).is_file():  # copied afresh, since a kill mid-break leaves one function emptied
-                (scratch / f).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(Path(root, f), scratch / f)
+
+        scratch.mkdir(parents=True, exist_ok=True)
+        files_to_copy = [f for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]
+                         if Path(root, f).is_file()]
+        for f in files_to_copy:
+            (scratch / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(Path(root, f), scratch / f)
+
         seen_ids = [i for i in reached if reached[i]]
-        broken = unbroken(scratch, root, path, seen_ids)  # a test that fails unbroken is kept and catches no break
+        broken = unbroken(scratch, root, path, seen_ids)
         every = {i: reached[i] for i in seen_ids if i not in broken}
-        for cut in sorted(breaks(set().union(*every.values()))):
-            if cut not in done:
-                ids = [i for i, seen in every.items() if any(f == cut[0] and cut[1] <= n <= cut[2] for f, n in seen)]
-                done[cut] = sorted(run_break(scratch, root, path, cut, ids))
-                with results.open("a") as out:
-                    out.write(json.dumps([cut, done[cut]]) + "\n")
+
+        all_breaks = sorted(breaks(set().union(*every.values())))
+        breaks_to_run = [cut for cut in all_breaks if cut not in done]
+
+        results_lock = threading.Lock()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
+            futures = {}
+            for worker_id in range(available_cores):
+                start = worker_id * len(breaks_to_run) // available_cores
+                end = (worker_id + 1) * len(breaks_to_run) // available_cores
+                work = breaks_to_run[start:end]
+                if work:
+                    future = executor.submit(_run_break_worker, worker_id, scratch, root, path, files_to_copy, work, every, results_lock, str(results))
+                    futures[future] = worker_id
+
+            for future in concurrent.futures.as_completed(futures):
+                worker_results = future.result()
+                for cut, hit in worker_results:
+                    done[cut] = hit
+
+        for cut in all_breaks:
             for i in done[cut]:
                 caught[i].add(cut)
-        shutil.rmtree(scratch)  # only a finished run reaches here, so a killed one keeps its results
+
+        for worker_id in range(available_cores):
+            worker_scratch = scratch / f"w{worker_id}"
+            if worker_scratch.exists():
+                shutil.rmtree(worker_scratch)
+        shutil.rmtree(scratch)
+
     spare = []
     for i in sorted((i for i in caught if caught[i] and i not in harm), key=lambda i: len(caught[i])):
         if all(any(b in caught[o] for o in caught if o != i and o not in spare) for b in caught[i]):
