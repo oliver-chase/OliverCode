@@ -43,13 +43,18 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_status, drain_io,
+from lib import cli
+
+if __name__ == "__main__":
+    cli.use_newer_python(["-m", "lib.cmd_headsdown", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
+
+from lib import (agent_loop, cmd_dispatch, cmd_drain, cmd_status, drain_io,
                  failure_log, figures, gh_budget, intake, local_config, maintain, owner_queue, run_lock, saved_state,
-                 settle_groom, settle_stopped, spend_record)
-from lib import cmd_repo
-from lib.drain_story import STOP_LIMIT, STOPS_REACHED
-from lib.local_config import OC_ROOT
-from lib.spend_record import CAP_REACHED, read, read_spend, record_path
+                 settle_groom, settle_stopped, spend_record)  # noqa: E402
+from lib import cmd_repo  # noqa: E402
+from lib.drain_story import STOP_LIMIT, STOPS_REACHED  # noqa: E402
+from lib.local_config import OC_ROOT  # noqa: E402
+from lib.spend_record import CAP_REACHED, read, read_spend, record_path  # noqa: E402
 
 # a settle question names its owner category in brackets
 OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(

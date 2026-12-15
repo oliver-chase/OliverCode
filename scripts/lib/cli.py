@@ -61,6 +61,21 @@ def newer_python() -> str | None:
     return None
 
 
+def use_newer_python(args: list[str], required: bool = False) -> None:
+    """Re-run `python3 ARGS` under a current interpreter when this one is older than the minimum and a newer one is installed.
+
+    With none installed the launcher (required False) keeps going, so `olivercode health` can report the old version; a command module
+    (required True) prints the version, the minimum and the fix, and exits 1.
+    """
+    if sys.version_info[:2] >= MIN_PYTHON or os.environ.get("OLIVERCODE_REEXEC"):
+        return
+    if exe := newer_python():
+        os.environ["OLIVERCODE_REEXEC"] = "1"
+        os.execv(exe, [exe, *args])
+    if required:
+        sys.exit(f"python3 is {sys.version_info[0]}.{sys.version_info[1]} and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
+
+
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),

@@ -22,6 +22,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from lib import cli  # noqa: E402
+
+if __name__ == "__main__":
+    cli.use_newer_python(["-m", "lib.repo_name_guard", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
+
 from lib import gh_budget, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
 

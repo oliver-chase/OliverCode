@@ -11,29 +11,15 @@ scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib.cli import MIN_PYTHON, newer_python, print_usage, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_root_flag as _take_root_flag, take_value as _take_value  # noqa: E402
-
-
-def _use_newer_python() -> None:
-    """Re-run under a current interpreter when python3 is older than the minimum and a newer one is installed.
-
-    With no newer interpreter the launcher keeps going, so `olivercode health` can still report the old version.
-    """
-    if sys.version_info[:2] >= MIN_PYTHON or os.environ.get("OLIVERCODE_REEXEC"):
-        return
-    exe = newer_python()
-    if exe:
-        os.environ["OLIVERCODE_REEXEC"] = "1"
-        os.execv(exe, [exe, str(Path(__file__).resolve()), *sys.argv[1:]])
+from lib.cli import print_usage, use_newer_python, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_root_flag as _take_root_flag, take_value as _take_value  # noqa: E402
 
 
 if __name__ == "__main__":
-    _use_newer_python()  # before the imports below, which may not parse on an old Python
+    use_newer_python([str(Path(__file__).resolve()), *sys.argv[1:]])  # before the imports below, which may not parse on an old Python
 
 from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks,

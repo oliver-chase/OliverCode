@@ -12,7 +12,7 @@ from _fleet_case import CheckoutHomeCase, _launch
 from _support import REPO_ROOT, load_script, looked, quiet, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_ghreplay, cmd_install, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cli, cmd_ghreplay, cmd_install, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class TestRootFlag(unittest.TestCase):
@@ -89,6 +89,28 @@ class TestBootstrap(unittest.TestCase):
     def test_refuses_a_non_git_directory(self):
         plain = temp_dir(self, "olivercode-nongit-")
         self.assertEqual(quiet(launcher.command_bootstrap, REPO_ROOT, plain, False)[0], 1, "must refuse a directory with no .git")
+
+
+class TestOldPython(unittest.TestCase):
+    """A command run directly under a python3 older than the minimum re-runs under a newer one, or prints the fix and exits 1 with no traceback (#3248)."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(cli.sys, "version_info", (3, 9, 6)))
+        self.enterContext(mock.patch.dict(os.environ, {}, clear=False))
+        os.environ.pop("OLIVERCODE_REEXEC", None)
+
+    def test_a_newer_interpreter_runs_the_same_arguments(self):
+        with mock.patch.object(cli, "newer_python", return_value="/new/python3"), mock.patch.object(cli.os, "execv", side_effect=SystemExit(0)) as execv, self.assertRaises(SystemExit):  # a real execv never returns
+            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"], required=True)
+        execv.assert_called_once_with("/new/python3", ["/new/python3", "-m", "lib.cmd_headsdown", "start"])
+
+    def test_no_newer_interpreter_names_the_version_the_minimum_and_the_fix_for_a_command_and_not_for_the_launcher(self):
+        with mock.patch.object(cli, "newer_python", return_value=None):
+            cli.use_newer_python(["x"])
+            with self.assertRaises(SystemExit) as stop:
+                cli.use_newer_python(["x"], required=True)
+        for part in ("3.9", cli.MIN_PYTHON_TEXT, cli.PYTHON_FIX):
+            self.assertIn(part, str(stop.exception.code))
 
 
 class TestRemovedJobs(CheckoutHomeCase):
