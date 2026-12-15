@@ -150,7 +150,7 @@ class TestWhere(unittest.TestCase):
         code, lines = self.where(["r"], problem="Problem: hooks: stale")
         self.assertEqual(0, code)
         self.assertIn("Next Ready for o/r: unknown until a drain runs.", lines)
-        self.assertEqual(["Needs you: Pick a name. Your choice.", "Spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
+        self.assertEqual(["Needs you: Pick a name. Your choice.", "Drain spend today: none recorded.", "Problem: hooks: stale"], lines[-3:])
         _, [raw] = self.where(["r", "--json"], problem="Problem: hooks: stale")
         self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"}, set(json.loads(raw)))
         self.assertEqual((0, 0, None, []), tuple(json.loads(raw)[k] for k in ("building", "landed", "updated", "runs")))
@@ -404,17 +404,22 @@ class TestReportDays(HomeCase):
         self.assertIn("not_planned unknown", text)
         self.assertEqual(["- No record is saved for this day."], report_days.day_lines(None))
 
-    def test_command_report_catches_up_only_the_unsaved_day_and_rejects_bad_usage(self):
+    def test_command_report_opens_with_todays_split_and_catches_up_only_the_unsaved_day_and_rejects_bad_usage(self):
         self.assertEqual(1, report_days.command_report(["--days", "0"]))
         self.assertEqual(1, report_days.command_report(["bad"]))
         now = 1_765_000_000.0
         days = [figures.day(now - 86400 * n) for n in (1, 2, 3)]
         known = {"completed": 9, "added": 1, "not_planned": 0}
         report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: known, days[2]: {**known, "added": None}}))
+        at = datetime.fromtimestamp(now - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # a round of today, a dollar cost of 2.00
+        (report_days.failure_log.home() / "run-log.jsonl").write_text(json.dumps({"story": "story-1", "round": 1, "cost_usd": 2.0, "at": at}) + "\n")
+        out = io.StringIO()
         with mock.patch.object(report_days, "time", mock.Mock(time=lambda: now)), \
                 mock.patch.object(report_days, "save_day", return_value={}) as save, \
-                contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(report_days.usage_sessions, "day_spend", return_value=({"sessions": {"chat": 0.5}}, False)), \
+                contextlib.redirect_stdout(out):
             self.assertEqual(0, report_days.command_report(["--days", "3"]))
+        self.assertEqual("Today: drain $2.00, chats $0.50, total $2.50 (API-price dollars).", out.getvalue().splitlines()[2])
         self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the unsaved day and the one saved while GitHub was unreadable
 
 

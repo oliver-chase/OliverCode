@@ -114,6 +114,17 @@ def day_lines(record: dict | None) -> list[str]:
             f"- Stops by reason: {figures.count_words(named) or 'none recorded'}.",
             f"- Recorded cost: {cost}."]
 
+def today_line(now: float, rows: list[dict]) -> str:
+    """'Today: drain $X, chats $Y, total $Z (API-price dollars).' The drain is the run log's rounds in ROWS since local midnight, the chats the transcripts'
+    replies since then. Chats read partial when a transcript cannot be read or the pass runs out of time."""
+    start = datetime.strptime(figures.day(now), "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
+    drain = figures.row_cost([r for r in rows if figures.epoch(r.get("at")) >= start])
+    state, partial = usage_sessions.day_spend({}, start, 30)  # shortcut: one pass over the day's transcripts within 30 seconds, else chats read partial; upgrade with a saved reading if busy days read partial
+    chats = sum(state["sessions"].values())
+    return (f"Today: drain {figures.dollar_words(drain)}, chats {figures.dollar_words(chats)}{' (partial)' if partial else ''}, "
+            f"total {figures.dollar_words(drain + chats)} (API-price dollars).")
+
+
 def command_report(argv: list[str]) -> int:
     days, explicit = 7, False
     if len(argv) == 2 and argv[0] == "--days" and argv[1].isdigit() and int(argv[1]):
@@ -124,7 +135,7 @@ def command_report(argv: list[str]) -> int:
     now = time.time()
     wanted = [figures.day(now - 86400 * n) for n in range(1, days + 1)]
     saved = saved_state.read(path())
-    lines = ["# Daily report figures", ""]
+    lines = ["# Daily report figures", "", today_line(now, failure_log.run_log_rows())]
     for day in wanted:
         day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
         day_end = day_start + 86400

@@ -74,7 +74,7 @@ See `references/heads-down.md` for details on heads down mode.
 
 ## Progress question
 
-For "where are we", "how's it going" or "backlog status" in a repo whose CLAUDE.md names a backlog config, run `cd ROOT && olivercode where NAME` in the foreground, with ROOT from `git rev-parse --show-toplevel` and NAME its folder name. Report its lines as they are: what is building, what landed, the next Ready story, what needs the owner, today's spend and the problem line when it prints one. Offer no watch command.
+For "where are we", "how's it going" or "backlog status" in a repo whose CLAUDE.md names a backlog config, run `cd ROOT && olivercode where NAME` in the foreground, with ROOT from `git rev-parse --show-toplevel` and NAME its folder name. Report its lines as they are: what is building, what landed, the next Ready story, what needs the owner, today's drain spend and the problem line when it prints one. When the owner asks what was spent today, run `olivercode report` and give its first figure line: drain, chat and total dollars. Offer no watch command.
 
 ## Sweep the board
 
