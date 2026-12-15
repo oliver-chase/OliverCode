@@ -21,11 +21,22 @@ WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
 
 
-def check_rule(body: str) -> str:
-    """The builder's rule for the story's Check before landing: whole validation is the runner's, a targeted check is the builder's. '' when the story names none."""
+SMOKE_MAX = 12  # test files a builder's smoke_runner call may name; more is the suite by another name
+
+
+def test_advice(repo=None) -> str:
+    """What a headless builder may run: the repo's parallel runner when it has one, else only the covering test files with the repo's own tool; never the suite the landing runs once."""
+    if repo and (Path(repo) / "scripts" / "lib" / "smoke_runner.py").is_file():
+        return f"Run only the tests that cover your change, with `python3 scripts/lib/smoke_runner.py . FILE...` on at most {SMOKE_MAX} test files per call. The landing runs the full suite once."
+    return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool."
+
+
+def check_rule(body: str, repo=None) -> str:
+    """The builder's test rule, then its rule for the story's Check before landing: whole validation is the runner's, a targeted check is the builder's."""
+    rule = f"- {test_advice(repo)}\n"
     if not (m := CHECK_SECTION.search(body or "")):
-        return ""
-    return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
+        return rule
+    return rule + (WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE)
 
 
 def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None) -> str:
@@ -42,7 +53,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     body = (story.get("body") or "").strip()
     layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
     rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}"
-             f"{check_rule(body)}{layers}").rstrip("\n")
+             f"{check_rule(body, repo)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
     text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:

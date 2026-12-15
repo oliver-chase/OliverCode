@@ -165,6 +165,19 @@ class TestBriefRules(unittest.TestCase):
                 self.assertIn(line, text)
                 self.assertNotIn(absent, text)
 
+    def test_the_brief_names_the_runner_only_when_the_repo_has_it_and_always_the_file_limit(self):
+        repo = temp_dir(self)
+        bare = brief.headless_brief(77, STORY, repo=repo)
+        self.assertNotIn("smoke_runner.py", bare)
+        self.assertNotIn("validate.sh", bare)
+        self.assertIn(f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {brief.SMOKE_MAX}", bare)
+        (repo / "scripts" / "lib").mkdir(parents=True)
+        (repo / "scripts" / "lib" / "smoke_runner.py").write_text("", encoding="utf-8")
+        with_runner = brief.headless_brief(77, STORY, repo=repo)
+        self.assertIn("python3 scripts/lib/smoke_runner.py . FILE...", with_runner)
+        self.assertIn(f"at most {brief.SMOKE_MAX} test files per call", with_runner)
+        self.assertIn("The landing runs the full suite once", with_runner)
+
     def test_the_brief_reads_the_projects_builder_rules_file_and_falls_back_to_this_repos(self):
         repo = temp_dir(self)
         self.assertIn("Never use `gh issue` or `gh project`", brief.headless_brief(77, STORY, repo=repo))

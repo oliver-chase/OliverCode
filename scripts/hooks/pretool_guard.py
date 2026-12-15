@@ -29,14 +29,12 @@ import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import failure_log, local_config, main_checkout, policy, saved_state, usage_sessions  # noqa: E402
+from lib import brief, failure_log, local_config, main_checkout, policy, saved_state, usage_sessions  # noqa: E402
 
 # shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
 # silent for longer.
 HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
-# test files a builder's smoke_runner call may name; more is the suite by another name
-SMOKE_MAX = 12
 
 
 def suite_reason(command: str) -> str:
@@ -48,14 +46,10 @@ def suite_reason(command: str) -> str:
         base = [os.path.basename(w) for w in args]
         suite |= (name == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
                   or ("unittest" in args and "discover" in args))
-        many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > SMOKE_MAX
+        many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
     if not (suite or many):
         return ""
-    return ("A build runs only the tests that cover its change, "
-            "and the landing runs the full suite once. "
-            "Grep the test files for each function you changed "
-            f"and run at most {SMOKE_MAX} of them: "
-            "`python3 scripts/lib/smoke_runner.py . FILE...`.")
+    return f"A build runs only the tests that cover its change. {brief.test_advice(Path.cwd())}"
 
 
 def _safely(check, *args):
