@@ -175,6 +175,7 @@ class Io:
     calm = None  # agent_loop._tune state, carried across capacity() calls
     last_start = float("-inf")  # the monotonic clock at this run's last builder start
     base_output = ""  # the whole output of the latest failed base check
+    base_red = ""  # the failing line of the base's latest check, cleared once it passes
     ready, dry = (), time.monotonic()  # the latest pick's Ready numbers, and the last drought said
     closed_dry = time.monotonic()  # the clock at the last sweep for an open, already-landed story
 
@@ -277,6 +278,7 @@ class Io:
             return False
         print(f"Base validation: {said}.")
         self.base_held.clear()
+        self.base_red = ""
         return True
 
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
@@ -312,9 +314,10 @@ class Io:
                 self.base_output = getattr(tail, "whole", tail)
                 failure_log.write_private(saved, self.base_output)
                 detail = f": {line} (whole output: {saved})"
-                self.base_failed[commit] = line
+                self.base_failed[commit] = self.base_red = line
             else:
                 self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
+                self.base_red = ""
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
 
@@ -582,7 +585,10 @@ class Io:
             return
         self.dry = time.monotonic()
         top = next((f"{p} {c:.0f}%" for p, c, own in agent_loop.processes() if not own), "unknown")
-        idle = f"a load hold, busiest outside process {top}" if self.hold_since else "no hold found"
+        idle = (f"a load hold, busiest outside process {top}" if self.hold_since
+                else f"the drain waits on a builder held by {self.slot_who or 'other runs'}" if self.slot_since
+                else f"staging fails validation: {self.base_red}" if self.base_red
+                else "no hold found")
         told = "; ".join(f"#{n} {', '.join(sorted(held.get(n, {''}) - {''})) or idle}"
                          for n in sorted({*self.ready, *building, *held}))
         print(f"No story has landed for 30 minutes while Ready stories wait: {told}.", flush=True)

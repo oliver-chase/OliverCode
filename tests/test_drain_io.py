@@ -1533,6 +1533,30 @@ class BuilderCount(FakeMachine):
                     self.assertEqual(want, io.capacity(1))
 
 
+class DroughtLine(DrainStubs):
+    """The 30-minute drought line names the wait a Ready story is in."""
+
+    def beat(self, **attrs):
+        io = drain_io.Io(Path("/x/r"), "o/r")
+        io.dry, io.ready = float("-inf"), [1]
+        for k, v in attrs.items():
+            setattr(io, k, v)
+        with mock.patch.object(drain_io.run_lock, "beat"), mock.patch.object(agent_loop, "processes", return_value=[]):
+            return quiet(io.beat, [])[1].strip()
+
+    def line(self, why):
+        return f"No story has landed for 30 minutes while Ready stories wait: #1 {why}."
+
+    def test_it_names_a_builder_held_by_another_repos_run(self):
+        out = self.beat(slot_since=time.monotonic(), slot_who="o/other")
+        self.assertEqual(self.line("the drain waits on a builder held by o/other"), out)
+        self.assertNotIn("no hold found", out)
+
+    def test_it_names_the_failing_staging_that_leaves_only_p0_stories_building(self):
+        out = self.beat(base_red="FAIL: tests/test_x.py::test_y")
+        self.assertEqual(self.line("staging fails validation: FAIL: tests/test_x.py::test_y"), out)
+
+
 class DiskAndLeftovers(DrainStubs):
     def test_the_real_removals_are_the_daily_ones_and_clear_no_tool_cache(self):
         calls = []
