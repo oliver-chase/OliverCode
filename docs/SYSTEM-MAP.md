@@ -18,8 +18,8 @@ Written by each whole-repo audit from the readers' job rows (`skills/audit/refer
 | Stage standard | Says once what the builder, reader and audit follow, and refuses in the same words | scripts/lib/standard.py, scripts/lib/cmd_land.py, scripts/lib/land_gate.py, scripts/lib/drain_story.py | tests/test_land.py, tests/test_drain_story.py |
 | Fresh reader | Reviews a diff and reuses a pass | scripts/lib/agent_loop.py, scripts/lib/standard.py, scripts/lib/drain_io.py | tests/test_agent_loop.py, tests/test_drain.py |
 | Model and review routing | Picks the model and review depth by size, priority and files | scripts/lib/agent_loop.py, scripts/lib/intake.py | tests/test_agent_loop.py |
-| Builder brief | Builds the builder's instructions from the story, comments and excerpts | scripts/lib/brief.py, scripts/lib/claims.py | tests/test_brief.py |
-| Drain and heads down | Picks, batches, restarts and closes stories unattended | scripts/lib/cmd_drain.py, scripts/lib/cmd_headsdown.py, scripts/lib/drain_story.py, scripts/lib/drain_io.py, scripts/lib/run_lock.py, scripts/lib/settle_stopped.py, scripts/lib/settle_groom.py, scripts/lib/spend_record.py, scripts/lib/cmd_status.py | tests/test_drain.py, tests/test_drain_io.py, tests/test_drain_story.py, tests/test_headsdown.py, tests/test_settle_stopped.py, tests/test_run_lock.py |
+| Builder brief | Builds the builder's instructions from the story, comments and excerpts, and opens with the earlier stops of a story that stopped without progress | scripts/lib/brief.py, scripts/lib/claims.py | tests/test_brief.py |
+| Drain and heads down | Picks, batches, restarts and closes stories unattended, and stops claiming a story whose latest two stops added nothing new | scripts/lib/cmd_drain.py, scripts/lib/cmd_headsdown.py, scripts/lib/drain_story.py, scripts/lib/drain_io.py, scripts/lib/run_lock.py, scripts/lib/settle_stopped.py, scripts/lib/settle_groom.py, scripts/lib/spend_record.py, scripts/lib/cmd_status.py | tests/test_drain.py, tests/test_drain_io.py, tests/test_drain_story.py, tests/test_headsdown.py, tests/test_settle_stopped.py, tests/test_run_lock.py |
 | Claims | Holds a story for one session | scripts/lib/claims.py, scripts/lib/story_state.py, scripts/lib/cmd_drain.py, skills/backlog/scripts/log_action.py, scripts/lib/drain_io.py | tests/test_claims.py, tests/test_brief.py |
 | Landing and promote | Squashes, validates, pushes and releases a change | scripts/lib/cmd_land.py, scripts/lib/drain_io.py, scripts/lib/land_gate.py | tests/test_land.py |
 | Worktrees and placement | Opens story and throwaway worktrees in their folders and cleans them up | scripts/lib/cmd_land.py, scripts/lib/land_steps.py, scripts/lib/drain_io.py, scripts/lib/settle_stopped.py, scripts/lib/cmd_repo.py, scripts/lib/placement.py, scripts/lib/placement_gate.py, scripts/lib/gitfiles.py, scripts/lib/storage.py | tests/test_land.py, tests/test_placement.py, tests/test_remote_branches.py |
@@ -66,7 +66,7 @@ flowchart LR
 | Feature | What it does and how to use it |
 |---|---|
 | Backlog | Turns a request into a story with Gherkin criteria on the repo's board. Say what you want in chat |
-| Drain and heads down | Works open stories in priority order unattended. Say "heads down" or run `olivercode drain REPO` |
+| Drain and heads down | Works open stories in priority order unattended. A story whose latest two stops add nothing new is filed as its own P0 and not claimed again. Say "heads down" or run `olivercode drain REPO` |
 | Builder and reader | A fresh session builds each story and a second reads the diff before it lands. Runs inside a drain |
 | Landing | Validates, squashes and pushes a change, then closes its story. `olivercode land` |
 | Commit and tool guards | Refuse secrets, personal data, unsafe commands and pushes. Always on once `olivercode install` has run |

@@ -474,7 +474,7 @@ class TestRealIo(unittest.TestCase):
                     self.assertEqual(([], []), (queued, [c for c in calls if "PATCH" in c or "claude exited 1" in " ".join(c)]))
                     logged.assert_not_called()
                     continue
-                logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who)
+                logged.assert_called_once_with("story-9", self.io.repo.name, "stopped", reason="claude exited 1", code="end-or-cap", next=who, head="", files=[], rounds=0, text="")
                 self.assertEqual(reopened, any("PATCH" in c and "state=open" in c for c in calls))
                 self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
                 self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": status}}]}], queued)
@@ -595,6 +595,18 @@ class TestRealIo(unittest.TestCase):
         row = json.loads(log.read_text())  # #1761
         wanted = {"test_added": 3, "test_removed": 0, "other_added": 2, "other_removed": 1}  # the binary file and the rename add no line
         self.assertEqual(wanted, {key: row.get(key) for key in wanted})
+
+    def test_a_gap_story_is_filed_once_as_a_p0_and_not_again_while_one_is_open(self):
+        rows = [{"at": "t", "code": "end-or-cap", "reason": "x", "rounds": 2, "files": ["a.py"]}]
+        title = "Story #5 keeps stopping without progress"
+        with mock.patch.object(drain_io, "backlog_config", lambda repo: {}), mock.patch.object(drain_io.board_api, "file_story", return_value=9) as filed, \
+                mock.patch.object(self.io, "send_cards"), mock.patch.object(self.io, "comment") as told:
+            self.assertEqual(None, self.io.file_gap({"number": 5}, rows, [{"title": title}]))
+            filed.assert_not_called()
+            self.assertEqual(9, self.io.file_gap({"number": 5}, rows, []))
+        self.assertEqual((title, {"priority": "P0", "size": "S"}), (filed.call_args.args[2], filed.call_args.kwargs["fields"]))
+        self.assertIn("end-or-cap: x (rounds 2; files a.py)", filed.call_args.args[3])
+        told.assert_called_once()
 
     def test_a_graphql_hold_lets_a_stopped_story_comment_and_release_over_rest(self):  # #1603
         cmd_drain.gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})

@@ -326,6 +326,16 @@ class TestRewrite(SettleStoppedCase):
 
 BIG = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n",
                        "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50)))
+class TestStalls(unittest.TestCase):
+    def test_a_stop_adds_progress_by_a_new_commit_file_or_cause_and_a_first_stop_counts(self):
+        row = lambda **k: {"code": "end-or-cap", "reason": "a", "head": "h", "files": ["f"], **k}  # noqa: E731
+        cases = ((0, [row()]), (1, [row(), row(reason="other words")]), (2, [row(), row(), row(reason="b")]), (0, [row(), row(head="i")]),
+                 (0, [row(), row(files=["f", "g"])]), (0, [row(), row(code="idle")]), (1, [row(), row(files=[])]),
+                 (0, [row(), row(reason="cannot write .git/config")]), (1, [row(reason="cannot write .git/config"), row(reason="Cannot write .git/config again")]))
+        for want, rows in cases:
+            self.assertEqual(want, settle_stopped.stalls(rows), rows)
+
+
 HALF_DONE = "Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done{}"
 
 

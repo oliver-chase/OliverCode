@@ -19,7 +19,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, claims, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
-from lib import limits, saved_state  # noqa: E402
+from lib import limits, saved_state, settle_stopped  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
@@ -408,6 +408,16 @@ class DrainCase(Patched):
             out = self.run_drain(io)[1]
         self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
         self.assertIn("1 out of spend", cmd_drain.skipped_summary({1: "capped"}, "repo"))
+
+    def test_a_story_whose_latest_two_stops_added_nothing_is_filed_and_not_claimed_but_one_that_progresses_is(self):
+        row = lambda **k: {"code": "end-or-cap", "reason": "x", "head": "a", "text": settle_stopped.text_mark(issue(1)), **k}  # noqa: E731
+        for rows, claimed in (([row(), row(), row()], False), ([row(), row(), row(head="b")], True), ([row(), row(head="b"), row(head="c")], True),
+                             ([row(text="old"), row(text="old"), row(text="old")], True)):  # an edited story builds again
+            io = FakeIo([issue(1), issue(2)])
+            with mock.patch.object(settle_stopped, "stopped_stories", return_value={1: rows}), mock.patch.object(FakeIo, "file_gap", create=True, return_value=9) as filed:
+                out = self.run_drain(io)[1]
+            self.assertEqual(([2] if not claimed else [1, 2], 0 if claimed else 1), (sorted(io.started), filed.call_count))
+            self.assertEqual(not claimed, "Filed #9: #1 stopped twice without progress." in out)
 
     def test_a_third_timeout_notifies_saves_to_backlog_asks_no_owner_and_the_run_settles_it_and_goes_on(self):
         io = FakeIo([issue(1), issue(2)], builds={1: [{"done": False, "stuck": True, "timed_out": True, "reason": "ran past the limit 3 times"}]})

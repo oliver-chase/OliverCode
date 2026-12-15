@@ -179,6 +179,12 @@ class TestBriefRules(unittest.TestCase):
                 self.assertIn(line, text)
                 self.assertNotIn(absent, text)
 
+    def test_a_stalled_story_gets_its_earlier_stops_first_and_a_progressing_one_none(self):
+        rows = [{"reason": "blocked on a path", "rounds": 2, "files": ["a.py"]}, {"code": "idle", "rounds": 1}]
+        text = brief.headless_brief(77, STORY, stops=rows)
+        self.assertTrue(text.startswith("Earlier stops of this story:\n- blocked on a path (rounds: 2; files: a.py)\n- idle (rounds: 1; files: none)\n" + brief.STOPS_ASK))
+        self.assertNotIn("Earlier stops", brief.headless_brief(77, STORY))
+
     def test_the_brief_names_the_runner_only_when_the_repo_has_it_and_always_the_file_limit(self):
         repo = temp_dir(self)
         bare = brief.headless_brief(77, STORY, repo=repo)

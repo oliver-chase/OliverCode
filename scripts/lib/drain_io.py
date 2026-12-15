@@ -192,6 +192,8 @@ class Io:
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
         self.halts: dict[int, threading.Event] = {}  # story number -> the event that ends its builder, set when the board shows the story closed or moved
+        self.marks: dict[int, str] = {}  # story number -> the digest of the text its latest builder was given, which its stopped row carries
+        self.rounds: dict[int, int] = {}  # story number -> the rounds of its latest build, which its stopped row carries
         self.stop_rows: dict[int, Stop] = {}  # the stories this run stopped, each with its Stop, which the drain's state shares
         self.waiting: dict[int, tuple] = {}  # story number -> (worktree, why, stage) of each landed story the write limit holds, which the drain's state shares
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
@@ -698,7 +700,10 @@ class Io:
             print(f"#{n}: {reason}", flush=True)
             return {"done": False, "fatal": True, "reason": reason}
         extras = "".join(part + "\n" for part in (brief.file_excerpts(issue.get("body") or "", worktree), claims.comment_section(comments)) if part)
-        task = brief.headless_brief(n, issue, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))), repo=worktree)  # a restart keeps the resume note and its finding
+        from lib import settle_stopped  # it imports this module
+        self.marks[n] = settle_stopped.text_mark(issue)
+        rows = settle_stopped.unedited(settle_stopped.stopped_stories({"slug": self.slug, "name": self.repo.name}, 0).get(n, []), self.marks[n])
+        task = brief.headless_brief(n, issue, extras, stops=rows if settle_stopped.stalls(rows) else (), note="\n".join(filter(None, (note, self.resumed.get(n, "")))), repo=worktree)  # a restart keeps the resume note and its finding
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
         rewrite = intake.is_rewrite(issue.get("body"))  # the body only, so a comment in the brief starts no rewrite
@@ -739,6 +744,7 @@ class Io:
         out = agent_loop.run_loop(task, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
                                   post=lambda text: self.comment(n, text), stop=self.halts.get(n),
                                   warn=lambda: announce(f"Running long: {story_words(n)} has timed out twice. It stops at the next timeout."))
+        self.rounds[n] = out.get("rounds", 0)
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
@@ -950,7 +956,10 @@ class Io:
     def stopped(self, n: int, stop: Stop) -> None:
         """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""
         reason = stop.text
-        agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason, code=stop.reason, next=stop.next)
+        head = gitfiles.out(self.repo, "rev-parse", "--verify", "-q", f"story/{n}").strip()  # what a later stop is compared with for new progress
+        files = gitfiles.out(self.repo, "diff", "--name-only", f"origin/{self.branch()}...story/{n}").split() if head else []
+        agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason, code=stop.reason, next=stop.next,
+                             head=head, files=files[:50], rounds=self.rounds.get(n, 0), text=self.marks.get(n, ""))
         found = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
         word = "" if found == "validate-failed" else found  # the story's own result, so it files no P0
         others = [s for s, k in self.holds(REPEAT).items() if s != n and f"refused for {word}" in k]
@@ -976,6 +985,24 @@ class Io:
             self.send_cards()  # the next pick reads its card
             for story in (others[-1], n):
                 self.comment(story, f"{told}: filed #{number} to fix it.")
+
+    def file_gap(self, story: dict, rows: list[dict], open_issues: list[dict]) -> int | None:
+        """File one P0 story that names a story's stops when none open names it, with no daily cap. Returns the story's number, or None when it is not filed."""
+        n, title = story["number"], f"Story #{story['number']} keeps stopping without progress"
+        if any(i.get("title") == title for i in open_issues):
+            return None
+        epic = backlog_config(self.repo).get("errorEpic")
+        seen = "\n".join(f"- {r.get('at')}: {r.get('code')}: {r.get('reason')} (rounds {r.get('rounds', 0)}; files {', '.join(r.get('files') or ()) or 'none'})" for r in rows[-3:])
+        body = "\n".join([
+            f"Story #{n}'s latest two stops added no new commit, changed file or cause, so the drain no longer claims it:", seen, "",
+            f"**As the owner**, I want the cause that keeps stopping #{n} fixed, so that it builds and lands.", "",
+            "```gherkin", f"Feature: Building #{n}", "  Scenario: The story builds",
+            f"    Given #{n} stopped three times for the reason above", "    When its builder runs", "    Then it commits and lands, or stops for a new reason", "```", "",
+            "Priority: P0. Size: S. Work type: Story.", *([f"Epic: #{epic}"] if epic else [])])
+        if number := board_api.file_story(self.slug, self.repo, title, body, lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
+            self.send_cards()
+            self.comment(n, f"Not claimed again: its latest two stops added nothing new. Filed #{number}.")
+        return number
 
     def set_card(self, n: int, fields: dict) -> None:
         """Queue a board write of `fields` on story n's card."""

@@ -28,6 +28,7 @@ A split that files nothing queues one owner line with its reason, and no reviewe
 from __future__ import annotations
 
 import functools
+import hashlib
 import re
 import tempfile
 import time
@@ -41,6 +42,11 @@ from lib.story_state import Story, close_lines, move
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
+
+
+def text_mark(issue: dict) -> str:
+    """A digest of the story's title and body, which differs once either is edited."""
+    return hashlib.sha256(f"{issue.get('title')}\n{issue.get('body')}".encode()).hexdigest()
 
 
 def key_slug(item: dict) -> str:
@@ -115,6 +121,29 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):
             found.setdefault(int(story[1]), []).append(row)
     return found
+
+CAUSE_TOKENS = re.compile(r"\.git/(?:config|hooks)|operation not permitted|permission denied|read-only|cannot (?:write|read)|not logged in|credential|token|\blogs?\b", re.I)  # a path or credential a stop says it lacks
+
+
+def causes(row: dict) -> set[tuple[str, str]]:
+    """A stop's causes: its stop code with each token of CAUSE_TOKENS its reason names, or with none. Its free text counts for nothing else."""
+    return {(row.get("code") or "", t.lower()) for t in CAUSE_TOKENS.findall(row.get("reason") or "")} or {(row.get("code") or "", "")}
+
+
+def unedited(rows: list[dict], mark: str) -> list[dict]:
+    """The stops made on the story's current text, since an edited story is built anew. shortcut: closing its gap story without an edit does not reset the count, so the owner edits the story, until a closed gap story is read."""
+    return [r for r in rows if r.get("text") == mark]
+
+
+def stalls(rows: list[dict]) -> int:
+    """How many of a story's newest stops, oldest first in `rows`, added no new commit, changed file or cause to the stop before. A first stop is progress."""
+    count = 0
+    for before, row in reversed(list(zip(rows, rows[1:]))):
+        if row.get("head") != before.get("head") or not set(row.get("files") or ()) <= set(before.get("files") or ()) or not causes(row) <= causes(before):
+            break
+        count += 1
+    return count
+
 
 def answers(repo: dict, since: float) -> dict[int, dict]:
     """The questions about the repo's stories that the owner answered since `since` and `repo` has not judged on, by story number (#1659)."""

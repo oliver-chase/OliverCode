@@ -39,10 +39,19 @@ def check_rule(body: str, repo=None) -> str:
     return rule + (WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE)
 
 
-def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None) -> str:
+STOPS_ASK = "Do not repeat these; if the blocker is something you cannot read, run or write, say exactly which and stop."
+
+
+def stops_block(rows) -> str:
+    """The block that opens the brief of a story whose latest stop added nothing new: each earlier stop with its reason, rounds and files touched."""
+    lines = [f"- {row.get('reason') or row.get('code') or 'no reason'} (rounds: {row.get('rounds', 0)}; files: {', '.join(row.get('files') or ()) or 'none'})" for row in rows]
+    return "Earlier stops of this story:\n" + "\n".join(lines) + f"\n{STOPS_ASK}\n\n"
+
+
+def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None, stops=()) -> str:
     """The one brief a headless builder gets, for the drain (#877): the story, what it names, and rules that end at the commit.
     `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped.
-    `repo` is the worktree the builder works in; a repo with docs/LAYERS.json gets the layer rule (#3078)."""
+    `repo` is the worktree the builder works in; a repo with docs/LAYERS.json gets the layer rule (#3078). `stops` are the story's stopped rows when it keeps stopping without progress."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story),
                                     intake.is_rewrite(story.get("body")))
@@ -55,7 +64,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}"
              f"{check_rule(body, repo)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
-    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
+    text = f"{stops_block(stops) if stops else ''}Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:
         text += f"\nAn earlier builder stopped here: {note}\nContinue from the work already in this worktree.\n"
     return text
