@@ -283,6 +283,18 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(1, len(pushed))
         self.assertEqual(pushed[0], git(self.repo, "rev-parse", "origin/main").stdout.strip())
 
+    def test_rerun_names_only_python_tests_and_runs_the_full_validation_for_any_other_test_file(self):
+        wt_root = temp_dir(self)
+        for changed, expected in ((["tests/test_a.py", "x/test_b.py"], ("tests/test_a.py", "x/test_b.py")), (["tests/test_a.py", "tests/a.test.js"], ()), (["src/app.py"], None)):
+            with self.subTest(changed=changed), mock.patch.object(drain_io, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
+                    mock.patch.object(self.io, "landing_sha", return_value="abc"), mock.patch.object(drain_io.gitfiles, "out", return_value="\n".join(changed)), \
+                    mock.patch.object(drain_io.gitfiles, "temp_worktree"), mock.patch.object(land_steps, "prepare_worktree"), \
+                    mock.patch.object(drain_io, "validate_twice", return_value=(0, "")) as ran:
+                self.assertEqual((True, ""), self.io.rerun(7))
+                self.assertEqual(expected is not None, ran.called)
+                if expected is not None:
+                    self.assertEqual(expected, tuple(ran.call_args.kwargs["tests"]))
+
     def test_the_landed_shortcut_runs_on_the_real_io_and_yields_to_unlanded_worktree_commits(self):
         """#1011: a landed story closes from the repo with no builder, but a worktree holding new commits is built and landed instead."""
         self.commit_file("old.txt", "Earlier work (#7)")
