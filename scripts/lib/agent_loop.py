@@ -609,7 +609,7 @@ def named_checks(task: str) -> list[tuple[str, int | None]]:
     for line in CHECK_LINE.findall(task):
         for command in NAMED_CHECK.findall(line):
             found.setdefault(command, 0 if command.startswith("test ") else
-                             (1 if ABSENCE.search(line) else 0) if command.startswith(("grep", "git grep")) else None)
+                             (1 if ABSENCE.search(NAMED_CHECK.sub("", line)) else 0) if command.startswith(("grep", "git grep")) else None)
     return list(found.items())
 
 

@@ -1076,6 +1076,10 @@ class TestLoop(unittest.TestCase):
                     if verdict == "pass" and "wc" in line:
                         self.assertIn("evidence only", seen["prompt"])
 
+    def test_a_check_line_is_judged_by_its_words_outside_the_backticks(self):  # #3286
+        for line, wanted in (('And `grep -c "log could not be read" f.py` finds one match', 0), ('And `grep -c "phrase" f.py` finds no match', 1)):
+            self.assertEqual([(line.split("`")[1], wanted)], agent_loop.named_checks(line))
+
     def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):  # #3140
         for line, done in (("Then `grep -c exit scripts/validate.sh` finds no match", False), ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", True)):
             with self.subTest(line=line):
