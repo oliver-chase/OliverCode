@@ -80,6 +80,10 @@ COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
     ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
+    ("olivercode repos", "Choose, once, which repos under repoRoot this machine governs: an archived repo is excluded with no "
+     "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
+     "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "
+     "change them, or to ask about a repo that appeared since"),
     ("olivercode install [--show-allow|--maintainer]",
      "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks and the status band mod "
      "(env.CLAUDE_CODE_PLUGIN_DIRS) to settings.json (backs up anything it replaces). --show-allow prints the permission rules it "

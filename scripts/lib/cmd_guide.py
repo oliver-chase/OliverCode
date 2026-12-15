@@ -51,7 +51,7 @@ EXAMPLE = (
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
-    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy · never-ship"),
+    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · repos · policy · never-ship"),
     ("Build and deliver work",
      "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
@@ -67,7 +67,9 @@ SETTING_LINES = {
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
     "engineBranch": "Makes this install a maintainer of OliverCode, whose stories start from and land on this branch",
+    "excludedRepos": "Repos under repoRoot `olivercode repos` excludes; update and maintain leave them unmentioned",
     "fixedLimits": "Pinned limits (maxBuilders, validationTurns) a run may not adjust",
+    "includedRepos": "Repos under repoRoot `olivercode repos` includes",
     "maxBuilders": "How many builders run at once on this machine; unset, it sizes itself",
     "maxHelpers": "How many helpers one chat runs at once",
     "neverShip": "Terms (a company name, say) no commit or validation may let into a file of any repo",
@@ -75,6 +77,7 @@ SETTING_LINES = {
     "otherDeviceOwners": "GitHub accounts whose repos belong on another device, so cloning one here is refused",
     "otherDeviceRepos": "Repos that belong on another device, so cloning one here is refused",
     "privateRepos": "Your private repos, which health checks and sync-hooks reach outside repoRoot",
+    "repairIncluded": "Whether the owner said, in `olivercode repos`, to bring every included repo to a working state",
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",

@@ -141,6 +141,43 @@ class TestEveryCommandSkips(FakeGh):
         self.assertEqual(["live-app"], [p.name for p in repos])
 
 
+class TestOwnerExcludedRepo(FakeGh):
+    """A repo the owner excluded with `olivercode repos` (excludedRepos) is dropped from `fleet_repos` and from
+    sync-hooks's scan of repoRoot with no GitHub call and no line printed, unlike an archived repo, which
+    GitHub itself reports and whose skip line still prints (#3315)."""
+
+    def setUp(self):
+        super().setUp()
+        self.excluded = self.checkout("excluded-app")
+        for repo in (self.old, self.live, self.excluded):  # an adopted repo, so sync-hooks's repoRoot scan (not privateRepos) reaches it
+            (repo / "QUALITY_BASELINE.md").write_text("adopted\n")
+        self.config = self.tmp / "olivercode.local.json"
+        self.config.write_text(json.dumps({"repoRoot": str(self.fleet), "excludedRepos": ["excluded-app"]}))
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.config)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_fleet_repos_drops_it_with_no_github_call_and_no_line_printed(self):
+        checked = []
+        real_archived = repo_state.archived
+        with mock.patch.object(repo_state, "archived", side_effect=lambda path, **kw: checked.append(Path(path).name) or real_archived(path, **kw)):
+            repos, out = quiet(repo_state.fleet_repos, self.fleet)
+        self.assertEqual(["live-app"], [p.name for p in repos])
+        self.assertNotIn("excluded-app", checked, "the excluded repo is dropped before GitHub is ever asked about it")
+        self.assertIn("skip old-app: archived on GitHub", out)
+        self.assertNotIn("excluded-app", out, "no line is printed for an owner-excluded repo")
+
+    def test_sync_hooks_leaves_it_untouched_with_no_line_printed(self):
+        templates = REPO_ROOT / "core" / "templates" / "project"
+        with mock.patch.object(cmd_fleet, "_private_repos", return_value={}), \
+                mock.patch.object(cmd_fleet.repo_gates, "hook_templates", return_value=templates):
+            code, out = quiet(launcher.command_sync_hooks, REPO_ROOT)
+        self.assertEqual(0, code, out)
+        self.assertNotIn("excluded-app", out)
+        self.assertFalse((self.excluded / ".githooks").exists(), "the owner-excluded repo is left untouched")
+        self.assertTrue((self.live / ".githooks" / "pre-commit").is_file())
+
+
 class TestTheGuard(FakeGh):
     def deny(self, command, cwd=None):
         return archived_guard.reason(command, Path(cwd or self.tmp))

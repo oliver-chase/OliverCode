@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_install, local_config, update_state  # noqa: E402
+from lib import agent_loop, cmd_install, cmd_repo, local_config, update_state  # noqa: E402
 
 USER_FILES = ("olivercode.local.json", "shared/repo-profiles.local.json", "docs/backlog-config.local.json")
 
@@ -28,8 +28,9 @@ def write(root, rel, text):
 
 
 def run_update(clone, install=None):
-    """Run `olivercode update` on clone: git runs for real, `install(clone)` runs in-process when given, and every other command is a no-op.
-    Returns (exit code, output, commands run)."""
+    """Run `olivercode update` on clone: git runs for real, `install(clone)` runs in-process when given, with the same
+    environment a subprocess would inherit from the `env=` kwarg `command_update` passes it, and every other command is
+    a no-op. Returns (exit code, output, commands run)."""
     ran, real_run = [], subprocess.run
 
     def fake_run(argv, **kwargs):
@@ -38,7 +39,8 @@ def run_update(clone, install=None):
         if argv[0] != "gh":
             ran.append(argv[-1])
         if install and argv[-1] == "install":
-            install(clone)
+            with mock.patch.dict(os.environ, kwargs.get("env") or {}, clear=False):
+                install(clone)
         return mock.Mock(returncode=0, stdout="", stderr="")
     with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
         code, out = quiet(update_state.command_update, clone)
@@ -108,6 +110,27 @@ class ScenarioOneKeepsLocalOverrides(Checkout):
         link = self.home / ".claude" / "skills" / "shipped"
         self.assertEqual(link.resolve(), (self.clone / "skills" / "shipped").resolve())
         self.assertFalse(any(p.name.endswith("pre-olivercode") for p in (self.home / ".claude" / "skills").iterdir()), out)
+
+
+class NeverAsksWhichReposToGovern(Checkout):
+    """#3315: only `olivercode repos` or `install` run by hand ever ask which repos this machine governs;
+    `update` never does, even on a first install run from the owner's own terminal, and a repo that never
+    answered stays unmentioned."""
+
+    def test_update_asks_nothing_and_leaves_an_unlisted_repo_unmentioned(self):
+        config = self.home / "olivercode.local.json"
+        fleet = self.home / "fleet"
+        fleet.mkdir()
+        config.write_text(json.dumps({"repoRoot": str(fleet)}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}), \
+                mock.patch.object(cmd_install, "owner_terminal", return_value=True), \
+                mock.patch.object(cmd_repo, "_ask_include") as asked, \
+                mock.patch.object(cmd_repo, "_ask_repair") as asked_repair:
+            code, calls, out = self.update()
+        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]), out)
+        asked.assert_not_called()
+        asked_repair.assert_not_called()
+        self.assertEqual(json.loads(config.read_text()), {"repoRoot": str(fleet)}, "no repo question is asked, so no answer is saved")
 
 
 class ScenarioTwoRefusesADirtyOrDivergedCheckout(Checkout):

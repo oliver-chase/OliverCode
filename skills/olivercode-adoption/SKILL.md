@@ -38,7 +38,7 @@ The whole adoption. Most setups tangle all three in one file.
 Present as a table with your proposed bucket per item. Get agreement before moving anything.
 
 **2. Which repos are live?**
-`discover` lists what exists. Only the user knows which repos are live, which they retired, and which they do not want governed. Do not name a repo they did not confirm.
+`discover` lists what exists. Run `olivercode repos` to ask the user which of those repos OliverCode governs and whether to bring every included one to a working state; it excludes an archived repo with no question and saves the answers, so no later run asks again. Do not name a repo the user did not confirm.
 
 ## Procedure
 

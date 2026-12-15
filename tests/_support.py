@@ -13,6 +13,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,15 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     path = Path(tempfile.mkdtemp(prefix=prefix))
     case.addCleanup(shutil.rmtree, path, ignore_errors=True)
     return path.resolve() if resolve else path
+
+
+def fake_gh_path(case, script: str) -> str:
+    """Write a fake `gh` SCRIPT to a scratch bin folder and return the PATH entry that puts it ahead of the real one."""
+    bin_dir = temp_dir(case, "olivercode-fakegh-")
+    gh = bin_dir / "gh"
+    gh.write_text(script)
+    gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+    return f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
 
 def started(test, patch):
@@ -262,12 +272,13 @@ def run_hook(script, payload, env=None, raw=False):
 
 
 def run_install(claude, owner=False, **extra_patches):
-    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, inherit and checkout-gates steps patched out and no input to read.
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, repos walkthrough, inherit and checkout-gates
+    steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
-               "_inherit_memory": None, **extra_patches}
+               "command_repos": None, "_inherit_memory": None, **extra_patches}
     with contextlib.ExitStack() as stack:
         for name, value in patches.items():
             target = claude_settings if name == "keeps_memory" else cmd_install

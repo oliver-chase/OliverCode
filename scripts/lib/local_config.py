@@ -39,9 +39,11 @@ REAL_LOCAL_FILE = LOCAL_FILE
 DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
-    "designFile": None, "engineBranch": None, "fixedLimits": [], "maxBuilders": None,
+    "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "includedRepos": [],
+    "maxBuilders": None,
     "maxHelpers": None, "neverShip": [], "organizationNames": [],
-    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoRoot": None, "rescuedDays": None,
+    "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
+    "repoRoot": None, "rescuedDays": None,
     "schedules": {},
     "skillsRoot": None, "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None,
@@ -88,6 +90,11 @@ def private_repos() -> dict[str, Path]:
     """Private repos, by name: each gets the private hook variant, a hook
     check, a push and a backlog search."""
     return {name: Path(p).expanduser() for name, p in load_local().get("privateRepos", {}).items()}
+
+
+def included_repos() -> list[str]:
+    """The repo names the owner included with `olivercode repos`: includedRepos in the local file."""
+    return [str(n) for n in load_local().get("includedRepos", []) if isinstance(n, str)]
 
 
 def skills_root() -> Path | None:
@@ -278,4 +285,4 @@ def backlog_config(repo: Path) -> dict:
     return base
 
 
-FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the hook sync it starts
+FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the install and hook sync it starts

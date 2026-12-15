@@ -148,8 +148,9 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.assertEqual(json.loads(backups[0].read_text())["retiredKey"], ["old"])
 
     def test_a_value_the_user_chose_is_kept(self):
-        """A pinned validationTurns is a listed key, so install keeps it."""
-        saved = {"maxBuilders": 3, "repoRoot": str(self.fleet), "validationTurns": 2, "rescuedDays": 60, "organizationNames": ["Acme"]}
+        """A pinned validationTurns, and the owner's `olivercode repos` answer (#3315), are listed keys, so install keeps them."""
+        saved = {"maxBuilders": 3, "repoRoot": str(self.fleet), "validationTurns": 2, "rescuedDays": 60, "organizationNames": ["Acme"],
+                 "includedRepos": ["app-one"], "excludedRepos": ["old-app"], "repairIncluded": True}
         self.write(saved)
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(self.read(), saved)

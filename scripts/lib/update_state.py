@@ -193,7 +193,9 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
             return pull_code
     launcher = [sys.executable, str(root / "scripts" / "olivercode")]
     at[0] = "install"
-    install_code = subprocess.run([*launcher, "install"]).returncode
+    # FROM_UPDATE_ENV tells install it is update's own call, so it never runs the `olivercode repos` walkthrough even on a
+    # first install run from the owner's own terminal: only a user running `install` or `repos` by hand ever asks (#3315).
+    install_code = subprocess.run([*launcher, "install"], env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
     at[0] = "sync-hooks"
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
                                env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode

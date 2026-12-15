@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from lib.cli import require_dir
-from lib import gitfiles, repo_gates, repo_state
+from lib import gitfiles, local_config, repo_gates, repo_state
 from lib.local_config import claude_dir as _claude_dir
 
 
@@ -116,6 +116,71 @@ def command_discover(oc_root: Path, roots: list[Path]) -> int:
     print("auto-load in Claude Code, so merge them into CLAUDE.md (docs/SETUP.md Step 4).")
 
     _report_claude_dir(oc_root)
+    return 0
+
+
+def _ask(prompt: str, default: bool) -> bool:
+    """The owner's y/n answer to PROMPT, DEFAULT with no terminal to ask on or on a bare Enter. The bracket
+    shows the default, so a saved answer is shown and an Enter keeps it."""
+    if not sys.stdin.isatty():
+        return default
+    answer = input(f"{prompt} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    return default if not answer else answer in ("y", "yes")
+
+
+def _ask_include(name: str, default: bool) -> bool:
+    return _ask(f"  Include {name}?", default)
+
+
+def _ask_repair(default: bool) -> bool:
+    return _ask("Bring every included repo to a working state when it needs repair?", default)
+
+
+def command_repos(oc_root: Path) -> int:
+    """`olivercode repos`: choose, once, which repos under repoRoot this machine governs.
+
+    Each repo GitHub reports archived is excluded with no question, since every fleet command already
+    refuses to touch it. A repo whose archived state cannot be read right now (GitHub held or offline)
+    is left out of both lists, to be asked about on the next run, never guessed at. Every other repo is
+    asked once, with its saved answer (or, for a repo seen for the first time, Include) as the default,
+    so a saved list is both shown and changeable by answering again. The repair question is asked once
+    for the whole fleet. The three answers are saved in olivercode.local.json as includedRepos,
+    excludedRepos and repairIncluded, and `update` and `maintain` then read them and ask nothing (#3315).
+    """
+    cfg = repo_state.config()
+    included, excluded = set(local_config.included_repos()), set(local_config.load_local().get("excludedRepos", []))
+    print(f"OliverCode repos chooses which repos under {cfg.root} this machine governs.")
+    print("=" * 40)
+
+    found = repo_state.repos_under_root(cfg.root, oc_root)
+    if not found:
+        print(f"  No repos found under {cfg.root}.")
+        return 0
+
+    held = []
+    for path in found:
+        name = path.name
+        state, unread = repo_state.read_archived(path)
+        if unread:
+            held.append(name)
+            continue
+        if state:
+            print(repo_state.skip_line(name, state))
+            excluded.add(name)
+            included.discard(name)
+            continue
+        if _ask_include(name, name not in excluded):
+            included.add(name)
+            excluded.discard(name)
+        else:
+            excluded.add(name)
+            included.discard(name)
+
+    repair = _ask_repair(bool(local_config.setting("repairIncluded")))
+    local_config.save_local({"includedRepos": sorted(included), "excludedRepos": sorted(excluded), "repairIncluded": repair})
+    print(f"\n{len(included)} included, {len(excluded)} excluded, saved to olivercode.local.json.")
+    if held:
+        print(f"Could not be checked against GitHub this run, so left for the next `olivercode repos`: {', '.join(held)}")
     return 0
 
 

@@ -12,6 +12,7 @@ from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
+from lib.local_config import load_local as _load_local
 from lib.local_config import private_repos as _private_repos
 
 
@@ -107,8 +108,10 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
 
     private = _private_repos()
     listed_paths = {root.resolve() for root in private.values()}
+    excluded = set(_load_local().get("excludedRepos", []))  # the owner's `olivercode repos` answer: left out with no line printed (#3315)
     targets = [(name, root, True) for name, root in private.items()]
-    targets += [(root.name, root, False) for root in _repo_state.repos_under_root(placement.config().root, oc_root) if root.resolve() not in listed_paths]
+    targets += [(root.name, root, False) for root in _repo_state.repos_under_root(placement.config().root, oc_root)
+                if root.resolve() not in listed_paths and root.name not in excluded]
     if repo is not None:
         named = Path(repo).expanduser().resolve()
         targets = [target for target in targets if target[1].resolve() == named]

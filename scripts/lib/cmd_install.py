@@ -15,11 +15,12 @@ from pathlib import Path
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, voice_file
+from lib.local_config import DEFAULTS, FROM_UPDATE_ENV, design_file, local_path, is_maintainer, private_repos, voice_file
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, saved_state
+from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
@@ -822,6 +823,9 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     if first_install:
         print()
         print(INTRODUCTION)
+        if owner_terminal() and not os.environ.get(FROM_UPDATE_ENV):  # update's own install call never asks (#3315)
+            print()
+            command_repos(oc_root)
     if not failed:
         _write_record(claude_dir, written, setup_stamp(oc_root), {kind: sorted(lines) for kind, lines in shipped.items()})
     return 1 if failed else 0

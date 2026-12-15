@@ -50,6 +50,8 @@ Sort your old `~/.claude/CLAUDE.md` into `~/.claude/rules/` (rules for all proje
 
 ## Step 4: set up each repo
 
+Run `scripts/olivercode repos` once to say which repos under `repoRoot` OliverCode governs and whether to bring every included one to a working state. It excludes an archived repo with no question and saves your answers, so `update` and `maintain` never ask again; run it again to change them or to ask about a repo that appeared since.
+
 Take repos in order. `<repo>` is its folder under `repoRoot` (see [REFERENCE.md](REFERENCE.md)).
 
 ### 4.1 Origin

@@ -669,14 +669,15 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertIn(f"[NOT SYNCED] level: scripts/smoke_runner.py in {level} differs", out)
         self.assertIn(f"[NOT SYNCED] both: the hooks and scripts/smoke_runner.py in {both} differ,", out)
 
-    def test_update_marks_the_sync_it_starts(self):
+    def test_update_marks_the_install_and_sync_it_starts(self):
+        """#3315: FROM_UPDATE_ENV also marks update's own install call, so it never runs the `olivercode repos` walkthrough."""
         seen = []
         with mock.patch("lib.update_state.problem", return_value=None), mock.patch("lib.update_state.rewritten", return_value=False), \
                 mock.patch.object(update_state.agent_loop, "append_run_log"), \
                 mock.patch.object(update_state.subprocess, "run",
                                   side_effect=lambda argv, **kw: seen.append((argv[-1], kw.get("env") or {})) or mock.Mock(returncode=0)):
             quiet(update_state.command_update, self.oc)
-        self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(local_config.FROM_UPDATE_ENV)])
+        self.assertEqual(["install", "sync-hooks"], [last for last, env in seen if env.get(local_config.FROM_UPDATE_ENV)])
 
     def test_a_synced_repo_refuses_a_planted_key_and_takes_an_ordinary_change(self):
         repo = self.repo("sandbox")

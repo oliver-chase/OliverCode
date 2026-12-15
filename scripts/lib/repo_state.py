@@ -63,30 +63,42 @@ def _remember(slug: str, state: str, now: float) -> None:
 
 def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     """"archived" when GitHub says so, else None. `runner(args)` returns (code, stdout)."""
+    return read_archived(repo_path, runner, clock)[0]
+
+
+def read_archived(repo_path: Path | str, runner=None, clock=time.time) -> tuple[str | None, bool]:
+    """(state, unread): state as `archived` answers, and unread True only when the question could not be
+    answered this call (GitHub held, offline or the repo unresolvable), so a caller that must not guess
+    at an unread repo's state (`olivercode repos`) can tell that apart from a confirmed active one."""
     if os.environ.get(OFF_ENV, "").lower() == "off":
-        return None
+        return None, False
     slug = origin(repo_path)
     if not slug:
-        return None
+        return None, False
     now = clock()
     hit = _cache().get(slug)
     if isinstance(hit, dict) and hit.get("state") in ("active", "archived") and now - float(hit.get("at", 0)) < TTL_SECONDS:
-        return None if hit.get("state") == "active" else hit.get("state")
+        return (None if hit.get("state") == "active" else hit.get("state")), False
     try:
         code, out = (runner or _gh)(["repo", "view", slug, "--json", "isArchived"])
     except (OSError, subprocess.SubprocessError):
-        return None
+        return None, True
     if code != 0:
         # "Could not resolve to a repository" is also what GitHub says for the wrong account or no access, so it is
         # not proof of deletion. It answers None and is never cached, so it cannot block every commit for a day (#691).
-        return None
+        return None, True
     try:
         flag = json.loads(out)["isArchived"]
     except (ValueError, KeyError, TypeError):
-        return None
+        return None, True
     state = "archived" if flag is True else "active"
     _remember(slug, state, now)
-    return None if state == "active" else state
+    return (None if state == "active" else state), False
+
+
+def skip_line(name: str, state: str) -> str:
+    """The one line printed for a repo GitHub reports archived, shared by every caller that reports it."""
+    return f"  skip {name}: {state} on GitHub"
 
 
 def skipped(name: str, repo_path: Path | str) -> bool:
@@ -96,7 +108,7 @@ def skipped(name: str, repo_path: Path | str) -> bool:
         return False
     if str(repo_path) not in _said:
         _said.add(str(repo_path))
-        print(f"  skip {name}: {state} on GitHub")
+        print(skip_line(name, state))
     return True
 
 
@@ -142,14 +154,17 @@ def repos(root: Path) -> list[Path]:
 
 
 def fleet_repos(root: Path) -> list[Path]:
-    """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an archived repo."""
+    """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an
+    archived repo or one the owner excluded with `olivercode repos`: that one is dropped with no GitHub call and no line
+    printed, since the owner already answered (#3315)."""
     from lib import hygiene  # late: run as a script, this file has no `lib` package for hygiene to import gitfiles from
     found = repos(root)
     if root.is_dir():
         have = {p.resolve() for p in found}
         found += [p for p in sorted(root.iterdir()) if p.resolve() not in have
                   and not p.name.startswith("_") and (p / hygiene.NOSYNC).is_dir()]
-    return [p for p in found if not skipped(p.name, p)]
+    excluded = set(load_local().get("excludedRepos", []))
+    return [p for p in found if p.name not in excluded and not skipped(p.name, p)]
 
 
 def checkouts(base: Path):
