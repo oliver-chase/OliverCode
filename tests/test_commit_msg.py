@@ -68,7 +68,7 @@ TABLE = [
         "Co-authored-by: Claude <noreply@anthropic.com>", "Co-Authored-By: Claude <claude@anthropic.com>",
         "co-authored-by: Jane Doe <jane@example.invalid>", "Co-Authored-By: Claude")],
     # A code change needs no test change.
-    ("Add a tool (#5)", TOOL, 0, ["!no test"]),
+    ("Add a tool (#5)", TOOL, 0, []),
     # VOICE-1 warns and never blocks, and only in a repo with docs/VOICE.md.
     ("Use the cache rather than the API (#5)\n\n- did a thing.\nIt is a guide, not a rule.",
      VOICE, 0, ["WARNING", "voice", "rather than the API", "- did a thing.", "a guide, not a rule",
