@@ -1011,24 +1011,6 @@ class Io:
             for story in (others[-1], n):
                 self.comment(story, f"{told}: filed #{number} to fix it.")
 
-    def file_gap(self, story: dict, rows: list[dict], open_issues: list[dict]) -> int | None:
-        """File one P0 story that names a story's stops when none open names it, with no daily cap. Returns the story's number, or None when it is not filed."""
-        n, title = story["number"], f"Story #{story['number']} keeps stopping without progress"
-        if any(i.get("title") == title for i in open_issues):
-            return None
-        epic = backlog_config(self.repo).get("errorEpic")
-        seen = "\n".join(f"- {r.get('at')}: {r.get('code')}: {r.get('reason')} (rounds {r.get('rounds', 0)}; files {', '.join(r.get('files') or ()) or 'none'})" for r in rows[-3:])
-        body = "\n".join([
-            f"Story #{n}'s latest two stops added no new commit, changed file or cause, so the drain no longer claims it:", seen, "",
-            f"**As the owner**, I want the cause that keeps stopping #{n} fixed, so that it builds and lands.", "",
-            "```gherkin", f"Feature: Building #{n}", "  Scenario: The story builds",
-            f"    Given #{n} stopped three times for the reason above", "    When its builder runs", "    Then it commits and lands, or stops for a new reason", "```", "",
-            "Priority: P0. Size: S. Work type: Story.", *([f"Epic: #{epic}"] if epic else [])])
-        if number := board_api.file_story(self.slug, self.repo, title, body, lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
-            self.send_cards()
-            self.comment(n, f"Not claimed again: its latest two stops added nothing new. Filed #{number}.")
-        return number
-
     def file_remainder(self, n: int, lines: str) -> int | None:
         """File one P0 owner-action story with the exact LINES a builder could not apply to story n, which landed without them. Returns its number, or None when it is not filed.
         shortcut: a rebuilt story files it again, since no check reads the open stories; add one when a duplicate is seen."""

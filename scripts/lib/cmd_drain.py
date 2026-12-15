@@ -82,7 +82,7 @@ def waiting_line(state: dict) -> str:
 
 def skipped_summary(skipped: dict, repo: str) -> str:
     """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met. `skipped` maps a story number to its kind."""
-    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "claimed": "already claimed", "capped": "out of spend", "stalled": "stopped twice without progress", "other": "not ready to build"}
+    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "claimed": "already claimed", "capped": "out of spend", "other": "not ready to build"}
     counts = [f"{n} {labels[k]}" for k in labels if (n := sum(1 for v in skipped.values() if v == k))]
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 
@@ -507,7 +507,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
-            stops =settle_stopped.stopped_stories({"slug": io.slug, "name": io.repo.name}, 0)
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
                 if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
@@ -522,14 +521,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 spent = agent_loop.logged_spend(f"story-{issue['number']}", io.slug)
                 if spent >= agent_loop.BACKSTOP:  # a claim would only stop again
                     skip_once(issue["number"], (issue["number"], "capped"), "it spent its cap", "capped")
-                    continue
-                if settle_stopped.stalls(rows := settle_stopped.unedited(stops.get(issue["number"], []), settle_stopped.text_mark(issue))) >= 2:  # its latest two stops added nothing new, so another claim would stop the same way
-                    if (issue["number"], "stalled") not in reported:  # once per drain
-                        if number := io.file_gap(issue, rows, issues):
-                            say(f"Filed #{number}: #{issue['number']} stopped twice without progress.")
-                        if settle_stopped.owner_lack(rows[-1]):  # no other way grants it, so the owner's list holds the exact stop until they answer
-                            io.queue_owner(issue["number"], {"why": f"its latest two stops added nothing new and name a lack only you can grant: {rows[-1].get('reason')} Grant it, then edit the story so the drain builds it again."})
-                    skip_once(issue["number"], (issue["number"], "stalled"), "its latest two stops added nothing new", "stalled")
                     continue
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)

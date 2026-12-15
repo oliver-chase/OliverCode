@@ -409,23 +409,14 @@ class DrainCase(Patched):
         self.assertEqual(([], [], 1), (io.started, io.comments, out.count("Skipped #1: it spent")))
         self.assertIn("1 out of spend", cmd_drain.skipped_summary({1: "capped"}, "repo"))
 
-    def test_a_story_whose_latest_two_stops_added_nothing_is_filed_and_not_claimed_but_one_that_progresses_is(self):
-        row = lambda **k: {"code": "end-or-cap", "reason": "x", "head": "a", "text": settle_stopped.text_mark(issue(1)), **k}  # noqa: E731
-        for rows, claimed in (([row(), row(), row()], False), ([row(), row(), row(head="b")], True), ([row(), row(head="b"), row(head="c")], True),
-                             ([row(text="old"), row(text="old"), row(text="old")], True)):  # an edited story builds again
-            io = FakeIo([issue(1), issue(2)])
-            with mock.patch.object(settle_stopped, "stopped_stories", return_value={1: rows}), mock.patch.object(FakeIo, "file_gap", create=True, return_value=9) as filed:
-                out = self.run_drain(io)[1]
-            self.assertEqual(([2] if not claimed else [1, 2], 0 if claimed else 1), (sorted(io.started), filed.call_count))
-            self.assertEqual(not claimed, "Filed #9: #1 stopped twice without progress." in out)
-
-    def test_a_stall_on_a_permission_or_credential_queues_the_owner_and_any_other_stall_does_not(self):
-        row = lambda reason: {"code": "end-or-cap", "reason": reason, "head": "a", "text": settle_stopped.text_mark(issue(1))}  # noqa: E731
-        for reason, asked in (("Operation not permitted writing .git/config", True), ("the model lost the thread", False)):
-            io = FakeIo([issue(1), issue(2)])
-            with mock.patch.object(settle_stopped, "stopped_stories", return_value={1: [row(reason)] * 3}), mock.patch.object(FakeIo, "file_gap", create=True, return_value=9):
-                self.run_drain(io)
-            self.assertEqual(([2], asked), (sorted(io.started), bool(io.owner) and reason in io.owner[0][1]["why"]))
+    def test_a_story_whose_latest_two_stops_added_nothing_new_is_claimed_like_any_other_and_files_no_gap(self):  # (#3292)
+        io = FakeIo([issue(1), issue(2)])
+        with mock.patch.object(settle_stopped, "stopped_stories") as stopped:
+            out = self.run_drain(io)[1]
+        stopped.assert_not_called()  # the claim loop no longer reads the stop history to decide
+        self.assertEqual([1, 2], sorted(io.started))
+        self.assertNotIn("stopped twice without progress", out)
+        self.assertEqual([], io.owner)
 
     def test_a_stopped_builder_with_a_commit_and_one_blocked_line_lands_it_and_files_the_remainder(self):
         for report, filed in (("Done but\nBlocked: `.git/config`\nadd [x] to it", True), ("Blocked: a\nBlocked: b", False), ("no block", False)):
