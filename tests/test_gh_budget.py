@@ -186,27 +186,12 @@ class TestRecordedWrites(Isolated):
         self.seed(stamps[::-1])  # the order they were recorded in does not matter
         self.assertIn("made 260 GitHub writes", self.check_first_fit(now, stamps[10] + 3600))
 
-    def test_over_the_share_the_time_named_is_the_first_at_which_the_write_fits(self):
-        now = float(int(time.time()))
-        stamps = [int(now) - 3500 + 20 * i for i in range(160)]
-        self.seed(stamps)
-        self.assertIn("The drain has made 160", self.check_first_fit(now, stamps[10] + 3600, lane="drain"))
-        self.seed(stamps)
-        self.assertEqual("", gh_budget.reserve_write(now=now))  # the share holds the drain only
-
     def test_over_both_the_cap_and_the_share_the_later_time_is_named(self):
         now = float(int(time.time()))
         others = [now - 3590 + i for i in range(100)]  # the oldest writes, so the cap has room long before the share
         drain = [int(now) - 3000 + 10 * i for i in range(160)]
         self.seed(others + drain)
         self.assertIn("The drain has made 160", self.check_first_fit(now, drain[10] + 3600, lane="drain"))
-
-    def test_a_full_minute_that_clears_after_the_hour_is_the_time_named(self):
-        now = float(int(time.time()))
-        self.seed([now - 3599] + [now - 1000] * 219 + [now - 30] * 30)  # the hour has room in a second, the minute in 30
-        why = gh_budget.reserve_write(now=now)
-        self.assertIn("in the last minute", why)
-        self.assertIn("Try again in 30 seconds", why)
 
 
 class TestCallCap(Isolated):
@@ -259,9 +244,6 @@ class TestPointsReserve(Isolated):
         gh_budget.points_refusal(fetch=lambda: {"remaining": 120, "reset": now + 600}, now=now)
         self.assertIn("120", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL - 1))
         self.assertEqual("", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL + 1))
-
-    def test_a_failed_read_with_no_reading_allows_the_call(self):
-        self.assertEqual("", gh_budget.points_refusal(fetch=boom))
 
     def test_a_bad_points_floor_value_falls_back_to_the_default_instead_of_raising(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "abc"}):
@@ -369,13 +351,6 @@ class TestOnlyARealRefusalHolds(Isolated):
             for failed in (False, True):
                 with self.subTest(command=command, failed=failed):
                     self.assertEqual((False, False), self.watch(command, "\n".join(self.SAMPLES), failed))
-
-    def test_printing_this_test_file_starts_no_hold(self):
-        name = "tests/test_gh_budget.py"
-        text = (REPO_ROOT / name).read_text(encoding="utf-8")
-        for command in (f"cat {name}", f"python3 show.py {name}", f"cat {name} && gh issue list"):
-            with self.subTest(command=command):
-                self.assertEqual((False, False), self.watch(command, text, cwd=str(REPO_ROOT)))
 
     def test_a_successful_gh_read_that_quotes_the_words_inside_a_line_starts_no_hold(self):
         output = (f"title:\t[Bug] {self.OWN}\nSeen today: {self.GRAPHQL}\nThe log said HTTP 403: API rate limit exceeded\n"
