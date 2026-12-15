@@ -210,6 +210,12 @@ class TestLand(Base):
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
         self.landed()
 
+    def test_a_python_test_whose_module_name_ends_in_it_or_test_letters_lands_with_its_module(self):
+        self.body = "Files area: lib/split.py\nCreates: lib/split.py, b.txt"
+        self.put("lib/split.py", "x = 1\n"); self.put("tests/test_split.py", "x = 1\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
+        self.landed()
+
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
@@ -771,6 +777,11 @@ class TestSkipFollowsAReExport(CommitCheck):
         for name in ("tests/test gate.py", "tests/test_gâté.py"):
             self.assertIn(f"{name}:8 adds a skip", self.check({name: _suite("import new\n", _gated("new") * 2)}, {name: _suite()}), name)
         self.assertIn('tests/test\\"q.py', self.check({'tests/test"q.py': NEW_SUITE}))
+
+    def test_a_skip_marker_in_a_java_ruby_dotnet_php_or_swift_test_is_refused(self):
+        for name, marker in (("src/test/FooTest.java", "@Disabled"), ("spec/foo_spec.rb", 'skip "later"'), ("Tests/FooTests.cs", "[Fact(Skip = \"x\")]"),
+                             ("tests/FooTest.php", "$this->markTestSkipped();"), ("Tests/FooTests.swift", 'throw XCTSkip("x")')):
+            self.assertIn(f"{name}:1 adds a skip", self.commits({name: "x\n"}, {name: marker + "\n"}), name)
 
 OR = "|" + "| true"
 QUIET = f"2>/dev/null {OR}"

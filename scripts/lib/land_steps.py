@@ -40,11 +40,11 @@ def validate_tests(wt: Path, base: str) -> list[str]:
 
 
 def link_venv(main: Path, wt: Path) -> bool:
-    """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter and
+    """Link the main checkout's .venv, node_modules and vendor into a new worktree so validation finds the repo's interpreter and
     dependencies, and the node_modules of each package folder one level down (#2564). Returns True when it linked any. A repo without a folder, or a worktree that already has one, is left alone."""
     linked = False
     nested = sorted(f"{d.name}/node_modules" for d in wt.iterdir() if (d / "package.json").is_file() and (main / d.name / "node_modules").is_dir()) if wt.is_dir() else []
-    for name in (".venv", "node_modules", *nested):
+    for name in (".venv", "node_modules", "vendor", *nested):
         source, target = main / name, wt / name
         if not source.is_dir() or target.exists() or target.is_symlink():
             continue
@@ -216,9 +216,9 @@ def story_body(wt: Path, story: str) -> str | None:
 def unplanned(wt: Path, since: str, body: str) -> str:
     """The refusal of a commit that adds a file no Creates line names, or "". A test file named for a created module belongs to it (#2444)."""
     planned = intake.creates(body)
-    stems = {Path(p).stem for p in planned if p.endswith(".py")}
+    stems = {Path(p).stem for p in planned if not TEST_FILE.search(p)}
     added = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=A", since, "HEAD").stdout.split("\0") if p]  # -z: git quotes an accented name otherwise, and it would never match its Creates line
-    extra = [p for p in added if p not in planned and not (TEST_FILE.search(p) and Path(p).stem.removeprefix("test_") in stems)]
+    extra = [p for p in added if p not in planned and not (TEST_FILE.search(p) and re.sub(r"(?:[._](?i:tests?|spec|it)|(?<=[a-z])(?:Tests?|Spec|IT))$", "", Path(p).stem.removeprefix("test_")) in stems)]
     return (f"Refused: this commit adds {', '.join(extra)}, {standard.UNPLANNED}, so nothing landed. "
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 

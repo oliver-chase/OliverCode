@@ -16,7 +16,7 @@ from lib import failure_log, gitfiles, local_config, saved_state
 from lib.local_config import setting
 
 LIMITS_FILE = "docs/LIMITS.json"
-TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
+TEST_FILE = re.compile(r"(^|/)([Tt]ests?|spec|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$|\w(Tests?|Spec|IT)\.(java|kt|cs|php|swift)$")  # the landing check reads it too
 USAGE = "Usage: olivercode limits check [--root DIR]"
 def line_totals(root: Path) -> tuple[int, int]:
     """The text lines at HEAD outside test files, then the test lines: the count limits check prints, and promote prints in its audit-coverage line (#2472).

@@ -115,7 +115,8 @@ class TestFit(unittest.TestCase):
         area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
         for path, held, want in ((spaced, [spaced, "README.md"], True), ("Operations Vault/other.sh", [spaced, "README.md"], False),
                                  *((p, area, True) for p in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
-                                                             "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py")),
+                                                             "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py",
+                                                             "src/test/java/FooTest.java", "spec/foo_spec.rb", "Tests/FooTests.cs", "tests/FooTest.php")),
                                  *((p, area, False) for p in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"))):
             self.assertEqual(want, intake.in_area(path, held), path)
 

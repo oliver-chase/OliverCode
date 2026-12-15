@@ -13,6 +13,7 @@ from pathlib import Path
 
 from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
 from lib.board_api import epic_of, file_story
+from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT, backlog_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -175,11 +176,11 @@ def overlaps(a: list[str], b: list[str]) -> bool:
 
 
 def in_area(path: str, area: list[str]) -> bool:
-    """True when the path is inside the area or is any test file (test_*.py). A module's test often has
+    """True when the path is inside the area or is any test file (test_*.py, FooTest.java, foo_spec.rb). A module's test often has
     another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
     The landing's weakened-test check still guards every test file."""
     name = Path(path).name
-    return overlaps([path], area) or (name.startswith("test_") and name.endswith(".py"))
+    return overlaps([path], area) or bool(TEST_FILE.search(name))
 
 
 def models(story: dict, session: str = "") -> tuple[str, str, str]:
