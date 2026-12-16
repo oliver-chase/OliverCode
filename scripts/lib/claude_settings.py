@@ -2,7 +2,8 @@
 
 `~/.claude/settings.json` belongs to the operator: permissions, theme, model and any hook
 they wrote. Install adds the hook entries in MANAGED, the ALLOW permission rules, the auto-memory switch
-(`autoMemoryEnabled: false`) and the AUTOMODE rules, and this checkout's status band mod in `env.CLAUDE_CODE_PLUGIN_DIRS` (`remove` takes it out), and nothing else. It recognises its own entries by the command
+(`autoMemoryEnabled: false`) and the AUTOMODE rules, and, unless the owner saved `statusBand` as false (#3343), this checkout's status band mod
+in `env.CLAUDE_CODE_PLUGIN_DIRS` (`remove` takes it out), and nothing else. It recognises its own entries by the command
 form `_command()` writes (or the older `python3 "<path>"`) for a `.py` script directly under a
 `scripts/hooks/` folder of an OliverCode checkout (see `_is_managed`), so a re-install replaces every
 one of them, also after the checkout moves or a script is cut, and never edits, duplicates or removes
@@ -216,7 +217,7 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
     env = out.get("env", {})
     if not isinstance(env, dict):
         raise ValueError('"env" is not an object')
-    out["env"] = _with_mod(env, hooks_dir.parent.parent, True)
+    out["env"] = _with_mod(env, hooks_dir.parent.parent, local_config.status_band())
     return out
 
 

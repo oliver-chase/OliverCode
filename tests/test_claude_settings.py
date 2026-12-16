@@ -145,6 +145,19 @@ class TestSettingsRemove(unittest.TestCase):
         claude_settings.remove(self.path, allow=claude_settings.ALLOW)
         self.assertEqual({"env": {claude_settings.PLUGIN_DIRS: theirs}}, json.loads(self.path.read_text()))
 
+    def test_a_saved_no_to_the_status_band_leaves_the_mod_out_and_keeps_every_other_entry(self):
+        # #3343: statusBand is on by default, and a saved false keeps the mod out of a re-install or update too.
+        mod, theirs, local = "/oc/" + claude_settings.MOD, "/theirs", self.path.with_name("local.json")
+        self.path.write_text(json.dumps({"env": {claude_settings.PLUGIN_DIRS: theirs}}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
+            claude_settings.install(self.path, Path("/oc/scripts/hooks"))
+            self.assertEqual(os.pathsep.join([theirs, mod]), json.loads(self.path.read_text())["env"][claude_settings.PLUGIN_DIRS])
+            local.write_text(json.dumps({"statusBand": False}))
+            claude_settings.install(self.path, Path("/oc/scripts/hooks"))
+            saved = json.loads(self.path.read_text())
+            self.assertEqual(theirs, saved["env"][claude_settings.PLUGIN_DIRS])  # the mod is out, every other entry kept
+            self.assertTrue(saved["hooks"])  # statusBand touches only the mod, so the managed hooks stay
+
     def test_repeated_backups_keep_one_copy_of_the_latest_settings(self):
         for model in ("a", "b", "c"):
             self.path.write_text(json.dumps({"model": model}))

@@ -132,6 +132,10 @@ To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/t
 
 If `pmset -g` shows a sleep timer, open System Settings > Battery or Energy and turn off sleep on power, or run `caffeinate -dimsu`.
 
+## Quieting notifications and the status band
+
+Both are on by default. To turn one off, set `"notifications": false` or `"statusBand": false` in `olivercode.local.json`, then run `olivercode install` (or `update`) to drop the status band mod from `env.CLAUDE_CODE_PLUGIN_DIRS`; a notification stops on its own, with no reinstall.
+
 ## Backing out
 
 ```bash

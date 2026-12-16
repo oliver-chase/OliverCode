@@ -49,9 +49,12 @@ def story_words(n: int) -> str:
 
 
 def notify(text: str) -> None:
-    """One macOS notification for the owner. A missing osascript, or the suite's guard standing in for it, sends nothing and the run goes on."""
+    """One macOS notification for the owner, unless the owner saved notifications as false, when the run goes on but sends nothing (#3343).
+    A missing osascript, or the suite's guard standing in for it, also sends nothing and the run goes on."""
     global last_notice
     last_notice = time.monotonic()
+    if not local_config.notifications():
+        return
     text = text if len(text) <= NOTICE_CHARS else text[:NOTICE_CHARS - 1] + "…"  # the state leads the text, so a cut banner still shows it
     script = f'display notification "{text.replace(chr(92), "").replace(chr(34), chr(39))}" with title "OliverCode heads down"'
     try:

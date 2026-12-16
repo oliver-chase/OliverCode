@@ -41,11 +41,11 @@ DEFAULTS: dict = {
     "dailyRepoChanges": False,
     "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "includedRepos": [],
     "maxBuilders": None,
-    "maxHelpers": None, "neverShip": [], "organizationNames": [],
+    "maxHelpers": None, "neverShip": [], "notifications": True, "organizationNames": [],
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
     "repoRoot": None, "rescuedDays": None,
     "schedules": {},
-    "skillsRoot": None, "temporary": [], "timeZone": "local",
+    "skillsRoot": None, "statusBand": True, "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
@@ -176,6 +176,16 @@ def temporary() -> list[dict]:
 def add_allow_rules() -> bool:
     """False only when the owner saved addAllowRules as false, so install keeps the session allow rules out (#1704). Any other value adds them."""
     return setting("addAllowRules") is not False
+
+
+def notifications() -> bool:
+    """False only when the owner saved notifications as false, so a drain's notice sends nothing (#3343). On by default."""
+    return setting("notifications") is not False
+
+
+def status_band() -> bool:
+    """False only when the owner saved statusBand as false, so install and update leave the status band's mod out of CLAUDE_CODE_PLUGIN_DIRS (#3343). On by default."""
+    return setting("statusBand") is not False
 
 
 def default_builders() -> int:

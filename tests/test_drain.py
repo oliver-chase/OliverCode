@@ -100,6 +100,16 @@ class DrainCase(Patched):
             self.assertEqual([(600, work), (1000, "Paused for GitHub's limit."), (1600, work)], sent[:3])
             self.assertTrue(sent[3][1].startswith("Working, nothing needs you.") and sent[4][1].startswith("Landed: Story 1."))
 
+    def test_notify_sends_nothing_when_the_owner_turns_notifications_off(self):  # #3343: on by default, and the run goes on either way
+        settings = temp_dir(self) / "olivercode.local.json"
+        with mock.patch.object(drain_io.subprocess, "run") as run, mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
+            for text, sent in (("{}", True), ('{"notifications": false}', False)):
+                with self.subTest(text):
+                    settings.write_text(text)
+                    run.reset_mock()
+                    REAL_NOTIFY("Paused for GitHub's limit.")
+                    self.assertEqual(sent, run.called)
+
     def test_the_banner_leads_with_the_state(self):
         now = 10000.0
         for building, lead, first in (([("Fix the drain heartbeat now please", now - 3000, now - 60)], "", "Running long: Fix the drain heartbeat now, 50 minutes."),
