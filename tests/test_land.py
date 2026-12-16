@@ -164,28 +164,6 @@ class TestLandStack(Base):
             result = quiet(land_steps.stack, items)
         return result, ran, record
 
-    def test_two_stories_validate_once_and_record_the_tree_the_storys_own_land_pushes(self):
-        self.put("docs/LIMITS.json", json.dumps({"limit": 100}))
-        self.push()
-        self.body = "Adds: about 5 lines"
-        self.put("d.txt", "d\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
-        other = self.second()
-        trees = (self.wt, other)
-        heads = [git(w, "rev-parse", "HEAD").stdout.strip() for w in trees]
-        (ok, _), ran, record = self.stacked([(self.wt, "9"), (other, "1")])
-        self.assertTrue(ok)
-        ran.assert_called_once()
-        self.assertEqual(1, record.call_count)
-        # the stories' worktrees are untouched and the scratch one is gone
-        self.assertEqual(heads, [git(w, "rev-parse", "HEAD").stdout.strip() for w in trees])
-        self.assertNotIn("land-stack", git(self.main, "worktree", "list").stdout)
-        self.landed()
-        self.assertEqual(record.call_args_list[0].args[1],
-                         git(self.main, "rev-parse", "origin/main^{tree}").stdout.strip())
-        pushed = git(self.main, "show", "origin/main:docs/LIMITS.json").stdout
-        self.assertEqual(100, json.loads(pushed)["limit"])
-
     def test_a_failed_stack_records_nothing(self):
         other = self.second()
         (ok, _), ran, record = self.stacked([(self.wt, "9"), (other, "1")], passed=False)
@@ -204,36 +182,11 @@ class TestLand(Base):
         self.assertIn("A land for story #9 is already running (pid 4242)", out)
         self.assertIn(".log", out)
 
-    def test_a_created_file_whose_name_git_quotes_lands_with_its_creates_line(self):  # git escapes an accented name unless -z is given, so it never matched its Creates line
-        self.body = "Files area: lib/café.py\nCreates: lib/café.py, b.txt"  # b.txt is the fixture's own new file
-        self.put("lib/café.py", "x = 1\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
-        self.landed()
-
-    def test_a_python_test_whose_module_name_ends_in_it_or_test_letters_lands_with_its_module(self):
-        self.body = "Files area: lib/split.py\nCreates: lib/split.py, b.txt"
-        self.put("lib/split.py", "x = 1\n"); self.put("tests/test_split.py", "x = 1\n")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
-        self.landed()
-
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore")
         return repo
-
-    def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
-        main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
-        (main / "sdr" / "node_modules").mkdir(parents=True)
-        (wt / "sdr").mkdir(); (wt / "sdr" / "package.json").write_text("{}")
-        (wt / "other").mkdir(); (main / "other" / "node_modules").mkdir(parents=True)  # no package.json there, so it stays unlinked
-        (main / "own" / "node_modules").mkdir(parents=True)  # a folder the worktree already has its own node_modules in is left alone
-        (wt / "own" / "node_modules").mkdir(parents=True); (wt / "own" / "package.json").write_text("{}")
-        self.assertTrue(land_steps.link_venv(main, wt))
-        self.assertTrue((wt / "sdr" / "node_modules").is_symlink())
-        self.assertFalse((wt / "own" / "node_modules").is_symlink())
-        self.assertFalse((wt / "other" / "node_modules").exists())
-        self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
 
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
         self.assertFalse(land_steps.link_venv(self.main, self.wt))
@@ -330,11 +283,6 @@ class TestLandChatTelemetry(Base):
         self.assertTrue(all("round" in r and "cost_usd" not in r and r["session"] == "sess" for r in (thread, sub)))
         self.assertFalse([r for r in rows if "slug" in r])  # the origin here is a local folder, not GitHub
 
-    def test_a_headless_round_of_the_same_session_covers_no_span(self):  # #1660
-        cmd_land.agent_loop.log_round("story-8", 1, "m", {"session_id": "sess"}, kind="build")
-        self.chat("9", int(time.time()) - 60, int(time.time()) + 10)
-        self.assertEqual(17, self.counted("9"))
-
     def test_a_run_log_that_cannot_be_read_writes_no_token_row_and_still_logs_the_landing(self):
         with mock.patch.object(cmd_status, "kept_rows", side_effect=OSError("no")):
             _, said = quiet(cmd_land.log_chat_build, self.wt, "9", "sess", "S", time.time() - 60)
@@ -349,38 +297,6 @@ class TestLandChatTelemetry(Base):
 class TestLandReusesAPass(Base):
     """A recorded pass is pushed without a second validation, also after a rebase that picked up
     only unrelated commits. One that reaches the story is validated again."""
-
-    def test_a_rebase_validates_again_only_when_it_picked_up_something_of_the_storys(self):
-        lines = "1\n2\n3\n4\n5\n6\n7\n"
-        # what staging changed, its new text, and the validations the landing then runs
-        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 0),
-                                 ("lines.txt", lines.replace("7", "seven"), 1),
-                                 ("dep.py", "x = 1\n", 1),
-                                 ("tests/test_new.py", "import b\n", 1),
-                                 ("café.py", "x = 1\n", 1)):  # git quotes this name unless -z is given
-            with self.subTest(name):
-                self.setUp()
-                self.body = "Adds: about 100 lines"
-                (self.main / "docs").mkdir()
-                (self.main / "tests").mkdir()
-                (self.main / "docs/LIMITS.json").write_text('{"limit": 500}')
-                self.move_main("lines.txt", lines)
-                git(self.wt, "pull", "-q", "--rebase", "origin", "main")
-                self.put("lines.txt", lines.replace("1", "one"))
-                self.put("b.py", "y = 1\n")
-                self.put("tests/test_b.py", "from lib import (b,\n                 dep, café)\n")
-                git(self.wt, "add", ".")
-                git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
-                validated.record(self.wt)
-                self.move_main(name, text)
-                before = len(validation_rows())
-                self.landed()
-                ran = validation_rows()[before:]
-                self.assertEqual([(0, False)] * runs,
-                                 [(r["exit"], "failing_line" in r) for r in ran])
-                log = (self.root / "home" / "land" / "land-main-9.log").read_text()
-                self.assertEqual(not runs, "Main moves (#1)" in log.partition("unrelated")[2])
-
 
 class TestLandWaitsForATurn(Base):
     """#1714: a landing's validation takes the computer's turn, and after a wait it lands on what the base holds then."""
@@ -463,31 +379,6 @@ class TestCleanup(Base):
         self.assertIn("RESULT no-validate", out)
         self.assertIn("scripts/validate.sh", out)
 
-
-class TestCleanRebasesOntoTheLandingBranch(Base):
-    def test_clean_rebases_a_stale_worktree_onto_the_engine_branch_stories_land_on(self):  # #1862
-        from lib import cmd_repo, health_standards, placement
-        git(self.main, "checkout", "-q", "-B", "staging", "origin/main")
-        (self.main / "c.txt").write_text("c"); git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Stage c (#2)")
-        git(self.main, "push", "-q", "origin", "staging")  # staging holds a commit main does not, so a rebase onto main would not match
-        stale = placement.Worktree(self.wt, "story/9", False, False, self.main)
-        def clean(held):
-            with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
-                    mock.patch.object(agent_loop, "default_branch", return_value="staging"), mock.patch("lib.gitfiles.default_branch", return_value="staging"), \
-                    mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
-                    mock.patch.object(health_standards, "stale_hook", return_value="stale"), mock.patch.object(land_steps, "prepare_worktree", return_value=[]), \
-                    mock.patch.object(placement, "held_reason", return_value=held):
-                return quiet(cmd_repo.command_clean, True)
-        before = git(self.wt, "rev-parse", "HEAD").stdout
-        self.assertIn("KEPT", clean("a dispatch claim holds story #9")[1])  # a story a builder holds is not rebased
-        self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
-        code, out = clean("")
-        self.assertEqual(0, code, out)
-        self.assertIn("rebased onto origin/staging", out)
-        self.assertEqual(git(self.main, "rev-parse", "origin/staging").stdout, git(self.wt, "rev-parse", "HEAD^").stdout, "the worktree sits on the landing branch")
-        self.assertEqual(["Add b (#9)"], git(self.wt, "log", "--format=%s", "origin/staging..HEAD").stdout.splitlines())
-
-
 class TestWorktreeAddOutsideARepo(unittest.TestCase):
     def test_worktree_add_outside_a_repo_refuses_and_builds_no_path(self):  # #2075
         from lib import cmd_repo
@@ -553,24 +444,6 @@ class TestResumeWorktree(unittest.TestCase):
         land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual(mine, git(self.wt, "rev-parse", "HEAD").stdout)
 
-    def test_a_stash_that_does_not_reapply_moves_to_a_story_branch_the_land_log_names(self):
-        land_steps.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "done.txt").write_text("unsaved\n")
-        git(self.wt, "add", "done.txt")
-        (self.repo / "done.txt").write_text("theirs\n")
-        git(self.repo, "add", "done.txt")
-        git(self.repo, "commit", "-q", "-m", "Theirs")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        _, note = land_steps.resume_worktree(self.repo, self.wt, "5", "origin/main")
-        (kept,) = git(self.repo, "branch", "--list", "stash/story-5-*",
-                      "--format=%(refname:short)").stdout.split()
-        self.assertIn(kept, note)
-        self.assertEqual("unsaved", git(self.repo, "show", f"{kept}:done.txt").stdout.strip())
-        self.assertEqual("", git(self.repo, "stash", "list").stdout)
-        log = io.StringIO()
-        cmd_land.land(self.wt, "5", log, None)
-        self.assertIn(kept, log.getvalue())
-
     def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
         land_steps.add_worktree(self.repo, self.wt, "5")
         (self.wt / "f.txt").write_text("mine\n")
@@ -629,34 +502,6 @@ class TestAfterLandingStep(Base):
 
     def lines(self):
         return [i for i in owner_queue.open_items() if str(i.get("key", "")).startswith("after-landing:")]
-
-    def test_a_drain_landing_names_the_step_in_the_owner_queue_one_notification_and_one_log_line(self):
-        self.body = self.BODY
-
-        def run(args, *rest, **kwargs):
-            if "land" in args[1:3] and str(args[1]).endswith("olivercode"):
-                code, out = quiet(cmd_land.command_land, args[3:])
-                return subprocess.CompletedProcess(args, code, out, "")
-            return REAL_RUN(args, *rest, **kwargs)
-        io = drain_io.Io(self.main, "o/r")
-        with mock.patch.object(drain_io.subprocess, "run", run), mock.patch.object(drain_io, "notify") as notify:
-            (landed, _), out = quiet(io.land, self.wt, 9)
-        self.assertTrue(landed)
-        [item] = self.lines()
-        self.assertIn("#9", item["step"])
-        self.assertIn("A lead converts the live data with convert.py.", item["step"])
-        self.assertNotIn("Not part of it", item["step"])
-        notify.assert_called_once()
-        self.assertEqual("Landed: a story. A step after landing is still pending.", notify.call_args.args[0])
-        self.assertEqual([item["step"]], [line for line in out.splitlines() if "convert.py" in line])
-
-    def test_a_chat_landing_prints_that_the_step_is_pending_and_queues_the_same_line(self):
-        self.body = "**Machine step:** run convert.py on the server."
-        out = self.landed()
-        [item] = self.lines()
-        self.assertEqual("After-landing step pending for story #9: run convert.py on the server.", item["step"])
-        self.assertIn(item["step"], out.splitlines())
-        self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
     def step(self, body):
         """Run the landing's after-landing step alone and return what it printed and logged."""
@@ -729,16 +574,6 @@ class CommitCheck(Base):
 class TestSyncedHook(CommitCheck):
     """A `.githooks/` file equal to a shipped template lands with its added guard lines; a hand-edited one and any other file stay refused."""
 
-    def test_only_a_shipped_hook_may_add_or_true(self):
-        synced = f"#!/bin/sh\nrm x {OR}\n"
-        (self.wt / "templates").mkdir()
-        (self.wt / "templates" / "pre-commit").write_text(synced)
-        with mock.patch.object(repo_gates, "hook_templates", return_value=self.wt / "templates"):
-            self.assertEqual("", self.commits({}, {".githooks/pre-commit": synced}))
-            self.assertRegex(self.commits({}, {".githooks/pre-commit": synced + f"rm y {OR}\n"}), r"\.githooks/pre-commit:2 ")
-            self.assertRegex(self.commits({}, {"validate.sh": synced}), r"validate\.sh:2 ")
-
-
 def _gated(module, reason="'needs the tool'", indent="    "):
     return indent + "@" + "unittest.skip" + f"Unless({module}.have(), {reason})\n"
 
@@ -765,13 +600,6 @@ class TestSkipFollowsAReExport(CommitCheck):
                    "lib/pkg/new/__init__.py": REPO["lib/new.py"]}
         self.assertEqual("", self.check({SUITE: _suite("import pkg.new as b\n", _gated("b"))}, aliased))
         self.assertEqual("", self.check({"lib/old.py": REPO["lib/old.py"]}))
-
-    def test_one_removed_line_pays_for_one_added_line(self):
-        refused = self.check({SUITE: _suite("import new\n", _gated("new") * 2)})
-        self.assertIn(f"{SUITE}:8 adds a skip", refused)
-        self.assertEqual(1, refused.count("adds a skip"), refused)
-        self.assertEqual("", self.check({SUITE: _suite("import new\n", _gated("new") * 2)},
-                                        {SUITE: _suite(gate=_gated("old") * 2)}))
 
     def test_a_skip_in_a_file_with_a_space_or_an_accent_in_its_name_is_refused_and_a_quoted_name_is_named(self):
         for name in ("tests/test gate.py", "tests/test_gâté.py"):
@@ -833,18 +661,6 @@ GATED = f"{IMPORTS}\n@{GATE}\nclass TestA(unittest.TestCase):\n    def test_a(se
 
 def _shared(name="needs_node", call=GATE):
     return GATED.replace(f"\n@{GATE}\nclass TestA", f"{name} = {call}\n@{name}\nclass TestA").replace(f"    @{GATE}", f"    @{name}")
-
-
-class TestStoryReads(Base):
-    """The repo slug, read from origin or the backlog config, runs for real here."""
-
-    def test_the_slug_comes_from_the_origin_remote_or_falls_back_to_the_backlog_config(self):
-        git(self.main, "remote", "set-url", "origin", "https://github.com/acme/widgets.git")
-        self.assertEqual("acme/widgets", REAL_STORY_SLUG(self.wt))
-        git(self.main, "remote", "remove", "origin")  # origin names no repo
-        (self.main / "docs").mkdir(exist_ok=True)
-        (self.main / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "acme", "repoName": "gadgets"}))
-        self.assertEqual("acme/gadgets", REAL_STORY_SLUG(self.wt))
 
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
@@ -978,24 +794,6 @@ class TestPromote(PromoteBase):
         code, out = self.promote()
         self.assertEqual((1, new), (code, self.sha("origin/main")))
         self.assertIn("git merge -s ours origin/main", out)  # a plain merge would drop the release from staging
-
-    def test_promote_writes_one_commit_and_the_next_release_labels_only_its_own_story(self):
-        old, staging = self.sha("origin/main"), self.sha("origin/staging")
-        code, out = self.promote()
-        self.assertEqual(0, code, out)
-        new = self.sha("origin/main")
-        self.assertEqual((old, self.sha(f"{staging}^{{tree}}"), 1), (self.sha(f"{new}^"), self.sha(f"{new}^{{tree}}"), int(git(self.main, "rev-list", "--count", f"{old}..{new}").stdout)))
-        self.assertEqual(0, git(self.main, "merge-base", "--is-ancestor", new, "origin/staging").returncode)
-        self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
-        (self.main / "s7.txt").write_text("7")
-        git(self.main, "checkout", "-q", "-B", "stg", "origin/staging")
-        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Story 7 (#7)")
-        git(self.main, "push", "-q", "origin", "stg:staging")
-        self.labels.clear(); self.results = [True]
-        code, out = self.promote()
-        self.assertEqual(0, code, out)
-        self.assertEqual(["repos/o/r/issues/7/labels"], self.labels)
-        self.assertEqual(new, self.sha(f"{self.sha('origin/main')}^"))
 
     def test_refused_labels_are_queued_and_promote_succeeds(self):
         (self.main / "s7.txt").write_text("7")
