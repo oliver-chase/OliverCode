@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
 import subprocess
 from pathlib import Path
 
@@ -13,7 +12,8 @@ from lib import gitfiles, placement, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.gitfiles import commit_after, commit_changes
-from lib.local_config import FROM_UPDATE_ENV, OC_ROOT
+from lib.local_config import OC_ROOT
+from lib.local_config import from_update as _from_update
 from lib.local_config import load_local as _load_local
 from lib.local_config import private_repos as _private_repos
 from lib.local_config import setting
@@ -110,7 +110,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     if story:
         story = gitfiles.story_ref(story)
     templates_dir = repo_gates.hook_templates(oc_root)
-    from_update = bool(os.environ.get(FROM_UPDATE_ENV))
+    from_update = _from_update()
     updated = current = skipped = unsynced = kept = 0
     failed_repos: list[str] = []
     adopted: list[Path] = []

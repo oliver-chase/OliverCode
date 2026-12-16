@@ -19,7 +19,7 @@ class LocalConfig(unittest.TestCase):
         self.file = temp_dir(self) / "olivercode.local.json"
         started(self, mock.patch.object(local_config, "LOCAL_FILE", self.file))
         started(self, mock.patch.dict(os.environ, {}, clear=False))
-        for key in ("OLIVERCODE_SKILLS_ROOT", "OLIVERCODE_LOCAL_CONFIG"):
+        for key in ("OLIVERCODE_SKILLS_ROOT", "OLIVERCODE_LOCAL_CONFIG", local_config.FROM_UPDATE_ENV):
             os.environ.pop(key, None)
 
     def write(self, data):
@@ -119,6 +119,16 @@ class LocalConfig(unittest.TestCase):
                 shown = local_config.local_time(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc))
             time.tzset()
             self.assertEqual("21:00 JST", shown)
+
+    def test_from_update_is_true_for_the_env_var_or_an_update_parent_and_false_for_a_users_own_sync(self):
+        """#3348: 2.0.0's update set no variable, so its own install and sync-hooks calls are read from the parent process."""
+        for command, want in (("", False), ("/usr/bin/python3 /repo/scripts/olivercode sync-hooks", False),
+                              ("/usr/bin/python3 /repo/scripts/olivercode update", True), ("scripts/olivercode update", True)):
+            with self.subTest(command=command), mock.patch.object(local_config, "_parent_command", return_value=command):
+                self.assertIs(want, local_config.from_update())
+        with mock.patch.object(local_config, "_parent_command", return_value=""):
+            os.environ[local_config.FROM_UPDATE_ENV] = "1"
+            self.assertTrue(local_config.from_update())
 
 
 class ConvergeLocalConfig(unittest.TestCase):

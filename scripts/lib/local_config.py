@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -296,3 +297,21 @@ def backlog_config(repo: Path) -> dict:
 
 
 FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the install and hook sync it starts
+
+
+def _parent_command() -> str:
+    """This process's parent's command line, from `ps`; "" where it cannot be read."""
+    try:
+        return subprocess.run(["ps", "-o", "args=", "-p", str(os.getppid())],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def from_update() -> bool:
+    """True when this process is update's own install or sync-hooks call: OLIVERCODE_FROM_UPDATE is set, or the parent
+    process ran `scripts/olivercode update` (2.0.0's update set no variable, so its own call is read the same way, #3348)."""
+    if os.environ.get(FROM_UPDATE_ENV):
+        return True
+    words = _parent_command().split()
+    return len(words) >= 2 and words[-1] == "update" and words[-2].endswith("scripts/olivercode")

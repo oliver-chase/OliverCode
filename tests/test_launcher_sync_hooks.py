@@ -588,20 +588,25 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertIn("0 target(s) synced, 7 skipped.", out)
 
     def test_a_sync_that_update_starts_writes_into_no_adopted_repo_outside_private_repos(self):
-        differs, listed = self.repo("differs"), self.repo("listed")
-        level = self.repo("level")
-        cmd_fleet.repo_gates.install_hook_pair(level, TEMPLATES, private_only=False)
-        before = {repo: self.files(repo) for repo in (differs, level)}
-        with mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: "1"}):
-            code, out = self.sync({"listed": listed}, commit=True, story="acme/widgets#7")
-        self.assertEqual(0, code, out)
-        self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
-        self.assertIn(f"[NOT SYNCED] differs: the hooks in {differs} differ", out)
-        self.assertIn("Sync with: olivercode sync-hooks", out)
-        self.assertIn("level: hooks current (PII free)", out)
-        self.assertNotIn("level: committed", out)
-        self.assertIn("listed: committed", out)
-        self.hook_is(listed, "pre-commit")
+        """#3348: 2.0.0's update set OLIVERCODE_FROM_UPDATE on neither call it started, so a sync-hooks with no
+        variable but an `olivercode update` parent is read the same way as one the variable marks."""
+        for n, marker in enumerate((
+                mock.patch.dict(os.environ, {local_config.FROM_UPDATE_ENV: "1"}),
+                mock.patch.object(local_config, "_parent_command", return_value="/usr/bin/python3 /repo/scripts/olivercode update"))):
+            with self.subTest(marker=marker):
+                differs, listed, level = self.repo(f"differs{n}"), self.repo(f"listed{n}"), self.repo(f"level{n}")
+                cmd_fleet.repo_gates.install_hook_pair(level, TEMPLATES, private_only=False)
+                before = {repo: self.files(repo) for repo in (differs, level)}
+                with marker:
+                    code, out = self.sync({f"listed{n}": listed}, commit=True, story="acme/widgets#7")
+                self.assertEqual(0, code, out)
+                self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
+                self.assertIn(f"[NOT SYNCED] differs{n}: the hooks in {differs} differ", out)
+                self.assertIn("Sync with: olivercode sync-hooks", out)
+                self.assertIn(f"level{n}: hooks current (PII free)", out)
+                self.assertNotIn(f"level{n}: committed", out)
+                self.assertIn(f"listed{n}: committed", out)
+                self.hook_is(listed, "pre-commit")
 
     def update_sync(self, repo=None, **config):
         """The sync `update` starts with repairIncluded on: the whole walk, or one included repo with its story."""

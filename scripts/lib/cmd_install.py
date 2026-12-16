@@ -15,7 +15,8 @@ from pathlib import Path
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, FROM_UPDATE_ENV, design_file, local_path, is_maintainer, private_repos, voice_file
+from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, voice_file
+from lib.local_config import from_update as _from_update
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
@@ -822,7 +823,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     if first_install:
         print()
         print(INTRODUCTION)
-        if owner_terminal() and not os.environ.get(FROM_UPDATE_ENV):  # update's own install call never asks (#3315)
+        if owner_terminal() and not _from_update():  # update's own install call never asks (#3315)
             print()
             command_repos(oc_root)
     if not failed:
