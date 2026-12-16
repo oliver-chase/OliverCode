@@ -22,6 +22,13 @@ class TestRootFlag(unittest.TestCase):
         with self.assertRaises(SystemExit):
             launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
 
+    def test_retired_conform_command_exits_cleanly(self):
+        result = _launch("conform")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("'conform' is retired", result.stdout + result.stderr)
+        self.assertIn("olivercode health", result.stdout + result.stderr)
+        self.assertIn("docs/CONTRACT.md", result.stdout + result.stderr)
+
     def test_invalid_command_still_fails(self):
         result = _launch("not-a-command")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

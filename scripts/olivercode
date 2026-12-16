@@ -175,6 +175,10 @@ def main() -> int:
     if cmd == "guide":
         _reject_extra(cmd, argv[1:])
         return command_guide(OC_ROOT, argv[0] if argv else None)
+    if cmd == "conform":
+        _reject_extra(cmd, argv)
+        print("'conform' is retired. `olivercode health` now checks each repo against docs/CONTRACT.md")
+        return 0
 
     print(f"Error: '{cmd}' is not a valid command. Guide: olivercode guide")
     return 1
