@@ -480,10 +480,6 @@ class TempFolder(HealthBase):
             self.assertEqual((0, 0, 0, 1), looked(health._check_temp_folder, str(self.root))[0])
 
 
-class Spotlight(HealthBase):
-    pass
-
-
 class TestMemoryAndVersion(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
@@ -538,10 +534,6 @@ class InstallSettings(HealthBase):
                 mock.patch.object(health, "_canary_landing", return_value=[row("OK", "this computer can land")]), \
                 mock.patch.object(health, "_check_maintainer", side_effect=lambda landing: landing):
             return looked(health._check_install_settings)
-
-
-class ErrorEpic(HealthBase):
-    pass
 
 
 class UndeclaredKind(HealthBase):
@@ -607,10 +599,6 @@ class SilenceUnlessTheOwnerDecides(unittest.TestCase):
 
     def test_a_healthy_run_prints_nothing_and_exits_0(self):
         self.assertEqual((0, ""), self.report(row("OK", "all good"), row("WARN", "mind this"), Problem("", "ok", level="OK", repo="mine")))
-
-
-class SpentWorktrees(unittest.TestCase):
-    pass
 
 
 class PlacementDrift(ScratchHome):
