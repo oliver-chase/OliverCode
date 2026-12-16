@@ -513,6 +513,22 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual("pass", out["verdict"])
                 (self.assertIn if listed else self.assertNotIn)(listed or "named checks", seen["prompt"])
 
+    def test_a_diff_adding_test_functions_lists_them_beside_the_storys_tests_line_and_adding_none_adds_no_list(self):  # #3356
+        added = "+    def test_one(self):\n+        pass\n+\n+    def test_two(self):\n+        pass\n"
+        task = "Tests: change tests/test_a.py, the case: a diff adding two test functions lists both in the brief"
+        cases = ((added, "tests/test_a.py::test_one\ntests/test_a.py::test_two"), ("+    x = 1\n", None))
+        for added_lines, listed in cases:
+            with self.subTest(added_lines=added_lines):
+                diff = f"diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@\n{added_lines}"
+                run, seen = self.reader_seen()
+                with mock.patch.object(agent_loop, "branch_diff", return_value=diff):
+                    out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertEqual("pass", out["verdict"])
+                if listed:
+                    self.assertIn(listed + "\n" + task, seen["prompt"])
+                else:
+                    self.assertNotIn("new test functions", seen["prompt"])
+
     def story_commit(self, text):
         """A story's one commit on a branch ahead of origin's default branch."""
         if not (self.repo / ".git").exists():

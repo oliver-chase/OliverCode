@@ -427,6 +427,32 @@ def cut_diff(full: str) -> str:
     return f"{full[:DIFF_LIMIT]}\n[The diff was cut at {DIFF_LIMIT} characters. The reader did not see these files in full: {which}.]\n"
 
 
+ADDED_TEST = re.compile(r"^\+\s*def (test_\w+)\(", re.M)
+TEST_FILE = re.compile(r"(?:^|/)test_\w+\.py$")
+TESTS_LINE = re.compile(r"^\W*Tests:.*$", re.M | re.I)
+
+
+def added_tests(diff: str) -> list[str]:
+    """The FILE::name of each `def test_` line `diff` adds under tests/ or a skill's test_*.py, in the order the diff holds them."""
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/(\S+) b/", diff, re.M)]
+    ends = [start for start, _ in starts[1:]] + [len(diff)]
+    found = []
+    for (start, path), end in zip(starts, ends):
+        if path.startswith("tests/") or TEST_FILE.search(path):
+            found += [f"{path}::{name}" for name in ADDED_TEST.findall(diff[start:end])]
+    return found
+
+
+def new_tests_note(task: str, added: list[str]) -> str:
+    """The reader's brief addition naming each new test function `added` holds, beside the story's own `Tests:` line, so the reader checks it against
+    the test rule. '' when `added` is empty."""
+    if not added:
+        return ""
+    tests_line = next(iter(TESTS_LINE.findall(task)), "Tests: (the story names none)").strip()
+    return ("\n\nThe diff's new test functions:\n" + "\n".join(added) + f"\n{tests_line}\n"
+            "Hold each one the test rule says belongs as an assertion or a table row in an existing test instead.")
+
+
 def story_and_diff(task: str, cwd: str | Path) -> str:
     """The story and diff sections of both fix briefs."""
     return f"The story:\n{task}\n\nThe diff so far:\n{branch_diff(cwd)}"
@@ -661,7 +687,8 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
            attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "") -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
     and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
-    The reader of a rewrite gets the diff uncut.
+    The reader of a rewrite gets the diff uncut. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
+    line, so the reader checks each against the test rule.
     A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
     A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
@@ -681,6 +708,8 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             return {"verdict": "findings", "text": text}
         tail += listing
     full = branch_diff(cwd, cut=False, since=since) if "{diff}" in brief else ""
+    if brief == REVIEW_BRIEF:
+        tail += new_tests_note(task, added_tests(full))
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
     if key and passed_before(session, key):
