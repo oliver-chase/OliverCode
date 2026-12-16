@@ -2,6 +2,52 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.0.0 - 2026-12-15
+
+This release streamlines the command set around `drain`, consolidates status and health, and simplifies fleet management. Nine commands are removed with upgrade notes for each. The focus shifts to headless story work and clearer owner decisions.
+
+### Drain for headless work
+
+`olivercode drain REPO` now handles all headless story work. It picks stories in priority order, runs each in a fresh session in its own worktree, validates the commit, lands it, logs the story and closes it. `olivercode stop` and `olivercode resume` control drain runs by repo. `olivercode where` shows what is building and what has landed, and `olivercode watch` monitors a drain run's progress. This consolidates `olivercode run`, `olivercode dispatch` and the story queueing from `olivercode queue`.
+
+### Fresh reader review
+
+A fresh reviewer session checks medium and larger changes against the story and the builder's rules before the commit lands. Reviewers run in the same worktree as the builder left it, with no cost between rounds.
+
+### Owner queue and decisions
+
+`olivercode owner` lists decisions and open questions that only the owner can answer. It replaces `olivercode decisions` and shows the same exact words the owner used to record each decision. `olivercode update`, `olivercode health` and `olivercode maintain` print only the decisions the owner must make, each with a recommendation.
+
+### Validation and status
+
+`bash scripts/validate.sh` now runs all validation checks in one pass, including what used to be `olivercode docs-check`. `olivercode health` checks the installation and each repo in the fleet, and no longer needs a separate `olivercode conform` run. The status band shows each drain run by repo and its latest status.
+
+### Board and backlog
+
+`olivercode board fit` manages each story's Related links where files overlap. `olivercode backlog-setup` sets the board up once; there is no `olivercode board sync`, `olivercode board groom` or `olivercode gated`.
+
+### Fleet and policy
+
+`olivercode discover --register` finds repos and adds them to the fleet in one step. The initialization is now part of `olivercode bootstrap` and `olivercode sync-hooks`, which no longer need a separate `olivercode init-fleet` or `olivercode fleet-sync` run first.
+
+### Version and release
+
+The owner sets the version by hand in the release commit, using `docs/VERSIONING.md` as the guide. `olivercode promote` cuts the release; there is no `olivercode version-cut` command.
+
+### Removed commands
+
+| Command | What it did | Upgrade |
+|---------|-----------|---------|
+| `olivercode run` | Run headless on a single task | Use `olivercode drain REPO` to work all stories in one repo |
+| `olivercode dispatch` | Dispatch headless on board stories | Use `olivercode drain REPO` to work all stories in one repo |
+| `olivercode queue` | Queue stories for work | Use `olivercode drain REPO --hours H` for heads down work, or `olivercode stop` and `olivercode resume` to pause and restart a run |
+| `olivercode decisions` | Show the owner's decisions | Use `olivercode owner` to see decisions and open questions |
+| `olivercode docs-check` | Check documentation | Use `bash scripts/validate.sh` which now runs all checks including docs |
+| `olivercode version-cut` | Cut a version | The owner sets the version by hand in the release commit, using `docs/VERSIONING.md` as the guide |
+| `olivercode gated` | Manage the board with gates | There is no `olivercode gated`; `olivercode board fit` handles Related links |
+| `olivercode init-fleet` | Initialize a fleet | Use `olivercode bootstrap` and `olivercode discover --register` |
+| `olivercode fleet-sync` | Sync fleet repos | Use `olivercode sync-hooks` to sync hooks in all registered repos |
+
 ## 2.0.0 - 2026-11-23
 
 This release covers 15 to 23 November. One entry per capability describes what it does now.
