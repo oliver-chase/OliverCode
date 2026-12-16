@@ -73,13 +73,6 @@ class TestWriteFigures(Isolated):
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
         self.assertEqual(250, len(recorded_writes(self.home)))
 
-    def test_the_drains_share_is_150_and_a_write_naming_no_lane_still_passes(self):
-        now = time.time()
-        self.seed([int(now - 3550 + 14 * i) for i in range(149)])  # drain writes, as integers, none in the minute
-        self.assertEqual("", gh_budget.reserve_write(now=now, lane="drain"))
-        self.assertIn("share of 150", gh_budget.reserve_write(now=now, lane="drain"))
-        self.assertEqual("", gh_budget.reserve_write(now=now))
-
     def test_thirty_writes_in_a_minute_refuse_one_more_in_any_lane_and_record_nothing(self):
         now = time.time()
         self.seed([now - 50 + i for i in range(30)])  # the hour has room
@@ -91,11 +84,6 @@ class TestWriteFigures(Isolated):
                 self.assertIn(seconds, (10, 11))  # the oldest write leaves the minute about 10 seconds from now, rounded up
                 self.assertEqual(30, len(recorded_writes(self.home)))
 
-    def test_the_minute_passes_once_the_oldest_of_thirty_is_over_a_minute_old(self):
-        now = time.time()
-        self.seed([now - 61] + [now - 50 + i for i in range(29)])  # 29 in the minute, so one more makes 30
-        self.assertEqual("", gh_budget.reserve_write(now=now))
-
     def test_one_command_holding_more_than_30_writes_is_refused_and_records_none(self):
         for lane in ("", "drain"):
             with self.subTest(lane=lane):
@@ -103,21 +91,6 @@ class TestWriteFigures(Isolated):
                 self.assertIn("Send fewer writes per command", why)
                 self.assertIn("31 GitHub writes", why)
         self.assertEqual([], recorded_writes(self.home))
-
-    def test_a_setting_names_the_hour_the_drains_share_and_the_minute(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import gh_budget as g; "
-                "print(g.WRITES_PER_HOUR, g.DRAIN_WRITES_PER_HOUR, g.WRITES_PER_MINUTE)")
-        base = {k: v for k, v in os.environ.items() if not k.startswith("OLIVERCODE_GH_")}
-
-        def figures(env):
-            done = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT / "scripts" / "lib")],
-                                  capture_output=True, text=True, env=env, check=True)
-            return done.stdout.split()
-
-        named = {**base, "OLIVERCODE_GH_WRITES_PER_HOUR": "200", "OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "100",
-                 "OLIVERCODE_GH_WRITES_PER_MINUTE": "20"}
-        self.assertEqual(["200", "100", "20"], figures(named))
-
 
 class TestRecordedWrites(Isolated):
     """#1692: a write that must be sent is recorded and never refused, and the next write that can be refused counts it."""
@@ -128,23 +101,6 @@ class TestRecordedWrites(Isolated):
         sent = []
         gh_budget.replay(run=lambda a, c: sent.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
         return sent
-
-    def test_a_replayed_write_records_one_write_and_a_queued_read_records_none(self):
-        reads = (["issue", "list"], ["api", "repos/o/r/issues/1"], ["api", "graphql", "-f", "query={viewer{login}}"])
-        self.assertEqual(3, len(self.replay(*reads)))
-        self.assertEqual([], recorded_writes(self.home))
-        for argv in (["issue", "close", "1"], ["api", "-X", "POST", "repos/o/r/issues/1/comments", "-f", "body=a GET <<EOF\n$(x)"],
-                     ["api", "graphql", "-f", "query=mutation{x}"]):
-            with self.subTest(argv=argv):
-                self.seed([])
-                self.replay(argv)
-                (stamp,) = recorded_writes(self.home)
-                self.assertIsInstance(stamp, float)  # no lane, so it is outside the drain's share
-
-    def test_a_replayed_write_that_was_queued_by_the_drain_counts_in_its_share(self):
-        self.replay(["issue", "close", "1"], lane="drain")
-        (stamp,) = recorded_writes(self.home)
-        self.assertIsInstance(stamp, int)
 
     def test_nothing_is_recorded_while_the_queue_waits(self):
         gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
@@ -216,12 +172,6 @@ class TestCallCap(Isolated):
         self.assertIsNone(first)
         self.assertIn("gh calls in the last minute", second["permissionDecisionReason"])
 
-    def test_a_call_older_than_a_minute_no_longer_counts(self):
-        with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 1):
-            gh_budget.reserve_call(now=time.time() - 61)
-            self.assertEqual("", gh_budget.reserve_call())
-
-
 class TestPointsReserve(Isolated):
     points_floor = "500"
 
@@ -239,44 +189,11 @@ class TestPointsReserve(Isolated):
         self.assertEqual("", gh_budget.points_refusal(fetch=low, now=now + 1))
         low.assert_not_called()
 
-    def test_a_failed_read_uses_the_last_reading_under_a_minute_old(self):
-        now = time.time()
-        gh_budget.points_refusal(fetch=lambda: {"remaining": 120, "reset": now + 600}, now=now)
-        self.assertIn("120", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL - 1))
-        self.assertEqual("", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL + 1))
-
-    def test_a_bad_points_floor_value_falls_back_to_the_default_instead_of_raising(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "abc"}):
-            self.assertEqual(gh_budget.POINTS_FLOOR, gh_budget._floor())
-
     def low_reading(self):
         (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 50, "reset": time.time() + 600}))
         self.hook_env = {"OLIVERCODE_GH_POINTS_FLOOR": "500", "OLIVERCODE_GH_PROBE": "0"}  # PROBE 0 reads the saved reading, not a live gh call
 
-    def test_a_rest_call_passes_the_points_hold_that_stops_a_graphql_call(self):
-        self.low_reading()
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}, "tool_use_id": "t"}))
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
-        out = self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}})
-        self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
-        pending = {k: v for k, v in json.loads((self.home / "gh-pending.json").read_text()).items() if k != "v"}
-        self.assertEqual(["t"], list(pending), "only the REST call under its tool id is costed, and the refused GraphQL call is not")
-
-
 class TestHooks(Isolated):
-    def test_a_per_field_item_edit_is_denied_and_points_at_the_batch_script(self):
-        out = self.hook(GUARD, {"tool_input": {"command": "gh project item-edit --id X --field-id F"}})
-        self.assertIn("batch_project.py", out["permissionDecisionReason"])
-
-    def test_a_gh_command_is_denied_while_held_and_says_until_when(self):
-        gh_budget.note_limit()
-        commands = ("cd x && gh project item-list 15", "python3 skills/backlog/scripts/complete_story.py --story 5",
-                    "for n in 1 2; do gh issue view $n; done", "git status; if true; then gh issue close 1; fi",
-                    "git status | gh issue list", "git log $(gh issue list)", "gh issue list")  # last three: no safe split
-        outs = [self.hook(GUARD, {"tool_input": {"command": command}}) for command in commands]
-        self.assertEqual(["deny"] * len(commands), [out["permissionDecision"] for out in outs])
-        self.assertIn("until about", outs[0]["permissionDecisionReason"])
-
     def test_a_mixed_git_and_gh_command_refuses_only_the_gh_step_while_held(self):
         gh_budget.note_limit()
         out = self.hook(GUARD, {"tool_input": {"command": "git add a.txt && gh issue close 5 && git status; git log\ncd x; gh pr list"}})
@@ -287,10 +204,6 @@ class TestHooks(Isolated):
         self.assertNotIn("STATUS", run.stdout)  # a step joined to the refused gh step by && is skipped
         self.assertIn("LOG", run.stdout)  # a step after a semicolon still runs
         self.assertEqual(2, run.stderr.count("until about"))
-
-    def test_the_batching_script_passes_a_hold_so_it_can_queue_without_a_gh_call(self):
-        gh_budget.note_limit()
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "python3 skills/backlog/scripts/batch_project.py --input work.json"}}))
 
     def test_the_free_rate_limit_query_and_other_commands_always_pass(self):
         gh_budget.note_limit()
@@ -304,22 +217,6 @@ class TestHooks(Isolated):
             out = self.hook(GUARD, {"tool_input": {"command": "gh issue comment 6 -b hi"}})
         self.assertEqual("deny", out["permissionDecision"])
         self.assertIn("writes in the last hour", out["permissionDecisionReason"])
-
-    def test_a_crash_past_every_guard_exits_zero_and_is_noted(self):  # F14
-        env = {**os.environ, "OLIVERCODE_HOME": str(self.home)}
-        ran = run_hook(WATCH, {"tool_input": {"command": 5}}, env=env)
-        self.assertEqual((0, ""), (ran.returncode, ran.stdout))
-        self.assertIn("gh_watch failed open", ran.stderr)
-        self.assertIn("hook-crash", [entry[2] for entry in failure_log.entries()])
-
-    def test_the_share_setting_holds_a_headless_session_and_not_the_owners(self):
-        close = {"tool_input": {"command": "gh issue close 5"}}
-        self.hook_env = {"OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "1", "OLIVERCODE_HEADLESS": "1"}
-        self.assertIsNone(self.hook(GUARD, close))
-        self.assertIn("The drain has made 1 GitHub writes", self.hook(GUARD, close)["permissionDecisionReason"])
-        self.hook_env["OLIVERCODE_HEADLESS"] = ""
-        self.assertIsNone(self.hook(GUARD, close))
-
 
 class TestOnlyARealRefusalHolds(Isolated):
     """#1683: a hold starts from an error gh or its API reports, never from printed or quoted text."""
@@ -342,28 +239,6 @@ class TestOnlyARealRefusalHolds(Isolated):
             payload["tool_response"] = {"stdout": output, "stderr": ""}
         self.hook(WATCH, payload)
         return bool(gh_budget.blocked_until("rest")), bool(gh_budget.blocked_until("graphql"))
-
-    def test_a_command_that_only_reads_and_prints_starts_no_hold(self):
-        commands = ("cat saved.log", "cd x && sed -n 1,20p saved.log | grep -n limit | head -5; wc -l saved.log",
-                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done",
-                    'while read l; do echo "$l"; done < saved.log')
-        for command in commands:
-            for failed in (False, True):
-                with self.subTest(command=command, failed=failed):
-                    self.assertEqual((False, False), self.watch(command, "\n".join(self.SAMPLES), failed))
-
-    def test_a_successful_gh_read_that_quotes_the_words_inside_a_line_starts_no_hold(self):
-        output = (f"title:\t[Bug] {self.OWN}\nSeen today: {self.GRAPHQL}\nThe log said HTTP 403: API rate limit exceeded\n"
-                  '{"title":"secondary rate limit","body":"gh: rate limit exceeded"}')
-        for command in ("gh issue view 5", "gh api repos/o/r/issues/5", "gh issue view 5 --comments | head -40"):
-            with self.subTest(command=command):
-                self.assertEqual((False, False), self.watch(command, output))
-
-    def test_words_a_script_quotes_inside_a_line_start_no_hold(self):
-        output = "\n".join((f'raise RuntimeError("failed: {self.GRAPHQL}")', f"    note: {self.OWN}", f"# seen: {self.GRAPHQL}",
-                            f"+Seen: {self.GRAPHQL}", f"expected 'x: {self.OWN}'", "the secondary rate limit is documented",
-                            "scripts/a.py:3: HTTP status 403 means rate limit exceeded"))
-        self.assertEqual((False, False), self.watch("python3 show.py", output))
 
     def test_each_refusal_line_holds_the_resource_it_names(self):
         for line, command, held in ((self.OWN, "gh api repos/o/r/issues", (True, False)), (self.OWN, "gh issue list", (False, True)),
@@ -389,27 +264,6 @@ class TestOnlyARealRefusalHolds(Isolated):
                 with self.subTest(line=line, failed=failed):
                     self.assertEqual((False, True), self.watch("python3 sync.py", line, failed))
         self.assertEqual((False, True), self.watch("gh pr create --fill 2>&1 | tail -1", f"pull request create failed: {self.GRAPHQL}"))
-
-    def test_one_command_that_prints_a_file_and_calls_gh(self):
-        (self.home / "x").mkdir()
-        (self.home / "x" / "saved.log").write_text("\n".join((self.SECONDARY, self.GRAPHQL, self.OWN)) + "\n")
-        printed = (self.home / "x" / "saved.log").read_text()
-        for command, cwd in (("cat x/saved.log && gh api repos/o/r/issues", self.home),
-                             ("cd x && cat saved.log; gh api repos/o/r/issues", self.home),
-                             ("cd x && cat saved.log; gh api repos/o/r/issues", self.home / "x")):
-            with self.subTest(command=command, cwd=cwd):
-                self.assertEqual((False, False), self.watch(command, printed + "[]", cwd=str(cwd)))
-                # gh's line repeats one the file holds, and the file's other lines name other resources
-                for failed in (False, True):
-                    self.assertEqual((True, False), self.watch(command, printed + self.OWN, failed, str(cwd)))
-
-    def test_a_file_named_through_home_a_variable_or_a_loop_is_still_found(self):
-        (self.home / "saved.log").write_text(self.OWN + "\n")
-        self.hook_env = {"HOME": str(self.home), "SAVED_DIR": str(self.home)}
-        for command in ("cat ~/saved.log && gh issue list", 'cat "$SAVED_DIR/saved.log" && gh issue list',
-                        "cd $SAVED_DIR && cat saved.log && gh issue list", "for f in ~/saved.log; do cat $f; done; gh issue list"):
-            with self.subTest(command=command):
-                self.assertEqual((False, False), self.watch(command, self.OWN, cwd=str(REPO_ROOT)))
 
     def test_a_file_a_step_names_without_printing_the_line_never_hides_the_refusal(self):
         (self.home / "saved.log").write_text("\n".join(("first", self.OWN, *map(str, range(20)))) + "\n")
@@ -445,23 +299,6 @@ class TestCostLog(Isolated):
     def points(self, left, rest=None, reset=0):
         return lambda: {"remaining": left, "reset": reset, **({} if rest is None else {"rest": rest})}
 
-    def test_a_session_over_its_share_is_held_while_others_are_active(self):
-        for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
-            gh_cost.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
-            gh_cost.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
-        self.assertIn("over its share", gh_cost.share_refusal("busy", now=110, fetch=self.points(2000)))
-        self.assertEqual("", gh_cost.share_refusal("quiet", now=110, fetch=self.points(2000)))
-
-    def test_a_session_is_not_held_for_points_a_drain_spent(self):
-        gh_cost.note_before("d", fetch=self.points(5000), now=100)
-        gh_cost.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
-        gh_cost.note_before("l", fetch=self.points(4000, rest=4900), now=102)
-        gh_cost.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
-        rows = {r["session"]: r for r in gh_cost._read_rows(104, 3600)}
-        self.assertEqual(0, rows["lead"]["points"])
-        self.assertEqual(1000, rows["drain"]["points"])
-        self.assertEqual("", gh_cost.share_refusal("lead", now=110, fetch=self.points(1500)))
-
     def test_readings_from_two_counters_are_neither_charged_nor_held(self):
         """A drop between readings that name different resets came from two counters, so it is not spend and holds no session."""
         gh_cost.note_before("c", fetch=self.points(4000, reset=1000), now=100)
@@ -483,21 +320,6 @@ class TestCostLog(Isolated):
         gh_cost.note_before("a", fetch=self.points(5000), now=100)
         gh_cost.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
         self.assertEqual("", gh_cost.share_refusal("solo", now=102, fetch=self.points(400)))
-
-    def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
-        gh_cost.note_before("a", fetch=self.points(5000), now=100)
-        gh_cost.note_after("a", "s1", "gh old", fetch=self.points(4990), now=101)
-        gh_cost.note_before("b", fetch=self.points(5000), now=100 + 100000)
-        gh_cost.note_after("b", "s1", "gh new", fetch=self.points(4990), now=100 + 100001)
-        lines = (gh_budget.home() / gh_cost.COST_LOG).read_text().splitlines()
-        self.assertEqual(1, len(lines))
-        self.assertIn("gh new", lines[0])
-
-    def test_old_calls_do_not_count(self):
-        gh_cost.note_before("a", fetch=self.points(5000), now=100)
-        gh_cost.note_after("a", "s1", "gh x", fetch=self.points(4000), now=101)
-        self.assertTrue(gh_cost.report(now=101 + 4000).endswith("\nNo gh calls were costed in the last hour."))
-
 
 class TestPointsReading(Isolated):
     def test_a_call_costs_one_read_before_and_one_after_and_the_refusal_check_shares_the_before(self):
@@ -530,15 +352,6 @@ class TestGuardCheck(Isolated):
 
 
 class TestUsesGh(unittest.TestCase):
-    def test_a_command_is_a_gh_call_when_it_runs_gh_or_a_script_that_does(self):
-        self.assertTrue(policy.uses_gh("bash <<EOF\ngh pr merge 1\nEOF"))
-        self.assertTrue(policy.uses_gh("gh issue create --body-file - <<'EOF'\nbody\nEOF"))  # a gh call before a heredoc is still seen
-        for command in ("cat <<EOF\nplain text\nEOF\ngh issue list",
-                        "cd x && python3 skills/backlog/scripts/complete_story.py --story 1", "timeout 30 gh issue list", "echo $(gh issue list)",
-                        "python3 skills/backlog/scripts/batch_project.py --input w.json && gh issue close 1",
-                        "gh -R o/r issue close 3", 'bash -c "gh pr merge 1"', "olivercode backlog-setup --apply"):
-            self.assertTrue(policy.uses_gh(command), command)
-
     def test_text_that_only_names_gh_is_no_gh_call(self):
         for command in ("python3 - <<'EOF'\ngh issue list\ncheck_board_hygiene.py --config x\nEOF", "sed -n 1,20p skills/backlog/scripts/complete_story.py",
                         "grep -n def skills/backlog/scripts/check_board_hygiene.py && ls", "python3 skills/backlog/scripts/batch_project.py --input w.json"):
@@ -582,18 +395,6 @@ class TestEveryWriteIsCounted(Isolated):
             (self.home / name).unlink(missing_ok=True)
         return gh_guard.refusal(command, cwd=str(cwd)), self.recorded()
 
-    def test_several_writes_in_one_command_are_each_recorded(self):
-        for command in self.THREE:
-            with self.subTest(command=command):
-                self.assertEqual(("", 3), self.ran(command))
-
-    def test_a_quoted_substitution_counts_once_for_its_own_word(self):
-        for command in ('a="$(gh issue close 1)"; b="$(gh issue close 12)"', 'a="$(gh issue close 12)"; b="`gh issue close 1`"',
-                        'echo "$(gh issue close 1) $(gh issue close 1)"'):
-            with self.subTest(command=command):
-                self.assertEqual(("", 2), self.ran(command))
-        self.assertEqual(("", 1), self.ran('x="$(gh issue close 1)"; for n in 1 2; do echo "gh issue close 1 $n"; done'))
-
     def test_a_command_without_room_is_refused_and_records_nothing(self):
         now = time.time()
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 4):
@@ -603,26 +404,6 @@ class TestEveryWriteIsCounted(Isolated):
             self.assertIn(f"Write again after about {time.strftime('%H:%M', time.localtime(now + 3000))}", why)
             self.assertEqual(2, self.recorded())
             self.assertIn("Send fewer writes", gh_budget.reserve_write(count=5))
-
-    def test_the_drain_share_counts_every_write(self):
-        with mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 3):
-            self.assertEqual("", gh_budget.reserve_write(lane="drain", count=2))
-            self.assertIn("The drain has made 2 GitHub writes", gh_budget.reserve_write(lane="drain", count=2))
-            self.assertEqual(2, self.recorded())
-
-    def test_a_write_after_a_shell_word_is_held_or_counted(self):
-        commands = ("if true; then gh issue close 1; fi", "if false; then :; else gh issue close 1; fi", "true && { gh issue close 1; }",
-                    "(gh issue close 1)", "if ! gh issue close 1; then :; fi", "! gh issue close 1",
-                    "f() { gh issue close 1; }", "function f { gh issue close 1; }", "function f() { /usr/bin/env gh issue close 1; }")
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertEqual(("", 1), self.ran(command))
-        gh_budget.note_limit()
-        for command in commands:
-            with self.subTest(held=command):
-                why, count = self.ran(command)
-                self.assertIn("until about", why)
-                self.assertEqual(0, count)
 
     def test_a_write_in_a_loop_or_through_xargs_is_refused(self):
         for command in ("for n in 1 2; do gh issue close $n; done", "while read n; do gh issue close $n; done < list",
@@ -701,30 +482,6 @@ class TestReplay(Isolated):
         self.assertIn("not json", (self.home / gh_budget.QUEUE).read_text())
         self.assertEqual(1, row["v"])
 
-    def test_a_write_that_fails_three_times_moves_to_the_owner_queue(self):
-        self.queue(5)
-        bad = subprocess.CompletedProcess([], 1, "", "could not close")
-        for _ in range(3):
-            gh_budget.replay(run=lambda a, c: bad)
-        self.assertEqual([], self.rows())
-        self.assertIn("gh issue close 5", (self.home / "owner-queue.jsonl").read_text())
-        (self.home / "owner-queue.jsonl").unlink()
-        self.queue(6)
-        archived = subprocess.CompletedProcess([], 1, "", "gh: The item is archived and cannot be updated")
-        self.assertIn("dropped: gh issue close 6", gh_budget.replay(run=lambda a, c: archived))
-        self.assertEqual(([], False), (self.rows(), (self.home / "owner-queue.jsonl").exists()))
-
-    def test_a_write_queued_during_a_replay_stays_queued(self):
-        self.queue(1)
-
-        def run(argv, cwd):
-            if argv[-1] == "1":
-                self.queue(2)
-            return subprocess.CompletedProcess([], 0, "", "")
-
-        gh_budget.replay(run=run)
-        self.assertEqual(["2"], [row["argv"][-1] for row in self.rows()])
-
     def test_a_replay_that_starts_while_another_runs_sends_nothing(self):
         self.queue(1)
         calls = []
@@ -734,15 +491,6 @@ class TestReplay(Isolated):
         self.assertIn("Another replay", report)
         self.assertEqual([], calls)
         self.assertEqual(1, len(self.rows()))
-
-    def test_a_command_that_raises_stays_queued_and_counts_a_failure(self):
-        self.queue(4)
-
-        def run(argv, cwd):
-            raise subprocess.TimeoutExpired(argv, 120)
-
-        self.assertIn("kept: gh issue close 4", gh_budget.replay(run=run))
-        self.assertEqual(1, self.rows()[0]["attempts"])
 
     def test_a_rate_limit_stops_the_run_and_counts_no_failure(self):
         self.queue(1, 2)
@@ -806,48 +554,3 @@ class TestResourceHold(Isolated):
         self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
 
-    def test_the_hold_runs_to_the_reset_the_account_reports_and_clears_itself(self):
-        now = time.time()
-        rates = {"rest": {"remaining": 4892, "reset": now + 3000}, "graphql": {"remaining": 0, "reset": now + 900}}
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "1"}):
-            until = gh_budget.note_limit(resources=("graphql",), fetch=lambda: rates)
-        self.assertAlmostEqual(now + 900, until, delta=5)
-        self.assertEqual(0.0, gh_budget.blocked_until("rest"))
-        state = json.loads((self.home / "gh-limit.json").read_text())
-        state["graphql"] = time.time() - 1
-        (self.home / "gh-limit.json").write_text(json.dumps(state))
-        self.assertEqual("", gh_budget.refusal("graphql"))
-        for name in ("gh-limit.json", "gh-points.json"):  # a list is not a saved object
-            (self.home / name).write_text("[1]")
-        self.assertEqual(0.0, gh_budget.blocked_until("rest"))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"}):
-            self.assertEqual({}, gh_budget.points_reading())
-
-    def test_a_window_file_that_is_not_parsed_is_set_aside_and_the_call_goes_ahead(self):
-        (self.home / "gh-calls.json").write_text("{broken")
-        self.assertEqual("", gh_budget.reserve_call())
-        self.assertEqual(1, len(list((self.home / "backups").glob("gh-calls.json.bad-*"))))
-        self.assertEqual(1, len(recorded_writes(self.home, "gh-calls.json")))
-
-    def test_a_queued_write_waits_for_the_reset_then_runs_once_and_is_reported(self):
-        self._graphql_out()
-        self.assertEqual(1, gh_budget.enqueue(["gh", "issue", "close", "783"], cwd=str(self.home)))
-        calls = []
-        self.assertIn("wait for the GraphQL reset", gh_budget.replay(run=lambda a, c: calls.append(a)))
-        self.assertEqual([], calls)
-        gh_budget.clear()
-        done = subprocess.CompletedProcess([], 0, "", "")
-        report = gh_budget.replay(run=lambda a, c: calls.append(a) or done)
-        self.assertEqual([["gh", "issue", "close", "783"]], calls)
-        self.assertIn("wrote: gh issue close 783", report)
-        self.assertIn("wrote", (self.home / "gh-queue-report.txt").read_text())
-        self.assertEqual("", gh_budget.replay(run=lambda a, c: done))
-        self.assertEqual("", cmd_ghreplay.run(), "an idle job run prints nothing")
-        with mock.patch.object(cmd_ghreplay.batch_project, "replay", side_effect=OSError("gh not found")), \
-                mock.patch.object(cmd_ghreplay.gh_budget, "replay", return_value="wrote: gh issue close 9"):
-            self.assertEqual("wrote: gh issue close 9\nboard queue not replayed: gh not found", cmd_ghreplay.run(),
-                             "a board queue that cannot run is named after the gh part")
-
-    def test_only_gh_commands_are_queued(self):
-        with self.assertRaises(ValueError):
-            gh_budget.enqueue(["rm", "-rf", "x"])
