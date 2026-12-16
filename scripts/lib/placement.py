@@ -56,7 +56,9 @@ def inside(path: Path, parent: Path) -> bool:
 
 
 # Folders a sync service mirrors and can evict when the disk fills, which takes a repo's working files away.
-SYNCED_PLACES = ("Documents", "Desktop", "Library/Mobile Documents", "Library/CloudStorage", "Dropbox", "OneDrive", "Google Drive")
+SYNCED_PLACES = ("Library/Mobile Documents", "Library/CloudStorage", "Dropbox", "OneDrive", "Google Drive")
+# macOS only mirrors these through iCloud Drive when the owner turns on Desktop & Documents sync, marked by the File Provider xattr.
+ICLOUD_PLACES = ("Documents", "Desktop")
 FILE_PROVIDER_XATTR = "com.apple.file-provider-domain-id"
 SAFE_ROOT = "~/Developer/Repos"  # the suggested default for the fix text; the owner's own repoRoot is what counts
 # Ignored files a worktree may hold that exist nowhere else: environment files, secrets and local settings.
@@ -73,12 +75,16 @@ def has_file_provider_xattr(path: Path) -> bool:
 
 
 def synced_place(path: Path, home: Path | None = None) -> str:
-    """The synced folder that holds path, or "" when none: a known synced place under home, or a File Provider folder."""
+    """The synced folder that holds path, or "" when none: a known synced place under home, ~/Documents or ~/Desktop when iCloud
+    Drive's Desktop & Documents sync marks them, or a File Provider folder."""
     home = home or Path.home()
     real = Path(path).expanduser().resolve()
     for place in SYNCED_PLACES:
         if inside(real, home / place):
             return f"~/{place}"
+    for place in ICLOUD_PLACES:
+        if inside(real, home / place) and has_file_provider_xattr(home / place):
+            return f"iCloud Drive (~/{place})"
     for folder in (real, *real.parents):
         if folder == Path(folder.anchor):
             break
