@@ -735,6 +735,14 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         print(f"  [FAIL] `olivercode` could not be put on the PATH ({exc}); run `olivercode install` again once it is fixed")
         failed.append("launcher")
 
+    # 2.0.0's install wrote this shim to call its validate_queue.py (#1315); 3.0.0 has no such
+    # file, so a shim that still names it is a dead command left on the PATH and is removed.
+    at[0] = "validate-queue"
+    shim = Path.home() / ".local" / "bin" / "validate-queue"
+    if str(oc_root.resolve() / "scripts" / "lib" / "validate_queue.py") in (_launcher._read(shim) or ""):
+        shim.unlink()
+        print("  [REMOVED] ~/.local/bin/validate-queue (2.0.0's helper; this checkout has no validate_queue.py to run)")
+
     # The Claude Code hooks are what hold the rules in every session, so install owns
     # them like the links above; claude_settings leaves the operator's own keys alone.
     at[0] = "settings"

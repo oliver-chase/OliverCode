@@ -601,6 +601,18 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         self.assertFalse((skills / "retired-skill").is_symlink())
         self.assertTrue((skills / "owners-skill").is_symlink(), "a link into anywhere else is the owner's")
 
+    def test_removes_2_0_0s_validate_queue_helper_and_keeps_any_other_file_there(self):
+        shim = self.tmp / ".local" / "bin" / "validate-queue"
+        shim.parent.mkdir(parents=True)
+        shim.write_text(f'#!/bin/sh\nexec python3 {self.root.resolve() / "scripts" / "lib" / "validate_queue.py"} "$@"\n')
+        self._install()
+        self.assertFalse(shim.exists(), "a 2.0.0 helper naming this checkout's validate_queue.py is removed")
+
+        shutil.rmtree(self.tmp / ".claude")
+        shim.write_text("#!/bin/sh\necho not olivercode's\n")
+        self._install()
+        self.assertEqual("#!/bin/sh\necho not olivercode's\n", shim.read_text())
+
 
 class TestUninstall(_CachesCheckout, CheckoutHomeCase):
     """`uninstall` removes what install wrote in ~/.claude and nothing of the owner's."""
