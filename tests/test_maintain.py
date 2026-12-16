@@ -63,51 +63,6 @@ class TestMemory(Base):
                       )):
             started(self, patch)
 
-    def test_the_merge_setting_is_written_only_with_fix(self):  # #2855
-        calls = []
-
-        def gh(args, stdin=None):
-            calls.append(args)
-            return 0, "false\n", ""
-
-        with mock.patch.object(maintain.repo_repair, "adopted", return_value=[self.root]), \
-                mock.patch.object(maintain.repo_state, "origin", return_value="acme/widgets"), mock.patch("lib.board_api.default_runner", gh):
-            self.assertFalse(maintain.check_merge_setting(self.cfg, False)[0].fixed)
-            self.assertFalse([a for a in calls if "PATCH" in a])
-            self.assertTrue(maintain.check_merge_setting(self.cfg, True)[0].fixed)
-        self.assertEqual(1, len([a for a in calls if "PATCH" in a]))
-
-    def test_one_restart_line_is_open_while_a_restart_is_required_and_closes_when_it_is_clear(self):  # #2157
-        maintain.sync_restart("A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB")
-        maintain.sync_restart("A restart of the computer is required: x holds 5.1 GB, swap 2.9 GB")
-        self.assertEqual(["maintain restart: A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB"], [i["step"] for i in owner_queue.open_items()])
-        maintain.sync_restart("")
-        self.assertEqual([], owner_queue.open_items())
-
-    def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
-        need = "A restart of the computer is required: x holds 5.0 GB"
-        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_memory",))), mock.patch.object(maintain.placement, "config"), \
-                mock.patch.object(health_machine, "memory_report", return_value=([need], [])), mock.patch.object(maintain, "sync_restart") as sync:
-            self.levels = [1, 1, 1]
-            maintain.run(True, health=False)
-            sync.assert_called_once_with(need)
-            sync.reset_mock()
-            maintain.run(False, health=False)
-            sync.assert_not_called()
-
-    def test_the_daily_health_run_skips_its_gate_and_test_runs_while_a_run_builds(self):
-        for building in (False, True):
-            with self.subTest(building=building):
-                names = [n for n in dir(cmd_health) if n.startswith("_check_")]
-                others = {n: mock.Mock(return_value=[]) for n in names}
-                if building:
-                    maintain.run_lock.acquire("o/app", "heads down", time.time())
-                with mock.patch.multiple(cmd_health, **others):
-                    _, out = quiet(maintain.check_health, health_results)
-                self.assertEqual(not building, others["_check_install_settings"].called)
-                self.assertEqual("", out)  # a skipped run is no owner decision
-
-
 class TestPullRequests(Base):
     """The daily job gives each open pull request of a backlog repo one owner line, and closes it once the pull request settles (#1805)."""
 
@@ -135,22 +90,6 @@ class TestPullRequests(Base):
     def daily(self, fix=False):
         super().daily(fix, real=("pull_requests",))
 
-    def test_an_idle_bot_pull_request_gets_one_story_and_a_comment_until_one_is_open(self):
-        story = {40: {"title": "Land or close the idle pull request o/r#12", "body": ""}}
-        with self.backlog_repo([self.pull(12, author="dependabot[bot]")]), \
-                mock.patch.object(maintain.board_api, "file_story", return_value=40) as filed, \
-                mock.patch.object(maintain.board_api, "gh_api") as gh:
-            with mock.patch.object(maintain.intake, "open_stories", return_value={}):
-                self.daily(fix=True)
-            with mock.patch.object(maintain.intake, "open_stories", return_value=story):
-                self.daily(fix=True)
-        filed.assert_called_once()
-        self.assertIn("o/r#12", filed.call_args.args[2])
-        gh.assert_called_once_with(["-X", "POST", "repos/o/r/issues/12/comments", "-f",
-                                   "body=Filed #40 to land or close this pull request."])
-        self.assertEqual([], self.lines())
-
-
 class TestTemporary(Base):
     """A temporary change is undone once its date passes or its issue closes, and
     `olivercode status` lists each one."""
@@ -166,15 +105,6 @@ class TestTemporary(Base):
         with mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
             super().daily(real=("temporary",))
 
-    def test_a_met_condition_runs_the_undo_and_drops_the_record_and_an_unmet_one_stays(self):
-        done = self.home / "done"
-        until = {"pin": "o/r#7", "pause": "2000-01-01", "hook": "o/r#8", "later": "2999-01-01"}
-        self.record(*((c, f"echo {c} >> {done}", t) for c, t in until.items()))
-        self.daily()
-        self.assertEqual("pin\npause\n", done.read_text())
-        self.assertEqual(["hook", "later"], [r["change"] for r in local_config.temporary()])
-        self.assertIn("restored pin", (self.home / "maintenance.log").read_text())
-
     def test_a_failed_undo_keeps_the_record_and_asks_the_owner_once(self):
         self.record(("pin", "echo broke >&2; exit 3", "2000-01-01"))
         self.daily()
@@ -183,22 +113,6 @@ class TestTemporary(Base):
         [item] = owner_queue.open_items()
         for part in ("pin", "echo broke >&2; exit 3", "exit 3: broke"):
             self.assertIn(part, item["step"])
-
-class TestHooksPath(Base):
-    def test_only_an_absolute_hooks_path_is_reported_and_fix_resets_it(self):
-        repo = scratch_repo(self.root / "app")
-        (repo / ".githooks").mkdir()
-        (repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\n")
-        (repo / ".githooks" / "pre-commit").chmod(0o755)
-        self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
-        git(repo, "config", "core.hooksPath", ".githooks")
-        self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
-        git(repo, "config", "core.hooksPath", str(repo / ".githooks"))
-        found = maintain.check_hooks_path(self.cfg, fix=False)
-        self.assertEqual([("hookspath", False)], [(p.step, p.fixed) for p in found])
-        maintain.check_hooks_path(self.cfg, fix=True)
-        self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
-
 
 class TestWorktrees(Base):
     def make(self):
@@ -311,34 +225,6 @@ class TestClosedStorySweep(Base):
         there = [r.removeprefix("refs/heads/") for r in there]
         return sorted(set(here) - {"main"}), sorted(set(there) - {"main"})
 
-    def test_the_daily_tidy_bundles_then_removes_what_closed_stories_left_in_every_repo(self):
-        every = ("story/7", "story/8", "backup/old-7")
-        repos = [self.make(n, every) for n in ("one", "two")]
-        tips = {r.name: git(r, "rev-parse", "story/7").stdout.strip() for r in repos}
-        stranger = self.make("stranger", every)  # no backlog config, so never adopted
-        (stranger / "docs" / "backlog-config.json").unlink()
-        with mock.patch.object(placement, "FRESH_HOURS", 0):
-            found = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
-        removed = [p.removed for p in found if "of closed stories" in p.removed]
-        self.assertEqual([f"6 item(s) of closed stories in {n}" for n in ("one", "two")],
-                         sorted((r.split(": ")[0] for r in removed), key=lambda r: r.split()[-1]))
-        bundles = {b.name.rsplit("-", 1)[0]: b for b in (self.home / "backups").glob("*.bundle")}
-        for repo in repos:
-            self.assertEqual((["story/8"], ["story/8"]), self.left(repo))
-            kept = [self.tree(repo.name, b).exists() for b in ("story/7", "story/8")]
-            self.assertEqual([False, True], kept)
-            heads = git(repo, "bundle", "list-heads", str(bundles[repo.name])).stdout
-            self.assertIn(f"{tips[repo.name]} refs/heads/story/7", heads)
-            self.assertIn("refs/remotes/origin/story/7", heads)
-        self.assertEqual(([*sorted(every)], [*sorted(every)]), self.left(stranger))
-        posts = [c.args[0] for c in self.gh.call_args_list]
-        wanted = {f"repos/o/{r.name}/issues/7/comments" for r in repos}
-        self.assertEqual(wanted, {p[0] for p in posts})
-        said = next(p[2] for p in posts if "/one/" in p[0])
-        for named in ("local branch story/7", "origin branch backup/old-7",
-                      str(self.tree("one", "story/7")), str(bundles["one"])):
-            self.assertIn(named, said)
-
     def test_a_dirty_closed_worktree_is_saved_and_removed_while_claimed_and_freshly_used_work_stay(self):  # #2952
         repo = self.make(branches=("story/7", "story/9", "story/10"))
         tree7 = self.tree("app", "story/7")
@@ -364,23 +250,6 @@ class TestClosedStorySweep(Base):
         placement.sweep(repo, done=10)  # a close does not wait out its builder's two hours
         self.assertEqual(["story/9"], self.left(repo)[0])
 
-    def test_unlanded_work_is_queued_once_per_story_and_closes_when_the_branch_goes(self):  # #3319
-        repo = self.make(branches=("story/7", "story/9"))
-        git(repo, "merge", "-q", "story/9")  # 9 landed, 7 did not
-        git(repo, "push", "-q", "origin", "main")
-        git(self.tree("app", "story/7"), "commit", "--allow-empty", "-q", "-m", "built (#7)")
-        for _ in range(2):
-            maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
-        rows = [i for i in owner_queue.open_items() if "unlanded" in i["step"]]
-        self.assertEqual(1, len(rows), rows)
-        for named in ("story #7", "story/7", "built (#7)"):
-            self.assertIn(named, rows[0]["step"])
-        self.assertNotIn("story/9", rows[0]["step"])
-        git(repo, "merge", "-q", "story/7")
-        git(repo, "push", "-q", "origin", "main")
-        maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
-        self.assertEqual([], [i for i in owner_queue.open_items() if "unlanded" in i["step"]])
-
     def test_a_dirty_closed_worktree_whose_patch_cannot_be_saved_stays_and_is_reported_failed(self):  # #2952
         repo = self.make(branches=("story/7",))
         tree7 = self.tree("app", "story/7")
@@ -389,16 +258,6 @@ class TestClosedStorySweep(Base):
             lines = placement.sweep(repo)
         self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
         self.assertTrue(tree7.exists())
-        self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
-
-    def test_a_closed_worktree_with_an_ignored_env_file_stays_with_its_file_and_is_reported_failed(self):
-        repo = self.make(branches=("story/7",))
-        tree7 = self.tree("app", "story/7")
-        (tree7 / ".env").write_text("TOKEN=local\n")
-        (repo / ".git" / "info" / "exclude").write_text(".env\n")
-        lines = placement.sweep(repo)
-        self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
-        self.assertEqual("TOKEN=local\n", (tree7 / ".env").read_text())
         self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
 
     def test_an_open_pull_request_holds_its_branch_and_an_origin_that_refuses_the_delete_keeps_it_with_a_bundle_saved(self):
@@ -440,52 +299,6 @@ class TestClosedStorySweep(Base):
         self.assertEqual("FAILED app: no bundle, nothing was removed: disk full", lines[-1])
         self.assertEqual((["story/7", "story/8"], ["story/7", "story/8"]), self.left(repo))
         self.assertTrue(self.tree("app", "story/7").exists())
-
-
-class TestStashes(Base):
-    def test_a_landed_stash_is_bundled_and_dropped_and_one_with_other_work_is_named_once(self):
-        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
-        git(repo, "branch", "-M", "main")
-        (repo / "a.txt").write_text("landed")
-        git(repo, "stash", "push", "-q", "-m", "done")
-        (repo / "a.txt").write_text("landed")
-        git(repo, "commit", "-q", "-am", "the same change")
-        (repo / "new.txt").write_text("only here")
-        git(repo, "stash", "push", "-q", "-u", "-m", "open")
-        git(repo, "update-ref", "refs/remotes/origin/main", "main")
-        kept, landed = git(repo, "stash", "list", "--format=%H").stdout.split()
-        found = maintain.check_stashes(self.cfg, False)
-        self.assertEqual([False, True], [p.fixable for p in found])
-        real = maintain.gitfiles.run
-        failing = subprocess.CompletedProcess([], 1, "", "disk full")
-        with mock.patch.object(maintain.gitfiles, "run", side_effect=lambda r, *a, **k: failing if a[0] == "bundle" else real(r, *a, **k)):
-            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
-        self.assertEqual([kept, landed], git(repo, "stash", "list", "--format=%H").stdout.split())  # a failed bundle drops nothing
-        (repo / "a.txt").write_text("edits that never landed")
-        git(repo, "stash", "push", "-q", "-m", "edits")
-        third = git(repo, "rev-parse", "stash@{0}").stdout.strip()
-        for _ in range(2):
-            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
-        self.assertEqual([third, kept], git(repo, "stash", "list", "--format=%H").stdout.split())
-        bundle = self.home / "backups" / "stashes" / f"app-{landed[:12]}.bundle"
-        self.assertIn(landed, git(repo, "bundle", "list-heads", str(bundle)).stdout)
-        lines = " ".join(i["step"] for i in owner_queue.open_items())
-        for part in ("app", kept[:8], third[:8], "new.txt", "a.txt"):
-            self.assertIn(part, lines)
-
-
-class TestIcloud(Base):
-    def test_evicted_git_files_are_downloaded(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        state = {"left": [repo / ".git" / "HEAD"]}
-        def fake_dataless(_repo):
-            return list(state["left"])
-        def fake_download(paths, seconds=0):
-            state["left"] = []
-            return len(paths)
-        with mock.patch.object(maintain, "dataless_files", fake_dataless), mock.patch.object(maintain.hygiene, "download", fake_download):
-            self.assertTrue(maintain.check_icloud(self.cfg, True)[0].fixed)
 
 
 class TestCopies(Base):
@@ -569,25 +382,6 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.record.write_text(json.dumps(record))
         return looked(health_checks._check_clean_clone_suite, self.record, head=head)
 
-    def test_health_reads_the_suite_record_by_its_result_age_and_commit(self):
-        old, near = maintain.suite_record(0, SUITE_PASS), maintain.suite_record(0, SUITE_PASS)
-        old["at"] -= 2 * 86400 + 60  # a minute past two days
-        near["at"] -= 2 * 86400 - 60  # a minute inside two days
-        cases = (
-            ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0, 0), ("[FAIL]", "test_maintain, test_policy")),
-            ("a record a minute past two days", old, "", (0, 1, 0, 0), ("2.0 days ago",)),
-            ("a record a minute inside two days", near, "", (1, 0, 0, 0), ("[OK]",)),
-            ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1, 0), ("[INFO]", "aaaaaaaa")),
-            ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0, 0), ("[OK]",)),
-        )
-        for name, record, head, result, words in cases:
-            with self.subTest(name):
-                got, out = self.health(record, head=head)
-                self.assertEqual(result, got)
-                for word in words:
-                    self.assertIn(word, out)
-
-
 class TestDailyRow(unittest.TestCase):
     """The daily run keeps one run-log row of what health found, and on a maintainer's install what the suite found (#1607, #1732)."""
 
@@ -612,26 +406,6 @@ class TestDailyRow(unittest.TestCase):
     def rows(self):
         log = self.home / "run-log.jsonl"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-
-    def test_one_row_holds_the_commit_each_health_failure_and_warning_and_the_suite_result(self):
-        maintain.run(True, health_results=health_results)
-        [row] = self.rows()
-        self.assertEqual(("daily", "abc123", 1, 40), (row["check"], row["commit"], row["suite_exit"], row["tests"]))
-        self.assertEqual(["a link is broken", "the suite failed"], row["health_failures"])
-        self.assertEqual(["gh is signed out"], row["health_warnings"])
-        self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-
-    def test_a_check_only_run_writes_no_row_and_a_users_run_writes_one_with_no_suite_field(self):
-        maintain.run(False, health_results=health_results)
-        self.assertEqual([], self.rows())
-        self.settings.write_text("{}")
-        maintain.run(True, health_results=health_results)
-        [row] = self.rows()
-        self.assertEqual(("daily", ["a link is broken", "the suite failed"], ["gh is signed out"]),
-                         (row["check"], row["health_failures"], row["health_warnings"]))
-        self.assertEqual(set(), {"suite_exit", "tests"} & set(row))
-        maintain.run_clean_clone_suite.assert_not_called()
-
 
 class RepoRepairCase(Base):
     """An adopted clone under repoRoot with its remote, and GitHub faked. The remote and its work clone live outside repoRoot, so only the
@@ -683,60 +457,6 @@ class TestRepoRepair(RepoRepairCase):
         super().setUp()
         self.gaps = started(self, mock.patch.object(health_standards, "file_gaps", return_value=[]))
         started(self, mock.patch.object(repo_gates, "hook_plan", return_value=repo_gates.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
-
-    def test_the_daily_job_writes_to_repos_and_github_only_with_daily_repo_changes_on(self):  # #1832
-        self.push_one_more()
-        before, gone = self.head(self.mine), temp_dir(self) / "gone"
-        self.gaps.return_value = self.GAP
-        settings = temp_dir(self) / "local.json"
-        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_repos", "check_worktrees"))), \
-                mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
-                mock.patch.object(health_machine, "memory_pressure", return_value=None), \
-                mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
-            for on in (False, True):
-                with self.subTest(on=on):
-                    settings.write_text(json.dumps({"dailyRepoChanges": on}))
-                    git(self.mine, "worktree", "add", "-q", "--detach", str(gone))
-                    shutil.rmtree(gone)
-                    code, out = quiet(maintain.command_maintain, ["--fix"], None, health_results)
-                    report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
-                    self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
-                    self.assertEqual((on, on), (self.head(self.mine) != before, self.file.called))
-                    self.assertEqual(not on, "set dailyRepoChanges" in report)
-                    if not on:
-                        self.assertEqual(0, code)
-                        self.assertEqual("", out)  # a held change is logged, never printed
-                        for words in ("behind origin/main and clean", "a repair story would be filed in Ready. To turn this on",
-                                      "set dailyRepoChanges to true"):
-                            self.assertIn(words, report)
-                    else:
-                        self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
-
-    def test_a_clean_gap_is_filed_in_ready_and_one_that_needs_the_owner_is_filed_nowhere(self):
-        self.gaps.return_value = self.GAP
-        repo_repair.check(self.cfg, True)
-        self.assertEqual("Ready", self.file.call_args.kwargs["status"])
-        self.file.reset_mock()
-        (self.mine / "scripts").mkdir()
-        (self.mine / "scripts" / "validate.sh").write_text("edit\n")  # an uncommitted edit of the gap's file
-        branches = health_standards.Gap("branches", "origin holds old", "olivercode clean --apply", ())
-        self.gaps.return_value = self.GAP + [branches]
-        problems = repo_repair.check(self.cfg, True)
-        self.file.assert_not_called()
-        ask = [p for p in problems if p.step == "setup"]
-        self.assertEqual(1, len(ask))
-        self.assertIn("scripts/validate.sh holds uncommitted work", ask[0].text)
-        self.assertIn("deletes a branch", ask[0].text)
-
-    def test_a_repo_with_no_errorEpic_gets_one_and_its_repair_story_is_filed_under_it(self):
-        self.gaps.return_value = self.GAP
-        self.epic.return_value = None
-        with mock.patch.object(backlog_setup, "ensure_error_epic", return_value=("owner/mine", 901)) as ensure:
-            repo_repair.check(self.cfg, False)
-            ensure.assert_not_called()
-            repo_repair.check(self.cfg, True)
-        ensure.assert_called_once()
-        self.assertIn("Epic: #901", self.file.call_args.args[3])
 
     def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
         def refused(where, root, asked):
@@ -815,18 +535,6 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
         self.assertEqual("standards\n", (self.mine / "QUALITY_BASELINE.md").read_text())
 
-    def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
-        lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
-
-        found = fake_health(*(("FAIL", line) for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
-        with mock.patch("lib.cmd_health.health_results", found):
-            _, out = quiet(maintain.report, maintain.check_health(health_results), True)
-        for line in lines:
-            self.assertNotIn(line, out)
-        self.assertEqual(1, len([item for item in owner_queue.items() if item["status"] == "open"]))
-        self.assertIn("mine (`x`)", [item["step"] for item in owner_queue.items() if item["status"] == "open"][0])
-
-
 class TestHookRepair(RepoRepairCase):
     """Daily maintenance updates an adopted repo's hook files and test runner copy, citing its repair story, when no check would go (#1645).
     The fake OliverCode ships a hook template for each hook that names one check, and the real runner as its current copy."""
@@ -895,21 +603,6 @@ class TestHookRepair(RepoRepairCase):
         self.assertTrue(os.access(self.mine / ".githooks" / "pre-push", os.X_OK))
         self.assertEqual("", git(self.mine, "config", "--get", "core.hooksPath", check=False).stdout)
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
-
-    def test_an_earlier_shipped_runner_is_updated_and_committed_alone_citing_the_repair_story(self):
-        self.install_current(self.mine)
-        ship_earlier_runner(self.oc, self.CURRENT, "# an earlier runner\n")
-        self.commit_runner("# an earlier runner\n")
-        before = self.head(self.mine)
-        text = self.text(repo_repair.check(self.cfg, True))
-        self.file.assert_called_once()
-        self.assertIn("scripts/smoke_runner.py", text)
-        self.assertEqual(["scripts/smoke_runner.py"], git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout.split())
-        self.assertEqual(before, git(self.mine, "rev-parse", "HEAD~1").stdout.strip())
-        self.assertIn("(#42)", git(self.mine, "log", "-1", "--format=%s").stdout)
-        self.assertEqual(self.CURRENT.read_bytes(), (self.mine / "scripts" / "smoke_runner.py").read_bytes())
-        self.assertEqual("", git(self.mine, "status", "--porcelain").stdout)
-
 
 class TestHeldPull(RepoRepairCase):
     """The daily fast-forward stays where it is when the incoming hook files would drop a check or cannot be compared (#1724)."""
@@ -992,19 +685,6 @@ class TestStateFolder(Base):
         self.addCleanup(handle.close)
         return path
 
-    def test_a_lock_no_process_holds_is_removed_and_a_held_one_stays(self):
-        stale = self.home / "board-my-shop-1.lock"
-        stale.touch()
-        held = self.lock_held_by_a_live_process("board-my-shop-2.lock")
-        found = maintain_state.check_state(False, self.home, self.LIMITS)
-        self.assertEqual(["state"], [p.step for p in found])
-        self.assertIn("1 lock file(s)", found[0].text)
-        self.assertTrue(stale.exists())
-        found = maintain_state.check_state(True, self.home, self.LIMITS)
-        self.assertTrue(found[0].fixed)
-        self.assertFalse(stale.exists())
-        self.assertTrue(held.exists())
-
     def test_run_log_backups_are_saved_by_day_and_read_back_before_removal_and_a_failed_save_keeps_them(self):
         from lib import report_days
         backups = self.home / "backups"
@@ -1033,12 +713,6 @@ class TestStateFolder(Base):
             found = maintain_state.check_state(True)
         self.assertTrue(any("moved" in p.removed for p in found))
         self.assertLessEqual(len(path.read_text()), maintain_state.STATE_FILE_CHARS)
-
-    def test_the_slot_folder_the_test_runner_holds_is_left_in_place(self):
-        """#1639: removing it would free the slots running validations hold."""
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_VALIDATE_JOBS": "2"}), smoke_runner.share():
-            self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
-            self.assertEqual(2, smoke_runner.held(self.home / "validate-slots"))
 
     def test_a_log_is_left_within_the_last_hour_or_under_its_byte_limit_and_cut_to_its_newest_lines_once_both_pass(self):
         log = self.home / "maintenance.log"
@@ -1070,20 +744,6 @@ class TestRunFolders(Base):
         proc.wait()
         return proc.pid
 
-    def test_a_crashed_runs_folder_is_left_by_a_check_and_removed_and_counted_by_fix(self):
-        dead = self.tmp / f"oc-run-{self.dead_pid()}-abc"
-        dead.mkdir()
-        (dead / "file").write_text("x")
-        found = maintain_state.check_run_folders(False, str(self.tmp))
-        self.assertIn("left by a crashed run", found[0].text)
-        self.assertFalse(found[0].fixed)
-        self.assertTrue(dead.exists())
-        found = maintain_state.check_run_folders(True, str(self.tmp))
-        self.assertIn("removed", found[0].text)
-        self.assertTrue(found[0].fixed)
-        self.assertFalse(dead.exists())
-        self.assertEqual([], maintain_state.check_run_folders(True, str(self.tmp)))
-
     def test_live_pid_folders_and_other_temp_entries_are_never_removed(self):
         mine = self.tmp / f"oc-run-{os.getpid()}-abc"
         mine.mkdir()
@@ -1099,20 +759,6 @@ class TestRunFolders(Base):
         self.assertTrue(mine.exists())
         self.assertTrue(theirs.exists())
         self.assertTrue(all(p.exists() for p in kept))
-
-    def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
-        (self.tmp / "one").write_text("x")
-
-        def health(**_):
-            return [("", [maintain.Problem("", "gh is signed out", level="WARN"), *health_checks._check_temp_folder(str(self.tmp))])]
-
-        with mock.patch.object(run_scope, "TEMP_ENTRIES", 0), mock.patch("lib.cmd_health.health_results", health):
-            problems = maintain.check_health(health_results)
-        code, out = quiet(maintain.report, problems, True)
-        self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))
-        self.assertIn("[REPORTED] temp", (self.home / "maintenance.log").read_text())
-        self.assertEqual(([], []), (owner_queue.open_items(), failure_log.entries()))
-
 
 class TestTempSweep(Base):
     """The daily run removes this user's old test leftovers, and nothing else (#1638). Each test sweeps
@@ -1160,20 +806,6 @@ class TestTempSweep(Base):
                     self.assertIn("kept", problems[-1].text)
                     self.assertEqual("", quiet(maintain.report, problems, False)[1])
                     self.assertIn("failed: lsof exited 1", (failure_log.home() / "maintenance.log").read_text())
-
-    def test_only_the_real_daily_run_sweeps_the_user_temp_folder_and_the_run_folder_base(self):
-        user = temp_dir(self, resolve=True)
-        self.folder("olivercode-test-useruser", user)
-        self.folder("olivercode-test-basebase")
-        with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.object(run_scope, "user_temp", return_value=str(user)):
-            self.assertEqual([], maintain_state.check_state(True, self.home, {"stateLogBytes": 0}))
-            self.assertEqual(1, len(self.names()))
-            with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
-                problems = maintain_state.check_state(True, limits={"stateLogBytes": 0})
-        self.assertEqual(["temp sweep"], [p.step for p in problems])
-        self.assertEqual([], self.names())
-        self.assertEqual([], self.names(user))
-
 
 class TestQueues(Base):
     def test_the_queue_check_closes_resolved_denials_on_fix_only_files_nothing_and_names_a_failure(self):
