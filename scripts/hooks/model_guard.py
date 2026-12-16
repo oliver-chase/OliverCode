@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Agent): refuses a subagent started on a model other than Sonnet that the owner never named.
+"""Claude Code PreToolUse hook helper (Agent): keeps a subagent on Sonnet unless the owner named another model.
 
 Delegated work runs on Sonnet. The owner names another model in chat and that model then holds for the session, so the
-guard reads the owner's messages in the session transcript and allows the model they mention. An Agent call with no
-model, or with Sonnet, always passes. Fails open on any error and on an unreadable transcript.
+guard reads the owner's messages in the session transcript and allows the model they mention. An Agent call with
+Sonnet always passes. A general-purpose or untyped call with no model would inherit the thread's model, so it is given
+Sonnet unless the owner named Opus; any other subagent type keeps its definition's model. Fails open on any error and on
+an unreadable transcript.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib import usage_sessions  # noqa: E402
 
 AGENT_TOOLS = {"Agent", "Task"}
 FAMILIES = ("opus", "haiku", "fable")
@@ -23,24 +27,44 @@ def _family(model: str) -> str:
     return next((f for f in (*FAMILIES, "sonnet") if f in name), name)
 
 
-def _owner_text(transcript: str) -> str:
-    """Everything the owner typed in this session, with tool results left out."""
-    lines = []
-    with Path(transcript).open(encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            try:
-                entry = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            message = entry.get("message") if isinstance(entry, dict) else None
-            if not isinstance(message, dict) or message.get("role") != "user":
-                continue
-            content = message.get("content")
-            if isinstance(content, str):
-                lines.append(content)
-            elif isinstance(content, list):
-                lines.extend(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return "\n".join(lines)
+STARTED_PREFIX = "background (from the session that started this one)"  # the app opens a started session's first prompt with this
+# A prompt that starts like this came from another session or the system, so the owner did not type it.
+SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
+                 "system-notification:", "<system-reminder", "<task-notification", "<side-sessions-event", "<ci-monitor-event",
+                 "[system notification", "another claude session sent a message", "<agent-message", "[subagent hand-back]",
+                 "<scheduled-task", STARTED_PREFIX)
+
+
+def from_owner(prompt: str) -> bool:
+    """True when the owner typed the prompt: it is not a message from another session, a notification or a hand-back."""
+    text = (prompt or "").lstrip().lower()
+    return bool(text) and not text.startswith(SKIP_PREFIXES) and "another claude session sent a message" not in text[:300]
+
+
+def owner_text(entry) -> str:
+    """What the owner typed in one transcript entry, or "" when a tool, a skill, the system or another session wrote it."""
+    return "\n".join(t for t in usage_sessions.typed(entry) if from_owner(t))
+
+
+def owner_messages(transcript: str) -> list[str]:
+    """The owner's typed messages in this session, oldest first."""
+    return [m for m in map(owner_text, usage_sessions.rows(Path(transcript))) if m]
+
+
+def _owner_named(data: dict, family: str) -> bool:
+    """Whether the owner mentioned this model family in the session."""
+    transcript = str(data.get("transcript_path") or "")
+    return bool(transcript and re.search(rf"\b{re.escape(family)}\b", "\n".join(owner_messages(transcript)), re.I))
+
+
+def default_input(data: dict) -> dict | None:
+    """The input of a general-purpose or untyped Agent call with no model, with Sonnet added, or None to leave the call as it is."""
+    tool_input = data.get("tool_input") or {}
+    if data.get("tool_name") not in AGENT_TOOLS or tool_input.get("model"):
+        return None
+    if tool_input.get("subagent_type") not in (None, "", "general-purpose") or _owner_named(data, "opus"):
+        return None
+    return {**tool_input, "model": "sonnet"}
 
 
 def reason(data: dict) -> str:
@@ -49,26 +73,7 @@ def reason(data: dict) -> str:
         return ""
     model = str((data.get("tool_input") or {}).get("model") or "")
     family = _family(model)
-    if not model or family == "sonnet":
-        return ""
-    transcript = str(data.get("transcript_path") or "")
-    if transcript and re.search(rf"\b{re.escape(family)}\b", _owner_text(transcript), re.I):
+    if not model or family == "sonnet" or _owner_named(data, family):
         return ""
     return (f"Delegated work runs on Sonnet unless the owner names {model}. Start the subagent on Sonnet, or leave the model "
             "out. See docs/RULES.md, Execution.")
-
-
-def main() -> int:
-    try:
-        data = json.load(sys.stdin)
-        why = reason(data) if isinstance(data, dict) else ""
-    except Exception as exc:  # noqa: BLE001 -- fail open
-        print(f"model_guard: {exc}", file=sys.stderr)
-        return 0
-    if why:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

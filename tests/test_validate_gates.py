@@ -1,24 +1,43 @@
-"""Validation throughput (#757): the parallel gate runner, the per-run timeout and retry, the queue bypass gate
-and the smoke runner (scripts/lib/validate_gates.py, queue_bypass.py, smoke_runner.py)."""
+"""Validation throughput (#757): the parallel gate runner, the per-run timeout with no retry, and the smoke runner (scripts/lib/validate_gates.py, smoke_runner.py)."""
 
+import contextlib
 import io
+import json
 import os
+import shutil
+import subprocess
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import queue_bypass  # noqa: E402
 import smoke_runner  # noqa: E402
 import validate_gates  # noqa: E402
+
+
+PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
+FAILING = PASSING.replace("assertTrue(True)", "fail('planted failure')")
 
 
 def run(gates, **kw):
     out, err = io.StringIO(), io.StringIO()
     code = validate_gates.run_gates(gates, out=out, err=err, **kw)
     return code, out.getvalue(), err.getvalue()
+
+
+def fake_machine(case, memory, cores=8):
+    """CORES cores, MEMORY GB available, an idle load (0), PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the
+    test's own. Returns the memory reading's mock."""
+    case.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
+                                                   "OLIVERCODE_VALIDATE_TIMEOUT": ""}))
+    case.enterContext(mock.patch("os.cpu_count", return_value=cores))
+    case.enterContext(mock.patch("os.getloadavg", return_value=(0.0, 0, 0)))
+    case.enterContext(mock.patch.object(smoke_runner, "PROCESS_GB", 1.0))
+    return case.enterContext(mock.patch.object(smoke_runner, "available_gb", return_value=memory))
 
 
 class ParallelGates(unittest.TestCase):
@@ -33,154 +52,413 @@ class ParallelGates(unittest.TestCase):
         for word in ("a-out", "b-out", "c-out"):
             self.assertIn(word, out)
 
-    def test_gates_overlap_in_time(self):
-        import time
-        began = time.monotonic()
-        code, _, _ = run([(f"g{i}", "sleep 1") for i in range(4)], timeout=20)
-        self.assertEqual(0, code)
-        self.assertLess(time.monotonic() - began, 3.0)
-
-    def test_a_stalled_gate_is_stopped_once_named_and_never_started_again(self):
-        """#1072: a gate past the budget fails the run with exit 124 and its name, and no retry starts it a second time."""
+    def test_a_gate_past_the_budget_and_the_ones_it_held_up_are_named_and_fail_the_run(self):
+        """#1072: a gate past the budget fails the run with exit 124 and its name, no retry starts it a second time, and a gate
+        the budget never reached is named too, so no run of unfinished gates reads as a pass."""
         marker = temp_dir(self) / "starts"
-        code, out, err = run([("ok", "echo fine"), ("hangs", f'echo x >> "{marker}"; sleep 60')], timeout=0.6)
+        code, out, err = run([("hangs", f'echo x >> "{marker}"; sleep 60'), ("later", "echo later-out")], timeout=0.6, max_gates=1)
         self.assertEqual(validate_gates.TIMEOUT_EXIT, code)
-        self.assertIn("fine", out)
         self.assertIn("stalled gate 'hangs'", out)
         self.assertIn("'hangs' still running after", err)
+        self.assertIn("load", err)
+        self.assertIn("--gate hangs", err)
         self.assertEqual(1, len(marker.read_text().split()))
         self.assertNotIn("again", err)
+        self.assertIn("never started", err)
+        self.assertIn("stalled gate 'later'", out)
 
-    def test_the_timeout_comes_from_the_environment_and_scales_with_load(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
-            self.assertEqual(123, validate_gates.default_timeout())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
-                mock.patch("os.getloadavg", return_value=(1.0, 0, 0)):
-            self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
-                mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
-            self.assertEqual(validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE, validate_gates.default_timeout())
-
-    def test_each_gate_prints_a_line_when_it_starts_and_when_it_finishes_and_its_output_still_replays(self):
-        code, out, err = run([("one", "echo one-out"), ("two", "echo two-out; exit 4")], timeout=20)
-        self.assertEqual(4, code)
-        self.assertIn("=== validate: gate 'one' started", err)
-        self.assertRegex(err, r"=== validate: gate 'one' passed in \d+s ===")
-        self.assertRegex(err, r"=== validate: gate 'two' failed \(exit 4\) in \d+s ===")
-        self.assertLess(out.index("one-out"), out.index("two-out"))
-        self.assertNotIn("started", out)
-
-    def test_a_run_past_its_budget_fails_and_names_the_gate_still_running_with_the_load(self):
-        code, _, err = run([("quick", "true"), ("slow", "sleep 60")], timeout=1.0)
-        self.assertEqual(validate_gates.TIMEOUT_EXIT, code)
-        self.assertRegex(err, r"gate 'slow' still running after \d+s at the 1s budget .*load [\d.]+ on \d+ cores")
-        self.assertIn("bash scripts/validate.sh --gate slow", err)
-        self.assertNotIn("again", err)
+    def test_the_budget_comes_from_the_environment_and_rises_with_the_load_and_what_bounds_the_run(self):
+        """A budget short of the work stops gates that would have passed, so an explicit setting wins, and the load, little memory
+        or another validation raise it to at most MAX_SCALE."""
+        fake_machine(self, memory=64)
+        base, largest = validate_gates.BASE_BUDGET, validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE
+        unbounded = mock.patch.object(smoke_runner, "bounded", return_value=False)  # one process per core to be had
+        rows = (  # what the environment or the machine says, and the budget it gives
+            ([mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"})], 123),  # an explicit setting wins
+            ([unbounded], base),  # an idle machine gets the base budget
+            ([unbounded, mock.patch("os.getloadavg", return_value=(12.0, 0, 0))], base * 1.5),  # load 12 on 8 cores scales it
+            ([unbounded, mock.patch("os.getloadavg", return_value=(40.0, 0, 0))], largest),  # a load past MAX_SCALE is capped there
+            ([smoke_runner.share()], largest),  # another validation bounds the run
+            ([mock.patch.object(smoke_runner, "available_gb", return_value=3)], largest),  # so does memory under one process per core
+            ([mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "8"})], base),  # the user's number, so nothing bounds it
+        )
+        for contexts, want in rows:
+            with self.subTest(want=want), contextlib.ExitStack() as stack:
+                for context in contexts:
+                    stack.enter_context(context)
+                self.assertEqual(want, validate_gates.default_timeout())
 
     def test_at_most_max_gates_run_at_once_and_the_rest_wait_their_turn(self):
-        import time
         began = time.monotonic()
         code, _, err = run([(f"g{i}", "sleep 0.5") for i in range(4)], timeout=20, max_gates=2)
         self.assertEqual(0, code)
-        self.assertGreaterEqual(time.monotonic() - began, 1.0)
-        self.assertIn("'g1' started (2 running, 2 waiting)", err)
+        self.assertGreaterEqual(time.monotonic() - began, 1.0)  # a lower bound: load only adds time
+        self.assertIn("'g1' started", err)
+        self.assertIn("2 running", err)
         self.assertNotIn("(3 running", err)
-        self.assertIn("at most 2 at once", err)
 
-    def test_gates_the_budget_never_reached_are_named_and_fail_the_run(self):
-        code, out, err = run([("hangs", "sleep 60"), ("later", "echo later-out")], timeout=0.6, max_gates=1)
-        self.assertEqual(validate_gates.TIMEOUT_EXIT, code)
-        self.assertIn("never started before the budget: later", err)
-        self.assertIn("stalled gate 'later'", out)
-
-    def test_the_gate_cap_defaults_to_the_core_count(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": ""}), mock.patch("os.cpu_count", return_value=8):
-            self.assertEqual(8, validate_gates.default_max_gates())
-        self.assertFalse(hasattr(validate_gates, "default_retries"))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": "3"}):
-            self.assertEqual(3, validate_gates.default_max_gates())
-
-    def test_validate_sh_lists_each_gate_once_and_runs_one_by_name(self):
+    def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
-        self.assertIn("GATES=(precommit fleet bloat quality refs docs limits bypass smoke hookstate)", text)
-        import subprocess
+        self.assertIn("GATES=(precommit bloat quality refs docs limits smoke)", text)
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 
-
-class QueueBypassGate(unittest.TestCase):
-    def repo_with(self, files):
-        repo = scratch_repo(temp_dir(self, "olivercode-bypass-"))
-        for rel, text in files.items():
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-            git(repo, "add", rel)
-        return repo
-
-    def test_this_repo_has_no_bypass(self):
-        self.assertEqual([], queue_bypass.check(REPO_ROOT))
-
-    def test_a_script_that_runs_the_suite_directly_is_named_with_the_entry_point(self):
-        repo = self.repo_with({"scripts/nightly.sh": "#!/usr/bin/env bash\npython3 -m unittest discover -s tests\n"})
-        found = queue_bypass.check(repo)
-        self.assertEqual(1, len(found))
-        self.assertIn("scripts/nightly.sh:2", found[0])
-        self.assertIn("bash scripts/validate.sh", found[0])
-
-    def test_a_python_caller_that_builds_an_unqueued_argv_is_caught(self):
-        repo = self.repo_with({"tools/run.py": 'import subprocess\nsubprocess.run(["python3", "-m", "unittest"])\n'})
-        self.assertEqual(1, len(queue_bypass.check(repo)))
-
-    def test_a_validate_sh_without_the_queue_block_is_caught(self):
-        repo = self.repo_with({"scripts/validate.sh": "#!/usr/bin/env bash\necho hi\n"})
-        self.assertIn("no queue block", queue_bypass.check(repo)[0])
-
-    def test_validate_sh_started_with_the_slot_variables_replaced_is_caught(self):
-        repo = self.repo_with({"scripts/ci.sh": "VALIDATE_QUEUE_SLOT=none bash scripts/validate.sh\n"})
-        self.assertIn("scripts/ci.sh:1", queue_bypass.check(repo)[0])
-
-    def test_a_queued_command_a_comment_a_test_and_a_doc_pass(self):
-        repo = self.repo_with({
-            "scripts/ok.sh": "# python3 -m unittest is run by validate.sh\nvalidate-queue run python3 -m unittest\n"
-                             "python3 validate_queue.py run \\\n  python3 -m unittest\n",
-            "tests/test_x.py": 'x = "python3 -m unittest"\n',
-            "docs/NOTES.md": "run python3 -m unittest\n",
-        })
-        self.assertEqual([], queue_bypass.check(repo))
-
-    def test_the_gate_exits_one_and_prints_each_bypass(self):
-        repo = self.repo_with({"scripts/x.sh": "pytest\n"})
-        out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            self.assertEqual(1, queue_bypass.main([str(repo)]))
-        self.assertIn("scripts/x.sh:1", out.getvalue())
+    def test_a_bad_argument_runs_no_gate_and_returns_2(self):
+        for argv in (["not-a-gate"], []):  # a misspelled NAME=COMMAND must fail the run, never pass with nothing run
+            with self.subTest(argv=argv), mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(2, validate_gates.main(argv))
 
 
 class SmokeRunner(unittest.TestCase):
     def make(self, body):
         root = temp_dir(self, "olivercode-smoke-")
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")}))
         (root / "tests").mkdir()
         (root / "tests" / "test_a.py").write_text(
             f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        {body}\n", encoding="utf-8")
         return root
 
-    def test_a_passing_module_is_counted(self):
-        out = io.StringIO()
-        self.assertEqual(0, smoke_runner.run(self.make("pass"), out))
-        self.assertIn("Ran 1 tests across 1 modules, all passed", out.getvalue())
+    def test_a_repo_holding_its_copy_runs_it_on_every_module(self):
+        root = self.make("self.fail('boom')")
+        scratch_repo(root)
+        (root / "tests" / "test_b.py").write_text((root / "tests" / "test_a.py").read_text().replace("self.fail('boom')", "pass"))
+        env = git_env(OLIVERCODE_HOME=str(root / "home"))
+        copy = root / "scripts" / "smoke_runner.py"
+        copy.parent.mkdir()
+        shutil.copy(REPO_ROOT / "scripts" / "lib" / "smoke_runner.py", copy)  # a repo opts in by holding the file
+        # No argument and another working folder: the copy finds the repo that holds it.
+        done = subprocess.run([sys.executable, str(copy)], cwd=temp_dir(self), env=env, capture_output=True, text=True)
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+        self.assertIn("--- test_a ---", done.stdout)
+        self.assertIn("boom", done.stdout)
+        self.assertIn("Ran 2 tests across 2 modules, 1 failed: test_a", done.stdout)
 
-    def test_a_failing_module_is_replayed_and_fails_the_run(self):
+    def test_named_folders_replace_the_defaults_and_same_named_modules_keep_their_own_timings(self):
+        root = self.make("pass")
+        for folder in ("a/unit", "b/unit"):
+            (root / folder).mkdir(parents=True)
+            (root / folder / "test_same.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
         out = io.StringIO()
-        self.assertEqual(1, smoke_runner.run(self.make("self.fail('boom')"), out))
-        self.assertIn("--- test_a ---", out.getvalue())
-        self.assertIn("boom", out.getvalue())
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):  # timings are saved only to a home that exists
+            self.assertEqual(0, smoke_runner.run(root, out, folders=[root / "a" / "unit", root / "b" / "unit"]))
+            self.assertIn("Ran 2 tests across 2 modules, all passed", out.getvalue())
+            self.assertEqual({"a-unit-test_same", "b-unit-test_same"}, set(smoke_runner.load_timings(root)))
 
-    def test_parallelism_comes_from_the_core_count_and_can_be_overridden(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": ""}), mock.patch("os.cpu_count", return_value=12):
-            self.assertEqual(12, smoke_runner.jobs())
+    def test_a_folder_or_repo_with_no_module_fails_and_says_where_it_looked(self):
+        root = self.make("pass")
+        (root / "empty").mkdir()
+        bare = temp_dir(self, "olivercode-smoke-")
+        for repo, folders, where in ((root, [root / "empty"], root / "empty"), (bare, None, bare / "tests")):
+            with self.subTest(where=str(where)):
+                out = io.StringIO()
+                self.assertEqual(1, smoke_runner.run(repo, out, folders=folders))
+                self.assertIn(f"No test module found in {where}", out.getvalue())
+
+    def test_a_module_still_running_is_named_with_its_time_and_left_running(self):
+        root = self.make("import time; time.sleep(1.5)")
+        out = io.StringIO()
+        with mock.patch.object(smoke_runner, "HANG_SECONDS", 0.5):
+            self.assertEqual(0, smoke_runner.run(root, out))
+        self.assertIn("test_a has run for", out.getvalue())
+        self.assertIn("still running", out.getvalue())
+        self.assertFalse((root / "home").exists())  # a run creates no OliverCode home
+
+    def test_two_repos_keep_their_own_timings_and_worktrees_share_them(self):
+        first, second = self.make("pass"), self.make("pass")
+        for root in (first, second):
+            scratch_repo(root)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
+            smoke_runner.save_timings({"test_a": 1.0, "gone": 2.0}, first)
+            smoke_runner.save_timings({"test_a": 1.0}, first)  # a module that no longer exists drops out of the file
+            smoke_runner.save_timings({"test_a": 9.0}, second)
+            self.assertEqual({"test_a": 1.0}, smoke_runner.load_timings(first))
+            self.assertEqual({"test_a": 9.0}, smoke_runner.load_timings(second))
+            self.assertEqual(0, smoke_runner.run(first, io.StringIO()))
+            self.assertEqual({"test_a": 9.0}, smoke_runner.load_timings(second))
+            git(first, "commit", "-q", "--allow-empty", "--no-verify", "-m", "First commit")
+            tree = temp_dir(self) / "tree"
+            git(first, "worktree", "add", "-q", str(tree))
+            self.assertEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(tree))
+            with mock.patch.dict(os.environ, {"GIT_DIR": str(second / ".git")}):
+                self.assertEqual(smoke_runner.timings_file(tree), smoke_runner.timings_file(first))
+                self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
+
+    def test_named_files_run_alone_and_keep_the_other_timings(self):
+        repo, home = temp_dir(self), temp_dir(self)
+        for name, text in (("shared.py", ""), ("tests/test_a.py", "import shared\n" + PASSING), ("tests/test_unnamed.py", FAILING),
+                           ("more/test_b.py", FAILING)):
+            (repo / name).parent.mkdir(exist_ok=True)
+            (repo / name).write_text(text, encoding="utf-8")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            smoke_runner.save_timings({"test_unnamed": 5.0}, repo)
+            timings = smoke_runner.timings_file(repo)
+
+        def runner(*named):
+            return subprocess.run([sys.executable, smoke_runner.__file__, str(repo), *named], capture_output=True, text=True,
+                                  env=git_env(OLIVERCODE_HOME=str(home)))
+
+        done = runner("tests/test_a.py")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual({"test_a", "test_unnamed"}, set(json.loads(timings.read_text())) - {"v"})
+        done = runner("tests/test_a.py", "more/test_b.py")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("planted failure", done.stdout)
+        self.assertIn("Ran 2 tests across 2 modules, 1 failed: more-test_b", done.stdout)
+        for path in ("tests/test_missing.py", "shared.py"):
+            with self.subTest(path):
+                done = runner("tests/test_a.py", path)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(f"No test module found in {repo / path}\n", done.stdout)
+
+
+def taken(mine):
+    """(slots a Share holds, processes other runners held when it last counted)."""
+    return len(mine.slots), mine.others
+
+
+def other_runner(case, count):
+    """Another validation holding COUNT slots until the test calls give(0) on it, or ends."""
+    with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": str(count)}):
+        block = smoke_runner.share()
+        mine = block.__enter__()
+    case.addCleanup(block.__exit__, None, None, None)
+    return mine
+
+class JobsFollowMemoryAndSharing(unittest.TestCase):
+    """#1639: one runner starts no more test processes than the cores, the available memory and the other runners leave."""
+
+    def run_two_modules(self):
+        """Run a two module repo and return what the run printed."""
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        for name in ("test_a", "test_b"):
+            (root / "tests" / f"{name}.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
+        out = io.StringIO()
+        self.assertEqual(0, smoke_runner.run(root, out))
+        return out.getvalue()
+
+    def test_each_machine_gets_the_job_count_its_memory_cores_load_and_other_runs_allow(self):
+        """Too many processes thrash the machine and too few drag the gate out, so each reading bounds the number on its own."""
+        rows = (  # GB available, cores, GB a process takes, one-minute load, other runs' slots, the count
+            (1, 8, 1.0, 0.0, 0, 2),  # almost no memory still runs two on several cores
+            (0, 8, 1.0, 0.0, 0, 2),
+            (1, 1, 1.0, 0.0, 0, 1),  # and one on a single core
+            (0, 8, 1.0, 0.0, 1, 1),  # beside another run, almost no memory still runs one
+            (4, 8, 0.5, 0.0, 0, 8),  # four GB at half a GB a process
+            (None, 8, 1.0, 0.0, 0, 8),  # memory that cannot be read runs one process per core
+            (64, 8, 1.0, 0.9, 0, 8),  # a load under 1 takes no core
+            (64, 8, 1.0, 5.0, 0, 4),  # the load takes half the cores at most
+            (64, 8, 1.0, 45.0, 0, 4),  # and no more past the core count
+            (64, 8, 1.0, 0.0, 4, 4),  # the 8 cores less the 4 another run holds, counted once
+            (5, 8, 1.0, 0.0, 4, 4),  # 5 GB holds 5 processes, so the cores decide
+            (3, 8, 1.0, 0.0, 4, 3),  # 3 GB holds 3 processes, so memory decides
+            (64, 8, 1.0, 0.0, 8, 1),  # every core is another run's, and each run still gets one
+        )
+        for memory, cores, process_gb, load, others, want in rows:
+            with self.subTest(memory=memory, cores=cores, process_gb=process_gb, load=load, others=others):
+                fake_machine(self, memory=memory, cores=cores)
+                with mock.patch.object(smoke_runner, "PROCESS_GB", process_gb), mock.patch("os.getloadavg", return_value=(load, 0, 0)):
+                    self.assertEqual(want, smoke_runner.jobs(others))
+
+    def test_a_run_says_the_number_once_and_what_set_it(self):
+        memory = fake_machine(self, memory=3)
+        out = self.run_two_modules()
+        self.assertIn("Test processes at once: 3, set by available memory", out)
+        self.assertEqual(1, out.count("Test processes at once"))
+        memory.return_value = 8
+        self.assertIn("Test processes at once: 8, set by the core count", self.run_two_modules())
+        with mock.patch("os.getloadavg", return_value=(5.0, 0, 0)):
+            self.assertIn("Test processes at once: 4, set by the one-minute load", self.run_two_modules())
+
+    def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
+        done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
+        with mock.patch.object(smoke_runner.sys, "platform", "darwin"), \
+                mock.patch.object(smoke_runner.subprocess, "run", return_value=done) as call:
+            self.assertEqual(3, smoke_runner.available_gb())
+            self.assertEqual(["kern.memorystatus_level", "hw.memsize"], call.call_args.args[0][-2:])
+            call.side_effect = subprocess.CalledProcessError(1, "sysctl")
+            self.assertIsNone(smoke_runner.available_gb())
+        meminfo = f"MemTotal: 9999999 kB\nMemAvailable:    {3 * 2**20 + 5} kB\n"
+        with mock.patch.object(smoke_runner.sys, "platform", "linux"), \
+                mock.patch.object(smoke_runner.Path, "read_text", return_value=meminfo) as read:
+            self.assertEqual(3, smoke_runner.available_gb())
+            read.return_value = "MemTotal: 9999999 kB\n"
+            self.assertIsNone(smoke_runner.available_gb())
+            read.side_effect = FileNotFoundError
+            self.assertIsNone(smoke_runner.available_gb())
+
+    def test_a_runner_takes_only_what_the_running_ones_leave_and_at_least_one(self):
+        memory = fake_machine(self, memory=64)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "5"}):
+            first = smoke_runner.share()
+            first.__enter__()
+        self.addCleanup(first.__exit__, None, None, None)
+        self.assertIn("Test processes at once: 3, set by what other validations leave", self.run_two_modules())
+        memory.return_value = 6
+        with smoke_runner.share() as second:
+            self.assertEqual((3, 5), taken(second))  # the 3 cores the 5 others leave; the reading is not cut by them again
+            with smoke_runner.share() as nested:  # every core is taken, and it still starts at once
+                self.assertEqual((1, 8), taken(nested))
+        memory.return_value = None
+        with smoke_runner.share() as unread:
+            self.assertEqual((3, 5), taken(unread))
+
+    def test_a_runner_that_ended_or_was_killed_holds_nothing(self):
+        fake_machine(self, memory=64)
+        with smoke_runner.share() as ended:
+            self.assertEqual((8, 0), taken(ended))
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import smoke_runner\n"
+                "with smoke_runner.share():\n    print('held', flush=True)\n    time.sleep(60)\n")
+        runner = subprocess.Popen([sys.executable, "-c", code, str(REPO_ROOT / "scripts" / "lib")], stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "OLIVERCODE_VALIDATE_JOBS": "5"})
+        self.addCleanup(runner.stdout.close)
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        self.assertEqual("held\n", runner.stdout.readline())
+        with smoke_runner.share() as beside:
+            self.assertEqual((3, 5), taken(beside))
+        runner.kill()
+        runner.wait()
+        with smoke_runner.share() as after:
+            self.assertEqual((8, 0), taken(after))
+
+    def test_with_no_home_nothing_is_shared_and_none_is_created(self):
+        fake_machine(self, memory=64)
+        absent = temp_dir(self) / "absent"
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(absent)}), smoke_runner.share() as first, smoke_runner.share() as second:
+            self.assertEqual([(8, 0), (8, 0)], [taken(first), taken(second)])
+            self.assertFalse(smoke_runner.bounded())
+        self.assertFalse(absent.exists())
+
+
+class FreedProcessesAreUsed(unittest.TestCase):
+    """#1684: a runner takes a slot before each unit and gives it back after, so its number rises when another run frees some."""
+
+    def start(self, modules=6, failing=""):
+        """Start a run, in a thread, of MODULES modules that each wait for the `go` file. Returns the repo, the output and the ending
+        call, which lets the modules finish and returns the run's exit code. Each test appends its name to the `ran` file."""
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        for number in range(modules):
+            name = f"test_m{number}"
+            (root / "tests" / f"{name}.py").write_text(
+                "import pathlib, time, unittest\n"
+                f"ROOT = pathlib.Path({str(root)!r})\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        with open(ROOT / 'ran', 'a') as ran:\n"
+                "            ran.write(__name__ + '\\n')\n"
+                "        end = time.monotonic() + 60\n"
+                "        while not (ROOT / 'go').exists() and time.monotonic() < end:\n"
+                "            time.sleep(0.02)\n"
+                f"        self.assertNotEqual({failing!r}, __name__)\n", encoding="utf-8")
+        out, codes = io.StringIO(), []
+        thread = threading.Thread(target=lambda: codes.append(smoke_runner.run(root, out)))
+
+        def end():
+            (root / "go").touch()
+            thread.join(90)
+            return codes[0]
+
+        thread.start()
+        self.addCleanup(thread.join, 90)
+        self.addCleanup((root / "go").touch)  # runs before the join
+        return root, out, end
+
+    def started(self, root, count):
+        """Wait until COUNT tests have started, give the runner time to start more, and return how many did."""
+        ran = root / "ran"
+        names = lambda: ran.read_text().split() if ran.exists() else []
+        until = time.monotonic() + 30
+        while len(names()) < count and time.monotonic() < until:
+            time.sleep(0.05)
+        time.sleep(1.5)
+        return len(names())
+
+    def test_freed_processes_start_more_units_up_to_what_a_new_run_would_take_and_the_number_is_said(self):
+        fake_machine(self, memory=8)
+        large, small = other_runner(self, 4), other_runner(self, 4)
+        root, out, end = self.start(failing="test_m4")
+        self.assertEqual(1, self.started(root, 1))
+        self.assertIn("Test processes at once: 1, set by what other validations leave", out.getvalue())
+        large.give(0)
+        self.assertEqual(4, self.started(root, 4))
+        self.assertIn("Test processes at once: 4, set by what other validations leave", out.getvalue())
+        small.give(0)
+        self.assertEqual(6, self.started(root, 6))
+        self.assertIn("Test processes at once: 8, set by the core count", out.getvalue())
+        self.assertEqual(1, end())
+        self.assertEqual([f"test_m{n}" for n in range(6)], sorted((root / "ran").read_text().split()))
+        self.assertIn("Ran 6 tests across 6 modules, 1 failed: test_m4", out.getvalue())
+        with smoke_runner.share() as after:
+            self.assertEqual((8, 0), taken(after))
+
+    def test_a_run_kept_at_one_process_still_runs_every_test(self):
+        fake_machine(self, memory=8)
+        other_runner(self, 8)
+        root, out, end = self.start(modules=3)
+        self.assertEqual(1, self.started(root, 1))
+        self.assertEqual(0, end())
+        self.assertEqual(["test_m0", "test_m1", "test_m2"], sorted((root / "ran").read_text().split()))
+        self.assertIn("Ran 3 tests across 3 modules, all passed", out.getvalue())
+
+    def test_the_users_number_holds_from_start_to_end(self):
+        fake_machine(self, memory=1)
+        other = other_runner(self, 8)
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "3"}):
-            self.assertEqual(3, smoke_runner.jobs())
+            root, out, end = self.start()
+            self.assertEqual(3, self.started(root, 3))
+            other.give(0)
+            self.assertEqual(3, self.started(root, 3))
+            self.assertEqual(0, end())
+        self.assertEqual(1, out.getvalue().count("Test processes at once"))
+        self.assertIn("Test processes at once: 3, set by OLIVERCODE_VALIDATE_JOBS", out.getvalue())
+
+    def test_a_run_that_starts_with_one_process_splits_long_modules_for_the_most_it_could_get(self):
+        fake_machine(self, memory=8)
+        other_runner(self, 8)
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        tests = "".join(f"    def test_{n}(self):\n        pass\n" for n in range(12))
+        (root / "tests" / "test_long.py").write_text(f"import unittest\nclass T(unittest.TestCase):\n{tests}")
+        (root / "tests" / "test_short.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
+        out = io.StringIO()
+        with mock.patch.object(smoke_runner, "plan", wraps=smoke_runner.plan) as plan:
+            self.assertEqual(0, smoke_runner.run(root, out))
+        self.assertEqual(8, plan.call_args.args[2])
+        self.assertIn("Test processes at once: 1,", out.getvalue())
+        self.assertIn("Ran 13 tests across 2 modules, all passed", out.getvalue())
+
+    def test_runs_together_stay_within_the_cores_and_memory_apart_from_the_one_each_has(self):
+        fake_machine(self, memory=6)
+        with smoke_runner.share() as first, smoke_runner.share() as second, smoke_runner.share() as third:
+            # the reading already leaves out what the first run uses, so the second takes the 2 cores it leaves and the third its one
+            self.assertEqual([6, 2, 1], [len(s.slots) for s in (first, second, third)])
+            first.give(2)
+            for runner in (first, second, third, first):
+                runner.fill(10)
+            self.assertEqual([5, 2, 1], [len(s.slots) for s in (first, second, third)])
+
+    def test_a_runs_own_processes_count_once_against_memory_and_a_low_reading_never_raises_the_number(self):
+        memory = fake_machine(self, memory=6)
+        with smoke_runner.share() as mine:
+            memory.side_effect = lambda: 6 - len(mine.slots)  # each process takes 1 GB
+            mine.give(5)
+            mine.fill(10)
+            self.assertEqual(6, len(mine.slots))  # its own processes are added back, not counted against it twice
+        memory.side_effect, memory.return_value = None, 3
+        with smoke_runner.share() as mine:
+            for _ in range(4):
+                mine.fill(10)
+            self.assertEqual(3, len(mine.slots))  # and a reading that stays low never ratchets the number up
+        memory.return_value = 8
+        other = other_runner(self, 7)
+        with smoke_runner.share() as mine:
+            memory.return_value = 2
+            other.give(0)
+            for _ in range(4):
+                mine.fill(10)
+            self.assertEqual(3, len(mine.slots))  # the 2 GB free and the one process it already runs
 
 
 if __name__ == "__main__":

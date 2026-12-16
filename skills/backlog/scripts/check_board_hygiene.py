@@ -5,7 +5,7 @@
 Usage:
     check_board_hygiene.py --config path/to/backlog-config.json                       # every dimension
     check_board_hygiene.py --config CFG --dimension X [--dimension Y]  # only these: fields, drift, duplicates, close-gate, groom
-    check_board_hygiene.py --config CFG --verify-config  # stop after the fork and placeholder checks, touching nothing
+    check_board_hygiene.py --config CFG --verify-config  # stop after the placeholder, fork and push access checks, writing nothing
     check_board_hygiene.py --config CFG --verify-baseline [--fields-file F]  # compare the board's fields with shared/kanban-baseline.json
 The config is the `docs/backlog-config.json` of the repo whose board you check. This script only reads.
 """
@@ -19,61 +19,51 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+sys.path.insert(0, str(ROOT / "scripts"))
+from lib import cli  # noqa: E402
+
+cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 import check_kanban_baseline as kanban  # noqa: E402
 import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
-import gh_budget  # noqa: E402
 import complete_story as cs  # noqa: E402
-from log_action import gh_api  # noqa: E402
+from lib import backlog_setup, claims, gh_budget  # noqa: E402
+from lib.repo_name_guard import own_repo  # noqa: E402  the shared OWNER/NAME builder
+from log_action import gh_api, write_refusal  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
 ITEM_LIMIT = 2000
 
+# The finished column's config key, the same rule complete_story.py's finished_lane shares. Every other column,
+# such as Todo or In review, holds open work.
+FINISHED_STATUS_KEYS = set(cs.FINISHED_LANE_KEYS)
 # Every baseline lane except the finished one holds open work (shared/kanban-baseline.json).
-REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in {"complete", "done"}}
-# The finished column's config key. Every other column, such as Todo or In review, holds open work.
-FINISHED_STATUS_KEYS = {"complete", "done"}
-
-
-def run_gh(args):
-    result = subprocess.run(["gh"] + args, capture_output=True, text=True)
-    if result.returncode != 0:
-        print(f"gh {' '.join(args)} failed: {result.stderr.strip()}", file=sys.stderr)
-        sys.exit(1)
-    return result.stdout
+REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in FINISHED_STATUS_KEYS}
 
 
 def run_gh_soft(args):
-    """A gh command's stdout, or None when it failed, so a REST read can fall back to the GraphQL command."""
-    result = subprocess.run(["gh"] + args, capture_output=True, text=True)
+    """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback."""
+    result = gh_budget.run(args)
     return result.stdout if result.returncode == 0 else None
 
 
+def run_gh(args):
+    out = run_gh_soft(args)
+    if out is None:
+        sys.exit(f"gh {' '.join(args)} failed")
+    return out
+
+
 def load_items(config, use_cache=True):
-    """The board's items from the shared local copy (`scripts/lib/board_mirror.py`), else one live read behind the
-    shared budget check."""
-    def live():
-        refusal = gh_budget.points_refusal()
-        if refusal:
-            sys.exit(f"The sweep did not run. {refusal} A skipped sweep is not a clean board.")
-        return fetch_items(config)
-    return board_mirror.read(config["projectOwner"], config["projectNumber"], live, use_cache=use_cache)
+    """The board's items from the shared local copy (`scripts/lib/board_mirror.py`), else one live REST read."""
+    return board_mirror.read(config["projectOwner"], config["projectNumber"], lambda: fetch_items(config), use_cache=use_cache)
 
 
 def fetch_items(config):
-    """The board through REST (core budget), else through `gh project item-list` (GraphQL budget)."""
+    """The board through REST (core budget). It never reads through `gh project item-list`, which spends the GraphQL
+    budget every agent shares."""
     items = board_rest.project_items(config, run_gh_soft)
-    if items is not None:
-        return items
-    out = run_gh([
-        "project", "item-list", str(config["projectNumber"]),
-        "--owner", config["projectOwner"], "--format", "json", "--limit", str(ITEM_LIMIT),
-    ])
-    items = json.loads(out)["items"]
-    if len(items) >= ITEM_LIMIT:
-        sys.exit(f"The board returned {len(items)} items, the list limit, so the sweep may be cut short. "
-                 "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
-    return items
+    return items if items is not None else sys.exit("the board could not be read over REST")
 
 
 def resolve_statuses(config, live_names):
@@ -91,9 +81,10 @@ def resolve_statuses(config, live_names):
 
 
 def live_status_names(config):
-    status = config["fields"].get("status")
-    if not status:
+    if not (status := config["fields"].get("status")):
         return {}
+    if refusal := gh_budget.points_refusal():
+        sys.exit(f"The status read did not run. {refusal}")
     out = run_gh([
         "api", "graphql", "-f",
         f'query={{ node(id: "{status["id"]}") {{ ... on ProjectV2SingleSelectField {{ options {{ id name }} }} }} }}',
@@ -102,9 +93,8 @@ def live_status_names(config):
 
 
 def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
-    # Work Type and Area are required only on a board whose config defines the field.
-    required = ("priority", "size") + (("work Type",) if "workType" in config["fields"] else ()) \
-        + (("area",) if "area" in config["fields"] else ())
+    # Work Type is required only on a board whose config defines the field.
+    required = ("priority", "size") + (("work type",) if "workType" in config["fields"] else ())
     problems = []
     for i in items:
         # A card with no Status is open work too, and its Status is the first gap.
@@ -121,8 +111,8 @@ def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
     return problems
 
 
-def status_drift(items, states, repo=None, finished="Complete"):
-    """The one drift rule (#853): [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
+def status_drift(items, states, repo, finished):
+    """The one drift rule: [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
     A closed issue's card not at `finished` closes, an open issue's card at `finished` reopens, an open issue with no card is added."""
     cards = {c["number"]: i.get("status") for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
     return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add") for n, s in sorted(states.items())
@@ -133,6 +123,8 @@ def check_status_drift(items, config, finished="Complete"):
     # Board Status and issue state are two stores; a close or a status edit moves only one of them.
     problems = []
     repos = {i["content"].get("repository") for i in items if i.get("content", {}).get("repository")}
+    if own_repo(config).lower() not in {r.lower() for r in repos}:
+        repos.add(own_repo(config))  # a board with no card of its own repo still lists that repo's open issues
     for repo in sorted(repos):
         issues = board_rest.repo_issues(repo, run_gh_soft)
         if issues is None:
@@ -140,12 +132,12 @@ def check_status_drift(items, config, finished="Complete"):
                 "issue", "list", "--repo", repo, "--state", "all", "--limit", str(ITEM_LIMIT),
                 "--json", "number,state,title",
             ]))
-        if len(issues) >= ITEM_LIMIT:
-            sys.exit(f"{repo} returned {len(issues)} issues, the list limit, so status drift may be cut short. "
-                     "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
+            if len(issues) >= ITEM_LIMIT:  # REST pages with no cap, so only the capped gh list can be cut short
+                sys.exit(f"{repo} returned {len(issues)} issues, the list limit, so status drift may be cut short. "
+                         "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
         by_number = {x["number"]: x for x in issues}
         cards = {(i.get("content") or {}).get("number"): i for i in items if (i.get("content") or {}).get("repository") == repo}
-        own = repo == f"{config['repoOwner']}/{config['repoName']}"  # only the config's own repo is expected to be fully on this board
+        own = repo.lower() == own_repo(config).lower()  # only the config's own repo is expected to be fully on this board
         for n, kind in status_drift(items, {n: x["state"] for n, x in by_number.items()}, repo, finished):
             if kind != "add":
                 c = cards[n]
@@ -174,7 +166,7 @@ def check_duplicate_cards(items):
 
 def closed_as_not_planned(repo, number, runner):
     """True when GitHub records the issue as closed not planned. A duplicate is closed that way once its findings moved
-    to a surviving story, so it has no evidence comment by design (#1074). Raises RuntimeError on a failed read."""
+    to a surviving story, so it has no evidence comment by design. Raises RuntimeError on a failed read."""
     result = runner([f"repos/{repo}/issues/{number}", "--jq", ".state_reason"])
     if result.returncode != 0:
         raise RuntimeError((result.stderr or "gh api failed").strip())
@@ -182,17 +174,17 @@ def closed_as_not_planned(repo, number, runner):
 
 
 def check_close_gate(items, config, finished="Complete", runner=gh_api):
-    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment
-    holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
-    or the web has none, and skipped the QA, live and hook or job checks (#836). An issue closed as not planned is a
-    duplicate whose findings moved to a surviving story, so it is skipped (#1074). A null or absent key switches the
+    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
+    own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
+    or the web has none, and skipped the QA, live and hook or job checks. An issue closed as not planned is a
+    duplicate whose findings moved to a surviving story, so it needs no such comment, only a reason: its last own comment names a replacement story or a finding. A null or absent key switches the
     dimension off, and a failed read exits so a cut-short read can never pass as clean."""
     start = config.get("closeGateFromIssue")
     if start is None:
         return []
     if isinstance(start, bool) or not isinstance(start, int):
         sys.exit(f"closeGateFromIssue must be an issue number or null, not {start!r}")
-    own = f"{config['repoOwner']}/{config['repoName']}"
+    own = own_repo(config)
     problems = []
     for i in items:
         c = i.get("content", {})
@@ -202,58 +194,55 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
         if (c.get("repository") or own).lower() != own.lower():
             continue
         try:
-            if closed_as_not_planned(own, number, runner):
-                continue
-            data, _ = cs.fetch(own, number, runner)
+            not_planned = closed_as_not_planned(own, number, runner)
+            mine, why = claims.own_comments(lambda a: runner(a[1:]), own, number)  # nobody else's close mark counts; drops the `api` word own_comments adds
+            if why:
+                raise RuntimeError(why)
         except (RuntimeError, ValueError) as exc:
             sys.exit(f"cannot read #{number} to check how it closed: {exc}")
-        if not cs.closed_by_script(data):
-            problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed without complete_story.py. "
-                            f"Fix: reopen #{number} and run complete_story.py --story {number} --config CONFIG --evidence TEXT")
+        if not_planned:  # shortcut: any "#N" or "finding" in the last own comment counts as a reason, upgrade when a bare number passes as one
+            if not (mine and re.search(r"#\d+|\bfindings?\b", mine[-1]["body"], re.IGNORECASE)):
+                problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed as not planned with no reason. Fix: comment on #{number} naming its replacement story or finding")
+        elif not cs.closed_by_script(mine):
+            problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed without complete_story.py. Fix: reopen #{number} and run complete_story.py --story {number} --config CONFIG --evidence TEXT")
     return problems
-
-
-EPIC_CHUNK = 25
 
 
 def is_foreign(item, config):
     """A card whose issue lives in a repo other than the config's own."""
     repo = item.get("content", {}).get("repository")
-    return bool(repo) and repo.lower() != f"{config['repoOwner']}/{config['repoName']}".lower()
+    return bool(repo) and repo.lower() != own_repo(config).lower()
 
 
 def open_issue_comments(items, config, runner=run_gh):
-    """Comments for the open items still in a waiting lane, the only ones built_not_moved reads.
+    """The own people's comments for the open items still in a waiting lane, the only ones built_not_moved reads.
     Each read is one REST call, so the shared GraphQL budget stays untouched. A card of another repo
     is skipped: its number belongs to that repo, so the lookup here would be a 404."""
-    repo = f"{config['repoOwner']}/{config['repoName']}"
+    repo = own_repo(config)
     out = {}
     for i in items:
         number = i.get("content", {}).get("number")
         if i.get("status") not in WAITING_STATUSES or not number or is_foreign(i, config):
             continue
-        pages = json.loads(runner(["api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments"]) or "[]")
-        out[number] = [{"body": b} for b in cs.flatten(pages)]
+        out[number], why = claims.own_comments(lambda a: subprocess.CompletedProcess(a, 0, runner(a), ""), repo, number)
+        if why:
+            sys.exit(f"cannot read #{number}: {why}")
     return out
 
 
 def epic_summaries(items, config, finished, runner=run_gh):
-    """Sub-issue totals for the open epics, read in aliased GraphQL queries of EPIC_CHUNK epics each."""
-    own = f'{config["repoOwner"]}/{config["repoName"]}'.lower()
+    """Sub-issue totals for the open epics, from the sub-issue counts in the repo's REST issue list, which is read only when an epic is open."""
+    own = own_repo(config)
     numbers = [i["content"]["number"] for i in items
                if i.get("content", {}).get("number") and field(i, "work type") == "Epic" and i.get("status") != finished
-               and (i["content"].get("repository") or own).lower() == own]
-    out = {}
-    for start in range(0, len(numbers), EPIC_CHUNK):
-        chunk = numbers[start:start + EPIC_CHUNK]
-        aliases = " ".join(f"e{n}: issue(number: {n}) {{ subIssuesSummary {{ total completed }} }}" for n in chunk)
-        data = json.loads(runner(["api", "graphql", "-f",
-            f'query={{ repository(owner: "{config["repoOwner"]}", name: "{config["repoName"]}") {{ {aliases} }} }}']))
-        repo_data = data["data"]["repository"]
-        for n in chunk:
-            summary = repo_data[f"e{n}"]["subIssuesSummary"]
-            out[n] = (summary["total"], summary["completed"])
-    return out
+               and (i["content"].get("repository") or own).lower() == own.lower()]
+    if not numbers:
+        return {}
+    issues = board_rest.repo_issues(own, runner)
+    if issues is None:
+        sys.exit(f"the issues of {own} could not be read over REST")
+    counts = {x["number"]: x["sub_issues_summary"] or {} for x in issues}
+    return {n: (counts[n].get("total", 0), counts[n].get("completed", 0)) for n in numbers if n in counts}
 
 
 def check_grooming(items, config, finished, open_statuses, runner=run_gh):
@@ -272,31 +261,25 @@ def placeholder_values(config):
     return "your-github-org-or-user" in text or '"..."' in text or '"PVT_..."' in text
 
 
-def origin_slug(folder):
-    """owner/repo of the git origin for `folder`, or None when it is no repo or has no origin."""
-    result = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        return None
-    match = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", result.stdout.strip())
-    return match.group(1).lower() if match else None
-
-
 def verify_config(config, path):
     """Stop a run that would reach a Project this checkout does not own. Two cases are refused:
     a config that still holds placeholders, and a config whose repo is not the git origin of the
     folder it sits in, which is what a fork inherits from the owner."""
     if placeholder_values(config):
         sys.exit(f"{path} still holds the example's placeholder values, so it names no Project. "
-                 "Fill in your own repo, Project and field IDs (the field-list command is in "
-                 "references/project-fields.md) and run again.")
-    named = f"{config['repoOwner']}/{config['repoName']}".lower()
-    origin = origin_slug(Path(path).resolve().parent)
-    if origin and origin != named:
-        sys.exit(f"{path} names {config['repoOwner']}/{config['repoName']}'s Project, but this checkout's origin is "
+                 "Run `olivercode backlog-setup --apply` from your own repo.")
+    origin = "/".join(backlog_setup.origin_owner_name(Path(path).resolve().parent) or ()).lower()
+    if origin and origin != own_repo(config).lower():
+        sys.exit(f"{path} names {own_repo(config)}'s Project, but this checkout's origin is "
                  f"{origin}, so this is a fork carrying the owner's config. Nothing was read or written. "
-                 "Copy shared/backlog-config.example.json to your own config, fill in your own Project, "
-                 "and pass that path.")
+                 "Run `olivercode backlog-setup --apply` from your own repo.")
+
+
+def verify_push_access(config):
+    """Stop unless GitHub says this account can push to the config's repo. An unchanged clone passes `verify_config`,
+    and a story filed from it would land in someone else's repo. Shares log_action's one write-access rule."""
+    if why := write_refusal(own_repo(config)):
+        sys.exit(f"{why}, so nothing was written.")
 
 
 def missing_lanes(config):
@@ -307,11 +290,11 @@ def missing_lanes(config):
 
 def load_config(path):
     """The repo's backlog config. A missing path exits with one line that says where the file lives
-    and names the example a fork starts from. The example is never used as a live config."""
+    and names the `backlog-setup --apply` fix. The example is never used as a live config."""
     if path is None or not Path(path).is_file():
         sys.exit(f"backlog config not found ({path}). Pass --config with the path to docs/backlog-config.json "
-                 "of the repo whose board you check. A fork has no such file of its own: copy "
-                 "shared/backlog-config.example.json, fill in your own Project and pass that path. "
+                 "of the repo whose board you check. A fork has no such file of its own: "
+                 "run `olivercode backlog-setup --apply` from your own repo. "
                  "The example holds placeholders only, so nothing runs against it.")
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     verify_config(config, path)
@@ -319,6 +302,9 @@ def load_config(path):
 
 
 DIMENSIONS = ["fields", "drift", "duplicates", "groom", "close-gate"]
+
+
+STATUS_DIMENSIONS = ("fields", "drift", "close-gate", "groom")  # duplicates reads no status names
 
 
 def wanted(selected, name):
@@ -338,12 +324,13 @@ def main():
     parser.add_argument("--no-cache", action="store_true",
                         help="read the board live instead of reusing a list under 10 minutes old")
     parser.add_argument("--verify-config", action="store_true",
-                        help="check the config is placeholder-free and belongs to this checkout, then stop")
+                        help="check the config is placeholder-free, belongs to this checkout and names a repo you can push to, then stop")
     args = parser.parse_args()
 
     config = load_config(args.config)
     if args.verify_config:
-        print(f"{args.config}: names {config['repoOwner']}/{config['repoName']}, Project {config['projectNumber']}.")
+        verify_push_access(config)
+        print(f"{args.config}: names {own_repo(config)}, Project {config['projectNumber']}.")
         absent = missing_lanes(config)
         if absent:
             print(f"The config lists no status option for {', '.join(absent)}. Run --verify-baseline to compare the board.")
@@ -351,9 +338,9 @@ def main():
     if args.verify_baseline:
         fields = json.loads(args.fields_file.read_text(encoding="utf-8")) if args.fields_file \
             else kanban.read_fields_from_gh(config)
-        sys.exit(1 if kanban.run(fields, config) else 0)
+        sys.exit(1 if kanban.run(fields) else 0)
     items = load_items(config, use_cache=not args.no_cache)
-    finished, open_statuses = resolve_statuses(config, live_status_names(config))
+    finished, open_statuses = resolve_statuses(config, live_status_names(config) if any(wanted(args.dimension, d) for d in STATUS_DIMENSIONS) else {})
 
     checks = []
     if wanted(args.dimension, "fields"):

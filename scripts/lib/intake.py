@@ -1,74 +1,50 @@
-"""Intake check on bulk-created issues (#728) and the repeated-blocker report. Both only report; neither files a story or edits an issue (#1275).
-
-`check(slug, issues)` runs `check_story_format.check_body` on every open issue. When MIN or more fail, the repo has had a
-bulk copy-in, and the check names how many lack the template. `repeated_blockers` names each gate failure the failure log holds
-three or more times. Standard library only; the sweep passes in the `gh` runner so tests need no network.
-"""
+"""What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
+repeated-blocker report and the issues filed over REST. Standard library only."""
 
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
+import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner
-from lib.local_config import OC_ROOT
+from lib import agent_loop, failure_log, gh_budget, gitfiles, open_issues, status_rows
+from lib.board_api import epic_of, file_story
+from lib.limits import TEST_FILE
+from lib.local_config import OC_ROOT, backlog_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
-MIN = 5
+
+SECURITY = re.compile(r"secret|credential|leak|vulnerab|security|data loss|lose data|lost data", re.I)
+DEFECT = re.compile(r"\b(bug|broken|fails?|failing|crash|regress\w*|wrong)\b", re.I)
+SIZES = ((500, "XS"), (1000, "S"), (2000, "M"), (4000, "L"))
+SIZE_LINE = open_issues.SIZE_LINE  # the Size a body states, one pattern for intake, drain and the board read
+FIELDS_LINE = open_issues.FIELDS_LINE  # a story's own fields line, shared with the drain's epic check
+EPIC = re.compile(FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
 
 
-SESSION = "intake-check"
-PREFIX = "Rewrite "  # a story an earlier release filed for the rewrite is not itself counted as malformed
-MARK = " issues to the story template"
-def gh_issues(slug: str) -> list[dict]:
-    done = subprocess.run(["gh", "issue", "list", "--repo", slug, "--state", "open", "--limit", "500",
-                           "--json", "number,title,body,labels"], capture_output=True, text=True, timeout=120)
-    if done.returncode:
-        raise RuntimeError((done.stderr or done.stdout).strip()[:120] or "gh issue list failed")
-    return json.loads(done.stdout or "[]")
+def is_epic(issue: dict) -> bool:
+    names = [str(l.get("name", "") if isinstance(l, dict) else l).lower() for l in issue.get("labels") or []]
+    return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
 
 
-def failing(issues: list[dict]) -> list[int]:
-    import check_story_format
-    out = []
-    for i in issues:
-        title = i.get("title", "")
-        if title.startswith(PREFIX) and title.endswith(MARK):
-            continue
-        labels = {(l.get("name") if isinstance(l, dict) else l) for l in i.get("labels") or []}
-        if "epic" in {x.lower() for x in labels if x}:
-            continue
-        if check_story_format.check_body(i.get("body") or "", coverage=False):
-            out.append(i["number"])
-    return sorted(out)
+def priority_of(story):
+    """The Priority the board reads from the story (its Priority line, bold or not, else a label), else P0 for security and data loss, P1 for a defect, P2 for the rest."""
+    if board := open_issues.priority(story):
+        return board
+    text = f"{story.get('title') or ''}\n{story.get('body') or ''}"
+    return "P0" if SECURITY.search(text) else "P1" if DEFECT.search(text) else "P2"
 
 
-def check(name: str, slug: str, fetch=gh_issues) -> tuple[bool, str]:
-    """(failed, line) for one repo. Fails when MIN or more open issues lack the template, and files nothing."""
-    try:
-        issues = fetch(slug)
-    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        return True, f"{name}: the intake check did not run ({exc}), so the issue format is unknown"
-    bad = failing(issues)
-    if len(bad) < MIN:
-        return False, f"{name}: intake check clean, {len(bad)} open issue(s) lack the story template"
-    return True, f"{name}: {len(bad)} open issue(s) lack the story template: " + ", ".join(f"#{n}" for n in bad[:20])
-
-
-def run(boards, out=print, **kw) -> int:
-    """Check each (name, slug, epic) repo, queue one owner-queue line per repo and return 1 when any fails."""
-    failed = 0
-    for name, slug, _epic in boards:
-        bad, line = check(name, slug, **kw)
-        out(line)
-        cmd_owner.note(SESSION, line)
-        failed |= bad
-    return int(failed)
+def size_of(story):
+    """The Size the fields line states, else the first one the body states, else one by the length of its body."""
+    if m := open_issues.size_match(story):
+        return m.group(1)
+    return next((name for limit, name in SIZES if len(story.get("body") or "") < limit), "XL")
 
 
 def guard_exists(gate: str) -> bool:
@@ -80,38 +56,103 @@ def guard_exists(gate: str) -> bool:
 
 
 def repeated_blockers(repeats=None) -> list[str]:
-    """One report line for each blocker the failure log holds 3 or more times, from a guard the tree still has. It files and edits nothing (#1275)."""
-    from lib import failure_log
+    """One report line for each blocker the failure log holds 3 or more times, from a guard the tree still has, whose latest block is under 24 hours old. It files and edits nothing."""
     repeats = failure_log.repeated() if repeats is None else repeats
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")  # stamps of one format compare as text
     return [f"{gate}: {reason}"[:100] + f" blocked {len(times)} times, latest {times[-1]}"
-            for (gate, reason), times in sorted(repeats.items()) if guard_exists(gate)]
+            for (gate, reason), times in sorted(repeats.items()) if guard_exists(gate) and times[-1] >= cutoff]
 
 
-# Split open stories by files area so non-overlapping stories go to builders in parallel (#794).
-AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)
+AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator skips spaces and bold marks, never a leading dot
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
-WAIT_LINE = re.compile(r"\b(?:wait\w*|until|after|once|data|window)\b", re.I)
-WAIT_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
-WAIT_SPAN = re.compile(r"\b(\d+)[- ]days?\s+(?:of\s+)?(?:data|window|wait)|\bwait\w*\s+(?:for\s+)?(\d+)\s+days?\b", re.I)
-WAIT_DAYS = 14
-SMALL = ("XS", "S")
+BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
+ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
+# the one reader of the Repairs line: the story that introduced the fault a repair fixes, or none found, with why
+REPAIRS_LINE = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:(?:[\w.-]+/[\w.-]+)?#\d+\b|none found,?\s+because\s+\w)", re.I | re.M)
+REPAIRS_NUMBER = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:[\w.-]+/[\w.-]+)?#(\d+)\b", re.I | re.M)
 
 
-def entries(text: str) -> list[str]:
-    """The entries on a Files area or Creates line. A path in backticks is one entry even when it holds spaces (#1748);
-    outside backticks, commas, semicolons and spaces separate entries."""
+def named_blockers(body: str, slug: str) -> set[int]:
+    """The same-repo stories a body's Blocked by line names. A line that begins with none, or a number in another repo, names none."""
+    return {int(n) for line in BLOCKED_BY.findall(body) if not line.lower().startswith("none")
+            for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
+
+
+def blocker_edit(body: str, slug: str, add: int = 0) -> tuple[str, str, str]:
+    """(body, old, new) with `#add` on the Blocked by line, else three ''.
+    shortcut: a line keeps its story numbers only, so prose is dropped; upgrade if a groom must."""
+    line = BLOCKED_BY.search(body)
+    if not line:
+        return "", "", ""
+    old = line.group(1).strip()
+    refs = list(ISSUE_REF.finditer(old))
+
+    def same(ref) -> bool:
+        return ref.group(1).lower() in ("", slug.lower())
+    if not refs and not old.lower().startswith("none"):
+        return "", "", ""
+    kept = [ref.group(0) for ref in refs]
+    if add and add not in {int(ref.group(2)) for ref in refs if same(ref)}:
+        kept.append(f"#{add}")
+    new = ", ".join(kept) + "." if kept else "none."
+    return body[:line.start(1)] + new + body[line.end(1):], old, new
+
+
+def repairs(body: str) -> list[int]:
+    """The story numbers the body's Repairs line names: [] for `Repairs: none found, because ...` and for a body with no such line."""
+    return [int(n) for n in REPAIRS_NUMBER.findall(body or "")]
+
+
+def is_rewrite(body: str) -> bool:
+    """True when the story body has a `Rewrite:` line: a whole-area rewrite."""
+    return bool(re.search(r"^Rewrite:", body or "", re.M))
+
+
+ASK_TEXT = re.compile(r"\bAs (?:the|an?)\s.*?\bI want\s+(.*?)(?=,?\s*\bso that\b|\n\s*\n|\Z)", re.I | re.S)
+# shortcut: word lists, so other words ("delete", "drop") pass, and a sentence ending "tries to remove tests" or "when its
+# tests are removed" is refused; tighten them when either is filed. The code noun is the verb's object or subject, so a bug
+# where code removes something else passes.
+CODE_NOUN = r"(?:code|modules?|scripts?|functions?|helpers?|commands?|hooks?|features?|tests?|docs?|lines|duplicat\w*)\b"
+OBJECT = r"(?:\s+(?!(?:before|after|when|while|if|because|from|until|unless|that|which)\b)[\w'-]+,?){0,4}?\s+" + CODE_NOUN
+NOUN_ENDS = r"(?=\s*(?:$|[,.;:]|(?:and|down|from|in|into|to|with)\b))"  # so "test" in "test worktrees" is not the noun
+SHRINK = re.compile(
+    # leading: "Remove the dead helpers", "Removing the dead helpers", "Tests: consolidation of the test helpers"
+    r"^(?:[\w-]+:\s*)?(?:to\s+)?(?:remov(?:es?|ing|al\s+of)|cut(?:s|ting)?|shrink(?:s|ing)?|merg(?:es?|ing)|rewrit(?:es?|ing)"
+    r"|consolidat(?:es?|ing|ion\s+of))\b" + OBJECT
+    # asked of someone: "OliverCode to remove the unused commands"
+    + r"|\bto\s+(?:remove|cut|shrink|merge|consolidate|rewrite)\b" + OBJECT + NOUN_ENDS
+    # the result: "unused features are removed", "the dead code to be removed", "the drain module to shrink"
+    + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
+    r"\s+(?:removed|cut|merged|consolidated|rewritten|shrunk|shrinks?)" + NOUN_ENDS, re.I)
+
+
+def shrinks(title: str, body: str) -> bool:
+    """True when the story has a `Rewrite:` line, or its title or ask says it shrinks or removes code (#2861)."""
+    ask = ASK_TEXT.search((body or "").replace("*", ""))
+    return is_rewrite(body) or any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else ""))
+
+
+def read_entry(word: str) -> str:
+    """One Files area entry as written: marks stripped from both ends, a period only from the end, so .env.example keeps its dot."""
+    return word.lstrip("`,;*()[]").rstrip("`,;*()[].")
+
+
+def _tokens(text: str) -> list[str]:
+    """The entries in a Files area, Removes or Creates line. A path in backticks is one entry even when it holds spaces;
+    outside backticks, commas, semicolons and spaces split entries, but not in quotes."""
     out = []
     for part in re.split(r"(`[^`]*`)", text):
         if len(part) > 1 and part.startswith("`") and part.endswith("`"):
-            out.extend(e for e in [part[1:-1].strip().strip(",;*()")] if e)
+            out.extend(e for e in [read_entry(part[1:-1].strip())] if e)
         else:
-            out.extend(e for e in (t.strip("`.,;*()") for t in re.split(r"[,;\s]+", part)) if e)
+            found = re.findall(r'(?:[^,;\s"]|"[^"]*")+', part)
+            out.extend(e for e in map(read_entry, found) if e)
     return out
 
 
 def _listed(line: re.Pattern, body: str) -> list[str]:
     m = line.search(body or "")
-    return entries(m.group(1)) if m else []
+    return _tokens(m.group(1)) if m else []
 
 
 def files_area(body: str) -> list[str]:
@@ -120,12 +161,12 @@ def files_area(body: str) -> list[str]:
 
 
 def folders(area: list[str], root) -> list[str]:
-    """The Files area entries that name a folder: a path ending in "/" or a folder under root. One overlaps every story inside it (#1077)."""
+    """The Files area entries that name a folder: a path ending in "/" or a folder under root. One overlaps every story inside it."""
     return [p for p in area if p.endswith("/") or (root is not None and (Path(root) / p).is_dir())]
 
 
 def creates(body: str) -> list[str]:
-    """The paths on the story's `Creates:` line, the new files it adds (#1004), or [] when it has none."""
+    """The paths on the story's `Creates:` line, the new files it adds, or [] when it has none."""
     return _listed(CREATES, body)
 
 
@@ -135,68 +176,213 @@ def overlaps(a: list[str], b: list[str]) -> bool:
 
 
 def in_area(path: str, area: list[str]) -> bool:
-    """True when the path is inside the area or is any test file (test_*.py). The rules ask for a test with every change, and a module's test
-    often has another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
-    The landing's weakened-test check still guards every test file (#1073, #1078)."""
+    """True when the path is inside the area or is any test file (test_*.py, FooTest.java, foo_spec.rb). A module's test often has
+    another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
+    The landing's weakened-test check still guards every test file."""
     name = Path(path).name
-    return overlaps([path], area) or (name.startswith("test_") and name.endswith(".py"))
-
-
-def long_wait(body: str, today: datetime.date | None = None) -> str:
-    """The wait a story parks its work on beyond WAIT_DAYS days, or ''."""
-    today = today or datetime.date.today()
-    for line in (body or "").splitlines():
-        if not WAIT_LINE.search(line):
-            continue
-        for d in WAIT_DATE.findall(line):
-            try:
-                if (datetime.date.fromisoformat(d) - today).days > WAIT_DAYS:
-                    return d
-            except ValueError:
-                pass
-        for m in WAIT_SPAN.finditer(line):
-            n = int(m.group(1) or m.group(2))
-            if n > WAIT_DAYS:
-                return f"{n} days"
-    return ""
+    return overlaps([path], area) or bool(TEST_FILE.search(name))
 
 
 def models(story: dict, session: str = "") -> tuple[str, str, str]:
-    """(builder model, reader model, the rule that chose the builder) a story starts on (#1015, #1026): the builder is the one agent_loop starts with,
+    """(builder model, reader model, the rule that chose the builder) a story starts on: the builder is the one agent_loop starts with,
     after a restart escalation, and the reader is never weaker than Sonnet. The brief and the status line name all three, so they say what the runner does."""
-    from lib import cmd_groom  # cmd_groom imports intake, so the import waits until a story is routed
-    base, why = agent_loop.route(cmd_groom.size_of(story), story.get("labels") or (), files_area(story.get("body") or ""), cmd_groom.priority_of(story))
+    base, why = agent_loop.route(size_of(story), story.get("labels") or (), files_area(story.get("body") or ""), priority_of(story),
+                                 is_rewrite(story.get("body")))
     builder = agent_loop.restart_model(session, base)
     if builder != base:
         why += "; a restart escalated it one level"
     return builder, agent_loop.reader_for(builder), why
 
 
-def plan(issues: list[dict], today: datetime.date | None = None) -> dict:
-    """{"groups": [[numbers in order]], "rewrite": [numbers with no files area], "waits": {number: flag}, "models": {number: (builder, QA)}}.
-    Stories that share a file sit in one group in priority order, and different groups run in parallel."""
-    from lib import cmd_groom
-    todo = [i for i in issues if "work type: epic" not in (i.get("body") or "").lower() and "epic" not in {
-        (l.get("name") if isinstance(l, dict) else l or "").lower() for l in i.get("labels") or []}]
-    areas = {i["number"]: files_area(i.get("body") or "") for i in todo}
-    rank = {i["number"]: (cmd_groom.priority_of(i), i["number"]) for i in todo}
-    groups: list[list[int]] = []
-    for n in sorted((n for n in areas if areas[n]), key=rank.get):
-        hit = [g for g in groups if any(overlaps(areas[n], areas[m]) for m in g)]
-        merged = sorted({m for g in hit for m in g} | {n}, key=rank.get)
-        groups = [g for g in groups if g not in hit] + [merged]
-    waits = {}
-    for i in todo:
-        if when := long_wait(i.get("body") or "", today):
-            waits[i["number"]] = (f"waits on {when}: rewrite it to " + ("do it now" if rank[i["number"]][0] in ("P0", "P1") else "close it")
-                                  + " (do it now or close it)")
-    return {"groups": sorted(groups, key=lambda g: rank[g[0]]), "rewrite": sorted(n for n in areas if not areas[n]), "waits": waits,
-            "models": {i["number"]: models(i, f"story-{i['number']}") for i in todo if areas[i["number"]]}}
+def open_stories(slug):
+    """{number: {number, title, body, labels: [names]}} of the repo's open issues, over REST. A GitHub hold or a failed read raises RuntimeError."""
+    opened = open_issues.fetch(slug)
+    if opened is None:
+        raise RuntimeError(f"GitHub is held or the read failed, so the open issues of {slug} were not read")
+    return {o["number"]: {**{k: o[k] for k in ("number", "title", "body")}, "labels": [l["name"] for l in o["labels"]]} for o in opened}
 
 
-def render(found: dict) -> str:
-    lines = [f"Parallel group {k}: " + " then ".join(f"#{n} ({found['models'][n][0]} builder, {found['models'][n][1]} QA, chosen for {found['models'][n][2]})" for n in g)
-             for k, g in enumerate(found["groups"], 1)]
-    lines += [f"#{n} names no files area: rewrite it, it is not dispatched" for n in found["rewrite"]]
-    lines += [f"#{n} {why}" for n, why in sorted(found["waits"].items())]
-    return "\n".join(lines) or "No open stories to split."
+RELATED = re.compile(r"^Related:.*$", re.M)
+PATH_LIKE = re.compile(r"[/.]")
+
+
+def related_to(body, stories):
+    """Numbers of the open stories whose Files area shares a file or folder with this body's. A word with no slash or dot is not a path,
+    so it never relates two stories. No model call."""
+    paths = lambda text: [p for p in files_area(text) if PATH_LIKE.search(p)]  # noqa: E731
+    mine = paths(body)
+    return sorted(n for n, s in stories.items() if overlaps(mine, paths(s.get("body") or "")))
+
+
+def landing(root):
+    """(branch, ref, note): the branch stories land on (default_branch), the ref the Files area check reads for it and a note when
+    that copy may be old. One fetch of the branch runs first, so a file origin gained since the last fetch is seen. The ref is origin's copy,
+    else the local branch of that name, else None. The fetch never prompts, since a prompt would hang a filing."""
+    branch = agent_loop.default_branch(root)
+    fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
+    origin = f"origin/{branch}"
+    if gitfiles.run(root, "rev-parse", "--verify", "-q", f"refs/remotes/{origin}").returncode == 0:
+        return branch, origin, "" if fetched else f"the fetch of {branch} failed, so {origin} may be old"
+    if gitfiles.run(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+        return branch, branch, ""
+    return branch, None, ""
+
+
+def tracked(root, ref):
+    """Every file and folder path on `ref`, or None when git cannot read it."""
+    ran = gitfiles.run(root, "ls-tree", "-r", "--name-only", ref)
+    if ran.returncode:
+        return None
+    paths = set()
+    for line in ran.stdout.splitlines():
+        parts = line.split("/")
+        paths.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
+    return paths
+
+
+def missing(body, on_ref):
+    """The Files area paths that are not on the landing branch's ref and that no Creates line names. A word with no slash or dot is not a path."""
+    made = {p.rstrip("/") for p in creates(body)}
+    return [p for p in files_area(body) if PATH_LIKE.search(p) and p.rstrip("/") not in on_ref and p.rstrip("/") not in made]
+
+
+def fit(body, title, stories, root):
+    """(the body, the lines to print) at filing, with no model call. Open stories that share a Files area path get one Related line, which
+    replaces an earlier one. Each named path not on the landing branch and not created prints with the ref read, after a note when that copy
+    may be old, then the map row of each Files area folder and the modules beside each Creates file (#2450). Filing goes on either way."""
+    if numbers := related_to(body, stories):
+        line = "Related: " + ", ".join(f"#{n}" for n in numbers) + " (Files area overlaps)"
+        body = RELATED.sub(line, body) if RELATED.search(body) else body.rstrip("\n") + "\n" + line + "\n"
+    from lib import brief  # local import: brief imports this module
+    seen = [f"{title}: SYSTEM-MAP {r}" for r in brief.map_rows(body, root)] + [f"{title}: module {m}" for m in brief.modules(creates(body), root)]
+    branch, ref, note = landing(root)
+    on_ref = tracked(root, ref) if ref else None
+    if on_ref is None:
+        return body, [f"{title}: the Files area check did not run, because the checkout holds no copy of {branch} on origin or locally"] + seen
+    return body, [f"{title}: {note}"] * bool(note) + [f"{title}: Files area names {p}, which is not on {ref} and no Creates line names it" for p in missing(body, on_ref)] + seen
+
+
+def command_fit(argv):
+    """`olivercode board fit BODY_FILE --title TITLE --config FILE`: rewrites BODY_FILE with its Related line and prints each
+    missing path. It calls no model and returns 0 on a finding too, since the story still files."""
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if len(argv) != 5 or argv[0].startswith("--") or set(opts) != {"--title", "--config"}:
+        print("Usage: olivercode board fit BODY_FILE --title TITLE --config FILE")
+        return 1
+    root = Path(opts["--config"]).resolve().parent.parent
+    cfg = backlog_config(root)
+    slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    path = Path(argv[0])
+    try:
+        stories = open_stories(slug)
+    except RuntimeError as exc:
+        print(f"{opts['--title']}: the Related check did not run ({exc}), so the story files without it")
+        return 0
+    body, lines = fit(path.read_text(encoding="utf-8"), opts["--title"], stories, root)
+    path.write_text(body, encoding="utf-8")
+    for line in lines:
+        print(line)
+    return 0
+
+
+HOME_FOLDER = re.compile(r"/(?:Users|home)/[^/\s'\"`:]+")
+FIX_COMMAND = re.compile(r"\bfix(?: it)?(?: with)?:\s*\S|\b(?:re-?)?run\b[^`]{0,30}`[^`]+`|\brerun\b[^:]{0,30}:\s*\S", re.I)  # a line of output that says how to fix it
+FIX_COMMANDS = 10  # the last ones printed, which sit nearest the failure
+
+
+def signature(kind: str, text: str) -> str:
+    """One signature for failures that differ only in a worktree path, hex of 7 or more characters or a number."""
+    flat = re.sub(r"\d+", "N", re.sub(r"\b[0-9a-f]{7,}\b", "H", re.sub(r"\S*_worktrees(?:\.noindex)?/\S*", "W", text)))
+    return f"{kind}:{hashlib.sha1(flat.encode()).hexdigest()[:12]}"
+
+
+def engine_checkout(path: Path) -> bool:
+    """True for the checkout OliverCode runs from, with or without an origin, and for any other checkout of its repository."""
+    return Path(path).resolve() == OC_ROOT or agent_loop.is_engine_repo(path)
+
+
+def api_json(gh, path: str) -> dict:
+    """The JSON object at a REST path, or {} when the read fails."""
+    done = gh([path])
+    try:
+        return json.loads(done.stdout) if done.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+
+def failed_ci_run(slug: str, gh, branch: str = "staging", runs: int = 1) -> dict:
+    """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}. A failed read is {} too.
+    A pull request's run is skipped, since an outsider can start one under the same branch name.
+    shortcut: only the 20 newest runs are read, so 20 newer pull request runs read as not failed, page further when that is seen."""
+    listed = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page=20").get("workflow_runs") or []
+    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target")][:runs]
+    return found[0] if len(found) >= runs and all(r.get("conclusion") == "failure" for r in found) else {}
+
+
+def runner(row: dict) -> str:
+    """Who wrote a run-log row: "drain" when the row has no runner field."""
+    return row.get("runner") or "drain"
+
+
+def story_card(cfg: dict) -> dict:
+    """The card fields of a story OliverCode writes with no reader, beside its Ready status. Priority and Size are the caller's."""
+    # a field the config lacks would drop the whole card update
+    return {"workType": "Story"} if "Story" in cfg.get("fields", {}).get("workType", {}).get("options", {}) else {}
+
+
+def public_text(text: str, limit: int) -> str:
+    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and status_rows.safe leaves out email addresses and secrets."""
+    return status_rows.safe(HOME_FOLDER.sub("~", text.replace(str(Path.home()), "~")), limit)
+
+
+def covering_base(line: str, issues: list[dict]) -> list[int]:
+    """The open stories by the repo's own people that carry a failing base's LINE, or the mark of the story filed for it."""
+    from log_action import own_people  # noqa: PLC0415
+    mark = signature("base", line)
+    return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]
+
+
+def file_base_story(root: Path, line: str, output: str, gh, write,
+                    named: str) -> tuple[int | None, str]:
+    """File the P0 story that fixes a base failing on LINE, written from the validation's OUTPUT with no model call, under ROOT's errorEpic.
+    `gh` reads and `write` posts. Returns (its number, "") or (None, why none was filed)."""
+    if why := gh_budget.refusal("rest"):
+        return None, why
+    cfg, asked = backlog_config(root), {}
+    found = epic_of(root, root, gh, asked=asked)
+    if not found:
+        return None, "the backlog config names no errorEpic to file it under"
+    slug, epic, state = found
+    if state not in ("open", "closed"):
+        return None, asked[slug, root] if state == "refused" else f"the errorEpic #{epic} is {state}"
+    shown = public_text(line, 600)
+    area = f"Files area: {named}\n" if named else ""  # none: the drain's reader names one
+    # shortcut: a fix command printed with none of these words is left out, upgrade when a fix story is seen to lack one
+    commands = list(dict.fromkeys(public_text(raw, 300) for raw in output.splitlines() if FIX_COMMAND.search(raw)))[-FIX_COMMANDS:]
+    body = (f"**As the owner**, I want {root.name}'s default branch to pass its own validation, so that routine stories build again.\n\n"
+            "```gherkin\nFeature: The base passes its validation\n  Scenario: The failure is fixed\n"
+            "    Given the default branch fails the repo's validation on the failing line below\n"
+            "    When the cause is fixed\n"
+            "    Then the validation passes\n"
+            "    And every test and assertion is kept\n```\n\n"
+            "Existing coverage checked: the drain found no open story that carries the failing line. "
+            "Second opinion skipped: the drain wrote this from the validation output with no model call.\n\n"
+            "Fit: the smallest change that makes the validation pass.\n\n"
+            "Repeatable: yes, for each failing line that no open story carries.\n\n"
+            "Left out: other cleanup, because only the failure holds routine stories back.\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\nPriority: P0. Size: S. Work type: Story.\n{area}\n"
+            f"Found by the drain's base check ({signature('base', line)}).\n\n"
+            f"The failing line:\n```text\n{shown}\n```\n"
+            + ("\nFix commands the output prints:\n```text\n" + "\n".join(commands) + "\n```\n" if commands else ""))
+    said = []
+
+    def post(args):
+        done = write(args)
+        said.append(done.stderr or "")
+        return done
+
+    number = file_story(slug, root, f"Fix the failing base of {root.name}: {shown}"[:120], body, post, fields={"priority": "P0", "size": "S", **story_card(cfg)})
+    if number:
+        return number, ""
+    return None, f"GitHub did not create the issue: {public_text(''.join(said), 300) or 'it gave no reason'}"

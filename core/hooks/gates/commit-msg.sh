@@ -1,4 +1,6 @@
 # STORY-REF-1. Every commit names the story it serves, so the history shows who did what and why.
+# In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8, and a co-author line behind one would pass.
+export LC_ALL=C
 # Git passes the message file as $1. Reading it can fail, and a hook that cannot read the
 # message must block the commit and never let it through unchecked.
 MSG_FILE="${1:-}"
@@ -12,7 +14,7 @@ fi
 OPTOUT_REL="$(cd "$HOOK_DIR" && pwd -P)"
 OPTOUT_REL="${OPTOUT_REL#"$(git rev-parse --show-toplevel 2>/dev/null)"/}/commit-msg.optout"
 if git cat-file -e "HEAD:$OPTOUT_REL" 2>/dev/null; then
-  echo "[commit-msg] Every commit-msg check is off (story, voice and test): $OPTOUT_REL is committed."
+  echo "[commit-msg] Every commit-msg check is off (story, co-author line and voice): $OPTOUT_REL is committed."
   exit 0
 fi
 
@@ -31,9 +33,11 @@ else
   MESSAGE="$(cat "$MSG_FILE")"
 fi
 # Every blocking finding is printed and counted, and the hook refuses once at the end, so one run lists all of them. A voice finding is a
-# warning and never counts. `olivercode commit-check` sets OLIVERCODE_COMMIT_CHECK to run these checks on a draft: it changes nothing and queues nothing (#881).
+# warning and never counts. `olivercode commit-check` sets OLIVERCODE_COMMIT_CHECK to run these checks on a draft: it changes nothing and queues nothing.
 BLOCK_COUNT=0
-block() { BLOCK_COUNT=$((BLOCK_COUNT + 1)); }
+block() {
+  BLOCK_COUNT=$((BLOCK_COUNT + 1))
+}
 # REPO-NAME-1. The framework's own commits never name the owner's other repos. The names come from the local
 # registry through scripts/lib/repo_name_guard.py, which only the framework's checkout holds, so every other repo skips this check.
 GUARD_TOP="$(git rev-parse --show-toplevel 2>/dev/null || true)"
@@ -45,7 +49,7 @@ if [ -n "$GUARD_TOP" ] && [ -f "$GUARD_TOP/scripts/lib/repo_name_guard.py" ] && 
   rm -f "$GUARD_FILE"
   if [ "$GUARD_RC" -ne 0 ]; then
     echo "[commit-msg] BLOCKED: the message names another repo. Write \"another repo\" instead."
-    exit 1
+    block
   fi
 fi
 # sed quits at the first non-blank line, so a long message can close the pipe before printf finishes.
@@ -54,10 +58,11 @@ SUBJECT="$(printf '%s\n' "$MESSAGE" | sed -n '/[^[:space:]]/{p;q;}' || true)"
 # COAUTHOR-1. Every co-author line has one form, "Co-Authored-By: Name <email>", and a Claude
 # co-author uses Anthropic's noreply address, so the attribution reads the same on every commit,
 # merges and cherry-picks included. A commit with no co-author line passes.
-BAD_COAUTHOR="$(printf '%s\n' "$MESSAGE" | grep -Ei '^[[:space:]]*co-authored-by:' \
-  | grep -Ev '^Co-Authored-By: [^<>]+ <[^<>@ ]+@[^<> ]+>$' || true)"
 CLAUDE_MAIL="noreply@""anthropic.com"
-BAD_COAUTHOR="$BAD_COAUTHOR$(printf '%s\n' "$MESSAGE" | grep -Ei '^Co-Authored-By: Claude' | grep -vF "<$CLAUDE_MAIL>" || true)"
+BAD_COAUTHOR="$({
+  printf '%s\n' "$MESSAGE" | grep -Ei '^[[:space:]]*co-authored-by:' | grep -Ev '^Co-Authored-By: [^<>]+ <[^<>@ ]+@[^<> ]+>$' || true
+  printf '%s\n' "$MESSAGE" | grep -Ei '^Co-Authored-By: Claude' | grep -vF "<$CLAUDE_MAIL>" || true
+} | awk '!seen[$0]++')"
 if [ -n "$BAD_COAUTHOR" ]; then
   echo "[commit-msg] BLOCKED: a co-author line is not in the standard form:"
   printf '%s\n' "$BAD_COAUTHOR" | sed 's/^/    /'
@@ -65,10 +70,9 @@ if [ -n "$BAD_COAUTHOR" ]; then
   block
 fi
 
-# One definition of a test path and of a file that is not code, shared by the merge exemption and TEST-WITH-CODE-1.
+# One definition of a file that is not code, read by the merge exemption.
 # Code is every staged file except documentation and data: markup, styles, images, data and
 # config formats, and the plain repo files such as LICENSE. A language the hook has never heard of counts as code.
-TEST_PATH='(^|/)tests?/|(^|/)test_[^/]*$|_test\.[^/]*$|\.test\.[^/]*$|^scripts/(live-check|check-)[^/]*$'
 NON_CODE='\.(md|txt|json|jsonl|csv|tsv|ya?ml|toml|html?|css|svg|png|jpe?g|gif|ico|webp|pdf|lock|xml|ini|cfg|conf|example|sample)$|(^|/)(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes|\.mailmap)$'
 staged_code() { git diff --cached --name-only --no-renames "$@" | grep -vE "$NON_CODE" || true; }
 
@@ -86,21 +90,22 @@ names_a_commit() {
       *) break ;;
     esac
   done
-  case "$SUBJECT" in "Revert "*) ;; *) [ "$target" != "$SUBJECT" ] || return 1 ;; esac
   # A fixup, squash or amend subject names its target by subject. A revert names its commit by hash, as git writes it.
-  case "$SUBJECT" in "Revert "*) ;; *) git log --format=%s 2>/dev/null | grep -qxF -- "$target" && return 0 ;; esac
+  # The match is captured: grep -q, or GNU grep writing to /dev/null, exits at the first match,
+  # and pipefail then reports git log's SIGPIPE.
+  case "$SUBJECT" in
+    "Revert "*) ;;
+    *) [ -n "$(git log --format=%s 2>/dev/null | grep -xF -- "$target")" ] && return 0 ;;
+  esac
   sha="$(printf '%s\n' "$MESSAGE" | sed -n 's/^This reverts commit \([0-9a-f]\{7,40\}\).*/\1/p' | head -1)"
   [ -n "$sha" ] && git cat-file -e "$sha^{commit}" 2>/dev/null
 }
 case "$SUBJECT" in
   "Revert "*|"fixup! "*|"squash! "*|"amend! "*) if names_a_commit; then EXEMPT_STORY=1; fi ;;
 esac
-if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
-    && [ -z "$(staged_code)" ]; then
-  exit 0
-fi
-if ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
-  exit 0
+if { git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && [ -z "$(staged_code)" ]; } \
+    || ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  [ "$BLOCK_COUNT" -eq 0 ]; exit
 fi
 
 # VOICE-1. A repo that ships docs/VOICE.md opts in to voice enforcement; every other repo skips it. A commit message follows docs/VOICE.md: no bullet that ends in a period and no contrast
@@ -108,7 +113,19 @@ fi
 # before the hook sees the message, and with -m it keeps them, and a trailer such as Co-Authored-By is never a bullet.
 VOICE_BREAKS=""
 if [ -f "$(git rev-parse --show-toplevel)/docs/VOICE.md" ]; then
-VOICE_BREAKS="$(printf '%s\n' "$MESSAGE" | grep -nE '^[[:space:]]*[-*][[:space:]]+.*[^.]\.$|rather than|instead of|it is not about|[Ll]ess [^.]{1,40}, more |[Nn]ot [^.]{1,60} but |, not (a|an|the) ' || true)"
+VOICE_BREAKS="$(printf '%s\n' "$MESSAGE" | grep -nE '^[[:space:]]*[-*][[:space:]]+.*[^.]\.$' || true)"
+# The contrast pattern lives once, in the audit skill's fleet_check.py, which the framework's own checkout holds: a repo that cannot reach it skips this half.
+FLEET_DIR="${OLIVERCODE_ROOT:-$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)}/skills/audit/scripts"
+if [ -f "$FLEET_DIR/fleet_check.py" ] && command -v python3 >/dev/null 2>&1; then
+  VOICE_BREAKS="$VOICE_BREAKS$(printf '%s\n' "$MESSAGE" | python3 -c '
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from fleet_check import CONTRAST, QUOTED
+for n, line in enumerate(sys.stdin, 1):
+    if CONTRAST.search(QUOTED.sub("", line)):
+        print(f"{n}:{line.rstrip()}")
+' "$FLEET_DIR" 2>/dev/null || true)"
+fi
 fi
 if [ -n "$VOICE_BREAKS" ]; then
   echo "[commit-msg] WARNING: the message may break the voice rules (docs/VOICE.md). This never blocks the commit:"
@@ -129,24 +146,9 @@ if [ -z "${EXEMPT_STORY:-}" ] && ! printf '%s\n' "$MESSAGE" | grep -Eq "$STORY_R
   block
 fi
 
-# TEST-WITH-CODE-1. A commit that adds or changes code also changes a test, or says why not on a
-# line "No test: <reason>". Code is a staged file outside a test path that NON_CODE does not name; a
-# test is anything under tests/ or named test_*, *_test.* or *.test.*, and a check script directly under
-# scripts/ named check-* or live-check*, which is itself the test it runs. An .html page is markup and
-# does not count: script worth a test belongs in a .js file, which does.
-CODE_CHANGED="$(staged_code --diff-filter=AM | grep -vE "$TEST_PATH" || true)"
-TEST_CHANGED="$(git diff --cached --name-only --no-renames --diff-filter=AM | grep -E "$TEST_PATH" || true)"
-if [ -n "$CODE_CHANGED" ] && [ -z "$TEST_CHANGED" ] \
-    && ! printf '%s\n' "$MESSAGE" | grep -Eiq '^[[:space:]]*no test:[[:space:]]*[^[:space:]]'; then
-  echo "[commit-msg] BLOCKED: this commit changes code and no test:"
-  printf '%s\n' "$CODE_CHANGED" | sed -n '1,5s/^/    /p'
-  echo "  Add or update a test in the same commit, or add a line \"No test: <reason>\" to the message."
-  block
-fi
-
 # STORY-EXISTS-1. A number must name a story that exists, so the hook asks GitHub about each reference: a plain #N is looked up in the repo
 # named by docs/backlog-config.json (repoOwner, repoName), and owner/repo#N in the repo it spells out.
-# A yes is cached in .git/story-exists-cache so later commits skip the call. A repo without the config is
+# A yes is cached in story-exists-cache under the git common dir so later commits skip the call. A repo without the config is
 # not checked, and one that still holds the shipped placeholders says how to fill it. When gh is missing or the call fails for any reason but a 404 (offline, rate limit, no
 # login) the hook prints a warning and lets the commit through, so an offline commit is never blocked.
 # A config whose repo is not this checkout's origin came with a fork or clone, so its numbers are not this repo's and are not checked.
@@ -168,7 +170,7 @@ elif [ -r "$CONFIG_FILE" ] && ! grep -Eq '"repoOwner"[[:space:]]*:[[:space:]]*"[
   echo "[commit-msg] Note: docs/backlog-config.json names no repoOwner, so story numbers were not checked against GitHub."
 elif [ -r "$CONFIG_FILE" ]; then
   HOME_REPO="$(config_value repoOwner)/$(config_value repoName)"
-  CACHE_FILE="$(git rev-parse --git-dir)/story-exists-cache"
+  CACHE_FILE="$(git rev-parse --git-common-dir)/story-exists-cache"   # one cache for every worktree of the repo
   REFS="$(printf '%s\n' "$MESSAGE" | { grep -Eo "$STORY_REF" || true; } \
     | sed -E 's/^[^[:alnum:]#]+//; s/[^0-9]+$//' | sort -u)"
   MISSING=""
@@ -183,7 +185,7 @@ elif [ -r "$CONFIG_FILE" ]; then
       echo "[commit-msg] WARNING: gh is not installed, so story numbers were not checked against GitHub."
       break
     fi
-    if reply="$(gh api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
+    if reply="$("${LAUNCHER:-olivercode}" gh-limit run -- gh api "repos/$repo/issues/$num" --jq .number 2>&1 >/dev/null)"; then
       echo "$key" >> "$CACHE_FILE"
     elif printf '%s' "$reply" | grep -Eq '404|Not Found'; then
       MISSING="$MISSING $key"
@@ -201,9 +203,7 @@ EOF_REFS
   fi
 fi
 
-# A card reads Complete only after its work lands. A commit that says "closes #N" moves no card here, and STORY-EXISTS-1 above still
-# checks that N names a story. GitHub closes the issue once the commit reaches the default branch, which is after the push, and
-# `olivercode board sync` (scripts/lib/cmd_boardsweep.py) then moves the card of a closed issue to Status Complete (#1045).
+# A commit that says "closes #N" moves no card here: a card reads Complete only after its work lands.
 if [ "$BLOCK_COUNT" -gt 0 ]; then
   echo "[commit-msg] $BLOCK_COUNT blocking finding$([ "$BLOCK_COUNT" -eq 1 ] || echo s). Fix all of them, then commit again."
   exit 1

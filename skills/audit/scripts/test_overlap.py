@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Tests for overlap.py, the audit's overlap screen."""
+
+import contextlib
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import overlap
+from overlap import main
+
+HELPER = "def f(x):\n    return x + 1\n\n\ndef g():\n    return 2\n" + "".join(f"\n\ndef k{n}():\n    return {n}\n" for n in range(7))
+TESTS = ("import unittest\nimport helper_mod\n\n\nclass Pair(unittest.TestCase):\n"
+         "    def test_a(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
+         "    def test_b(self):\n        self.assertEqual(helper_mod.f(2), 3)\n\n"
+         "    def test_a_leaked_secret_is_refused(self):\n        self.assertEqual(helper_mod.f(3), 4)\n\n"
+         "    def test_c(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
+         "    def test_broken(self):\n        helper_mod.f(0)\n        self.fail()\n"
+         + "".join(f"\n    def test_k{n}(self):\n        self.assertEqual(helper_mod.k{n}(), {n})\n" for n in range(7)))
+
+
+def git_repo(d, files):
+    """Writes files into the folder d and stages them in a new git repo there."""
+    for name, text in files.items():
+        (Path(d) / name).write_text(text)
+    subprocess.run(["git", "init", "-q", d], check=True)
+    subprocess.run(["git", "-C", d, "add", "."], check=True)
+
+
+def screen(files, args=("overlap",), mutations=True, repo=None):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(repo or d).resolve()
+        if not repo:
+            git_repo(root, files)
+        path = str(root / "test_pair.py")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(sys.modules), mock.patch.object(sys, "path", list(sys.path)), mock.patch("overlap.advice", return_value=(1, mutations)):
+            sys.modules.pop("helper_mod", None)
+            code = main([*args, path])
+    return code, out.getvalue().replace(path, "T").splitlines(), root
+
+
+class ScreenTest(unittest.TestCase):
+    def test_a_spare_test_is_listed_with_its_kept_cover_and_a_sole_catcher_an_erroring_and_a_harm_test_are_kept(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
+        self.assertEqual(0, code)
+        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+
+    def test_a_test_that_fails_in_the_unbroken_copy_is_kept_and_catches_no_break(self):
+        needs_file = "\n    def test_reads_a_file_git_does_not_track(self):\n        import pathlib\n        pathlib.Path(__file__).with_name('data.txt').read_text()\n        self.assertEqual(helper_mod.f(1), 2)\n"
+        with tempfile.TemporaryDirectory() as d:
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS + needs_file})
+            Path(d, "data.txt").write_text("x")  # written after git add, so the scratch copy lacks it
+            _, rows, _ = screen({}, repo=d)
+        self.assertEqual(["T::Pair.test_a", "T::Pair.test_b"], [r.split("\t")[0] for r in rows[:-1]])
+
+    def test_a_run_resumed_from_saved_breaks_gives_the_same_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS})
+            first = screen({}, repo=d)[1]
+            second = screen({}, repo=d)[1]
+        self.assertEqual(first, second)
+
+    def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
+        self.assertEqual((1, ["no result: 1 of 5 tests error before any break"]), (code, rows))
+
+    def test_no_break_runs_while_the_machine_is_loaded(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, mutations=False)
+        self.assertEqual((1, ["no result: load_guard.py does not allow mutations now"]), (code, rows))
+
+    def test_the_map_lists_each_test_and_module(self):
+        code, rows, root = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--map"))
+        self.assertEqual(0, code)
+        self.assertIn(f"test\tT::Pair.test_c\t{root / 'helper_mod.py'}", rows)
+        self.assertIn(f"module\t{root / 'helper_mod.py'}\t22\t18", rows)
+
+    def test_candidate_filter_produces_the_same_spare_list(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS})
+        self.assertEqual(0, code)
+        self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+
+    def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
+        stuck_helper = "import subprocess\nimport time\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n    return x + 1\n\ndef g():\n    return 2\n"
+        stuck_tests = ("import unittest\nimport helper_mod\n\n\nclass Stuck(unittest.TestCase):\n"
+                       "    def test_hangs_with_child(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
+                       "    def test_covers_same(self):\n        self.assertEqual(helper_mod.f(2), 3)\n")
+        code, rows, _ = screen({"helper_mod.py": stuck_helper, "test_pair.py": stuck_tests}, mutations=True)
+        self.assertEqual(0, code)

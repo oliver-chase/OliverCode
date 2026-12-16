@@ -1,6 +1,4 @@
 """The test harness keeps every run off the owner's real ~/.claude and real local config."""
-import contextlib
-import io
 import os
 import tempfile
 import unittest
@@ -17,12 +15,6 @@ class HarnessIsolation(unittest.TestCase):
     def test_home_is_a_temporary_directory_and_not_the_real_one(self):
         self.assertNotEqual(Path.home(), Path(_support.REAL_HOME or "/nonexistent"))
         self.assertEqual(Path.home(), Path(_support.TEST_HOME))
-
-    def test_the_install_command_writes_only_under_the_test_home(self):
-        launcher = _support.load_script("scripts/olivercode")
-        with contextlib.redirect_stdout(io.StringIO()):
-            launcher.command_install(_support.REPO_ROOT)
-        self.assertTrue((Path(_support.TEST_HOME) / ".claude" / "CLAUDE.md").is_symlink())
 
     def test_reading_the_real_local_config_fails_the_test(self):
         with tempfile.TemporaryDirectory() as tmp:

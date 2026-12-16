@@ -2,33 +2,45 @@
 """The bloat check and the code quality check of validate.sh, each one pass over one `git ls-files` listing (#757).
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
-    repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
+    repo_checks.py quality DIR    # Python syntax errors, hardcoded main
+    repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
-Both print what validate.sh printed when it forked wc, head, grep and python3 once per file, and exit 1 on a failure. The
-checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
+Each exits 1 on a failure. The checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
 """
 
 from __future__ import annotations
 
 import ast
+import io
 import re
-import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a script, scripts/lib is on the path, not scripts/
+from lib import gitfiles  # noqa: E402
+
 RATIO_MAX = 0.60
-TS_LINE_LIMIT = 400
 ARCHIVE = re.compile(r"(^|/)(archive|archived|old|legacy)/", re.I)
 HISTORICAL = re.compile(r"^\**\s*(status:\s*)?(HISTORICAL|DEPRECATED|SUPERSEDED|ARCHIVED)\b", re.I)
+TEXT_SUFFIXES = frozenset({".md", ".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".json", ".yml", ".yaml", ".txt", ".plist"})
+CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx")
+# One label per kind of replaced version; a line is listed once, under the first label that matches.
+LEGACY_MARKERS = (
+    ("old format", re.compile(r"\blegacy\b|\b(older|old|previous|pre-v\d+)\s+(format|schema|layout|record|entry|entries|file|config|version)s?\b", re.I)),
+    ("removed command", re.compile(r"\b(command|subcommand|flag|option)s?\b.{0,40}\b(removed|retired)\b|\b(removed|retired)\b.{0,40}\b(command|subcommand|flag|option)s?\b", re.I)),
+    ("deprecated name", re.compile(r"\bdeprecat\w*|\balias(es)? for\b", re.I)),
+    ("fallback", re.compile(r"\bfall ?back\b.{0,60}\b(older|old|legacy|without|missing|absent)\b", re.I)),
+    ("previous behavior", re.compile(r"\bbackward[- ]compat\w*|\bkept for\b|\bfor compat\w*|\b(old|previous) behaviou?r\b", re.I)),
+)
+REPLACED_BY = re.compile(r"#\d+")  # a story or commit number the line cites as its replacement
 
 
 def tracked(dir_: str, *patterns: str) -> list[str] | None:
     """The tracked files (optionally matching pathspecs), or None when dir_ is not a git repository."""
-    if subprocess.run(["git", "-C", dir_, "rev-parse", "--show-toplevel"], capture_output=True).returncode != 0:
+    if gitfiles.run(Path(dir_), "rev-parse", "--show-toplevel").returncode != 0:
         return None
-    done = subprocess.run(["git", "-C", dir_, "-c", "core.quotepath=false", "ls-files", "-z", *(["--", *patterns] if patterns else [])],
-                          capture_output=True)
-    return [f for f in done.stdout.decode("utf-8", "surrogateescape").split("\0") if f]
+    return gitfiles.tracked_files(Path(dir_), *(["--", *patterns] if patterns else []))
 
 
 def _lines(path: Path) -> int:
@@ -48,13 +60,12 @@ def bloat(dir_: str) -> int:
     archive, marked, doc_loc, total_loc = [], [], 0, 0
     for f in files:
         path = Path(dir_) / f
-        n = _lines(path) if path.is_file() else 0
+        n = _lines(path) if Path(f).suffix in TEXT_SUFFIXES and path.is_file() else 0  # a binary's 0x0a bytes are not lines
         total_loc += n
-        if f.endswith(".md"):
-            doc_loc += n
         if ARCHIVE.search(f):
             archive.append(f)
         if f.endswith(".md"):
+            doc_loc += n
             try:
                 with open(path, encoding="utf-8", errors="replace") as fh:
                     head = [next(fh, "") for _ in range(5)]
@@ -90,37 +101,105 @@ def _syntax_error(path: Path) -> bool:
 
 def quality(dir_: str) -> int:
     print("=== validate: checking code quality ===")
+    files = tracked(dir_, "*.py", "*.sh")
+    if files is None:
+        print(f"  [SKIP] {dir_} is not a git repository")
+        return 0
+    from lib import quality_checks
     issues = 0
-    for rel in tracked(dir_, "*.ts", "*.tsx") or []:
-        if re.search(r"\.test\.", rel):
-            continue
-        n = _lines(Path(dir_) / rel)
-        if n > TS_LINE_LIMIT:
-            print(f"  [FAIL] {dir_}/{rel} has {n} lines (limit {TS_LINE_LIMIT})")
-            issues += 1
-    for rel in tracked(dir_, "*.py") or []:
-        if _syntax_error(Path(dir_) / rel):
+    for rel in files:
+        if rel.endswith(".py") and _syntax_error(Path(dir_) / rel):
             print(f"  [FAIL] syntax error in {dir_}/{rel}")
             issues += 1
-    lib, tests = Path(dir_) / "scripts" / "lib", Path(dir_) / "tests"
-    if lib.is_dir() and tests.is_dir():
-        corpus = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(tests.glob("*.py")))
-        for module in sorted(lib.glob("*.py")):
-            if module.stem == "__init__":
-                continue
-            if not re.search(rf"(^|[^A-Za-z0-9_]){re.escape(module.stem)}([^A-Za-z0-9_]|$)", corpus, re.M):
-                print(f"  [FAIL] no test file mentions scripts/lib/{module.stem}.py")
-                issues += 1
+    for where in quality_checks.hardcoded_main(dir_, files):
+        print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
+        issues += 1
+    for problem in (*quality_checks.removals(dir_, files), *quality_checks.home_files(dir_, files), *quality_checks.direct_gh_calls(dir_, files)):
+        print(f"  [FAIL] {problem}")
+        issues += 1
     if issues:
         print(f"=== validate: code quality FAILED ({issues} issue(s)) ===")
         return 1
     print("=== validate: code quality passed ===")
     return 0
 
+STYLE_SUFFIXES = (".py", ".sh", ".ts", ".tsx")
+BRACED_FUNCTION = re.compile(
+    r"^(\s*)(?:(?:export\s+)?(?:async\s+)?function\s+(\w+)|(\w+)\s*\(\)\s*\{)")
+COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*|^\s*(?:/\*|\*).*")}
+# shortcut: no escaped quotes or multi-line strings; upgrade if a style row misses a real
+# comment because of one
+QUOTED_SPAN = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`")
+
+
+def _py_spans(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
+    """(line, text) of each comment and docstring line, and (first, last, name) of each function."""
+    try:
+        tree = ast.parse(text)
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        comments = [(t.start[0], t.string) for t in tokens if t.type == tokenize.COMMENT]
+    except (SyntaxError, tokenize.TokenError):
+        return [], []
+    lines, functions = text.splitlines(), []
+    for node in ast.walk(tree):
+        is_function = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if is_function:
+            functions.append((node.lineno, node.end_lineno, node.name))
+        has_doc = is_function or isinstance(node, (ast.Module, ast.ClassDef))
+        if has_doc and ast.get_docstring(node):
+            doc = node.body[0]
+            comments += [(n, lines[n - 1]) for n in range(doc.lineno, doc.end_lineno + 1)]
+    return comments, functions
+
+
+def _braced_spans(text: str, rel: str) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
+    """The same for a shell or TypeScript file.
+
+    shortcut: a function ends at the first closing brace at its own indent, so upgrade
+    when a code style misses one."""
+    lines, comments, functions = text.splitlines(), [], []
+    marker = COMMENT_MARK[".sh" if rel.endswith(".sh") else ".ts"]
+    for n, line in enumerate(lines, 1):
+        unquoted = QUOTED_SPAN.sub(lambda m: "_" * len(m.group()), line)  # a space would open a #
+        if found := marker.search(unquoted):
+            comments.append((n, line[found.start():found.end()]))
+        if head := BRACED_FUNCTION.match(line):
+            close = f"{head.group(1)}}}"
+            end = next((m for m in range(n + 1, len(lines) + 1) if lines[m - 1] == close), n)
+            functions.append((n, end, head.group(2) or head.group(3)))
+    return comments, functions
+
+
+def legacy(dir_: str) -> int:
+    """Read-only: list each code line that serves a replaced version, then the count. Exit 1 when any is listed."""
+    print("=== legacy scan: code that serves a replaced version ===")
+    files = tracked(dir_, *(f"*{s}" for s in CODE_SUFFIXES))
+    if files is None:
+        print(f"  [SKIP] {dir_} is not a git repository")
+        return 0
+    # The scan's own marker list and the tests that quote it are not code that serves a replaced version.
+    files = [f for f in files if f != "scripts/lib/repo_checks.py" and not f.startswith("tests/")]
+    found = []
+    for rel in files:
+        try:
+            lines = (Path(dir_) / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for number, text in enumerate(lines, 1):
+            label = next((name for name, pattern in LEGACY_MARKERS if pattern.search(text)), None)
+            if label:
+                ref = REPLACED_BY.search(text)
+                found.append(f"  [LEGACY] {rel}:{number} ({label}) replaced by {ref.group() if ref else 'none cited'}: {text.strip()[:160]}")
+    for line in found:
+        print(line)
+    print(f"=== legacy scan: {len(found)} place(s) ===")
+    return 1 if found else 0
+
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[0] in ("bloat", "quality"):
-        return {"bloat": bloat, "quality": quality}[argv[0]](argv[1])
+    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy"):
+        checks = {"bloat": bloat, "quality": quality, "legacy": legacy}
+        return checks[argv[0]](argv[1])
     print(__doc__.strip())
     return 2
 

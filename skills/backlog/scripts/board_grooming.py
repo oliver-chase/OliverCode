@@ -9,6 +9,16 @@ def field(item, name):
     return next((v for k, v in item.items() if k.lower() == name.lower()), None)
 
 
+def parse_action(body):
+    """Return the lower-case role of an agent-action comment, or None for any other comment."""
+    if not body.lstrip().startswith("Agent action"):
+        return None
+    fields = {k.lower(): v for k, v in re.findall(r"^\s*-?\s*(Agent|Role):\s*(.*?)\s*$", body, re.M)}
+    if "agent" not in fields or "role" not in fields:
+        return None
+    return fields["role"].lower()
+
+
 WAITING_STATUSES = {"Backlog", "Ready"}
 STOPWORDS = {"the", "and", "for", "with", "that", "this", "from", "into", "every", "each", "when",
              "make", "makes", "only", "its", "their", "them", "they", "one", "all", "add", "fix", "put", "move",
@@ -20,10 +30,9 @@ def title_words(title):
     return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words if len(w) > 2 and w not in STOPWORDS}
 
 
-def overlapping_titles(items, open_statuses, min_shared=3, ratio=0.6, jaccard=0.7):
-    """Pairs of open stories whose titles share most of the shorter title's content words and at least
-    70% of all their words, so one template with two different subjects is no pair. An epic
-    shares words with its own stories by design, so epics are left out."""
+def overlapping_titles(items, open_statuses):
+    """Pairs of open stories whose titles share at least 70% of all their words, so one template with two
+    different subjects is no pair. An epic shares words with its own stories by design, so epics are left out."""
     open_items = [(i["content"]["number"], title_words(i["content"].get("title", "")))
                   for i in items if i.get("status") in open_statuses and i.get("content", {}).get("number")
                   and field(i, "work type") != "Epic"]
@@ -32,7 +41,7 @@ def overlapping_titles(items, open_statuses, min_shared=3, ratio=0.6, jaccard=0.
         for b in range(a + 1, len(open_items)):
             (na, wa), (nb, wb) = open_items[a], open_items[b]
             shared = wa & wb
-            if len(shared) >= min_shared and len(shared) / min(len(wa), len(wb)) >= ratio and len(shared) / len(wa | wb) >= jaccard:
+            if len(shared) >= 3 and len(shared) / len(wa | wb) >= 0.7:
                 problems.append(f"#{na} and #{nb} share {', '.join(sorted(shared))}: "
                                 "possible duplicate or superseded pair, close one or link them")
     return problems
@@ -45,7 +54,7 @@ def built_not_moved(items, comments_by_number):
         number = i.get("content", {}).get("number")
         if i.get("status") not in WAITING_STATUSES or number not in comments_by_number:
             continue
-        if any("- Role: builder" in (c.get("body") or "") for c in comments_by_number[number]):
+        if any(parse_action(c.get("body") or "") == "builder" for c in comments_by_number[number]):
             problems.append(f"#{number} \"{i['content'].get('title', '')[:50]}\" ({i.get('status')}): "
                             "has a builder entry, move it to QA")
     return problems

@@ -2,10 +2,10 @@
 """The done check: is a repo finished by the audit's own definition?
 
 Usage:
-    done_check.py [repo] [--epic N]... [--validate "command"]   # exit 0 only when every check passes
-Checks: the repo's validation passes (scripts/validate.sh, else npm run validate or check, which fails when neither exists); fleet_check.py reports no voice violation or board difference; sweep.py finds nothing; a sharing verdict is recorded ("Sharing:
+    done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
+Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge and untested-refusal rows are listed, never counted); a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
-finds no blocker that the verdict says matters; and, with --epic, the epic and every story citing it are
+finds no blocker that the verdict says matters (a note is none); and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled
 owner-action (an issue labeled program, which a fleet program tracks on its own epic, is skipped and listed by number), and the backlog skill's board hygiene check is clean when the repo has docs/backlog-config.json. A row the owner decided to keep is listed in docs/AUDIT-ACCEPTED.md as
 `Accepted: <kind> <where> - <reason>` and is not counted. A portability row names a count (`2-addresses`,
@@ -18,27 +18,31 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _fleet import FLEET_ROOT, validation_command
+from _fleet import BACKLOG_SKILL, LISTED, accepted
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "scripts"))  # OliverCode's lib, for the one validation rule
+from lib import agent_loop, gh_budget  # noqa: E402
 # "personal" counts only with its reason after a dash or colon.
 VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S))", re.I | re.M)
-ACCEPTED = re.compile(r"^Accepted:[ \t]*(\S+)[ \t]+(\"[^\"]*\"|\S+)[ \t]+-[ \t]*\S", re.M)  # a row without its reason does not count
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
 PERSONAL_BLOCKERS = {"secret-file", "history-secret"}
-HYGIENE = FLEET_ROOT / "backlog" / "scripts" / "check_board_hygiene.py"
+HYGIENE = BACKLOG_SKILL / "scripts" / "check_board_hygiene.py"
 OWNER_ACTION = "owner-action"  # an open issue only the owner can do, with its steps in the body
 PROGRAM = "program"  # an open issue of a fleet program tracked on its own epic, outside this repo's audit
 
 
 def sh(cmd, cwd):
-    done = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True)
+    return _result(subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True))
+
+
+def _result(done):
     return done.returncode, done.stdout + done.stderr
 
 
-def accepted(repo):
-    f = Path(repo) / "docs" / "AUDIT-ACCEPTED.md"
-    return {(k, w.strip('"')) for k, w in ACCEPTED.findall(f.read_text(encoding="utf-8"))} if f.exists() else set()
+def gh_read(args, repo):
+    """A gh read run in the repo through the one door, as (code, output)."""
+    return _result(gh_budget.run(args, cwd=repo))
 
 
 def rows(output):
@@ -70,37 +74,38 @@ def crashed(text, rc=0):
     return [f"helper exited {rc}: {last}"] if rc > 1 else []
 
 
-def checks(repo, epics=(), validate=None, run=sh):
+def checks(repo, epics=(), run=sh):
     repo = Path(repo)
     skip = accepted(repo)
     out = []
-    cmd = validate or validation_command(repo)
+    cmd = agent_loop.validation_command(repo) or ["false"]  # no validation fails the row, as the docstring says
     rc, text = run(cmd, repo)
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)
-    bad = crashed(text, rc) + [l for l in text.splitlines() if (l.startswith("voice:") and "no violations" not in l) or "difference(s)" in l
-           or l.startswith("board: not checked (")]
+    bad = crashed(text, rc) + [l for l in text.splitlines()
+           if (l.startswith("voice:") and "no violations" not in l and "skipped" not in l)
+           or "difference(s)" in l or l.startswith("board: not checked (")]
     out.append(("voice and board", not bad, "; ".join(bad)[:200]))
     rc, text = run([sys.executable, str(HERE / "sweep.py"), str(repo)], repo)
     # A sweep row names `file:line`, and an accepted row holds while the file keeps the def, so the line number is not compared.
     kept = {(k, re.sub(r":\d+$", "", w)) for k, w in skip}
-    left = [(k, w) for k, w in rows(text) if (k, re.sub(r":\d+$", "", w)) not in kept]
+    left = [(k, w) for k, w in rows(text) if k not in LISTED and (k, re.sub(r":\d+$", "", w)) not in kept]
     out.append(("sweep", not left and not crashed(text, rc), "; ".join(crashed(text, rc)) or (f"{len(left)} row(s), first {left[0][0]} {left[0][1]}" if left else "")))
     v = verdict(repo)
     out.append(("sharing verdict recorded", v is not None, "" if v else 'add "Sharing: portable" or "Sharing: personal - reason" to README.md or docs/SHARING.md'))
     rc, text = run([sys.executable, str(HERE / "portability.py"), str(repo)], repo)
-    blockers = [(k, w) for k, w in rows(text) if (k, w) not in skip and (v != "personal" or k in PERSONAL_BLOCKERS)]
+    blockers = [(k, w) for k, w in rows(text) if k != "note" and (k, w) not in skip and (v != "personal" or k in PERSONAL_BLOCKERS)]
     out.append(("portability", not blockers and not crashed(text, rc),
                 "; ".join(crashed(text, rc)) or (f"{len(blockers)} blocker(s), first {blockers[0][0]} {blockers[0][1]}" if blockers else "")))
     for epic in epics:
-        rc, text = run(["gh", "issue", "view", str(epic), "--json", "state,body"], repo)
+        rc, text = gh_read(["issue", "view", str(epic), "--json", "state,body"], repo)
         try:
             issue = json.loads(text) if rc == 0 else {}
         except ValueError:
             issue = {}
         closed = issue.get("state") == "CLOSED"
         out.append((f"epic #{epic} closed", closed, "" if closed else (issue.get("state") or text.strip())[:80]))
-        rc, text = run(["gh", "issue", "list", "--state", "open", "--search", f'"Epic: #{epic}" in:body', "--json", "number", "--jq", "length"], repo)
+        rc, text = gh_read(["issue", "list", "--state", "open", "--search", f'"Epic: #{epic}" in:body', "--json", "number", "--jq", "length"], repo)
         none_open = rc == 0 and text.strip() == "0"
         out.append((f"no open story under epic #{epic}", none_open, "" if none_open else text.strip()[:80]))
     return out + backlog(repo, run)
@@ -109,8 +114,8 @@ def checks(repo, epics=(), validate=None, run=sh):
 def backlog(repo, run):
     """The board half of done: no open issue except one labeled owner-action, which is the owner's to do and is
     named, or one labeled program, which a fleet program tracks elsewhere and is named too, and a clean board hygiene report when the repo has a backlog config and the backlog skill is beside this one."""
-    rc, text = run(["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq",
-                    '.[] | select(.pull_request | not) | [.number, ([.labels[].name] | join(","))] | @tsv'], repo)
+    rc, text = gh_read(["api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq",
+                 '.[] | select(.pull_request | not) | [.number, ([.labels[].name] | join(","))] | @tsv'], repo)
     issues = [line.split("\t") for line in text.splitlines() if line.strip()] if rc == 0 else None
     if issues is None:
         out = [("no open issue", False, text.strip()[:80] or "gh api failed")]
@@ -133,14 +138,13 @@ def backlog(repo, run):
 
 def main(argv):
     args = argv[1:]
-    if args and args[-1] in ("--epic", "--validate"):
+    if args and args[-1] == "--epic":
         print(__doc__.strip())
         return 2
     epics = [args[i + 1] for i, a in enumerate(args) if a == "--epic"]
-    validate = args[args.index("--validate") + 1] if "--validate" in args else None
-    positional = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--epic", "--validate"))]
+    positional = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--epic")]
     repo = Path(positional[0]) if positional else Path(".")
-    results = checks(repo, epics, validate)
+    results = checks(repo, epics)
     for name, ok, detail in results:
         print(f"{'ok  ' if ok else 'FAIL'} {name}{': ' + detail if detail else ''}")
     failing = [r for r in results if not r[1]]

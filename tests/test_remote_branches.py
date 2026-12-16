@@ -1,6 +1,6 @@
-"""Remote branches (#657): conform fails for an origin branch besides the default, `clean --apply` deletes the merged ones,
-and conform flags a repo that keeps merged branches on GitHub. Each test runs against a real bare origin."""
+"""Remote branches (#657): `clean --apply` deletes the merged origin branches and keeps the rest. Each test runs against a real bare origin."""
 
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -8,7 +8,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import conform, placement  # noqa: E402
+from lib import placement  # noqa: E402
 
 
 def make_pair(case):
@@ -44,77 +44,7 @@ def config(root):
     return placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
 
 
-class ConformBranches(unittest.TestCase):
-    def setUp(self):
-        self.root, self.work, self.origin = make_pair(self)
-        patch = mock.patch.object(placement, "_open_pr", return_value=False)  # no open pull request, so a merged story/* branch may go (#1045)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def test_origin_with_only_its_default_branch_passes(self):
-        self.assertEqual(conform.branches(self.work, offline=False).status, "pass")
-
-    def test_a_merged_remote_branch_fails_and_is_named_safe_to_delete(self):
-        push_branch(self.work, "story/done", merged=True)
-        row = conform.branches(self.work, offline=False)
-        self.assertEqual(row.status, "fail")
-        self.assertIn("story/done (merged into main, safe to delete)", row.detail)
-        self.assertIn("olivercode clean --apply", row.fix)
-
-    def test_a_merged_branch_clean_keeps_is_not_called_safe_to_delete(self):
-        push_branch(self.work, "feature-x", merged=True)
-        row = conform.branches(self.work, offline=False)
-        self.assertIn("feature-x (merged into main, not a story branch, so clean leaves it)", row.detail)
-        self.assertNotIn("safe to delete", row.detail)
-
-    def test_a_merged_story_branch_with_an_open_pull_request_is_not_called_safe_to_delete(self):
-        push_branch(self.work, "story/held", merged=True)
-        with mock.patch.object(placement, "_open_pr", return_value=True):
-            row = conform.branches(self.work, offline=False)
-        self.assertIn("story/held (merged into main, kept by clean", row.detail)
-        self.assertNotIn("safe to delete", row.detail)
-
-    def test_an_unmerged_remote_branch_fails_and_is_named_with_its_commits(self):
-        push_branch(self.work, "story/open", merged=False)
-        row = conform.branches(self.work, offline=False)
-        self.assertEqual(row.status, "fail")
-        self.assertIn("story/open (has commits not on main)", row.detail)
-
-    def test_offline_skips_and_a_repo_with_no_origin_skips(self):
-        push_branch(self.work, "story/open", merged=False)
-        self.assertEqual(conform.branches(self.work, offline=True).status, "skip")
-        local = scratch_repo(self.root / "local", branch="main")
-        self.assertEqual(conform.branches(local, offline=False).status, "skip")
-
-
-class DeleteOnMerge(unittest.TestCase):
-    def setUp(self):
-        self.root, self.work, _ = make_pair(self)
-        (self.work / "docs").mkdir()
-        (self.work / "docs" / "backlog-config.json").write_text('{"repoOwner": "acme", "repoName": "widgets"}')
-
-    def answer(self, returncode, stdout):
-        return mock.patch("lib.conform.subprocess.run", return_value=mock.Mock(returncode=returncode, stdout=stdout))
-
-    def test_offline_skips_without_asking_github(self):
-        with mock.patch("lib.conform.subprocess.run") as run:
-            self.assertEqual(conform.delete_on_merge(self.work, offline=True).status, "skip")
-        run.assert_not_called()
-
-    def test_a_repo_that_keeps_merged_branches_fails_with_the_gh_fix(self):
-        with self.answer(0, "false\n"):
-            row = conform.delete_on_merge(self.work, offline=False)
-        self.assertEqual(row.status, "fail")
-        self.assertIn("gh repo edit acme/widgets --delete-branch-on-merge", row.fix)
-
-    def test_a_repo_that_deletes_merged_branches_passes_and_an_unreachable_github_skips(self):
-        with self.answer(0, "true\n"):
-            self.assertEqual(conform.delete_on_merge(self.work, offline=False).status, "pass")
-        with self.answer(1, ""):
-            self.assertEqual(conform.delete_on_merge(self.work, offline=False).status, "skip")
-
-
-class CleanRemoteBranches(unittest.TestCase):
+class RemoteCase(unittest.TestCase):
     def setUp(self):
         self.root, self.work, self.origin = make_pair(self)
         self.cfg = config(self.root)
@@ -122,6 +52,8 @@ class CleanRemoteBranches(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+
+class CleanRemoteBranches(RemoteCase):
     def test_without_apply_a_merged_branch_is_listed_and_kept(self):
         push_branch(self.work, "story/done", merged=True)
         lines = placement.remote_branches(self.cfg, apply=False)
@@ -131,11 +63,18 @@ class CleanRemoteBranches(unittest.TestCase):
     def test_apply_deletes_the_merged_branch_and_keeps_unmerged_and_default(self):
         push_branch(self.work, "story/done", merged=True)
         push_branch(self.work, "story/open", merged=False)
-        lines = placement.remote_branches(self.cfg, apply=True)
+        (self.work / "f.txt").write_text("same")
+        git(self.work, "add", "f.txt")
+        git(self.work, "commit", "-q", "-m", "on main")
+        git(self.work, "checkout", "-q", "-b", "dup", "main~1")
+        git(self.work, "cherry-pick", "-x", "main")  # the same change as a different commit; refresh-engine is kept only as the engineBranch
+        git(self.work, "push", "-q", "origin", "main", *(f"dup:refs/heads/{n}" for n in ("story/dup", "refresh-dup", "feature-dup", "refresh-engine")))
+        with mock.patch("lib.local_config.setting", return_value="refresh-engine"):
+            lines = placement.remote_branches(self.cfg, apply=True)
         self.assertTrue(any(line.startswith("REMOVE") and "origin/story/done" in line for line in lines))
         remaining = origin_branches(self.origin)
         self.assertNotIn("story/done", remaining)
-        self.assertTrue({"story/open", "main"} <= remaining)
+        self.assertEqual({"story/open", "main", "feature-dup", "refresh-engine"}, remaining)
 
     def test_a_branch_a_worktree_has_checked_out_is_never_deleted(self):
         push_branch(self.work, "story/live", merged=True)
@@ -144,15 +83,8 @@ class CleanRemoteBranches(unittest.TestCase):
         self.assertIn("story/live", origin_branches(self.origin))
 
 
-class CleanRemoteBranchesQAFixes(unittest.TestCase):
-    """Cold-QA fixes: a default branch named other than main, a branch that moves on origin mid-run, and a branch already gone."""
-
-    def setUp(self):
-        self.root, self.work, self.origin = make_pair(self)
-        self.cfg = config(self.root)
-        patch = mock.patch.object(placement, "_open_pr", return_value=False)  # no open pull request, so a merged story/* branch may go (#1045)
-        patch.start()
-        self.addCleanup(patch.stop)
+class CleanRemoteBranchesQAFixes(RemoteCase):
+    """A default branch named other than main, a branch that moves on origin mid-run, and a branch already gone."""
 
     def make_trunk_default(self):
         git(self.work, "push", "-q", "origin", "main:refs/heads/trunk")
@@ -165,10 +97,6 @@ class CleanRemoteBranchesQAFixes(unittest.TestCase):
         lines = placement.remote_branches(self.cfg, apply=False)
         self.assertTrue(any("origin/story/done" in line for line in lines))
         self.assertFalse(any(line.startswith("REMOVE work: origin/trunk") for line in lines))
-
-    def test_apply_deletes_merged_branches_on_a_trunk_default_and_keeps_trunk(self):
-        self.make_trunk_default()
-        push_branch(self.work, "story/done", merged=True)
         placement.remote_branches(self.cfg, apply=True)
         remaining = origin_branches(self.origin)
         self.assertNotIn("story/done", remaining)
@@ -176,11 +104,11 @@ class CleanRemoteBranchesQAFixes(unittest.TestCase):
 
     def test_a_branch_that_moved_on_origin_after_the_merge_check_is_kept(self):
         push_branch(self.work, "story/moved", merged=True)
-        real_git = placement._git
+        real_git = placement.gitfiles.run
         raced = []
 
-        def race(repo, *args):
-            out = real_git(repo, *args)
+        def race(repo, *args, **kw):
+            out = real_git(repo, *args, **kw)
             if args[:1] == ("rev-parse",) and not raced:
                 # Origin's branch gets a new commit between the merge check and the delete.
                 raced.append(True)
@@ -191,7 +119,7 @@ class CleanRemoteBranchesQAFixes(unittest.TestCase):
                 git(self.work, "branch", "-q", "-D", "tmp")
             return out
 
-        with mock.patch.object(placement, "_git", side_effect=race):
+        with mock.patch.object(placement.gitfiles, "run", side_effect=race):
             lines = placement.remote_branches(self.cfg, apply=True)
         self.assertTrue(raced)
         self.assertTrue(any(line.startswith("FAILED") and "story/moved" in line for line in lines))
@@ -202,3 +130,53 @@ class CleanRemoteBranchesQAFixes(unittest.TestCase):
         git(self.origin, "update-ref", "-d", "refs/heads/story/gone")
         lines = placement.remote_branches(self.cfg, apply=True)
         self.assertFalse(any("story/gone" in line for line in lines))
+
+
+class TestRemoteBranches(unittest.TestCase):
+    """#1045: only a merged story/* or refresh-* branch is pruned, and never one with an open pull request."""
+
+    def setUp(self):
+        base = temp_dir(self, resolve=True)
+        self.cfg = config(base / "Repos")
+        self.repo = scratch_repo(self.cfg.root / "app", branch="main")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "x")
+        for ref in ("refs/remotes/origin/main", "refs/remotes/origin/story/7", "refs/remotes/origin/feature-x"):
+            git(self.repo, "update-ref", ref, "HEAD")
+
+    def test_only_a_merged_story_branch_is_listed(self):
+        with mock.patch.object(placement, "_open_pr", return_value=False):
+            self.assertEqual(["REMOVE app: origin/story/7 (changes already on origin/main; run with --apply)"], placement.remote_branches(self.cfg))
+
+    def ask_github(self, stdout="0\n", returncode=0, refused=""):
+        """The real _open_pr with GitHub's answer faked. Returns its verdict and the mock that stood in for gh."""
+        with mock.patch.object(placement.repo_state, "origin", return_value="acme/app"), \
+                mock.patch.object(placement.gh_budget, "reserve_call", return_value=refused), \
+                mock.patch.object(placement.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], returncode, stdout, "")) as run:
+            verdict = placement._open_pr(self.repo, "story/7")
+        return verdict, run
+
+    def test_no_open_pull_request_lets_the_story_branch_go(self):
+        verdict, run = self.ask_github("0\n")
+        self.assertFalse(verdict)
+        self.assertIn("head=acme%3Astory/7", " ".join(run.call_args[0][0]))
+
+    def test_an_open_pull_request_keeps_the_branch(self):
+        verdict, _ = self.ask_github("1\n")
+        self.assertTrue(verdict)
+
+    def test_a_refused_or_failed_check_keeps_the_branch(self):
+        verdict, run = self.ask_github(refused="Try again in 30 seconds.")
+        self.assertTrue(verdict)
+        run.assert_not_called()
+        self.assertTrue(self.ask_github("", returncode=1)[0])
+
+    def test_a_story_branch_with_an_open_pull_request_is_kept(self):
+        with mock.patch.object(placement, "_open_pr", return_value=True):
+            self.assertEqual([], placement.remote_branches(self.cfg))
+
+    def test_a_worktree_list_git_cannot_read_leaves_every_branch_and_says_so(self):
+        real = placement.gitfiles.run
+        broken = lambda repo, *args, **kw: subprocess.CompletedProcess([], 1, "", "") if args[:2] == ("worktree", "list") else real(repo, *args, **kw)
+        with mock.patch.object(placement, "_open_pr", return_value=False), mock.patch.object(placement.gitfiles, "run", broken):
+            self.assertEqual(["FAILED app: could not list its worktrees, so no remote branch was checked"], placement.remote_branches(self.cfg))

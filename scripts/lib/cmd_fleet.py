@@ -1,141 +1,34 @@
-"""Launcher commands that act on the fleet: conform, backlog-setup, sync-hooks and update."""
+"""Launcher commands that act on the repos that run OliverCode's hooks: backlog-setup and sync-hooks. The update command is in update_state.py."""
 
 from __future__ import annotations
 
-import json
-import os
+import contextlib
+import io
 import subprocess
-import sys
 from pathlib import Path
 
 from lib import backlog_setup as _backlog_setup
-from lib import conform as _conform
-from lib import repo_gates, repo_profiles
-from lib import update_state
-from lib import validate_snippet as _snippet
-from lib.cli import require_dir, take_flag
-from lib.gitfiles import commit_after, commit_changes
-from lib import cmd_owner as _owner
-from lib.local_config import OC_ROOT
+from lib import gitfiles, placement, repo_gates
 from lib import repo_state as _repo_state
+from lib.cli import require_dir, take_flag, take_value
+from lib.gitfiles import commit_after, commit_changes
+from lib.local_config import OC_ROOT
+from lib.local_config import from_update as _from_update
+from lib.local_config import load_local as _load_local
 from lib.local_config import private_repos as _private_repos
-from lib.repo_profiles import iter_fleet as _iter_fleet
-from lib.repo_profiles import NO_FLEET, load_repo_profiles, registry_file, registry_gap
-
-
-def command_conform(oc_root: Path, target: Path | None, fleet_root: Path | None, offline: bool, hooks_only: bool = False, fix: bool = False, story: str = "") -> int:
-    """`olivercode conform [DIR] [--fix --story REF]`: one repo, or the registered fleet, against docs/CONTRACT.md. `--fix` repairs what it can in one commit per repo."""
-    print("OliverCode conformance")
-    print("=" * 40)
-    if target:
-        if not target.is_dir():
-            print(f"  [FAIL] {target} is not a directory.")
-            return 1
-        profiles, _ = load_repo_profiles(oc_root)
-        if _repo_state.skipped(target.name, target):
-            return 0
-        profile = next((p for n, p, path in _iter_fleet(profiles, fleet_root or oc_root.parent, skip_archived=False) if path.resolve() == target.resolve()), {})
-        private = target.resolve() in {p.resolve() for p in _private_repos().values()}
-        repos = [(target.name, target, bool(profile.get("private")) or private, profile.get("hookVariant", ""))]
-    else:
-        repos = []
-        profiles, _ = load_repo_profiles(oc_root)
-        private = {p.resolve() for p in _private_repos().values()}
-        for name, profile, path in _iter_fleet(profiles, fleet_root or oc_root.parent):
-            if not (path / ".git").exists():
-                print(f"  [INFO] {name} is not cloned on this machine")
-                continue
-            repos.append((name, path, bool(profile.get("private")) or path.resolve() in private, profile.get("hookVariant", "")))
-        gap = registry_gap(oc_root)
-        if gap:
-            print(f"  [FAIL] {gap}")
-            return 1
-        if not repos:
-            fleet_message = NO_FLEET[0].upper() + NO_FLEET[1:]
-            if private:
-                print(f"  [FAIL] the fleet registry is empty in {registry_file(oc_root)}, so no repo was checked. {fleet_message}")
-                return 1
-            print(f"  [SKIP] no fleet registered in {registry_file(oc_root)}. {fleet_message}")
-    results, settings = _conform.check_fleet(repos, oc_root=oc_root, offline=offline, hooks_only=hooks_only)
-    failed = 0
-    for (name, _, _, _), rows in zip(repos, results):
-        failed += _conform.render(name, rows)
-    print(f"\nChecked {len(repos)} repo(s): {failed} requirement(s) failed")
-    if fix and failed:
-        failed = _fix_fleet(oc_root, repos, results, settings, offline, hooks_only, story)
-    return 1 if failed else 0
-
-
-def _local_fix(oc_root: Path, repo: Path, kinds: set[str], private: bool, variant: str) -> tuple[tuple[str, ...] | None, object]:
-    """(the paths the repo's local fixes touch, None when unknown; the function that applies them)."""
-    manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text()).get("templatedFiles", [])
-    touches: list[str] = []
-    if "hooks" in kinds:
-        touches += MANAGED_PATHS
-    if "managed-files" in kinds:
-        touches += [e["target"] for e in manifest if e.get("mode") == "strict"]
-    if "permission-policy" in kinds:
-        touches.append(".olivercode/policy.json")
-
-    def apply() -> None:
-        if "hooks" in kinds:
-            templates = repo_gates.hook_templates(oc_root)
-            if variant:
-                _install_pre_push(repo, templates)
-                _set_hooks_path(repo)
-            else:
-                _install_hook_pair(repo, templates, private_repo=private)
-            _queue_block(oc_root, repo.name, repo)
-        if "managed-files" in kinds:
-            subprocess.run([sys.executable, str(oc_root / "scripts" / "olivercode"), "bootstrap", str(repo)], capture_output=True, text=True)
-        if "permission-policy" in kinds:
-            subprocess.run([sys.executable, str(oc_root / "scripts" / "olivercode"), "policy", "init", str(repo)], capture_output=True, text=True)
-    return tuple(touches), apply
-
-
-def _fix_fleet(oc_root: Path, repos: list, results: list, settings: dict | None, offline: bool, hooks_only: bool, story: str) -> int:
-    """`conform --fix` (#778): per repo, run each local fix, commit them together, set GitHub settings the owner owns, queue the owner steps, then check again."""
-    print("\nFixing")
-    print("=" * 40)
-    for (name, path, private, variant), rows in zip(repos, results):
-        failing = [r for r in rows if r.status == "fail"]
-        local = {r.requirement for r in failing if _conform.fix_kind(r) == "local"}
-        if _repo_state.archived(path):
-            print(f"  [SKIP] {name}: archived on GitHub, nothing to fix")
-            continue
-        if local:
-            touches, apply = _local_fix(oc_root, path, local, private, variant)
-            result = commit_after(path, apply, f"Bring the repo in line with the OliverCode contract ({story})",
-                                  "Fixes: " + ", ".join(sorted(local)) + " (olivercode conform --fix).", touches)
-            print(f"  [{'SKIP' if result.startswith('not committed') else 'FIX'}] {name}: {result}")
-        slug = _conform.repo_slug(path)
-        owned = bool(((settings or {}).get(f"{slug[0]}/{slug[1]}".lower()) or {}).get("viewerCanAdminister")) if slug else False
-        for row in (r for r in failing if _conform.fix_kind(r) != "local"):
-            if _conform.fix_kind(row) == "github" and owned and not offline:
-                done = subprocess.run(["gh", "repo", "edit", f"{slug[0]}/{slug[1]}", "--delete-branch-on-merge"], capture_output=True, text=True)
-                print(f"  [{'FIX' if done.returncode == 0 else 'FAIL'}] {name}: {row.requirement} set on GitHub")
-                if done.returncode == 0:
-                    continue
-            item = _owner.add("conform", f"{name}: {row.requirement} needs the owner", command=row.fix.strip("`"), error=row.detail or row.requirement)
-            print(f"  [OWNER] {name}: {row.requirement} is owner queue item {item['id']}: {row.fix}")
-    print("\nChecking again")
-    print("=" * 40)
-    again, _ = _conform.check_fleet(repos, oc_root=oc_root, offline=offline, hooks_only=hooks_only)
-    left = sum(_conform.render(name, rows) for (name, _, _, _), rows in zip(repos, again))
-    print(f"\nAfter --fix: {left} requirement(s) still fail")
-    return left
+from lib.local_config import setting
 
 
 def command_backlog_setup(argv: list[str]) -> int:
     """`olivercode backlog-setup [DIR] [--apply [--commit --story REF]]`: see lib/backlog_setup.py and docs/SETUP.md."""
     apply, rest = take_flag(argv, "--apply")
     commit, rest = take_flag(rest, "--commit")
-    story = None
-    if "--story" in rest and rest.index("--story") + 1 < len(rest):
-        at = rest.index("--story")
-        story, rest = rest[at + 1], rest[:at] + rest[at + 2:]
-    if len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
-        print("Usage: olivercode backlog-setup [DIR] [--apply [--commit --story REF]]")
+    bare = "--story" in rest
+    story, rest = take_value(rest, "--story")
+    restore = "--restore" in rest
+    snapshot, rest = take_value(rest, "--restore")
+    if (bare and story is None) or (restore and not (apply and snapshot and not commit)) or len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
+        print("Usage: olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore SNAPSHOT_FILE]]")
         return 1
     target = Path(rest[0] if rest else ".").expanduser()
     if target.is_dir() and _repo_state.skipped(target.resolve().name, target):
@@ -143,251 +36,175 @@ def command_backlog_setup(argv: list[str]) -> int:
     if not require_dir(target):
         return 1
     if not commit:
-        return _backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)
+        return _backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT, restore=Path(snapshot) if snapshot else None)
     code: list[int] = []
     result = commit_after(target.resolve(), lambda: code.append(_backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)),
-                          f"Set up the board config and hooks with backlog-setup ({story})", "The repo's backlog config and commit-msg hook now match the board.")
+                          f"Set up the board config and hooks with backlog-setup ({gitfiles.story_ref(story)})", "The repo's backlog config and commit-msg hook now match the board.")
     print(f"  [COMMIT] {target.resolve().name}: {result}")
     return code[0] if code else 1
 
 
-def _install_pre_push(repo_path: Path, templates_dir: Path) -> None:
-    """Deploy pre-push and commit-msg. A declared pre-commit variant still gets both: what is
-    safe to push and the story reference every commit carries do not depend on which commit
-    gates a repo runs. A repo's `commit-msg.optout` file is never written or removed here."""
-    for name in ("pre-push", "commit-msg"):
-        _backlog_setup.deploy_hook(repo_path / ".githooks", templates_dir, name)
+def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: tuple[str, ...] = ()) -> None:
+    """Commit the files sync changed in one repo, by explicit path, and print one line about it.
 
-
-def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool) -> None:
-    """Idempotently deploy the hook template(s) + hooksPath config to one repo.
-
-    A public repo gets the public template as its live `pre-commit`. A private repo
-    (private_repo=True) gets the private template's content deployed AS `pre-commit`,
-    because git only auto-invokes that exact filename. No second copy is written, and a
-    leftover `pre-commit-private` from an earlier sync is deleted.
-
-    Also deploys `commit-msg` (story reference on every commit) and `pre-push` (force-push/history-rewrite block, secret scan on the push
-    range). It has no public/private variant: what is safe to push does not differ by
-    repo visibility the way commit-time PII checks do.
-
-    A repo's own pre-commit.local file is never written here. The private
-    hook runs it when it exists (GATE-LOCAL-1).
-
-    docs/GATES.md holds the per-variant gate table.
-    """
-    hooks_dir = repo_path / ".githooks"
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-
-    live_source = templates_dir / ("pre-commit-private" if private_repo else "pre-commit")
-    live_target = hooks_dir / "pre-commit"
-    live_target.write_bytes(live_source.read_bytes())
-    live_target.chmod(0o755)
-
-    (hooks_dir / "pre-commit-private").unlink(missing_ok=True)
-
-    _install_pre_push(repo_path, templates_dir)
-    _set_hooks_path(repo_path)
-
-
-def _set_hooks_path(repo_path: Path) -> None:
-    """Point git at the repo's .githooks, so every hook sync-hooks installs runs. A repo that already runs its own hooks folder keeps it."""
-    if repo_profiles.own_hooks_path(repo_path):
-        return
-    subprocess.run(["git", "-C", str(repo_path), "config", "core.hooksPath", ".githooks"], check=True)
-
-
-HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # every file a sync can write or delete
-
-
-VALIDATE_PATH = "scripts/validate.sh"  # sync also inserts the validation-queue block here
-MANAGED_PATHS = tuple(f".githooks/{n}" for n in HOOK_FILES) + (VALIDATE_PATH,)
-
-
-def _git(repo_path: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo_path), *args], capture_output=True, text=True)
-
-
-def _hook_snapshot(repo_path: Path) -> dict:
-    """Each hook file's bytes and executable bit before sync runs, and whether git already saw it changed.
-
-    A path whose git status is not empty (modified, staged, deleted or untracked) differs for a reason that
-    is not sync's, so the commit step leaves that repo alone."""
-    snap = {}
-    status = _git(repo_path, "status", "--porcelain", "--untracked-files=all", "--", *MANAGED_PATHS).stdout.splitlines()
-    changed = {line[3:].split(" -> ")[-1].strip('"') for line in status}
-    for rel in MANAGED_PATHS:
-        path = repo_path / rel
-        snap[rel] = {"data": path.read_bytes() if path.is_file() else None,
-                     "exec": path.is_file() and os.access(path, os.X_OK), "dirty": rel in changed}
-    return snap
-
-
-def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None) -> None:
-    """Commit the hook files sync changed in one repo, by explicit path, and print one line about it.
-
-    Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged."""
+    Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged. A path in KEPT is one sync
+    leaves as it is, such as an edited test runner, so uncommitted work there is the owner's and is never committed (#1645)."""
     def say(text: str) -> None:
         print(f"  [COMMIT] {name}: {text}")
 
-    state = archived or _repo_state.archived(repo_path)
+    state = _repo_state.archived(repo_path)
     if state:
         return say(f"not committed, {state} on GitHub")
-    if _git(repo_path, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
+    if gitfiles.run(repo_path, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
         return say("not committed, the repo has no commits")
     changed, already = [], []
     foreign = []  # uncommitted edits that sync overwrote, so they were not the template (#1032)
     for rel, was in before.items():
         path = repo_path / rel
-        now = (path.read_bytes() if path.is_file() else None, path.is_file() and os.access(path, os.X_OK))
-        differs = now != (was["data"], was["exec"])
-        if differs and was["dirty"]:
+        differs = repo_gates.differs(repo_path, rel, was)
+        deleted = was["dirty"] and was["data"] is None  # the owner deleted it to accept the new hook (docs/GATES.md, "Kept hooks")
+        if (differs and was["dirty"] and not deleted) or (rel in kept and was["dirty"]):
             foreign.append(rel)
         elif differs:
             changed.append(rel)
-        elif was["dirty"] and path.is_file():
-            already.append(rel)  # uncommitted but already equal to the template: sync leaves it, so commit it
+        elif was["dirty"] and (path.is_file() or (deleted and rel == ".githooks/pre-commit-private")):
+            already.append(rel)  # uncommitted but already what sync leaves there, so commit it
     if foreign:  # put the owner's edits back, so a re-run asks again instead of committing the template over them
-        for rel in foreign:
-            path, was = repo_path / rel, before[rel]
-            if was["data"] is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(was["data"])
-                path.chmod(0o755 if was["exec"] else 0o644)
+        repo_gates.put_back(repo_path, before, [rel for rel in foreign if repo_gates.differs(repo_path, rel, before[rel])])  # an untouched file is never rewritten
         return say(f"not committed, {', '.join(foreign)} already had uncommitted changes that are not the template, so they are kept as they were. "
                    "Tell me whether those edits are yours, then commit or discard them and re-run")
     changed += already
     if not changed:
         return say("nothing to commit")
-    queue_line = ("scripts/validate.sh now takes a slot in the per-user validation queue, so a script that calls it "
-                  "directly waits its turn.\n\n" if VALIDATE_PATH in changed else "")
-    message = (f"Sync the managed hook files from OliverCode ({story})\n\n"
-               "The hook files in this repo now match the current OliverCode templates.\n\n" + queue_line +
-               "No test: managed hook files copied from OliverCode\nSize: XS\n")
-    say(commit_changes(repo_path, changed, message))
+    kind = " and ".join((["hook files"] if changed != [repo_gates.RUNNER] else []) + (["test runner"] if repo_gates.RUNNER in changed else []))
+    say(commit_changes(repo_path, changed, repo_gates.message(kind, story, f"This repo now matches OliverCode's current copy of its {kind}.")))
 
 
-def _queue_block(oc_root: Path, name: str, repo_path: Path) -> None:
-    """Insert the validation-queue block into the repo's own scripts/validate.sh when it lacks it."""
-    line = _snippet.report(name, *_snippet.ensure_queue_snippet(oc_root, repo_path))
-    if line:
-        print(line)
+def _hold(name: str, root: Path, why: str) -> None:
+    """Queue the one decision for an included repo whose hooks update keeps: nothing is written in it."""
+    from lib import maintain
+    maintain._queue_decision(f"maintain sync-hooks: {name}: {why} in {root}, so update wrote nothing there")
 
 
-def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: str, commit: bool, story: str | None) -> bool:
-    """Run one repo's install, print `ok_line` and commit the change when asked; a repo whose git config fails is reported and the rest still sync."""
-    before = _hook_snapshot(repo_path) if commit else {}
-    try:
-        install()
-        print(ok_line)
-        if commit:
-            _commit_synced(name, repo_path, before, story)
-        return True
-    except (OSError, subprocess.CalledProcessError) as exc:
-        print(f"  [FAIL] {name}: {exc}")
-        failed.append(name)
-        return False
+def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None, repo: str | None = None) -> int:
+    """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
+    A repo that holds scripts/smoke_runner.py gets OliverCode's current copy when its copy is an earlier shipped version, and a copy
+    that matches no shipped version is left and named (#1645). A repo without the file is given none.
 
-def command_sync_hooks(oc_root: Path, fleet_root: Path | None = None, commit: bool = False, story: str | None = None) -> int:
-    """Converge hooks + core.hooksPath across every fleet repo and every private repo.
+    An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry. Every repo gets the PII scan
+    unless HEAD's docs/PII-GATE.json tags it private only with a reason and GitHub does not report it public (repo_gates.hook_variant).
+    When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
 
-    fleet_root defaults to OliverCode's parent (the sibling-repos layout). A fork whose
-    repos live elsewhere passes --root; without that, every repo would silently SKIP as
-    "not present on this machine" and the command would still report success.
+    A repo where the sync would drop a check or a change made by hand, or write outside the repo, is kept: nothing in it is written
+    or committed (docs/GATES.md, "Kept hooks").
 
-    With commit=True each repo's changed hook files are then committed by path under `story`
+    With commit=True each repo's changed files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
+
+    With `repo` only that path is synced, and only it is committed. A path sync does not reach is named and nothing is written (#1784).
     """
     if commit and not story:
         print("sync-hooks --commit needs --story REF, the story from your backlog that the commit cites.")
         return 1
+    if story:
+        story = gitfiles.story_ref(story)
     templates_dir = repo_gates.hook_templates(oc_root)
-    fleet_root = fleet_root or oc_root.parent
-    updated = 0
-    skipped = 0
+    from_update = _from_update()
+    updated = current = skipped = unsynced = kept = 0
     failed_repos: list[str] = []
+    adopted: list[Path] = []
 
-    profiles, _ = load_repo_profiles(oc_root)
-    for name, profile, repo_path in _iter_fleet(profiles, fleet_root):
-        if not (repo_path / ".git").exists():
-            print(f"  [SKIP] {name}: not present on this machine")
+    private = _private_repos()
+    listed_paths = {root.resolve() for root in private.values()}
+    repair = bool(setting("repairIncluded"))
+    quiet = from_update and repo is not None and repair  # update's sync of one included repo prints nothing unless it fails
+    say = (lambda *_: None) if quiet else print
+    excluded = set(_load_local().get("excludedRepos", []))  # the owner's `olivercode repos` answer: left out with no line printed (#3315)
+    targets = [(name, root, True) for name, root in private.items()]
+    targets += [(root.name, root, False) for root in _repo_state.repos_under_root(placement.config().root, oc_root)
+                if root.resolve() not in listed_paths and root.name not in excluded]
+    if repo is not None:
+        named = Path(repo).expanduser().resolve()
+        top = gitfiles.run(named, "rev-parse", "--show-toplevel").stdout.strip() if named.is_dir() else ""
+        main = _repo_state.main_checkout(named) if top and Path(top).resolve() == named else None
+        # a linked worktree of a target checkout is synced in place of that checkout
+        targets = [(n, named if r.resolve() == main else r, listed) for n, r, listed in targets
+                   if r.resolve() == named or r.resolve() == main]
+        if not targets:
+            print(f"  [SKIP] {repo}: sync-hooks reaches only privateRepos entries and checkouts under repoRoot, and this path is "
+                  "neither, so nothing was written")
+            return 1
+    for name, root, listed in targets:
+        why = repo_gates.left_alone(name, root, listed)
+        if not listed and (root / "QUALITY_BASELINE.md").is_file():
+            adopted.append(root)
+        if why:
+            say(f"  [SKIP] {name}: {why}")
+        if why or _repo_state.skipped(name, root):
             skipped += 1
             continue
-        variant = profile.get("hookVariant")
-        if variant:
-            # Declared variant: overwriting its pre-commit would destroy a considered customization.
-            # `health` reports it as a WARN. Remove the profile field
-            # to bring the repo back under the template.
-            if _sync_one(name, repo_path, failed_repos, lambda: (_install_pre_push(repo_path, templates_dir), _set_hooks_path(repo_path), _queue_block(oc_root, name, repo_path)),
-                         f"  [SKIP] {name}: declared hook variant ({variant}) — pre-commit left untouched, pre-push and commit-msg synced, hooksPath set", commit, story):
-                skipped += 1
+        is_private, reason, public = repo_gates.hook_variant(root)
+        hooks_match = not repo_gates.hooks_differ(root, templates_dir, is_private)
+        runner = repo_gates.runner_state(oc_root, root)
+        if runner == "edited":
+            say(f"  [NOT SYNCED] {name}: {repo_gates.RUNNER} in {root} matches no shipped copy, so it is left unchanged")
+        matches = hooks_match and runner != "older"
+        solo = quiet and not listed
+        read_only = from_update and not listed and not solo
+        if read_only and not matches and repair:
+            continue  # the included repos each get their own sync, and every other one is left unmentioned
+        if read_only and not matches:
+            differ = ([] if hooks_match else ["the hooks"]) + ([repo_gates.RUNNER] if runner == "older" else [])
+            print(f"  [NOT SYNCED] {name}: {' and '.join(differ)} in {root} differ{'s' if differ == [repo_gates.RUNNER] else ''}, "
+                  "and update writes into no repo outside privateRepos. Sync with: olivercode sync-hooks")
+            unsynced += 1
             continue
-        # A private repo gets the private variant, which drops the PII gate (it holds
-        # personal data by design). Declared per
-        # profile, so every private repo gets its hook from sync-hooks and none is
-        # installed by hand and left to go stale on the next template change.
-        is_private = bool(profile.get("private"))
-        variant_note = "private-variant " if is_private else ""
-        if _sync_one(name, repo_path, failed_repos, lambda: (_install_hook_pair(repo_path, templates_dir, private_repo=is_private), _queue_block(oc_root, name, repo_path)),
-                     f"  [OK] {name}: {variant_note}hooks synced, hooksPath set", commit, story):
-            updated += 1
-
-    for name, root in _private_repos().items():
-        if (root / ".git").exists():
-            if _repo_state.skipped(name, root):
-                skipped += 1
+        if solo and not matches and (dirty := gitfiles.changed_paths(root, ".githooks", repo_gates.RUNNER)):
+            _hold(name, root, f"{', '.join(dirty)} holds uncommitted edits")
+            continue
+        try:
+            losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, repo_gates.HOOK_FILES)
+                                             + repo_gates.stranded_hooks(root))
+            losses += repo_gates.hand_changes(root, repo_gates.incoming_bytes(oc_root, root, templates_dir, is_private))
+            if losses and solo:
+                _hold(name, root, "; ".join(losses))
                 continue
-            if _sync_one(name, root, failed_repos, lambda: (_install_hook_pair(root, templates_dir, private_repo=True), _queue_block(oc_root, name, root)),
-                         f"  [OK] {name}: private-variant hook synced, hooksPath set", commit, story):
-                updated += 1
-        else:
-            print(f"  [SKIP] {name}: no .git at {root}")
-            skipped += 1
+            if losses:
+                print("\n".join(f"  [KEPT] {name}: {loss}" for loss in losses))
+                print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
+                kept += 1
+                continue
+            tag = f"private only: {reason}" if is_private else "PII free"
+            line = f"  [OK] {name}: " + (f"hooks current ({tag})" if hooks_match else f"hook synced ({tag}), hooksPath set")
+            if runner == "older":
+                line += f", {repo_gates.RUNNER} updated"
+            if public:
+                line += " (tagged private only, but GitHub reports it public, so the PII scan is on)"
+            scan_on = not matches and not is_private and repo_gates.lacks_pii_scan(root)
+            before = repo_gates.hook_snapshot(root) if commit and not read_only else {}
+            retired = [] if hooks_match else repo_gates.retired_checks(root)
+            if not matches:
+                repo_gates.install_hook_pair(root, templates_dir, private_only=is_private)
+                repo_gates.update_runner(oc_root, root)
+            say(line)
+            if scan_on:
+                say(f'  [NOTE] {name}: the PII scan is now on. To keep it off, add "privateOnly" with a reason to docs/PII-GATE.json and commit it')
+            for check in retired:
+                say(f'  [OK] {name}: removed the retired check "{check}"')
+            if commit and not read_only:
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    _commit_synced(name, root, before, story, kept=(repo_gates.RUNNER,) if runner == "edited" else ())
+                if not (quiet and said.getvalue().split(": ", 1)[-1].startswith("committed ")):  # a refusal is never silent
+                    print(said.getvalue(), end="")
+            current += matches
+            updated += not matches
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"  [FAIL] {name}: {exc}")
+            failed_repos.append(name)
 
-    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
+    say(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
+          + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
 
 
-def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
-    """Pull this checkout's tracking branch, re-run install, converge fleet hooks, then run conform on the fleet.
-
-    A dirty, mid-rebase or diverged checkout is refused before anything changes (update_state.py).
-
-    Install runs on every update because a pull can add a skill or a Claude Code hook,
-    and only install links those into ~/.claude; without it a second device kept the
-    files of a new skill with no link to them. Install and sync-hooks run as new
-    processes, so they use the code the pull just brought in, never the copy this
-    process loaded before it.
-
-    On a fork `origin` is the FORK, so this does not fetch upstream framework changes.
-    Pulling those is a deliberate act with real merge consequences -- a fork carries local
-    edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
-    it is documented in docs/SETUP.md ("Staying current") and not automated here.
-
-    With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
-    """
-    root = oc_root or OC_ROOT
-    stuck = update_state.problem(root)
-    if not stuck and update_state.rewritten(root):  # origin replaced commits this checkout holds (#1032)
-        saved = update_state.realign(root)
-        if not saved:
-            print("olivercode update changed nothing: could not save the old main to a backup branch and realign.")
-            return 1
-        print(f"origin's history was rewritten. The old main is saved on branch {saved[0]}, and this checkout now matches {saved[1]}.")
-    if stuck:
-        what, fix = stuck
-        print(f"olivercode update changed nothing: {what}.")
-        print(f"Fix: {fix}")
-        return 1
-    pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
-    if pull_code != 0:
-        return pull_code
-    launcher = [sys.executable, str(root / "scripts" / "olivercode")]
-    install_code = subprocess.run([*launcher, "install"]).returncode
-    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])]).returncode
-    conform_code = subprocess.run([*launcher, "conform"]).returncode
-    if conform_code:
-        print("Conform found failures in the fleet. Each Fix line above names the repair; `olivercode conform --fix --story N` applies the ones it can.")
-    return install_code or sync_code or conform_code

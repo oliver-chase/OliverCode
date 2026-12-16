@@ -5,7 +5,14 @@ The hook is stdlib Python
 and uses a deterministic regex with no model call: it looks at only
 the closing sentence of the last assistant turn for future-intent language
 ("I'll implement X", "let me build Y") with no tool call and no question to the
-user, and asks the session to continue.
+user, and asks the session to continue. It also sends back a turn that hands the owner a step
+no tool call in the session ran and saw refused (HANDOFF_REASON), and a turn that tries to end
+while this session's audit is still open and has not reported "report: complete."
+(AUDIT_OPEN_REASON). Each of these allows a turn that ends by asking the owner a question.
+
+Speed rule: the Stop hook reads the transcript newest first, only to the owner's last message, and a change must
+keep it within 0.05 s of 0.04 s on a 21.6 MB transcript (30,000 assistant lines, 300 owner messages), measured with
+`time -p python3 scripts/hooks/early-stop-guard.py < INPUT.json`.
 
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
 because of its own bug is worse than a missed catch.
@@ -19,7 +26,11 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
+from model_guard import owner_text  # noqa: E402
+from lib import usage_sessions  # noqa: E402
+import audit  # noqa: E402
 
 PROMISE_RE = re.compile(
     r"\b(I'?ll|I will|let me|next,? I|now I'?ll)\b[^.]{0,60}"
@@ -34,21 +45,17 @@ ASKS_USER_RE = re.compile(
     re.IGNORECASE,
 )
 QUOTED_RE = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|^>.*$", re.DOTALL | re.MULTILINE)
-# A closing message that hands the owner a step ("you need to run", "please open") must say what the agent
-# tried first: a command, an error text or a tool name in the same message (#550).
+# A closing message that hands the owner a step ("you need to run", "please open", or a sentence or bullet that
+# starts "open the") needs a tool call in this session that was refused or failed, and one that ran a backticked
+# command when the message names any (#550, #622). "open the" inside a sentence only describes.
 OWNER_STEP_RE = re.compile(
     r"\b(you(?:'ll| will)? (?:need|have|must|should) to|please (?:run|open|click|install|add|set|paste|enter|log|sign|go|copy|restart|check|create)|"
-    r"(?:run|paste|copy) (?:this|the following|these)|you (?:can|could) (?:run|open|click|install|paste)|"
-    r"(?:open|click) (?:the|this|your) )",
-    re.IGNORECASE,
+    r"(?:run|paste|copy) (?:this|the following|these)|"
+    r"you (?:can|could) (?:run|open|click|install|paste))|"
+    r"(?:^[ \t]*(?:[-*]|\d+[.)])?[ \t]*|(?<=[.!?])[ \t]+)(?:open|click) (?:the|this|your) ",
+    re.IGNORECASE | re.MULTILINE,
 )
-ATTEMPT_RE = re.compile(
-    r"(`[^`\n]+`|```|\b(?:error|errno|exit(?:ed)? (?:code|status)?|denied|refused|failed|failure|traceback|timed out|blocked|"
-    r"unauthorized|forbidden|not found|permission|returned)\b|\bI (?:tried|ran|attempted|called|used)\b|\bmcp__\w+|"
-    r"\b(?:Bash|gh|git|curl|npm|pip|brew)\s+\w+)",
-    re.IGNORECASE,
-)
-# Words in a tool result that show the call was refused or failed (#622). Text the agent wrote never counts.
+# Words in a Bash result that show the call was refused or failed (#622). Text the agent wrote never counts.
 REFUSAL_RE = re.compile(
     r"\b(error|errno|denied|refused|failed|failure|traceback|timed out|blocked|unauthorized|forbidden|"
     r"not found|permission|exit(?:ed)? (?:code|status)? ?[1-9]|exit code: ?[1-9])\b",
@@ -66,39 +73,10 @@ ASK_TOOLS = ("AskUserQuestion",)
 NEXT_STEP_TOOL_SUFFIX = "__wrap_up"
 
 
-def _ask_text(block: dict) -> str | None:
-    """The question a tool call puts to the owner, "" when it asks with no readable text, None when it asks nothing."""
-    name, data = block.get("name", ""), block.get("input") or {}
-    if name in ASK_TOOLS:
-        qs = [q for q in data.get("questions") or [] if isinstance(q, dict)]
-        return " ".join(f"{q.get('question', '')} " + " ".join(str(o.get("label", "")) for o in q.get("options") or [] if isinstance(o, dict)) for q in qs)
-    if name.endswith(NEXT_STEP_TOOL_SUFFIX) and data.get("ask"):
-        return str(data["ask"])
-    return None
-
-
-def _is_owner_message(obj: dict, msg: dict) -> bool:
-    """A user entry the owner wrote, which starts a new turn; a tool result does not."""
-    if obj.get("type") != "user" and msg.get("role") != "user":
-        return False
-    content = msg.get("content")
-    if isinstance(content, str):
-        return bool(content.strip())
-    return isinstance(content, list) and any(isinstance(b, dict) and b.get("type") != "tool_result" for b in content)
-
-
-def _reversed_lines(f, block: int = 1 << 16):
-    """The file's lines, last first, read from the end in blocks."""
-    f.seek(0, os.SEEK_END)
-    pos, rest = f.tell(), b""
-    while pos > 0:
-        step = min(block, pos)
-        pos -= step
-        f.seek(pos)
-        lines = (f.read(step) + rest).split(b"\n")
-        rest = lines.pop(0)
-        yield from reversed(lines)
-    yield rest
+def _asks_by_tool(block: dict) -> bool:
+    """True when a tool call puts a question to the owner, readable or not."""
+    name = block.get("name", "")
+    return name in ASK_TOOLS or (name.endswith(NEXT_STEP_TOOL_SUFFIX) and bool((block.get("input") or {}).get("ask")))
 
 
 def _current_turn(transcript_path: Path) -> list[dict] | None:
@@ -108,33 +86,20 @@ def _current_turn(transcript_path: Path) -> list[dict] | None:
     last message. Reading it from the start cost over a second on a long session."""
     turn: list[dict] = []
     try:
-        with transcript_path.open("rb") as f:
-            for raw in _reversed_lines(f):
-                raw = raw.strip()
-                if not raw:
-                    continue
-                try:
-                    obj = json.loads(raw)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                if _is_owner_message(obj, obj.get("message", obj)):
-                    break
-                turn.append(obj)
+        for obj in usage_sessions.rows(transcript_path, newest_first=True):
+            if owner_text(obj):
+                break
+            turn.append(obj)
     except OSError:
         return None
     return turn
 
 
-def _last_assistant_turn(transcript_path: Path) -> tuple[str, bool, list[str]] | None:
-    """Return (closing text, ended with a tool call, the questions put to the owner this turn)."""
-    turn = _current_turn(transcript_path)
-    if turn is None:
-        return None
+def _last_assistant_turn(turn: list[dict]) -> tuple[str, bool, bool]:
+    """Return (closing text, ended with a tool call, whether a tool call asked the owner this turn)."""
     last_text = ""
     last_had_tool = False
-    asked: list[str] = []
+    asked = False
     for obj in reversed(turn):
         msg = obj.get("message", obj)
         if obj.get("type") != "assistant" and msg.get("role") != "assistant":
@@ -144,7 +109,7 @@ def _last_assistant_turn(transcript_path: Path) -> tuple[str, bool, list[str]] |
             continue
         texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
         tools = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
-        asked += [t for t in (_ask_text(b) for b in tools) if t is not None]
+        asked = asked or any(_asks_by_tool(b) for b in tools)
         if texts or tools:
             last_text = "\n".join(texts).strip()
             last_had_tool = bool(tools)
@@ -179,29 +144,20 @@ def _is_safe_path(path_str: str) -> bool:
     return any(resolved.is_relative_to(root.resolve()) for root in allowed_roots)
 
 
-def _transcript_blocks(transcript_path: Path):
-    """Every content block of the session's transcript, in order."""
-    with transcript_path.open("rb") as f:
-        for raw in f:
-            try:
-                msg = json.loads(raw)
-                msg = msg.get("message", msg)
-                blocks = msg.get("content")
-            except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
-                continue
-            yield from ({**x, "_role": msg.get("role")} for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
-
-
 def _refused_calls(transcript_path: Path) -> list[str] | None:
     """The command or tool name of every tool call in the session whose result was an error or refusal."""
     calls: dict[str, str] = {}
     refused: list[str] = []
     try:
-        for b in _transcript_blocks(transcript_path):
-            if b.get("type") == "tool_use":
-                calls[b.get("id", "")] = f"{b.get('name', '')} {(b.get('input') or {}).get('command', '')}"
-            elif b.get("type") == "tool_result" and (b.get("is_error") or REFUSAL_RE.search(str(b.get("content", "")))):
-                refused.append(calls.get(b.get("tool_use_id", ""), ""))
+        for row in usage_sessions.rows(transcript_path):
+            for b in usage_sessions.blocks(row):
+                if b.get("type") == "tool_use":
+                    calls[b.get("id", "")] = f"{b.get('name', '')} {(b.get('input') or {}).get('command', '')}"
+                elif b.get("type") == "tool_result":
+                    call = calls.get(b.get("tool_use_id", ""), "")
+                    # Only a Bash result's words show a refusal: text a Read returns may mention an error (#2376).
+                    if b.get("is_error") or (call.startswith("Bash ") and REFUSAL_RE.search(str(b.get("content", "")))):
+                        refused.append(call)
     except OSError:
         return None
     return refused
@@ -210,30 +166,27 @@ def _refused_calls(transcript_path: Path) -> list[str] | None:
 OWNER_LIST_FILE_RE = re.compile(r"(morning|owner|current_state|report|handoff)", re.IGNORECASE)
 
 
-def _written_owner_lists(transcript_path: Path) -> str:
+def _written_owner_lists(turn: list[dict]) -> str:
     """Text this turn wrote with Write or Edit into a morning, owner-list, report or state file (#622)."""
     found: list[str] = []
-    try:
-        for b in _transcript_blocks(transcript_path):
-            if b.get("type") == "text" and b.get("_role") == "user":
-                found.clear()
-            i = b.get("input") if b.get("type") == "tool_use" and b.get("name") in ("Write", "Edit") else None
+    for obj in reversed(turn):
+        content = obj.get("message", obj).get("content")
+        for b in content if isinstance(content, list) else ():
+            i = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Write", "Edit") else None
             if isinstance(i, dict) and OWNER_LIST_FILE_RE.search(str(i.get("file_path", ""))):
                 found.append(str(i.get("content") or i.get("new_string") or ""))
-    except OSError:
-        return ""
     return "\n".join(found)
 
 
-def _handoff_without_attempt(text: str, transcript_path: Path | None = None) -> bool:
+def _handoff_without_attempt(text: str, transcript_path: Path) -> bool:
     """True when `text` hands the owner a step and no tool call in this session ran it and was refused.
 
     Refusal words in the text do not count: a step copied from an older list carries them with no attempt behind it (#622)."""
     if not OWNER_STEP_RE.search(text):
         return False
-    refused = _refused_calls(transcript_path) if transcript_path else None
-    if refused is None:
-        return not ATTEMPT_RE.search(text) and transcript_path is None
+    refused = _refused_calls(transcript_path)
+    if refused is None:  # an unreadable transcript holds no turn
+        return False
     commands = [c.strip() for c in COMMAND_RE.findall(text)]
     return not any(c in call for c in commands for call in refused) if commands else not refused
 
@@ -246,23 +199,26 @@ def _block_reason(input_data: dict) -> str:
     transcript_path = input_data.get("transcript_path", "")
     if not _is_safe_path(transcript_path):
         return ""
-    turn = _last_assistant_turn(Path(transcript_path))
+    turn = _current_turn(Path(transcript_path))
     if turn is None:
         return ""
-    last_text, last_had_tool, asked_owner = turn
+    last_text, last_had_tool, asked_owner = _last_assistant_turn(turn)
     # Ended with a tool call (still working) or produced no text -> not an early stop.
     if last_had_tool or not last_text:
         return ""
     tail = last_text[-TAIL_CHARS:]
-    closing = _closing_sentence(tail)
-    promise = PROMISE_RE.search(closing) and not CONDITIONAL_RE.search(closing)
     if asked_owner:
         return ""
     if _asks_owner(tail):
         return ""
+    left = audit.missing(str(input_data.get("session_id") or ""))
+    if left:
+        return AUDIT_OPEN_REASON.format(steps=", ".join(left))
+    closing = _closing_sentence(tail)
+    promise = PROMISE_RE.search(closing) and not CONDITIONAL_RE.search(closing)
     if promise:
         return PROMISE_REASON
-    if _handoff_without_attempt(tail + "\n" + _written_owner_lists(Path(transcript_path)), Path(transcript_path)):
+    if _handoff_without_attempt(tail + "\n" + _written_owner_lists(turn), Path(transcript_path)):
         return HANDOFF_REASON
     return ""
 
@@ -272,6 +228,11 @@ PROMISE_REASON = (
     "actually doing it. Do that work now with tool calls. End the turn only "
     "when the task is complete or you are blocked on input only the user can "
     "provide."
+)
+AUDIT_OPEN_REASON = (
+    "This session's audit is still open. Missing step(s): {steps}. Do each in order and record it with "
+    "`findings.py LEDGER step --session SESSION --step NAME` (skills/audit/scripts/findings.py), then run "
+    "`findings.py LEDGER report --full` until it prints \"report: complete.\" End the turn only to ask the owner a question."
 )
 HANDOFF_REASON = (
     "The previous response hands the owner a step that no tool call in this session ran and saw refused. Run the "

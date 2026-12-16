@@ -1,4 +1,4 @@
-"""Scheduled tasks and launchd jobs must name real tracked paths, and health warns on three interrupted runs.
+"""Scheduled tasks and launchd jobs must name real tracked paths, and health warns on three interrupted or failed runs in a row.
 
 Every test builds its own tasks folder, LaunchAgents folder and repo under a temporary folder, so the real ones are never read.
 """
@@ -38,48 +38,8 @@ class Schedules(unittest.TestCase):
 
     def check(self, **kw):
         kw.setdefault("runs", {})
-        kw.setdefault("crons", {})
         kw.setdefault("archived", lambda p: None)
-        return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)
-
-    def test_a_page_refresh_task_is_listed_with_its_cost_and_warns_naming_the_token_free_path(self):
-        self.task("dash-refresh", "Rebuild the dashboard and republish it to its artifact each morning.")
-        self.task("other", "Count the files.")
-        self.plist("p.plist", "co.x.pageRefresh", ["/bin/sh", "-c", f"{self.repo}/run.py dashboard refresh"])
-        self.assertEqual(schedules.refreshes(self.tasks, self.agents, self.tmp, prefixes=("co.x",)),
-                         [("dash-refresh", True), ("co.x.pageRefresh", False)])
-        found = [f for f in self.check() if f.task == "dash-refresh"]
-        self.assertEqual(len(found), 1)
-        self.assertIn("starts a Claude session", found[0].text)
-        self.assertIn("starts no Claude session", found[0].text)
-
-    def test_a_launchd_job_that_starts_claude_without_a_gate_warns_and_a_gated_one_does_not(self):
-        self.plist("a.plist", "co.x.open", ["/bin/sh", "-c", f"claude -p run {self.repo}/run.py"])
-        self.plist("b.plist", "co.x.gated", ["/bin/sh", "-c", f"{self.repo}/run.py gate && claude -p run {self.repo}/run.py"])
-        found = [(f.level, f.task) for f in self.check() if "names no gate command" in f.text and f.task.startswith("co.x")]
-        self.assertEqual(found, [("FAIL", "co.x.open")])
-
-    def test_a_recurring_task_that_names_no_gate_command_fails_with_its_runs_per_day_and_the_fix(self):
-        self.task("polls", "Check the inbox and reply to anything new.")
-        self.task("gated", f"Run `{self.repo}/run.py gate`. When it prints no work, stop. Otherwise reply.")
-        self.task("paused", "Check the inbox.")
-        self.task("manual", "Check the inbox.")
-        crons = {"polls": ("0 */2 * * *", True), "gated": ("0 */2 * * *", True), "paused": ("0 * * * *", False)}
-        found = [f for f in self.check(crons=crons) if "gate" in f.text]
-        self.assertEqual([(f.level, f.task) for f in found], [("FAIL", "polls")])
-        self.assertIn("olivercode gated --job polls CHECK -- ", found[0].text)
-        self.assertIn("12 times a day", found[0].text)
-        self.assertEqual(schedules.runs_per_day("0 6 * * 3,5"), 2 / 7)
-        self.assertEqual(schedules.runs_per_day("*/15 * * * *"), 96)
-
-    def test_crons_are_read_from_the_apps_scheduled_tasks_file(self):
-        folder = self.tmp / "sessions" / "acct" / "proj"
-        folder.mkdir(parents=True)
-        (folder / "scheduled-tasks.json").write_text(json.dumps({"scheduledTasks": [
-            {"id": "a", "cronExpression": "40 4 * * *", "enabled": True},
-            {"id": "b", "cronExpression": "0 * * * *", "enabled": False},
-            {"id": "c", "enabled": True}]}))
-        self.assertEqual(schedules.task_crons(self.tmp / "sessions"), {"a": ("40 4 * * *", True), "b": ("0 * * * *", False)})
+        return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)[0]
 
     def test_missing_path_fails(self):
         self.task("nightly", f"Run {self.repo}/gone.py now.")
@@ -87,13 +47,41 @@ class Schedules(unittest.TestCase):
         self.assertEqual([(f.level, f.task) for f in found], [("FAIL", "nightly")])
         self.assertIn("gone.py", found[0].text)
 
+    def test_a_path_the_task_recreates_is_not_missing_but_one_nothing_recreates_is(self):
+        wt = self.tmp / "ops-wt"
+        self.task("refresh", f"Step 1: git -C {self.repo} worktree add {wt} -b refresh. Step 2: cd {wt} and run.")
+        self.assertFalse(self.check())
+        self.task("stale", f"Step 1: cd {wt} and run.")
+        self.assertEqual([(f.level, f.task, f.text) for f in self.check()], [("FAIL", "stale", f"{wt} does not exist")])
+
     def test_a_path_with_a_space_in_a_folder_name_is_read_whole(self):
         spaced = self.tmp / "Notes Vault" / "scripts"
         spaced.mkdir(parents=True)
         (spaced / "refresh.py").write_text("print(1)\n")
         self.task("notes", f"Run python3 {spaced}/refresh.py each morning.")
-        self.assertEqual(schedules.paths_in(f"Run python3 {spaced}/refresh.py each morning.", home=self.tmp), [f"{spaced}/refresh.py"])
         self.assertEqual([f for f in self.check() if "does not exist" in f.text], [])
+
+    def test_a_quoted_path_is_read_whole(self):
+        cases = [("Run `~/Notes (old)/a.py` now.", "Notes (old)/a.py"),
+                 ('Read "~/café menu/b.md" first.', "café menu/b.md"),
+                 ("Open `~/User's Files/c.md` next.", "User's Files/c.md"),
+                 ("Run `~/Notes Vault/scripts/refresh.py` each morning.", "Notes Vault/scripts/refresh.py"),
+                 ("Glob `~/Notes/*.py` here.", None)]
+        for text, rel in cases:
+            with self.subTest(text=text):
+                self.assertEqual(schedules.paths_in(text, self.tmp), [str(self.tmp / rel)] if rel else [])
+
+    def test_launchd_paths_are_read_whole(self):
+        names = ["01 - Skills", "User's Files", "café menu", "Notes (old)", "Q1, 2026", "A & B", "two  spaces",
+                 "Library/Mobile Documents/com~apple~CloudDocs"]
+        for i, name in enumerate(names):
+            (self.tmp / name).mkdir(parents=True)
+            (self.tmp / name / "run.txt").write_text("x\n")
+            self.plist(f"{i}.plist", "co.mine.job", ["/bin/sh", str(self.tmp / name / "run.txt")])
+        self.assertEqual(self.check(prefixes=("co.mine.",)), [])
+        gone = self.tmp / "01 - Skills" / "gone.py"
+        self.plist("gone.plist", "co.mine.gone", ["/bin/sh", str(gone)])
+        self.assertEqual([f.text for f in self.check(prefixes=("co.mine.",))], [f"{gone} does not exist"])
 
     def test_retired_name_fails(self):
         self.task("old", "Read ~/Documents/old-vault and the legacy-flow folder.")
@@ -126,8 +114,10 @@ class Schedules(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.assertEqual(len(self.check(prefixes=("co.mine.",))), 1)
 
-    def test_three_interrupted_runs_warn_and_two_do_not(self):
+    def test_three_interrupted_or_failed_runs_in_a_row_warn_but_two_or_an_ok_run_do_not(self):
         three = {"t": [schedules.Run(1, "interrupted"), schedules.Run(2, "interrupted"), schedules.Run(3, "failed")]}
+        self.assertEqual(self.check(runs=three), [])  # no folder for "t": a deleted task raises no warning
+        self.task("t", "nothing")
         self.assertEqual([(f.level, f.task) for f in self.check(runs=three)], [("WARN", "t")])
         self.assertEqual(self.check(runs={"t": three["t"][1:]}), [])
         mixed = {"t": [schedules.Run(1, "interrupted"), schedules.Run(2, "ok"), schedules.Run(3, "failed")]}
@@ -142,58 +132,11 @@ class Schedules(unittest.TestCase):
         (folder / "local_9.json").write_text(json.dumps({"createdAt": 9}))
         got = schedules.task_runs(self.tmp / "sessions")
         self.assertEqual([r.state for r in got["x"]], ["interrupted", "failed", "failed", "ok"])
+        (folder / "local_3.json").write_text(json.dumps({"scheduledTaskId": "x", "createdAt": 3, "completedTurns": 1, "cliSessionId": "cli-3"}))
+        last = schedules.task_runs(self.tmp / "sessions")["x"][-1]
+        self.assertEqual(("cli-3", schedules.Run(3, "ok")), (last.session, last))  # the session id is left out of comparison (#1696)
         self.assertIsNone(schedules.task_runs(self.tmp / "none"))
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class Gated(unittest.TestCase):
-    def setUp(self):
-        self.tmp = temp_dir(self, "olivercode-wrap-", resolve=True)
-        self.log = self.tmp / "gated-runs.jsonl"
-        patch = mock.patch("lib.gated.log_path", return_value=self.log)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def run_gated(self, check_code):
-        from lib import gated
-        calls = []
-
-        def runner(cmd, **kw):
-            calls.append(cmd)
-            return mock.Mock(returncode=check_code if kw.get("shell") else 0)
-        return gated.run_gated("job", "check.sh", ["claude", "-p", "go"], runner), calls
-
-    def test_exit_0_starts_the_command_and_exit_1_skips_it_with_a_log_line(self):
-        code, calls = self.run_gated(0)
-        self.assertEqual((code, len(calls)), (0, 2))
-        code, calls = self.run_gated(1)
-        self.assertEqual((code, calls), (0, ["check.sh"]))
-        self.assertEqual([json.loads(l)["result"] for l in self.log.read_text().splitlines()], ["ran", "skipped"])
-
-    def test_a_broken_check_does_not_start_the_command(self):
-        code, calls = self.run_gated(2)
-        self.assertEqual((code, calls), (2, ["check.sh"]))
-
-    def test_status_counts_skipped_runs_and_the_model_sessions_they_avoided(self):
-        from lib import gated
-        self.run_gated(1)
-        self.run_gated(1)
-        self.run_gated(0)
-        self.assertEqual(gated.skipped_week(self.log), {"job": (3, 2, 2)})
-        self.assertIn("2 of 3 runs skipped", gated.savings_lines(self.log)[0])
-
-    def test_health_names_the_job_its_rate_and_the_wrapper_line_and_install_refuses_it(self):
-        agents = self.tmp / "agents"
-        agents.mkdir()
-        plist = {"Label": "co.x.open", "ProgramArguments": ["/bin/sh", "-c", f"{self.tmp}/x.sh && claude -p run"], "StartInterval": 3600}
-        (agents / "a.plist").write_bytes(plistlib.dumps(plist))
-        found = schedules.check(self.tmp / "t", agents, runs={}, crons={}, prefixes=("co.x",), repo_root=self.tmp, home=self.tmp, archived=lambda p: None)
-        text = [f.text for f in found if f.task == "co.x.open" and "no gate" in f.text][0]
-        self.assertIn("24 times a day", text)
-        self.assertIn("olivercode gated --job co.x.open CHECK -- ", text)
-        self.assertIn("Not loaded: co.x.open", schedules.refusal("co.x.open", plist))
-        plist["ProgramArguments"][2] = "olivercode gated ./x.sh -- claude -p run"
-        self.assertIsNone(schedules.refusal("co.x.open", plist))

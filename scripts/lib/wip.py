@@ -6,7 +6,7 @@ tree under one repo (the repo itself and each of its worktrees) into a commit un
 real index and every branch stay as they were. A clean tree makes no ref, a tree equal to the
 session's last snapshot of it makes no new ref, and a repo holding an index.lock is skipped.
 Each save prunes refs older than 7 days. `restore` checks a snapshot's changed files out into a
-new folder and never writes into a working tree. Standard library only.
+new folder and never writes into a working tree.
 """
 
 from __future__ import annotations
@@ -19,19 +19,20 @@ import tempfile
 import time
 from pathlib import Path
 
+from lib import gitfiles, saved_state
+
 PRUNE_DAYS = 7
 NS = "refs/wip"
-_IDENT = {"GIT_AUTHOR_NAME": "OliverCode wip", "GIT_AUTHOR_EMAIL": "wip" + chr(64) + "olivercode.invalid",
-          "GIT_COMMITTER_NAME": "OliverCode wip", "GIT_COMMITTER_EMAIL": "wip" + chr(64) + "olivercode.invalid"}
+_IDENT = {"GIT_AUTHOR_NAME": "wip", "GIT_AUTHOR_EMAIL": "wip" + chr(64) + "olivercode.invalid",
+          "GIT_COMMITTER_NAME": "wip", "GIT_COMMITTER_EMAIL": "wip" + chr(64) + "olivercode.invalid"}
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def _run(repo: Path, *args: str, env: dict | None = None, timeout: float = 20, check: bool = True) -> str:
-    full = {**os.environ, **(env or {})}
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=full, timeout=timeout)
-    if check and proc.returncode:
-        raise RuntimeError(f"git {args[0]} failed: {proc.stderr.strip()[:200]}")
-    return proc.stdout
+    done = gitfiles.run(repo, *args, timeout=timeout, env={**os.environ, **(env or {})})
+    if (check and done.returncode) or done.returncode == 124:  # 124: gitfiles.run's timeout, which would read as empty output
+        raise RuntimeError(f"git {args[0]} failed: {done.stderr.strip()[:200]}")
+    return done.stdout
 
 
 def label_for(session: str | None) -> str:
@@ -41,14 +42,14 @@ def label_for(session: str | None) -> str:
 
 
 def trees(start: Path) -> list[Path]:
-    """The repo containing `start` and every worktree of it, or [] outside a repo."""
+    """The repo containing `start` and every worktree of it, the main checkout first, or [] outside a repo."""
     try:
         top = Path(_run(start, "rev-parse", "--show-toplevel").strip())
         out = _run(top, "worktree", "list", "--porcelain")
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return []
     found = [Path(line[9:]) for line in out.splitlines() if line.startswith("worktree ")]
-    return [p for p in dict.fromkeys([top, *found]) if p.is_dir()]
+    return [p for p in dict.fromkeys([*found, top]) if p.is_dir()]
 
 
 def _stamp(now: float) -> str:
@@ -58,7 +59,7 @@ def _stamp(now: float) -> str:
 def _snapshot(tree: Path, label: str, now: float, timeout: float, base: Path | None = None) -> str | None:
     """Make the ref for one tree and return its name, or None when there is nothing new to keep.
 
-    The commit subject names the tree relative to `base` (the repo itself), so no machine path reaches a ref."""
+    The commit subject names the tree relative to `base` (the main checkout), so no machine path reaches a ref."""
     lock = Path(_run(tree, "rev-parse", "--path-format=absolute", "--git-path", "index.lock", timeout=timeout).strip())
     if lock.exists():
         return None
@@ -106,6 +107,20 @@ def prune(repo: Path, now: float | None = None, timeout: float = 20) -> list[str
     return gone
 
 
+def _longest_unsaved(all_trees: list[Path]) -> list[Path]:
+    """The trees with the one snapshotted longest ago (or never) first, so a budget that cuts a save short reaches every tree in turn."""
+    if not all_trees:
+        return []
+    last: dict[str, int] = {}
+    try:
+        for line in _run(all_trees[0], "for-each-ref", NS, "--format=%(committerdate:unix) %(subject)").splitlines():
+            stamp, _, subject = line.partition(" ")
+            last[subject] = max(last.get(subject, 0), int(stamp))
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError):
+        return all_trees
+    return sorted(all_trees, key=lambda t: last.get(f"wip {os.path.relpath(t, all_trees[0])}", 0))
+
+
 def save(start: Path, session: str | None = None, now: float | None = None, budget: float | None = None,
          say: bool = True) -> list[str]:
     """Snapshot every dirty tree of the repo containing `start`. Returns the refs made.
@@ -117,7 +132,7 @@ def save(start: Path, session: str | None = None, now: float | None = None, budg
     label = label_for(session)
     made: list[str] = []
     all_trees = trees(start)
-    for tree in all_trees:
+    for tree in _longest_unsaved(all_trees):
         left = None if budget is None else budget - (time.monotonic() - start_time)
         if left is not None and left <= 0:
             print(f"wip save: out of time, skipped {tree}", file=sys.stderr)
@@ -174,8 +189,7 @@ def restore(start: Path, ref: str, target: Path | None = None) -> Path:
     if not sha:
         raise ValueError(f"no snapshot named {ref}; `olivercode wip list` shows them")
     if target is None:
-        base = Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / "wip-restore"
-        target = base / f"{repo.name}-{ref.rstrip('/').rsplit('/', 1)[-1]}"
+        target = saved_state.path(f"wip-restore/{repo.name}-{ref.rstrip('/').rsplit('/', 1)[-1]}")
     target = Path(target).expanduser().resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ValueError(f"{target} already holds files; pick a new folder with --to")

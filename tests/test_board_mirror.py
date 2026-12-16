@@ -15,17 +15,17 @@ import board_mirror  # noqa: E402
 
 
 class TestImportsAsALibModule(unittest.TestCase):
-    def test_board_mirror_imports_as_lib_board_mirror(self):
-        # Every other lib module is imported as lib.<name>, so the flat sibling import of gh_budget fails here alone.
-        result = subprocess.run([sys.executable, "-c", "import lib.board_mirror"], cwd=REPO_ROOT / "scripts",
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_board_mirror_imports_bare_from_scripts_lib(self):
-        # batch_project.py and check_board_hygiene.py import it bare, with only scripts/lib on the path.
-        result = subprocess.run([sys.executable, "-c", "import board_mirror"], cwd=REPO_ROOT / "scripts" / "lib",
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_board_mirror_imports_as_lib_and_bare(self):
+        # As lib.board_mirror: every other lib module is imported that way, so the flat sibling import of gh_budget fails here alone.
+        # Bare, from scripts/lib: batch_project.py and check_board_hygiene.py import it that way.
+        rows = [
+            ("as lib.board_mirror", REPO_ROOT / "scripts", "import lib.board_mirror"),
+            ("bare from scripts/lib", REPO_ROOT / "scripts" / "lib", "import board_mirror"),
+        ]
+        for name, cwd, statement in rows:
+            with self.subTest(name):
+                result = subprocess.run([sys.executable, "-c", statement], cwd=cwd, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class TestBoardMirror(unittest.TestCase):
@@ -35,30 +35,45 @@ class TestBoardMirror(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_a_copy_from_before_the_version_still_reads(self):
+        path = board_mirror._path("o", 1)
+        path.write_text('[{"id": 7}]')
+        self.assertEqual([{"id": 7}], board_mirror.read("o", 1, mock.Mock()))
+
     def test_a_fresh_copy_is_read_without_fetching(self):
         fetch = mock.Mock(return_value=[{"id": 1}])
         board_mirror.read("o", 1, fetch)
         self.assertEqual([{"id": 1}], board_mirror.read("o", 1, fetch))
         self.assertEqual(1, fetch.call_count)
 
-    def test_a_stale_copy_is_fetched_again(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch)
-        board_mirror.read("o", 1, fetch, clock=lambda: 10 ** 11)
-        self.assertEqual(2, fetch.call_count)
+    def test_the_second_read_fetches_again_when_stale_uncached_or_invalidated(self):
+        rows = [("stale", {}, False, True), ("no cache", {"use_cache": False}, False, False), ("invalidated", {}, True, False)]
+        for name, options, invalidate, age in rows:
+            with self.subTest(name):
+                fetch = mock.Mock(return_value=[])
+                board_mirror.invalidate()
+                board_mirror.read("o", 1, fetch, **options)
+                if invalidate:
+                    board_mirror.invalidate()
+                if age:
+                    os.utime(board_mirror._path("o", 1), (1, 1))
+                board_mirror.read("o", 1, fetch, **options)
+                self.assertEqual(2, fetch.call_count)
 
-    def test_no_cache_always_fetches(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch, use_cache=False)
-        board_mirror.read("o", 1, fetch, use_cache=False)
-        self.assertEqual(2, fetch.call_count)
+    def test_an_invalidate_during_a_fetch_wins(self):
+        started = threading.Event()
 
-    def test_a_write_makes_the_next_read_fetch(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch)
+        def slow_fetch():
+            started.set()
+            threading.Event().wait(0.2)
+            return [{"id": 1}]
+
+        reader = threading.Thread(target=lambda: board_mirror.read("o", 1, slow_fetch))
+        reader.start()
+        started.wait()
         board_mirror.invalidate()
-        board_mirror.read("o", 1, fetch)
-        self.assertEqual(2, fetch.call_count)
+        reader.join()
+        self.assertFalse(board_mirror._path("o", 1).exists())
 
     def test_agents_reading_together_cause_one_fetch(self):
         calls = []
@@ -85,10 +100,9 @@ class TestBoardMirror(unittest.TestCase):
 
         def reader():
             for _ in range(60):
-                try:
-                    board_mirror.read("o", 1, lambda: board)
-                except ValueError as exc:
-                    errors.append(exc)
+                got = board_mirror.read("o", 1, lambda: board)
+                if got != board:  # a truncated copy reads as [] with no exception, so compare the result
+                    errors.append(len(got))
 
         threads = [threading.Thread(target=reader) for _ in range(3)]
         for t in threads:

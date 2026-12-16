@@ -22,12 +22,6 @@ credentials.json
 *.key
 *.pem
 
-# Staging (active work - never commit to main). Root-anchored on purpose:
-# a bare `plans/` also matched docs/plans/, contradicting docs/RULES.md
-# which says committed plans live at <repo>/docs/plans/YYYY-MM-DD-<slug>.md.
-/staging/
-/plans/
-
 # Local databases
 *.sqlite
 *.sqlite-shm
@@ -45,16 +39,12 @@ logs/
 .secrets/*
 !.secrets/README.md
 
-# Runtime control plane (local-only agent orchestration state)
-runtime/control-plane/**
-
-# Generated runtime manifests (inventory reports, generated status, observability artifacts)
-runtime/manifests/
-
 # Local Claude OS: personal memory/state stay local. The framework
 # does not depend on any of it (one-directional, per docs/RULES.md).
-.claude-optimization/memory/
-.claude-optimization/state/
+.claude-optimization/memory
+.claude-optimization/state
+# The state folder install links from the main checkout (#1575). No trailing slash, so a symlink matches too.
+/state
 
 # This machine's paths (scripts/lib/local_config.py). The example is tracked.
 olivercode.local.json
@@ -76,6 +66,3 @@ scratch/
 # Local-only audit reports that name fleet repos (story 646)
 .claude-optimization/audits/
 .claude-optimization/scratch/
-
-# Generated audit reports stay out of the tracked tree
-docs/audits/

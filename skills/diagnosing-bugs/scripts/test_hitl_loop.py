@@ -22,14 +22,12 @@ def run(steps_text, answers, env_extra=None):
 
 
 class HitlLoop(unittest.TestCase):
-    def test_no_arguments_is_a_usage_error(self):
-        proc = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("Usage", proc.stderr)
-
-    def test_missing_steps_file_is_a_usage_error(self):
-        proc = subprocess.run(["bash", str(SCRIPT), "/nonexistent/steps.txt"], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 2)
+    def test_no_arguments_or_a_missing_steps_file_is_a_usage_error(self):
+        for args in ([], ["/nonexistent/steps.txt"]):
+            with self.subTest(args=args):
+                proc = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("Usage", proc.stderr)
 
     def test_red_when_the_symptom_shows(self):
         code, out, _ = run("open the form\nsubmit it\n", "\n\ny\n")
@@ -38,14 +36,10 @@ class HitlLoop(unittest.TestCase):
         self.assertIn("Step 2: submit it", out)
         self.assertIn("red: symptom reproduced", out)
 
-    def test_green_when_the_symptom_is_absent(self):
-        code, out, _ = run("open the form\n", "\nn\n")
-        self.assertEqual(code, 0)
-        self.assertIn("green: symptom absent", out)
-
-    def test_blank_lines_and_comments_are_not_steps(self):
+    def test_blank_lines_and_comments_are_not_steps_and_green_when_the_symptom_is_absent(self):
         code, out, _ = run("# setup\n\nopen the form\n", "\nn\n")
         self.assertEqual(code, 0)
+        self.assertIn("green: symptom absent", out)
         self.assertIn("Step 1: open the form", out)
         self.assertNotIn("Step 2", out)
 

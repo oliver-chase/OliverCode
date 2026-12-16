@@ -1,51 +1,86 @@
-"""#992: one run per repo, whichever thread starts it. The lock, the joined queue, the takeover, the session line and the status line."""
+"""#992: one run per repo, whichever thread starts it. The lock, the joined queue, the takeover, the session line."""
 
-import json
 import os
 import sys
-import unittest
+import threading
+import time
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, quiet, temp_dir
+from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, run_lock  # noqa: E402
+from lib import cmd_drain, run_lock  # noqa: E402
+from _drain_case import FakeIo, issue  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
 
 
-class FakeIo:
-    def __init__(self, slug="o/r"):
-        self.slug, self.released, self.drained = slug, [], 0
-
-    def release(self, n): self.released.append(n)
-
-
-class LockCase(unittest.TestCase):
+class LockCase(HomeCase):
     def setUp(self):
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch when the test ends
-        self.addCleanup(patcher.stop)
+        super().setUp()
         self.alive = {111: True, 222: True}
+        self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #3247: the drain reads this computer's memory, as in DrainStubs
+        self.enterContext(mock.patch("lib.health_machine.memory_report", return_value=([], [])))  # #3247: no restart warning holds the drain
 
     def acquire(self, who, pid, now=NOW, want=None):
-        return run_lock.acquire("o/r", who, now, page="/h/status.md", want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
+        return run_lock.acquire("o/r", who, now, want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
 
 
 class TestRunLock(LockCase):
+    def test_a_long_build_beats_the_held_lock_each_interval(self):  # #2048
+        self.acquire("drain r", 111)
+        beaten, calls = threading.Event(), []
+
+        def also():  # a claim refresh that fails once never ends the beats of a run waiting to validate
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError("unreadable")
+            beaten.set()
+
+        with run_lock.Heartbeat("o/r", 111, every=0.01, clock=lambda: NOW + 60, also=also):
+            self.assertTrue(beaten.wait(5))
+        self.assertEqual(NOW + 60, run_lock.active("o/r", NOW + 61, lambda p: True)["beat"])
+
+    def test_a_run_whose_code_moved_hands_over_and_its_builders_count_until_it_exits(self):
+        self.acquire("drain r", 111)
+        run_lock.beat("o/r", 111, NOW + 5, [42, 43])
+        run_lock.hand_off("o/r", 111, [41, 42, 43])  # 41 is built and waits to validate
+        # the new run takes the lock at once
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 10))
+        alive = lambda p: self.alive.get(p, False)  # noqa: E731
+        self.assertEqual([42, 43], run_lock.finisher("o/r", alive)["building"])
+        run_lock.beat("o/r", 111, NOW + 20, [43])  # the old run's builders count as they finish
+        self.assertEqual([43], run_lock.finisher("o/r", alive)["building"])
+        self.assertEqual(222, run_lock.active("o/r", NOW + 21, alive)["pid"])
+        self.alive[111] = False  # a finisher that died counts nothing
+        self.assertEqual({}, run_lock.finisher("o/r", alive))
+        self.alive[111] = True
+        run_lock.release("o/r", 222)  # the new run ends first, and a third one starts
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 30))
+        io = FakeIo([issue(41), issue(44)])
+        with mock.patch.object(run_lock, "pid_alive", alive):
+            quiet(cmd_drain.drain, io, cmd_drain.new_state(), say=lambda text: None)
+        self.assertEqual([44], io.started)
+        run_lock.release("o/r", 111)  # the old run ends and its record goes
+        self.assertEqual({}, run_lock.finisher("o/r", alive))
+        self.assertEqual(222, run_lock.active("o/r", NOW + 31, alive)["pid"])
+        run_lock.release("o/r", 222)
+        self.assertFalse(run_lock.path("o/r").exists())  # nothing left but the version, so no record and no false takeover
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 40))
+
     def test_a_second_run_starts_no_builder_and_its_stories_join_the_queue(self):
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 111))
         run_lock.beat("o/r", 111, NOW + 5, [42])
         held, taken, _ = self.acquire("dispatch 77", 222, NOW + 10, want=[77])
         self.assertEqual((111, [77], {}), (held["pid"], held["queue"], taken))
         text = run_lock.describe(held, NOW + 10)
-        for part in ("drain r", "process 111", "building #42", "/h/status.md"):
+        for part in ("drain r", "process 111", "building #42"):
             self.assertIn(part, text)
-        self.assertEqual([77], run_lock.take_queue("o/r", 111))
-        self.assertEqual([], run_lock.take_queue("o/r", 111))
+        self.assertEqual([77], run_lock.release("o/r", 111))
+        self.assertEqual([], run_lock.release("o/r", 111))
+        self.assertEqual({}, run_lock.active("o/r", NOW + 10, lambda p: True))
 
     def test_a_dead_process_or_a_silent_run_does_not_block(self):
         self.acquire("drain r", 111)
@@ -57,6 +92,14 @@ class TestRunLock(LockCase):
         self.assertEqual(({}, 222), (held, taken["pid"]))
         self.assertIn("has not reported for 31 minutes", why)
 
+    def test_a_record_with_no_pid_reads_as_dead_and_a_live_pid_refuses(self):  # #2053, real pid_alive
+        run_lock._write(run_lock.path("o/r"), {"who": "corrupt", "beat": NOW})
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, pid=222)
+        self.assertEqual(({}, "corrupt"), (held, taken["who"]))
+        run_lock._write(run_lock.path("o/r"), {"pid": os.getpid(), "who": "live", "beat": NOW})
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, pid=222)
+        self.assertEqual((os.getpid(), {}), (held["pid"], taken))
+
     def test_a_beat_keeps_the_lock_live_and_a_displaced_holder_cannot_rewrite_it(self):
         self.acquire("drain r", 111)
         run_lock.beat("o/r", 111, NOW + 25 * 60)
@@ -65,13 +108,6 @@ class TestRunLock(LockCase):
         self.acquire("drain r", 222, NOW + 41 * 60)
         run_lock.beat("o/r", 111, NOW + 42 * 60, [9])
         self.assertEqual(222, run_lock.active("o/r", NOW + 42 * 60, lambda p: True)["pid"])
-
-    def test_release_keeps_the_lock_while_a_queued_story_remains(self):
-        self.acquire("drain r", 111)
-        self.acquire("dispatch 5", 222, NOW + 1, want=[5])
-        self.assertEqual([5], run_lock.release("o/r", 111))
-        self.assertEqual([], run_lock.release("o/r", 111))
-        self.assertEqual({}, run_lock.active("o/r", NOW + 2, lambda p: True))
 
     def test_different_repos_hold_separate_locks(self):
         self.acquire("drain r", 111)
@@ -94,32 +130,31 @@ class TestBuildingElsewhere(LockCase):
 
 
 class TestTakeRun(LockCase):
-    def take(self, io, who, want=None, pid=None):
-        with mock.patch.object(run_lock.os, "getpid", return_value=pid), mock.patch.object(cmd_drain, "status_page", return_value="/h/status.md"), \
+    def take(self, io, who, pid=None):
+        with mock.patch.object(run_lock.os, "getpid", return_value=pid), \
                 mock.patch.object(run_lock, "pid_alive", lambda p: self.alive.get(p, False)), mock.patch.object(cmd_drain.time, "time", return_value=NOW):
-            return quiet(cmd_drain.take_run, io, "o/r", who, want)
+            return quiet(cmd_drain.take_run, io, "o/r", who)
 
-    def test_the_second_start_names_the_holder_and_the_page(self):
-        self.assertEqual(True, self.take(FakeIo(), "drain r", pid=111)[0])
-        started, out = self.take(FakeIo(), "dispatch 77", [77], pid=222)
+    def test_the_second_start_names_the_holder(self):
+        self.assertEqual(True, self.take(FakeIo([]), "drain r", pid=111)[0])
+        started, out = self.take(FakeIo([]), "dispatch 77", pid=222)
         self.assertEqual(False, started)
-        for part in ("No second run starts", "drain r", "process 111", "/h/status.md", "Story #77 joins its queue"):
+        for part in ("No second run starts", "drain r", "process 111", "every open story joins its queue"):
             self.assertIn(part, out)
 
     def test_a_takeover_says_so_and_releases_the_dead_runs_claims(self):
-        self.take(FakeIo(), "drain r", pid=111)
+        self.take(FakeIo([]), "drain r", pid=111)
         run_lock.beat("o/r", 111, NOW, [42])
         self.alive[111] = False
-        io = FakeIo()
+        io = FakeIo([])
         started, out = self.take(io, "drain r", pid=222)
         self.assertEqual((True, [42]), (started, io.released))
         self.assertIn("Took over the run lock", out)
         self.assertIn("resumes from the board", out)
 
     def test_a_drain_that_finds_a_live_run_builds_nothing(self):
-        built = []
-        factory = lambda repo, slug, parallel=None: built.append(slug) or FakeIo(slug)
-        run_lock.acquire("o/r", "drain r", __import__("time").time(), pid=os.getpid())
+        factory = lambda repo, slug, parallel=None: FakeIo([])
+        run_lock.acquire("o/r", "drain r", time.time(), pid=os.getpid())
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x")), mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), \
                 mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a second run started")), mock.patch.object(run_lock.os, "getpid", return_value=os.getpid() + 1):
             code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], factory)
@@ -132,7 +167,7 @@ class TestNotices(LockCase):
     def test_a_session_in_a_repo_with_an_active_run_is_told_the_story_in_flight(self):
         repo = temp_dir(self)
         self.acquire("drain r", 111)
-        run_lock.beat("o/r", 111, __import__("time").time(), [42])
+        run_lock.beat("o/r", 111, time.time(), [42])
         with mock.patch.object(session.repo_gates, "repo_root", return_value=repo), mock.patch("lib.repo_state.origin", return_value="o/r"), \
                 mock.patch.object(run_lock, "pid_alive", return_value=True):
             lines = session.run_notes(repo)
@@ -147,14 +182,3 @@ class TestNotices(LockCase):
         self.acquire("drain r", 111)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual([], session.run_notes(repo))
-
-    def test_status_names_the_run(self):
-        run_lock.acquire("o/r", "drain r", 0.0, pid=os.getpid())
-        lines = []
-        with mock.patch.object(run_lock, "dead_reason", return_value=""):
-            cmd_status.run("o/r", count=lambda s, st: 1, fetch=lambda s, since: [], out=lines.append, live=lambda *a: [])
-        self.assertTrue(any(l.startswith("Run: drain r") for l in lines))
-
-
-if __name__ == "__main__":
-    unittest.main()

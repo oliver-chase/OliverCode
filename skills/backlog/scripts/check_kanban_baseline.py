@@ -1,39 +1,36 @@
-#!/usr/bin/env python3
 """Compares a GitHub Project's field list with the kanban baseline in shared/kanban-baseline.json.
-Never edits a board. Each difference prints with its fix. `backlog/SKILL.md` states the baseline.
+Never edits a board. Each difference prints with its fix.
 It runs as `check_board_hygiene.py --verify-baseline`.
 """
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 BASELINE_PATH = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
+sys.path.insert(0, str(BASELINE_PATH.parents[1] / "scripts" / "lib"))
+import gh_budget  # noqa: E402
+
 SINGLE_SELECT = "ProjectV2SingleSelectField"
 NOT_VISIBLE = ("A board's built-in workflows, such as one that moves an item when a pull request merges, "
-               "do not appear in the field list. Open the Project's Workflows page and turn those off by hand.")
+               "do not appear in the field list, so this check cannot see them. If one sets Status from a pull request, "
+               "turn it off on the Project's Workflows page.")
 
 
-def load_baseline(path=BASELINE_PATH):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def load_baseline():
+    return json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
 
 
 def read_fields_from_gh(config):
-    result = subprocess.run(
-        ["gh", "project", "field-list", str(config["projectNumber"]),
-         "--owner", config["projectOwner"], "--format", "json", "--limit", "100"],
-        capture_output=True, text=True)
+    if refusal := gh_budget.points_refusal():
+        sys.exit(f"The baseline read did not run. {refusal}")
+    result = gh_budget.run(
+        ["project", "field-list", str(config["projectNumber"]),
+         "--owner", config["projectOwner"], "--format", "json", "--limit", "100"])
     if result.returncode != 0:
         sys.exit(f"gh project field-list failed: {result.stderr.strip()}")
     return json.loads(result.stdout)
-
-
-def area_options(config):
-    """Area option names the repo's config lists, or None when the config names none."""
-    options = ((config or {}).get("fields", {}).get("area") or {}).get("options")
-    return list(options) if options else None
 
 
 def _by_name(fields):
@@ -58,7 +55,7 @@ def _compare_options(label, live, wanted, fix_field):
     return problems
 
 
-def check_baseline(fields, baseline, config=None):
+def check_baseline(fields, baseline):
     """Differences between a field list and the baseline, each with its fix."""
     problems = []
     live = _by_name(fields)
@@ -82,21 +79,13 @@ def check_baseline(fields, baseline, config=None):
         if field is None or field.get("type") != SINGLE_SELECT:
             problems.append(f"{name}: the board has no single-select {name} field. Fix: create it.")
             continue
-        if wanted == "config":
-            expected = area_options(config)
-            if expected is None:
-                if not _option_names(field):
-                    problems.append(f"{name}: the field has no options. Fix: add one option per area of work.")
-            else:
-                problems.extend(_compare_options(name, _option_names(field), expected, name))
-        else:
-            problems.extend(_compare_options(name, _option_names(field), wanted, name))
+        problems.extend(_compare_options(name, _option_names(field), wanted, name))
     return problems
 
 
-def run(fields, config=None, baseline_path=BASELINE_PATH, out=print):
+def run(fields, out=print):
     """Print the result and return the number of differences."""
-    problems = check_baseline(fields, load_baseline(baseline_path), config)
+    problems = check_baseline(fields, load_baseline())
     if not problems:
         out("kanban baseline: the board matches.")
     else:

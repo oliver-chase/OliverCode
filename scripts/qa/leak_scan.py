@@ -4,11 +4,13 @@
 Usage: leak_scan.py [REPO]            scan the tracked files and every reachable commit
        leak_scan.py [REPO] --release DIR   write the repo's tracked files to DIR as one commit with a neutral author, then scan DIR
 
-The identifiers come from the repo itself: each commit author's name and email local part, the email domain when it is
-not a noreply address, the owner segment of the origin remote, and the home folder of the user running the scan. The
-files that must name the board (BOARD_FILES) may carry the owner's handle. The report names each file and commit and
-counts hits, and never prints an identifier. Exits 1 on any hit in a tracked file outside BOARD_FILES, and 0 otherwise. Commits and author identities in
-history are counted and are fixed by the single-commit release, which is scanned the same way.
+The identifiers come from the repo itself by the rule of skills/audit/scripts/portability.py::identifiers: each commit
+author's full name and personal address, the address local part and domain, and the owner segment of the origin remote;
+the home folder of the user running the scan is added. The files that must name the board (BOARD_FILES) may carry the
+owner's handle. The report names each file and commit, counts hits and counts the identifiers too short or generic to
+search, and never prints an identifier. Exits 2 when REPO is not the top folder of a git repository, 1 on any hit in a
+tracked file outside BOARD_FILES, and 0 otherwise. Commits and author identities in history are counted and are fixed
+by the single-commit release, which is scanned the same way.
 """
 
 from __future__ import annotations
@@ -17,61 +19,53 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib import gitfiles  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
+import portability  # noqa: E402
 
 BOARD_FILES = ("docs/backlog-config.json",)
-GENERIC = {"claude", "anthropic", "github", "noreply", "bot", "root", "user", "users", "test", "example"}
 NEUTRAL_AUTHOR = ("OliverCode Release", "release" + chr(64) + "example.invalid")
 
 
-def _git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
-    return done.stdout if done.returncode == 0 else ""
-
-
-def identifiers(repo: Path) -> list[str]:
-    found: set[str] = set()
-    for line in _git(repo, "log", "--all", "--format=%an\t%ae").splitlines():
-        name, _, mail = line.partition("\t")
-        if "[bot]" in name.lower() or mail.lower().endswith("@anthropic.com"):
-            continue
-        local, _, domain = mail.lower().partition("@")
-        found.update([name.lower(), local.split("+")[-1] if "noreply.github.com" in domain else local])
-        if domain and "noreply" not in domain and "example" not in domain and "invalid" not in domain:
-            found.add(domain)
-    origin = _git(repo, "remote", "get-url", "origin").strip()
-    match = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?$", origin) if re.match(r"[a-z][a-z0-9+.-]*://|[^/\s]+@[^/\s]+:", origin) else None  # a local path names a folder, not an owner
-    if match:
-        found.add(match.group(1).lower())
-    found.add(str(Path.home()).lower())
-    product = {repo.resolve().name.lower(), "olivercode"}
-    return sorted(i for i in found if len(i) >= 5 and i not in GENERIC and re.search(r"[a-z]", i)
-                  and not any(i in q or i.startswith(q + " ") for q in product))
+def identifiers(repo: Path) -> tuple[list[str], int]:
+    """(the identifiers to search, how many could not be searched): the portability rule, plus the home folder of the user running the scan."""
+    ids, skipped = portability.identifiers(repo)
+    return sorted({*ids, str(Path.home()).lower()}), skipped
 
 
 def _pattern(ids: list[str]):
     return re.compile("|".join(re.escape(i) for i in ids), re.I) if ids else None
 
 
+def tracked_hits(repo: Path, pat) -> list[str]:
+    """The tracked files of `repo` whose text matches `pat`, none when there is no pattern."""
+    if not pat:
+        return []
+    return [n for n in gitfiles.tracked_files(repo)
+            if (repo / n).is_file() and pat.search((repo / n).read_text(encoding="utf-8", errors="ignore"))]
+
+
 def scan(repo: Path) -> dict:
     """{'files': [paths], 'commits': [short hashes], 'authors': N, 'board': [paths]} for a repo."""
-    ids = identifiers(repo)
+    ids, skipped = identifiers(repo)
     pat = _pattern(ids)
-    out = {"files": [], "board": [], "commits": [], "authors": 0}
+    out = {"files": [], "board": [], "commits": [], "authors": 0, "unsearched": skipped, "unreadable": 0}
     if not pat:
         return out
-    for name in _git(repo, "ls-files").splitlines():
-        path = repo / name
-        if path.is_file() and pat.search(path.read_text(encoding="utf-8", errors="ignore")):
-            (out["board"] if name in BOARD_FILES else out["files"]).append(name)
-    out["authors"] = len({l for l in _git(repo, "log", "--all", "--format=%an\t%ae").splitlines()
+    for name in tracked_hits(repo, pat):
+        (out["board"] if name in BOARD_FILES else out["files"]).append(name)
+    out["authors"] = len({l for l in gitfiles.out(repo, "log", "--all", "--format=%an\t%ae").splitlines()
                           if pat.search(l)})
-    for entry in _git(repo, "log", "--all", "-p", "--format=%x01%h", "--no-color").split("\x01")[1:]:
-        head, _, body = entry.partition("\n")
+    for entry in gitfiles.out(repo, "-c", "core.quotepath=false", "log", "--all", "-p", "--no-renames", "--format=%x01%h%x02%B%x02", "--no-color").split("\x01")[1:]:
+        head, msg, body = entry.split("\x02", 2)
         added = "\n".join(l for l in body.splitlines() if l.startswith("+") and not l.startswith("+++"))
-        files = re.findall(r"^diff --git a/(\S+)", body, re.M)
-        if pat.search(added) and not all(f in BOARD_FILES for f in files):
+        files = re.findall(r"^diff --git a/(.+) b/\1$", body, re.M)
+        diff_hit = pat.search(added)
+        if diff_hit:
+            out["unreadable"] += not files
+        if pat.search(msg) or (diff_hit and (not files or not all(f in BOARD_FILES for f in files))):
             out["commits"].append(head)
     return out
 
@@ -95,7 +89,11 @@ def report(result: dict) -> str:
     lines = [f"{len(result['files'])} tracked file(s) carry an owner identifier outside the board files",
              *[f"  {f}" for f in result["files"]],
              f"{len(result['commits'])} commit(s) add one outside the board files",
-             f"{result['authors']} author identity line(s) in history name the owner"]
+             *[f"  {c}" for c in result["commits"]],
+             f"{result['authors']} author identity line(s) in history name the owner",
+             f"{result['unsearched']} identifier(s) could not be searched (under five characters, generic or inside the repo name); check them by hand"]
+    if result["unreadable"]:
+        lines.append(f"{result['unreadable']} commit(s) hold a hit but list no readable file name, and are counted above")
     if result["board"]:
         lines.append("Files that must name the board (a fork replaces them with `olivercode backlog-setup --apply`): "
                      + ", ".join(result["board"]))
@@ -105,15 +103,19 @@ def report(result: dict) -> str:
 def main(argv: list[str]) -> int:
     args = [a for a in argv if a != "--release"]
     repo = Path(args[0] if args and not (argv[0] == "--release") else ".").resolve()
+    top = gitfiles.out(repo, "rev-parse", "--show-toplevel").strip()
+    if not top or Path(top).resolve() != repo:
+        print(f"leak_scan: {repo} is not the top folder of a git repository, so nothing was scanned.", file=sys.stderr)
+        return 2
     if "--release" in argv:
+        if argv.index("--release") + 1 >= len(argv):
+            print(__doc__.strip())
+            return 2
         dest = Path(argv[argv.index("--release") + 1])
-        repo_arg = argv[0] if argv[0] != "--release" else "."
         # the release is scanned with the identifiers of the source repo it came from
-        source_ids = identifiers(Path(repo_arg).resolve())
-        out = release(Path(repo_arg).resolve(), dest)
-        pat = _pattern(source_ids)
-        hits = [n for n in _git(out, "ls-files").splitlines() if n not in BOARD_FILES and pat
-                and pat.search((out / n).read_text(encoding="utf-8", errors="ignore"))]
+        source_ids = identifiers(repo)[0]
+        out = release(repo, dest)
+        hits = [n for n in tracked_hits(out, _pattern(source_ids)) if n not in BOARD_FILES]
         print(f"Release written to {out} as one commit with a neutral author. {len(hits)} file(s) still carry an owner identifier.")
         for h in hits:
             print(f"  {h}")

@@ -20,34 +20,43 @@ def skill_files(skill_dir):
             and p.suffix != ".pyc"]
 
 
-def weight_row(skill_dir):
-    """Counts for one skill from its real files. No judgment, no threshold."""
-    files = skill_files(skill_dir)
-    texts = {}
-    for f in files:
-        if f.suffix in {".md", ".json", ".py", ".js", ".sh", ".txt", ""}:
-            texts[f] = f.read_text(encoding="utf-8", errors="ignore")
+def _texts(files):
+    return {f: f.read_text(encoding="utf-8", errors="ignore") for f in files
+            if f.suffix in {".md", ".json", ".py", ".js", ".sh", ".txt", ""}}
 
-    def named_elsewhere(target):
-        # A script is named by its module stem when another file imports it. A file in a folder
-        # that the router loads by pattern, such as `modes/<mode>.md`, is named by the folder.
-        needles = [target.stem if target.suffix in {".py", ".js", ".jsx"} else target.name]
-        if target.parent != skill_dir:
-            needles.append(f"{target.parent.name}/<")
-        return any(n in text for other, text in texts.items() if other != target for n in needles)
 
+def _named_elsewhere(target, skill_dir, texts):
+    # A script is named by its module stem when another file, other than its own test, matches it
+    # on a word boundary. A file in a folder the router loads by pattern, such as `modes/<mode>.md`,
+    # is named by the folder.
+    needles = [target.stem if target.suffix in {".py", ".js", ".jsx"} else target.name]
+    if target.parent != skill_dir:
+        needles.append(f"{target.parent.name}/<")
+    others = [text for other, text in texts.items()
+              if other != target and not other.name.startswith("test_")]
+    return any(re.search(rf"\b{re.escape(n)}\b", text) for text in others for n in needles)
+
+
+def _flagged_files(files, skill_dir, texts):
+    """(unref, uncalled, unloaded) file lists: unref is every file no other file names, uncalled
+    and unloaded are its scripts and references."""
     unref, uncalled, unloaded = [], [], []
     for f in files:
         rel = f.relative_to(skill_dir)
         if f.name in WEIGHT_EXEMPT_NAMES or f.name.startswith("test_") or f.name.startswith("."):
             continue
-        if named_elsewhere(f):
+        if _named_elsewhere(f, skill_dir, texts):
             continue
         unref.append(str(rel))
         if rel.parts[0] == "scripts" and f.suffix in SCRIPT_SUFFIXES:
             uncalled.append(str(rel))
         if rel.parts[0] == "references" and f.suffix == ".md":
             unloaded.append(str(rel))
+    return unref, uncalled, unloaded
+
+
+def _untested_scripts(files, skill_dir):
+    """Scripts no test file's non-import lines name, by stem or by an `import x as alias` alias."""
     tests_dir = skill_dir.parent / "tests" / skill_dir.name
     # An import line alone proves only that the module loads, so import lines do not count.
     test_lines = [line for f in [*(tests_dir.rglob("*") if tests_dir.is_dir() else []), *skill_dir.rglob("test_*")]
@@ -60,9 +69,19 @@ def weight_row(skill_dir):
             aliases.setdefault(stem, []).append(alias)
 
     def exercised(stem):
-        return re.search(rf"\b{re.escape(stem)}\b", test_text) is not None or any(re.search(rf"\b{a}\.", test_text) for a in aliases.get(stem, []))
-    untested = [str(f.relative_to(skill_dir)) for f in files if f.relative_to(skill_dir).parts[0] == "scripts"
-                and f.suffix in SCRIPT_SUFFIXES and not f.name.startswith("test_") and not exercised(f.stem)]
+        return re.search(rf"\b{re.escape(stem)}\b", test_text) is not None or any(
+            re.search(rf"\b{a}\.", test_text) for a in aliases.get(stem, []))
+    return [str(f.relative_to(skill_dir)) for f in files
+            if f.relative_to(skill_dir).parts[0] == "scripts" and f.suffix in SCRIPT_SUFFIXES
+            and not f.name.startswith("test_") and not exercised(f.stem)]
+
+
+def weight_row(skill_dir):
+    """Counts for one skill from its real files. No judgment, no threshold."""
+    files = skill_files(skill_dir)
+    texts = _texts(files)
+    unref, uncalled, unloaded = _flagged_files(files, skill_dir, texts)
+    untested = _untested_scripts(files, skill_dir)
     skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     return {
         "skill": skill_dir.name,

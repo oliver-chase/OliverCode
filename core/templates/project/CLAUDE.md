@@ -6,9 +6,13 @@
 # <Repo> — Agent rules
 
 Read before working here:
-- <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`, and `docs/backlog-config.json` when the repo has a GitHub Project.>
+- <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`.>
+
+If this repo has code, `docs/SYSTEM-MAP.md` holds its architecture diagram and feature list. Update them with any change to a feature. <Delete this paragraph when the repo has no code.>
+
+Backlog config: `docs/backlog-config.json` names this repo's board. <Delete this line when the repo has no GitHub Project.>
 
 Run `bash scripts/validate.sh` before every commit. It is this repo's canonical validation.
 
 Rules:
-- An owner request that changes files is filed as a story with Gherkin criteria under an epic before work starts, per the `backlog` skill. A small change, as RULES.md "The backlog" defines it, needs no story and cites the open epic's number in its commit. There is no QA phase and no pull request: the builder makes a quick pass, runs validation, then commits, pushes and merges at the end of the work without being asked, and a different agent QAs only when the owner requests it
+- An owner request that changes files is filed as a story with Gherkin criteria under an epic before work starts, per the `backlog` skill and RULES.md "The backlog", which also says what a small change is and who builds, validates and lands it; RULES.md "Execution" says when QA runs

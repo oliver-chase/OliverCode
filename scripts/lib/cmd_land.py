@@ -1,38 +1,59 @@
-"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main (#608).
+"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main.
 
-It rebases the worktree on origin/main, squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
+It squashes a branch of several commits into one whose message is the first commit's title and the story number, adds that number to a lone commit that names no story, rebases that on origin/main, so a merge of main on the branch keeps its resolution, runs the repo's validation up to twice unless a passing run already recorded the same tree, pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`; a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
+with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
+squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
+`RESULT no-validate` (no validation command), `RESULT grew` (a shrink story whose commits left the code and test lines the same or higher), `RESULT unplanned-file` (an added file no
+Creates line names, other than
+the test file of a created module; a renamed file is not added), `RESULT push-failed` (the push failed while
+main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
+minutes while main moves and each rebase is clean). A second land for a story that is already
+running refuses.
+A tree that passed before the rebase is not validated again when the commits the rebase picked
+up change none of the story's files, the tests that import them or the modules those import.
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test or validation file ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
+A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
 
-A landed story is cleaned up here (#712): the worktree, the local branch and the remote branch are deleted, so no session needs a removal permission. Work that did not land
-stays in its worktree, gets a handover file ~/.olivercode/land/handover-REPO-N.md, and no branch is pushed for it.
+A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
+stays in its worktree, and no branch is pushed for it.
+`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story or unread audit files. `promote --rollback` gives main the previous release's content again in a new commit.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import functools
+import json
+import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, failure_log, intake, local_config, maintain, validated
+from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, limits, local_config, maintain, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.local_config import OC_ROOT
+from lib import gitfiles
 
-LOG_DIR: Path | None = None  # None means failure_log.home() / "land", which belongs to the user running it
 TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
-USAGE = "Usage: olivercode land WORKTREE STORY"
-CUT_LOCK = "version-cut.lock"
-TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")
-VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
-SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|mark\.xfail")
-OR_TRUE = re.compile(r"\|\|\s*true\b")
-ASSERT = re.compile(r"\bassert\w*\(|\bassert\s|\bexpect\(")
+ROLLBACK = "Roll main back to"  # how a rollback commit's subject starts
+USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
+# A section is headed by a Markdown heading or a bold line, so a scenario that only says "after landing" is none. The heading stays out of it, and it
+# ends at the next heading, bold heading line or story metadata line (#1796).
+STEP_HEAD = r"(?:After landing|Machine step)\b"
+AFTER_LANDING = re.compile(
+    rf"^[ \t]*(?:#{{1,6}}[ \t]*\**{STEP_HEAD}[^\n]*|\*\*{STEP_HEAD}[^\n]*?(?:\*\*|$))(.*?)"
+    rf"(?=^[ \t]*(?:#{{1,6}}[ \t]|\*\*{STEP_HEAD}|\*\*[^*\n]+\*\*[ \t:\r]*$)"
+    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Related):"
+    r"|\Z)", re.I | re.M | re.S)
 
 
 def _run(wt: Path, log, *cmd: str, env: dict | None = None) -> bool:
@@ -43,280 +64,170 @@ def _run(wt: Path, log, *cmd: str, env: dict | None = None) -> bool:
         return False
 
 
-def _validate_once(wt: Path, log, say=print) -> bool:
-    """One validation run: every line goes to the log, and each gate's start, finish and budget line also prints at that moment."""
-    try:
-        proc = subprocess.Popen(agent_loop.validation_command(wt) or ["false"], cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                errors="replace")
-    except OSError as exc:
-        log.write(f"validate: {exc}\n")
-        return False
-    for line in proc.stdout:
-        log.write(line)
-        if line.startswith(PROGRESS):
-            say(line.rstrip("\n"), flush=True)
-    return proc.wait() == 0
+class _Stop(Exception):
+    """Ends a landing from inside its validation with the result word it carries."""
 
 
-def _validates(wt: Path, log) -> bool:
+def _untracked(wt: Path) -> set[str]:
+    """The `?? path` entries of `git status --porcelain -z` in wt, a directory's kept whole, and a name with a space or a quote as it is."""
+    found, fields = set(), iter(gitfiles.run(wt, "status", "--porcelain", "-z").stdout.split("\0"))
+    for field in fields:
+        if field.startswith("??"):
+            found.add(field[3:])
+        elif set(field[:2]) & {"R", "C"}:
+            next(fields, None)  # a rename's old path is a field of its own
+    return found
+
+
+def _clean_debris(wt: Path, before: set[str]) -> list[str]:
+    """Remove every path newly untracked since `before` (a read taken just ahead of the validation command), so a scratch folder a killed
+    test left behind is gone before it can dirty a later land's worktree check (#2931). Returns what it removed, sorted."""
+    left = sorted(_untracked(wt) - before)
+    for path in left:
+        target = wt / path.rstrip("/")
+        if not target.is_symlink() and target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        else:
+            target.unlink(missing_ok=True)
+    return left
+
+
+def _validates(wt: Path, log, after_wait=None) -> bool:
+    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit. Every
+    line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
+    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log.
+    Whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
+    def waiting(line: str, flush: bool = True) -> None:
+        log.write(line + "\n")
+        log.flush()
+        print(line, flush=flush)
+
     for _ in range(2):
-        if _validate_once(wt, log):
-            return True
+        with agent_loop.turn(waiting) as (waited, env):
+            if waited and after_wait and after_wait(waited):
+                return True
+            before = _untracked(wt)
+            began, output, code = time.monotonic(), [], None
+            try:
+                with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                    for line in proc.stdout:
+                        log.write(line)
+                        output.append(line)
+                        if line.startswith(PROGRESS):
+                            print(line.rstrip("\n"), flush=True)
+                    code = proc.wait()
+                if proc.timed_out:
+                    log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
+            except OSError as exc:
+                log.write(f"validate: {exc}\n")
+            if left := _clean_debris(wt, before):
+                log.write(f"validate: removed its own untracked {', '.join(left)}\n")
+            if code is not None:  # a command that never started has no exit code, so it gets no row
+                text = "".join(output)
+                tail = agent_loop.gate_tail(text)
+                if proc.timed_out:
+                    code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
+                agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text, "landing")
+                if code == 0:
+                    validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
+                    return True
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
 
 
-def _reuses_pass(wt: Path, log) -> bool:
-    """True when the tree this attempt would push has a recent passing validation on record, so the runner's pass stands and land skips
-    its own run (#910). A rebase that changed the tree has no record, so it is validated again."""
-    tree = _git(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
-    row = validated.recorded_pass(tree) if tree else None
-    if row is None:
-        return False
-    log.write(f"--- tree {tree[:12]} passed validation at {row['time']}, so land reuses that record and does not validate again\n")
-    return True
-
-
-def link_venv(main: Path, wt: Path) -> bool:
-    """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter (#752) and
-    dependencies (#1294), and the node_modules of each package folder one level down (#2564). Returns True when it linked any. A repo without a folder, or a worktree that already has one, is left alone."""
-    linked = False
-    nested = sorted(f"{d.name}/node_modules" for d in wt.iterdir() if (d / "package.json").is_file() and (main / d.name / "node_modules").is_dir()) if wt.is_dir() else []
-    for name in (".venv", "node_modules", *nested):
-        source, target = main / name, wt / name
-        if not source.is_dir() or target.exists() or target.is_symlink():
-            continue
-        try:
-            target.symlink_to(source, target_is_directory=True)
-        except OSError:
-            continue
-        linked = True
-        _ignore_link(wt, name)
-    return linked
-
-
-def _ignore_link(wt: Path, name: str) -> None:
-    """Keep a linked folder out of `git status` and `git add -A` when the repo's .gitignore matches directories only (`node_modules/`),
-    which a symlink is not, by adding it to the checkout's info/exclude. A worktree that is no git checkout is left alone."""
-    if _git(wt, "check-ignore", "-q", name).returncode != 1:
-        return
-    exclude = _git(wt, "rev-parse", "--git-path", "info/exclude").stdout.strip()
-    if not exclude:
-        return
-    path = wt / exclude
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(f"/{name}\n")
-    except OSError:
-        pass
-
-
-def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
-    """Make a worktree accept its first commit (#786): hooksPath set for this worktree alone (plain `git config` does not override
-    config.worktree), the hooks built, the virtualenv linked. Returns what failed, each with its words."""
-    main, problems = main or _main_checkout(wt), []
-    if main and main != wt:
-        link_venv(main, wt)
-    builder = wt / "scripts" / "build-hooks.py"
-    if builder.is_file() and subprocess.run([sys.executable, str(builder)], cwd=wt, capture_output=True).returncode:
-        problems.append("scripts/build-hooks.py failed, so the hooks are not built")
-    if _git(wt, "config", "extensions.worktreeConfig", "true").returncode or _git(wt, "config", "--worktree", "core.hooksPath", ".githooks").returncode:
-        problems.append("git would not set core.hooksPath for this worktree")
-    return problems
-
-
-def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
-    """`olivercode worktree add N`: create story/N from base, then prepare it. Returns what failed, empty when it is ready to commit."""
-    base = base or f"origin/{default_branch(repo)}"
-    made = subprocess.run(["git", "-C", str(repo), "worktree", "add", str(wt), "-b", f"story/{n}", base], capture_output=True, text=True)
-    if made.returncode:
-        return [f"the worktree was not created: {(made.stderr or made.stdout).strip()}"]
-    return prepare_worktree(wt, repo)
-
-
-RESUME_NOTE = ("Earlier partial work is present on branch story/{n}. Run `git status` and `git log` first, check what the earlier session already did, "
-               "and continue from it without redoing it.")
-
-
-def resume_worktree(repo: Path, wt: Path, n: str, base: str = "") -> tuple[list[str], str]:
-    """Make story/N's worktree for a builder (#877). A fresh story gets a new branch from base. When the branch or worktree already exists
-    (an earlier session stopped), the branch is reused: the worktree is attached when missing, commits and uncommitted changes stay, and the
-    branch is rebased onto base when that is clean. Returns (problems, note for the builder's brief), the note empty for a fresh story."""
-    base = base or f"origin/{default_branch(repo)}"
-    first = add_worktree(repo, wt, n, base)
-    if not first or "already" not in first[0]:
-        return first, ""
-    branch = f"story/{n}"
-    if not (wt / ".git").exists():
-        _git(repo, "worktree", "prune")
-        made = _git(repo, "worktree", "add", str(wt), branch)
-        if made.returncode:
-            return [f"the worktree was not attached to {branch}: {(made.stderr or made.stdout).strip()}"], ""
-    problems = prepare_worktree(wt, repo)
-    note = RESUME_NOTE.format(n=n)
-    if _git(wt, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0:
-        return problems, note
-    if _git(wt, "rebase", "--autostash", base).returncode:
-        _git(wt, "rebase", "--abort")
-        note += f" The branch conflicts with {base}, so it was left where it was and not rebased."
-    else:
-        note += f" The branch was rebased onto {base}."
-    return problems, note
-
-
-def default_branch(wt: Path) -> str:
-    return agent_loop.default_branch(wt)
-
-
-def _main_checkout(wt: Path) -> Path | None:
-    common = _git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
-    return Path(common).parent if common else None
-
-
-def squash(wt: Path, story: str, log) -> bool:
-    """Replace a branch's commits on top of origin/main with one commit holding the same tree, so main gains one commit per story (#898).
-    Its message is the first commit's subject with the story number. A branch of one commit keeps its own message. Returns False when the squash failed."""
-    subjects = _git(wt, "log", "--reverse", "--format=%s", f"origin/{default_branch(wt)}..HEAD").stdout.splitlines()
-    if len(subjects) < 2:
-        return True
-    title = re.sub(r"\s*\(#\d+\)\s*$", "", subjects[0]).strip() or f"Story {story}"
-    tree = _git(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
-    made = _git(wt, "commit-tree", tree, "-p", f"origin/{default_branch(wt)}", "-m", f"{title} (#{story})")
-    new = made.stdout.strip()
-    if made.returncode or not new or _git(wt, "reset", "--soft", new).returncode:
-        log.write(f"--- squash failed: {made.stderr.strip()}\n")
-        return False
-    log.write(f"--- squashed {len(subjects)} commits into {new[:8]}\n")
-    return True
-
-
 def refusal(wt: Path) -> tuple[str, str]:
     """(result word, message) when wt must not land: it holds uncommitted files, which the push would leave behind, or it has no validation command,
-    which no run can pass (#1011). ("", "") when it may land."""
-    dirty = [line[3:] for line in _git(wt, "status", "--porcelain").stdout.splitlines() if line.strip()]
+    which no run can pass. ("", "") when it may land."""
+    dirty = [line[3:] for line in gitfiles.run(wt, "status", "--porcelain").stdout.splitlines() if line.strip()]
     if dirty:
-        return "dirty-worktree", f"Refused: {wt} has uncommitted files, so nothing landed: {', '.join(dirty[:10])}. Commit them by explicit path or remove them."
+        return "dirty-worktree", f"Refused: {wt} {standard.DIRTY}, so nothing landed: {', '.join(dirty[:10])}. Commit them by explicit path or remove them."
     if agent_loop.validation_command(wt) is None:
-        return "no-validate", f"Refused: {wt} has no validation command, so nothing can check the commit and it is not read as done. Fix: {agent_loop.NO_VALIDATION_FIX}"
+        return "no-validate", f"Refused: {wt} {standard.NO_VALIDATE}, so nothing can check the commit and it is not read as done. Fix: {agent_loop.NO_VALIDATION_FIX}"
     return "", ""
 
 
-def _story_slug(wt: Path) -> str:
-    """owner/name of the repo the story lives in: the origin remote names it, so a fork's inherited config does not (#754, #1012). "" when none is found."""
-    main = _main_checkout(wt) or wt
-    try:
-        origin = backlog_setup.origin_owner_name(main)
-        if origin:
-            return f"{origin[0]}/{origin[1]}"
-        cfg = local_config.backlog_config(main)
-        return f"{cfg['repoOwner']}/{cfg['repoName']}"
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
+def story_title(wt: Path, story: str) -> str:
+    """The story's title, or "" when it cannot be read."""
+    slug = land_steps.story_slug(wt)
+    return (land_steps.gh(f"repos/{slug}/issues/{story}", "--jq", ".title") or "").strip() if slug else ""
 
 
-def story_body(wt: Path, story: str) -> str | None:
-    """The story's body read over REST, which spends no GraphQL points (#1073). None when it cannot be read."""
-    slug = _story_slug(wt)
-    if not slug:
-        return None
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{slug}/issues/{story}", "--jq", '.body // ""'], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
+    """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment. A failed post changes nothing about
+    the landing, whose log already says it. Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
+    why once and the landing goes on."""
+    if text not in told and (slug := land_steps.story_slug(wt)):
+        told.add(text)
+        from log_action import write_refusal  # noqa: PLC0415 -- backlog_setup puts the backlog scripts on the path
+        if why := write_refusal(slug, land_steps.main_checkout(wt) or wt, board_api.gh_api):
+            line = f"No comment is posted on story #{story}: {why}."
+            if line not in told:
+                told.add(line)
+                log.write(line + "\n")
+                print(line, flush=True)
+            return
+        land_steps.gh(f"repos/{slug}/issues/{story}/comments", "-f", f"body={text}")
 
 
-def _story_comment(wt: Path, story: str, text: str) -> None:
-    """Post text on the story. A failed post changes nothing about the refusal, which the log and the result already name (#1073)."""
-    slug = _story_slug(wt)
-    if not slug:
+def pending_step(wt: Path, story: str, body: str, log) -> None:
+    """For a body with an after-landing section, queue one open owner line naming the story and the step, and say it in the log and on the terminal.
+    A section whose text starts with "Nothing" has no step. Its key is its own, so it never holds back the story's stop line. The push is done, so a queue that cannot be written fails nothing."""
+    found = [text for text in AFTER_LANDING.findall(body) if not re.match(r"[\W_]*Nothing\b", text, re.I)]
+    if not found:
         return
+    step = " ".join(" ".join(found).split()).strip(" :*")[:300] or "read it in the story"
+    key = f"after-landing:{land_steps.story_slug(wt)}#{story}"
+    line = f"{land_steps.PENDING} for story #{story}: {step}"
     try:
-        subprocess.run(["gh", "api", f"repos/{slug}/issues/{story}/comments", "-f", f"body={text}"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        try:
+            owner_queue.add("land", line, key=key)
+        except ValueError:  # the queue refuses text that reads as a secret, so the line points at the story instead
+            line = f"{land_steps.PENDING} for story #{story}: read it in the story"
+            owner_queue.add("land", line, key=key)
+    except OSError as exc:
+        line += f" (no owner line was written: {exc})"
+    log.write(line + "\n")
+    print(line, flush=True)
 
 
-def _changed_lines(diff: str) -> list[tuple[str, int, str, str]]:
-    """(path, line, sign, text) for each changed line of a zero-context diff. The line is its number in the file after the commit, so a
-    removed line names the spot it left (#1073)."""
-    rows, old, path, new, header = [], "", "", 0, False
-    for raw in diff.splitlines():
-        if raw.startswith("diff --git "):
-            header = True
-        elif header and raw.startswith("--- "):
-            old = raw[6:] if raw.startswith("--- a/") else ""
-        elif header and raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else old
-        elif raw.startswith("@@"):
-            header, new = False, max(1, int(re.search(r"\+(\d+)", raw).group(1)))  # git writes +0 for a removal before line 1
-        elif raw.startswith("+"):
-            rows.append((path, new, "+", raw[1:]))
-            new += 1
-        elif raw.startswith("-"):
-            rows.append((path, new, "-", raw[1:]))
-    return rows
-
-
-def weakened(rows: list[tuple[str, int, str, str]]) -> list[str]:
-    """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
-    file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
-    outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing."""
-    found, lost = [], {}
-    code = [sign for path, _, sign, text in rows if not TEST_FILE.search(path) and text.strip()]
-    net_code = code.count("-") - code.count("+")
-    for path, line, sign, text in rows:
-        test = TEST_FILE.search(path)
-        if sign == "+" and test and SKIP.search(text):
-            found.append(f"{path}:{line} adds a skip")
-        if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text):
-            found.append(f"{path}:{line} adds || true to a test command")
-        if test and ASSERT.search(text):
-            first, net = lost.get(path, (None, 0))
-            if sign == "-" and first is None:
-                first = line
-            lost[path] = (first, net + (1 if sign == "-" else -1))
-    if net_code <= 0:
-        found +=[f"{path}:{first} removes {net} assertion(s) without removing the code they cover" for path, (first, net) in lost.items() if net > 0]
-    return found
-
-
-def _scope_refusal(wt: Path, base: str, area: list[str], story: str, log) -> str:
-    """The result word when the commit must not land because it weakens a test, or "" when it may (#1073). A file outside the story's Files area
-    is named in the log and on the story and still lands: a refusal made every restart repeat the same edit until the story ran out of restarts,
-    and validation and the reader already judge the change."""
-    outside = [p for p in _git(wt, "diff", "--name-only", "--no-renames", f"origin/{base}", "HEAD").stdout.splitlines()
-               if area and not intake.in_area(p, area)]
-    if outside:
-        names = ", ".join(outside)
-        log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area ({', '.join(area)}).\n")
-        _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. The Files area is {', '.join(area)}.")
-    diff = _git(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", f"origin/{base}", "HEAD").stdout
-    found = weakened(_changed_lines(diff))
-    if found:
-        log.write(f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}.\n")
-        return "weakened-test"
-    return ""
-
-
-def land(wt: Path, story: str, log) -> tuple[str, str]:
-    """Run the landing recipe in wt, writing to log. Returns (result word, short sha)."""
+def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[str, str]:
+    """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
+    body is the story's body, None when it could not be read."""
+    for kept in gitfiles.run(wt, "branch", "--list", f"stash/story-{story}-*",
+                             "--format=%(refname:short)").stdout.split():
+        log.write(f"Uncommitted work that did not reapply is saved on branch {kept}.\n")
     word, why = refusal(wt)
     if word:
         log.write(why + "\n")
         return word, ""
-    main = _main_checkout(wt)
-    if main and main != wt and link_venv(main, wt):
+    main = land_steps.main_checkout(wt)
+    if main and main != wt and land_steps.link_venv(main, wt):
         log.write(f"linked the dependency folders of {main} into {wt}\n")
-    base = default_branch(wt)
-    body = story_body(wt, story)
+    base = agent_loop.default_branch(wt)
     if body is None:
-        log.write(f"Refused: story #{story} could not be read over REST, so its Files area is unknown and nothing landed.\n")
+        log.write(f"Refused: story #{story} could not be read over REST, so its Files area is "
+                  "unknown and nothing landed.\n")
         return "scope-unchecked", ""
-    area = intake.files_area(body)
+    if text := land_steps.grew(wt, base, title, body):
+        log.write(text + "\n")
+        return "grew", ""
+    # the branch's own commits, put back when nothing is pushed
+    head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
+    rebased = functools.partial(_rebased, wt, story, body, head, base, set(), log)
     deadline, attempt = time.monotonic() + BUDGET, 0
+    word = "main-kept-moving"
+
+    def waited(seconds: float) -> bool:
+        """After a wait for a turn, validate what the base holds now, and leave the wait out of
+        the retry budget."""
+        nonlocal deadline
+        deadline += seconds
+        _run(wt, log, "git", "fetch", "-q", "origin")
+        moved = not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD")
+        return moved and rebased()
+
     while attempt < TRIES or time.monotonic() < deadline:
         if attempt >= TRIES:
             log.write("--- main moved again, waiting to retry\n")
@@ -324,166 +235,423 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
             time.sleep(PAUSE)
         attempt += 1
         _run(wt, log, "git", "fetch", "-q", "origin")
-        if not _run(wt, log, "git", "rebase", f"origin/{base}"):
-            _run(wt, log, "git", "rebase", "--abort")
-            return "rebase-conflict", ""
-        if not squash(wt, story, log):
-            return "squash-failed", ""
-        refused = _scope_refusal(wt, base, area, story, log)
-        if refused:
-            return refused, ""
-        if not _reuses_pass(wt, log) and not _validates(wt, log):
-            return "validate-failed", ""
+        try:
+            if not rebased() and not _validates(wt, log, after_wait=waited):
+                word = "validate-failed"
+                break
+        except _Stop as stop:
+            word = stop.args[0]
+            break
         _run(wt, log, "git", "fetch", "-q", "origin")
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             continue
-        if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env={**os.environ, "ALLOW_BRANCH_PUSH": "1"}):  # land pushes only its own landing branch, which may be the owner's engineBranch (#1293)
-            sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=wt, capture_output=True, text=True).stdout.strip()
+        # land pushes only its own landing branch, which may be the owner's engineBranch
+        env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
+        if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env=env):
+            sha = gitfiles.run(wt, "rev-parse", "--short", "HEAD").stdout.strip()
+            pending_step(wt, story, body, log)
             return "pushed", sha
         _run(wt, log, "git", "fetch", "-q", "origin")
         if _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
-            return "push-failed", ""  # main did not move, so the push error in the log is the reason (#851)
-    return "main-kept-moving", ""
+            word = "push-failed"  # main did not move, so the push error in the log is the reason
+            break
+    # the branch's own commits, so a later land does not amend them a second time
+    _run(wt, log, "git", "reset", "-q", "--keep", head)
+    return word, ""
 
 
-def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[str], log) -> bool:
+    """Squash and rebase on the fetched base and check the commit. Raises _Stop on a refusal.
+    True when its tree needs no validation: it has a pass on record, or HEAD passed before the
+    rebase and nothing the base gained since changes a file of the story, a test that imports one
+    or a module such a test imports. That pass is then recorded for the new tree, which the
+    pre-push hook reads.
+    shortcut: imports are followed one level, by module name, upgrade when a break lands that a
+    test reaches through a second module or a path it reads."""
+    # the base HEAD passed on, when it did, read before the reset drops that commit
+    passed = validated.recorded_pass(gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
+    prior = gitfiles.out(wt, "merge-base", "HEAD", f"origin/{base}").strip() if passed else ""
+    gitfiles.run(wt, "reset", "-q", "--keep", head)
+    if not land_steps.squash(wt, story, log):
+        raise _Stop("squash-failed")
+    if (rebased := gitfiles.rebase(wt, f"origin/{base}")).returncode:
+        log.write(rebased.stdout + rebased.stderr)
+        _run(wt, log, "git", "reset", "-q", "--keep", head)
+        raise _Stop("rebase-conflict")
+    area, since = intake.files_area(body), f"origin/{base}"
+    # a file outside the Files area is named and still lands: refusing it made every restart
+    # repeat the edit, and the reader judges it
+    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", "-z", since, "HEAD").stdout
+    outside = [p for p in changed.split("\0") if p and area and not intake.in_area(p, area)]
+    if outside:
+        names = ", ".join(outside)
+        log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area "
+                  f"({', '.join(area)}).\n")
+        _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. "
+                       f"The Files area is {', '.join(area)}.", told, log)
+    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since, int(story))),
+                        ("unplanned-file", lambda: area and land_steps.unplanned(wt, since, body))):
+        if text := check():
+            log.write(text + "\n")
+            raise _Stop(word)
+    tree = gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip()
+    if passed := validated.recorded_pass(tree):
+        log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses "
+                  "that record and does not validate again\n")
+        return True
+    # only a validate.sh repo has its tests mapped to the files they import
+    if not prior or agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
+        return False
+    def names(a: str, b: str) -> set[str]:  # -z: git quotes an accented name otherwise, and it would never match the module it imports
+        return {p for p in gitfiles.out(wt, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
+    own = names(since, "HEAD")
+    gained = names(prior, since)
+    tests = set(land_steps.validate_tests(wt, since))
+    texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
+                      for t in tests if (wt / t).is_file())
+    modules = {Path(p).stem for p in gained if p.endswith(".py")}
+    if gained & (own | tests) or any(land_steps.imports(texts, {m}) for m in modules):
+        return False
+    validated.record(wt, tree)
+    commits = gitfiles.out(wt, "log", "--format=%h %s", f"{prior}..{since}").splitlines()
+    log.write(f"--- {since} gained commits unrelated to this story, so the passed result stands "
+              f"and land does not validate again: {'; '.join(commits)}\n")
+    return True
 
 
 def cleanup(wt: Path) -> list[str]:
     """Delete a landed story's worktree, local branch and remote branch. Returns one line per thing removed or kept and why.
     Nothing is removed while the worktree has uncommitted changes or a commit that is not on origin/main, and main is never touched."""
-    branch = _git(wt, "branch", "--show-current").stdout.strip()
-    common = _git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
-    if not common or _git(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{default_branch(wt)}").returncode != 0:
-        return [f"Kept {wt}: it has commits that are not on origin/{default_branch(wt)}."]
-    if _git(wt, "status", "--porcelain").stdout.strip():
+    branch = gitfiles.run(wt, "branch", "--show-current").stdout.strip()
+    main = land_steps.main_checkout(wt)
+    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{agent_loop.default_branch(wt)}").returncode != 0:
+        return [f"Kept {wt}: it has commits that are not on origin/{agent_loop.default_branch(wt)}."]
+    if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
-    lines = []
-    gone = _git(Path(common), "worktree", "remove", str(wt))
-    lines.append(f"Removed worktree {wt}." if gone.returncode == 0 else f"Kept {wt}: {gone.stderr.strip()[:100]}")
-    if gone.returncode != 0 or not branch or branch in {"main", "master", "develop"}:
+    lines = [placement.remove_checkout(wt)]
+    if not lines[0].startswith("REMOVE") or not branch:
         return lines
-    if _git(Path(common), "branch", "-D", branch).returncode == 0:
-        lines.append(f"Deleted local branch {branch}.")
-    if _git(Path(common), "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
-        done = _git(Path(common), "push", "origin", "--delete", branch)
-        lines.append(f"Deleted remote branch {branch}." if done.returncode == 0 else f"Remote branch {branch} stays: {done.stderr.strip()[:100]}")
-    runner = f"agent/story-{branch.rsplit('/', 1)[-1].removeprefix('story-')}" if branch.startswith(("story/", "agent/")) else ""
-    if runner and runner != branch and _git(Path(common), "ls-remote", "--exit-code", "--heads", "origin", runner).returncode == 0:
-        done = _git(Path(common), "push", "origin", "--delete", runner)  # the runner's own pushed branch (#1035)
-        lines.append(f"Deleted remote branch {runner}." if done.returncode == 0 else f"Remote branch {runner} stays: {done.stderr.strip()[:100]}")
+    lines.append(placement.remove_branch(main, branch, "local"))
+    if gitfiles.run(main, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
+        gitfiles.run(main, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")  # the lease and the held check read the sha origin has now
+        lines.append(placement.remove_branch(main, branch, "origin"))
     return lines
 
 
-def write_handover(wt: Path, story: str, result: str, log_path: Path, key: str = "") -> Path:
-    """The file a session leaves for work that did not land. It names the worktree and the result, so the next session finishes or discards the story."""
-    branch = _git(wt, "branch", "--show-current").stdout.strip() or "detached"
-    path = log_path.parent / f"handover-{key or story}.md"
-    path.write_text(f"# Story #{story} did not land\n\nResult: {result}\nWorktree: {wt}\nBranch: {branch} (local only, never pushed)\nLog: {log_path}\n\n"
-                    f"Next: fix the cause in the worktree and run `olivercode land {wt} {story}`, or discard the story with its reason on the issue.\n")
-    return path
-
-
 def _repo_name(wt: Path) -> str:
-    main = _main_checkout(wt)
+    main = land_steps.main_checkout(wt)
     return (main or wt).name
 
 
-def log_dir() -> Path:
-    return LOG_DIR or failure_log.home() / "land"
-
-
-def live_pid(lock: Path) -> int | None:
-    """The pid a lock file names when that process is alive and is not this one."""
-    try:
-        pid = int(lock.read_text().strip())
-        os.kill(pid, 0)
-    except (OSError, ValueError):
-        return None
-    return None if pid == os.getpid() else pid
-
-
-def cut_running(directory: Path) -> int | None:
-    return live_pid(directory / CUT_LOCK)
-
-
-def _holder(lock: Path) -> int | None:
-    """The pid in the lock when that process is still alive, else None. A lock that is still empty is being written, so it is read again before it counts as gone."""
-    for _ in range(5):
+@contextlib.contextmanager
+def _claim(lock: Path):
+    """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid
+    of the land that holds it. The kernel drops a flock when its holder exits, so no lock goes
+    stale. A land never removes the file, since two lands could then each lock their own copy."""
+    with open(lock, "a+") as handle:
         try:
-            pid = int(lock.read_text().strip())
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError):
-            time.sleep(0.05)
-            continue
-        try:
-            os.kill(pid, 0)
-        except PermissionError:
-            return pid  # alive, owned by another user
-        except OSError:
-            return None
-        return pid
-    return None
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.seek(0)
+            yield handle.read().strip() or "unknown"
+            return
+        handle.truncate(0)
+        handle.write(str(os.getpid()))
+        handle.flush()
+        yield ""
 
 
-def _claim(lock: Path) -> int | None:
-    """Take the story's lock. Returns the pid of a land that still holds it, or None once the lock is ours (#880).
-    The file is created exclusively (O_CREAT|O_EXCL), so of two lands that claim at once only one creates it and the other reads the holder.
-    A lock whose pid is gone is removed and created again."""
-    for _ in range(3):
+def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:
+    """Write a chat build's run-log rows: claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
+    reflog entry) to now, less what the session's earlier landings counted, so each message is in one story.
+    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens. Each names the repo's GitHub origin as `slug`, when it has one."""
+    key, repo = f"story-{story}", _repo_name(wt)
+    agent_loop.STORY_SIZE[key] = size
+    slug = repo_state.origin(wt)
+    named = {"slug": slug} if slug else {}
+    agent_loop.log_stage(key, repo, "claimed", runner="thread", at=failure_log.stamp(began), **named)  # the claim is when the window began, so time to land is not zero
+    lead = usage_sessions.transcript(session)
+    if lead:
+        from lib import cmd_status  # local import: only a chat landing reads the whole history
+
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            pid = _holder(lock)
-            if pid:
-                return None if pid == os.getpid() else pid
-            lock.unlink(missing_ok=True)
-            continue
-        with os.fdopen(fd, "w") as handle:
-            handle.write(str(os.getpid()))
-        return None
-    return _holder(lock) or -1
+            with failure_log.locked(failure_log.home() / "chat-tokens"):  # a second landing waits, then reads the rows this one wrote
+                # one token row for the lead transcript and each subagent transcript that has messages no earlier row of the session counted. The count starts at the
+                # latest earlier landing, and also takes what lies from BEGAN to the first counted moment, as when this branch is older than the one that landed first.
+                earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
+                counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
+                start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
+                for runner, path in [("thread", lead), *(("subagent", p) for p in usage_sessions.subagents(lead))]:  # a workflow's agents sit a folder deeper
+                    tokens = usage_sessions.usage_between(path, start, end, counted, seen)
+                    if tokens["model"]:
+                        agent_loop.append_run_log({"story": key, "repo": repo, "size": size, **named, "runner": runner, "session": session, "round": 1,
+                                                   "at": failure_log.stamp(end), "from": start, "until": end, **tokens})
+        except (OSError, ValueError) as err:
+            print(f"No token row was written for story #{story}, because the run log could not be read or locked ({err}).")
+    agent_loop.log_stage(key, repo, "landed", started_at=began, runner="thread", **named)
+
+
+def _began(wt: Path) -> float:
+    """When the worktree's branch got its first reflog entry, as epoch seconds; now when it has none."""
+    entries = gitfiles.run(wt, "reflog", "show", "--date=unix", "--format=%gd", "HEAD").stdout.split()  # HEAD@{seconds}: the entry's own time, not its commit's
+    return float(entries[-1].partition("{")[2].rstrip("}")) if entries else time.time()
 
 
 def command_land(argv: list[str]) -> int:
+    session = ""
+    if len(argv) == 4 and argv[2] == "--session":
+        session, argv = argv[3], argv[:2]
     if len(argv) != 2 or argv[0].startswith("-") or not argv[1].lstrip("#").isdigit() or not (Path(argv[0]) / ".git").exists():
         print(USAGE)
         return 2
     wt, story = Path(argv[0]).resolve(), argv[1].lstrip("#")
-    folder = log_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    while cut_running(folder):  # a land waits until a running version cut finishes (#789)
-        time.sleep(PAUSE)
+    began = _began(wt)
     key = f"{_repo_name(wt)}-{story}"
-    path = folder / f"land-{key}.log"
-    lock = folder / f"land-{key}.lock"
-    running = _claim(lock)
-    if running:
-        print(f"A land for story #{story} is already running (pid {running}). Its log: {path}")
-        return 1
-    try:
+    path = saved_state.path(f"land/land-{key}.log")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _claim(saved_state.path(f"land/land-{key}.lock")) as running:
+        if running:
+            print(f"A land for story #{story} is already running (pid {running}). Its log: {path}")
+            return 1
         with path.open("w") as log:
-            result, sha = land(wt, story, log)
+            body = land_steps.story_body(wt, story)
+            result, sha = land(wt, story, log, body, story_title(wt, story))
             line = f"RESULT {result} {sha}".strip()
             log.write(line + "\n")
-    finally:
-        lock.unlink(missing_ok=True)
     print(f"{line} (log: {path})")
+    if session and result == "pushed":
+        log_chat_build(wt, story, session, intake.size_of({"body": body or ""}), began)
     if result in ("dirty-worktree", "no-validate"):
         print(refusal(wt)[1])
     if result != "pushed":
-        print(f"Handover written to {write_handover(wt, story, result, path, key)}. No branch was pushed.")
+        print(f"No branch was pushed. The work stays in {wt}.")
         return 1
-    root, branch = _main_checkout(wt) or OC_ROOT, default_branch(wt)  # read before cleanup removes the worktree
+    root, branch = land_steps.main_checkout(wt), agent_loop.default_branch(wt)  # read before cleanup removes the worktree
     for line in cleanup(wt):
         print(line)
-    for stale in (folder / f"handover-{key}.md", folder / f"handover-{story}.md"):
-        stale.unlink(missing_ok=True)  # an earlier failed land left it; the story landed, so it is stale
+    if root is None:
+        print("Main checkout not found, so its fast-forward is skipped.")
+        return 0
     behind, state, moved = maintain.fast_forward(root, fetch=True, branch=branch)  # the story's own repo, never OliverCode's checkout (#1012)
     if moved:
         print(f"Main checkout fast-forwarded {behind} commit(s).")
     elif behind:
         print(f"Main checkout left alone: {behind} commit(s) behind origin/{branch} and {state}.")
     return 0
+
+
+def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
+    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh."""
+    try:
+        ran = subprocess.run(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, f"the rehearsal could not run: {err}"
+    return ran.returncode == 0, (ran.stdout + ran.stderr).strip()
+
+
+def _ci_refusal(slug: str, sha: str) -> str:
+    """The check and its state when CI has not passed on sha, else ""."""
+    try:
+        out = land_steps.gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
+        runs = None if out is None else [json.loads(line) for line in out.splitlines()]
+    except ValueError:
+        runs = None
+    if runs is None:
+        return f"Refused: CI on {sha[:8]} could not be read, so nothing was promoted."
+    for r in runs:
+        if r.get("status") != "completed" or r.get("conclusion") not in ("success", "neutral", "skipped"):
+            return f"Refused: CI check {r.get('name')} is {r.get('conclusion') or r.get('status')} on {sha[:8]}, so nothing was promoted."
+    return "" if runs else f"Refused: CI has no check on {sha[:8]}, so nothing was promoted."
+
+
+def _p0_refusal(issues: list | None) -> str:
+    """The refusal naming every open P0 story, or when the open stories could not be read (None), else ""."""
+    if issues is None:
+        return "Refused: the open stories could not be read, so nothing was promoted."
+    p0 = [f"#{i['number']}" for i in issues if open_issues.priority(i) == "P0"]
+    return f"Refused: P0 stories are open ({', '.join(p0)}), so nothing was promoted." if p0 else ""
+
+
+def _unread(wt: Path) -> int | None:
+    """How many files the audit ledger has not marked since they changed. None when the ledger cannot be read."""
+    try:
+        out = subprocess.run([sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "audit_ledger.py"), str(wt), "--pending"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"^pending: (\d+) of", out, re.M)
+    return int(m.group(1)) if m else None
+
+
+def _audit_coverage(wt: Path) -> str:
+    """The refusal when the audit has not read every changed file, else a line with the tracked line count."""
+    unread = _unread(wt)
+    if unread is None:
+        return "Refused: the audit ledger could not be read, so nothing was promoted."
+    if unread:
+        return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
+    return f"No file is unread since it changed, and the tracked files hold {limits.line_totals(wt)[0]} lines."
+
+
+def _release_refusal(repo: Path) -> str:
+    """Why this checkout cannot move main, else "" with origin fetched."""
+    if not local_config.is_maintainer() or not agent_loop.is_engine_repo(repo):
+        return "Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo."
+    if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
+        return "Refused: git fetch origin failed, so staging and main are unknown."
+    return ""
+
+
+@contextlib.contextmanager
+def _detached(repo: Path, commit: str):
+    """A temporary worktree of repo at commit, with its dependency folders, removed on exit. None when git cannot make one."""
+    with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
+        with gitfiles.temp_worktree(repo, commit, Path(tmp)) as made:
+            if made:
+                land_steps.link_venv(repo, Path(tmp))
+            yield Path(tmp) if made else None
+
+
+def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
+    """Push refspec from wt to origin, which the push hook allows for a release."""
+    return gitfiles.run(wt, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
+
+
+def promote(repo: Path) -> int:
+    """Put one commit of staging's files on main's head after CI, the upgrade rehearsal and one validation within slowdowns.VALIDATION_BUDGET seconds, tag the released staging head, merge main into staging with the ours strategy, and label each story since the last release `on-main`.
+    The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse before the main push leaves main, staging and every label as they were;
+    a refusal after it (the release tag, the merge into staging) leaves main released and says what to run. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
+    staging, slug = local_config.setting("engineBranch") or "", land_steps.story_slug(repo)
+    if slug and run_lock.active(slug):
+        print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
+        return 1
+    if why := _release_refusal(repo):
+        print(why)
+        return 1
+    main = gitfiles.RELEASE_BRANCH
+    if gitfiles.run(repo, "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{staging}").returncode:
+        fix = f"Merge {main} into {staging} first."
+        if gitfiles.run(repo, "log", "-1", "--format=%s", f"origin/{main}").stdout.startswith(ROLLBACK):
+            fix = f"A plain merge would take the rolled back work off {staging}: run `git merge -s ours origin/{main}` on {staging} and push it."
+        print(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. {fix}")
+        return 1
+    last = gitfiles.run(repo, "describe", "--tags", "--abbrev=0", "--match", "released/*", f"origin/{staging}")  # the staging head of the last release
+    since = last.stdout.strip() if not last.returncode else f"origin/{main}"
+    ahead = gitfiles.run(repo, "log", "--reverse", "--no-merges", "--format=%s", f"{since}..origin/{staging}").stdout.splitlines()
+    if not ahead:
+        print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
+        return 0
+    head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
+    issues = open_issues.fetch(slug) if slug else None  # the P0 check reads it
+    why = _p0_refusal(issues) or _ci_refusal(slug, head)
+    if why:
+        print(why)
+        return 1
+    stories = list(dict.fromkeys(m.group(1) for s in ahead if (m := re.search(r"\(#(\d+)\)\s*$", s))))
+    with _detached(repo, head) as wt:
+        if wt is None:
+            print("Refused: a worktree for the promotion could not be made.")
+            return 1
+        audited = _audit_coverage(wt)
+        print(audited)
+        if audited.startswith("Refused"):
+            return 1
+        rehearsed, said = _rehearse_upgrade(repo, wt, head)
+        if not rehearsed:
+            print(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
+            return 1
+        began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
+        with agent_loop.holding("landing", fresh=True):
+            passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
+        if not passed:
+            print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
+            return 1
+        took, limit = time.monotonic() - began[0], slowdowns.VALIDATION_BUDGET
+        if took > limit:
+            print(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
+            return 1
+        old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
+        archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
+        if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+            print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
+            archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
+            if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
+                return 1
+        names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
+        release = gitfiles.run(repo, "commit-tree", f"{head}^{{tree}}", "-p", old, "-m", f"Release {staging} {head[:8]}: {names}").stdout.strip()
+        if not release or _push(wt, f"{release}:refs/heads/{main}").returncode:
+            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+            return 1
+        print(f"{main} gained one commit, {release[:8]}, with the files of {staging} at {head[:8]}, which carries {names}.")
+        fix = f"Run `git merge -s ours origin/{main}` on {staging} and push it before the next promote."
+        if _push(wt, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
+            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}")
+            return 1
+        merged = gitfiles.run(wt, "merge", "-s", "ours", "--no-edit", "-m", f"Merge {main} into {staging} after the release", release)
+        if merged.returncode or _push(wt, f"HEAD:refs/heads/{staging}").returncode:
+            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}")
+            return 1
+        unlabeled = [n for n in stories if land_steps.gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
+        if unlabeled:
+            try:
+                for n in unlabeled:
+                    gh_budget.enqueue(["gh", "api", f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main"], cwd=str(repo))
+            except OSError:
+                print("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
+                return 1
+            print(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
+            return 0
+        print(f"{len(stories)} stories carry on-main.")
+        return 0
+
+
+def rollback(repo: Path) -> int:
+    """Give main the previous release's content in a new commit on its head, after one validation of that content, which the push gate asks for.
+    The previous release is the nearest archive/main-* tag behind main, which promote leaves at main's old head."""
+    if why := _release_refusal(repo):
+        print(why)
+        return 1
+    main = gitfiles.RELEASE_BRANCH
+    if gitfiles.run(repo, "fetch", "-q", "origin", f"+refs/tags/archive/{main}-*:refs/tags/archive/{main}-*").returncode:
+        print(f"Refused: the release tags could not be fetched, so {main} was not moved.")
+        return 1
+    bad = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
+    tags = gitfiles.run(repo, "tag", "--merged", bad, "--list", f"archive/{main}-*").stdout.split()
+    # a tag at the release branch's own head is a promote that tagged and then could not push
+    behind = {tag: count for tag in tags if (count := int(gitfiles.run(repo, "rev-list", "--count", f"{tag}..{bad}").stdout))}
+    if not behind:
+        print(f"Refused: no archive/{main}-* tag marks a release before origin/{main}, so there is nothing to roll back to.")
+        return 1
+    tag = min(behind, key=behind.get)
+    if not gitfiles.run(repo, "diff", "--quiet", tag, bad).returncode:
+        print(f"Refused: origin/{main} already holds the content of {tag}, so nothing was rolled back.")
+        return 1
+    new = gitfiles.run(repo, "commit-tree", f"{tag}^{{tree}}", "-p", bad, "-m", f"{ROLLBACK} {tag}").stdout.strip()
+    with _detached(repo, new) as wt:
+        if not new or wt is None:
+            print(f"Refused: the rollback commit or its worktree could not be made, so {main} was not moved.")
+            return 1
+        with agent_loop.holding("landing", fresh=True):
+            passed, tail = agent_loop.validate(wt)
+        if not passed:
+            print(f"Refused: the repo's validation failed on the content of {tag}, so {main} was not moved. Failing gate output:\n{tail}")
+            return 1
+        pushed = _push(wt, f"{new}:refs/heads/{main}")
+        if pushed.returncode:
+            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{pushed.stdout}{pushed.stderr}".strip())
+            return 1
+    staging = local_config.setting("engineBranch")
+    print(f"{main} holds the content of {tag} again, in the new commit {new[:8]} on {bad[:8]}. Before the next promote, run "
+          f"`git merge -s ours origin/{main}` on {staging} and push it: a plain merge would take the rolled back work off {staging}.")
+    return 0
+
+
+def command_promote(argv: list[str]) -> int:
+    if argv not in ([], ["--rollback"]):
+        print("Usage: olivercode promote [--rollback]")
+        return 2
+    top = gitfiles.run(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip()
+    if not top:
+        print("Refused: promote runs inside the OliverCode checkout.")
+        return 1
+    return (rollback if argv else promote)(Path(top))

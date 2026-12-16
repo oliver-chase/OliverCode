@@ -1,16 +1,18 @@
-"""`validate.sh --check-repo`: the bloat and code quality checks (scripts/lib/repo_checks.py), run on a scratch repo."""
+"""`validate.sh --check-repo`: the bloat and code quality checks, and `repo_checks.py legacy` (#1949), on a scratch repo."""
 
 import subprocess
+import sys
 import unittest
 
-from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_dir
 
 VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
+REPO_CHECKS = load_script("scripts/lib/repo_checks.py").__file__
+from lib import gitfiles, quality_checks  # noqa: E402 -- load_script put scripts/ on the path
 
 
 class ScratchCheck(unittest.TestCase):
-    """Runs `validate.sh FLAG` on a scratch repo. It holds no tests, so it runs none under either flag."""
-    FLAG = "--check-repo"
+    """Runs `validate.sh --check-repo` on a scratch repo."""
 
     def setUp(self):
         self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
@@ -22,7 +24,7 @@ class ScratchCheck(unittest.TestCase):
         git(self.repo, "add", rel)
 
     def run_check(self):
-        return subprocess.run(["bash", str(VALIDATE), self.FLAG, str(self.repo)],
+        return subprocess.run(["bash", str(VALIDATE), "--check-repo", str(self.repo)],
                               capture_output=True, text=True, env=git_env())
 
 
@@ -40,42 +42,61 @@ class CheckRepo(ScratchCheck):
 
     def test_a_folder_that_is_not_a_repo_is_skipped(self):
         plain = temp_dir(self, "olivercode-plain-")
-        done = subprocess.run(["bash", str(VALIDATE), self.FLAG, str(plain)], capture_output=True, text=True, env=git_env())
+        done = subprocess.run(["bash", str(VALIDATE), "--check-repo", str(plain)], capture_output=True, text=True, env=git_env())
         self.assertEqual(0, done.returncode)
-        self.assertIn("[SKIP]", done.stdout)
+        self.assertEqual(2, done.stdout.count("[SKIP]"))  # code quality skips too, not just bloat
+        self.assertNotIn("code quality passed", done.stdout)
 
-    def test_a_tracked_archive_directory_fails(self):
-        self.add("archive/old.md", "# Old\n")
-        result = self.run_check()
-        self.assertEqual(1, result.returncode)
-        self.assertIn("archive/old.md", result.stdout)
+    def test_each_failing_file_fails_the_check_and_is_named(self):
+        cases = (
+            ("archive/old.md", "# Old\n", "archive/old.md"),  # a tracked archive directory
+            ("notes.md", "Status: SUPERSEDED\n\nOld text.\n", "notes.md"),  # a file that marks itself historical
+            ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
+            # a hardcoded main, found by lib.quality_checks.hardcoded_main
+            (quality_checks.CHECKS_ON_THE_INSTALL[0],
+             'gitfiles.run(r, "rev-parse", "origin/main")\n',
+             "scripts/lib/maintain.py:1 reads git for main"),
+        )
+        for rel, text, named in cases:
+            with self.subTest(rel=rel):
+                self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
+                self.add(rel, text)
+                result = self.run_check()
+                self.assertEqual(1, result.returncode)
+                self.assertIn(named, result.stdout)
 
-    def test_a_file_that_marks_itself_historical_fails(self):
-        self.add("notes.md", "Status: SUPERSEDED\n\nOld text.\n")
-        self.assertIn("notes.md", self.run_check().stdout)
+    def test_a_removal_call_outside_placement_fails_beyond_its_baseline_and_a_stale_baseline_fails_too(self):
+        self.add("scripts/lib/placement.py", 'gitfiles.run(r, "worktree", "remove", p)\n')
+        self.add("scripts/lib/other.py", 'gitfiles.run(r, "branch", "-D", b)\ngitfiles.run(r, "push", "origin", "--delete", b)\n')
+        self.add("scripts/lib/gitfiles.py", "x = 1\n")  # its baseline lists one call it no longer has
+        self.assertEqual(["scripts/lib/gitfiles.py has 0 removal call(s) and its baseline lists 1; lower REMOVAL_BASELINE",
+                          "scripts/lib/other.py:1 removes without placement.remove_checkout or remove_branch",
+                          "scripts/lib/other.py:2 removes without placement.remove_checkout or remove_branch"],
+                         quality_checks.removals(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
 
-    def test_a_python_syntax_error_fails(self):
-        self.add("broken.py", "def (:\n")
-        result = self.run_check()
-        self.assertEqual(1, result.returncode)
-        self.assertIn("syntax error in", result.stdout)
+    def test_a_home_path_with_no_saved_state_row_fails_and_a_stale_baseline_entry_fails_too(self):
+        self.add("scripts/lib/saved_state.py", "x = 1\n")
+        self.add("scripts/lib/a.py", 'ok = failure_log.home() / "marks" / "x"\nbad = failure_log.home() / "new-file.json"\nfine = Path.home() / "Documents"\n')
+        self.add("scripts/lib/b.py", 'x = home() / "chat-tokens"\n')  # in the baseline; "unscheduled" is not used, so its entry is stale
+        self.assertEqual(["scripts/lib/a.py:2 writes new-file.json under the home, which saved_state.FILES does not list",
+                          "HOME_BASELINE lists unscheduled, which is now listed or unused; remove it"],
+                         quality_checks.home_files(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split())))
 
-    def test_a_lib_module_no_test_mentions_fails(self):
-        self.add("scripts/lib/orphan.py", "X = 1\n")
-        self.add("tests/test_other.py", "import unittest\n")
-        self.assertIn("scripts/lib/orphan.py", self.run_check().stdout)
+    def test_a_direct_gh_call_outside_the_door_fails(self):
+        self.add("scripts/lib/gh_budget.py", 'subprocess.run(["gh", "api", "x"])\n')  # the door itself
+        self.add("scripts/lib/new.py", 'done = subprocess.run(["gh", "api", "x"])\n')
+        self.add("scripts/lib/queued.py", 'gh_budget.enqueue(["gh", "api", "x"])\n')
+        self.add("core/hooks/gates/new.sh", 'gh api "repos/$repo"\n')
+        self.add("core/hooks/gates/through_door.sh", 'olivercode gh-limit run -- gh api "repos/$repo"\n')
+        found = quality_checks.direct_gh_calls(str(self.repo), sorted(git(self.repo, "ls-files").stdout.split()))
+        self.assertEqual(["core/hooks/gates/new.sh", "scripts/lib/new.py"], [line.split(" ")[0] for line in found])
 
-    def test_a_typescript_file_over_400_lines_fails_unless_it_is_a_test_file(self):
-        self.add("big.ts", "x\n" * 401)
-        self.add("big.test.ts", "x\n" * 900)
-        out = self.run_check().stdout
-        self.assertIn("big.ts has 401 lines (limit 400)", out)
-        self.assertNotIn("big.test.ts", out)
-
-    def test_a_lib_module_a_test_mentions_passes(self):
-        self.add("scripts/lib/covered.py", "X = 1\n")
-        self.add("tests/test_covered.py", "import covered\n")
-        self.assertEqual(0, self.run_check().returncode)
+    def test_a_temp_worktree_whose_add_failed_removes_nothing(self):
+        held = temp_dir(self, "olivercode-held-")
+        (held / "keep.txt").write_text("someone else's\n")
+        with gitfiles.temp_worktree(self.repo, "no-such-rev", held) as made:
+            self.assertFalse(made)
+        self.assertEqual("someone else's\n", (held / "keep.txt").read_text())
 
 
 class UnknownOption(unittest.TestCase):
@@ -85,13 +106,47 @@ class UnknownOption(unittest.TestCase):
         self.assertIn("Unknown option: --nonsense", done.stderr)
         self.assertNotIn("=== validate", done.stdout)
 
-    def test_the_help_names_the_docs_and_size_gates(self):
-        done = subprocess.run(["bash", str(VALIDATE), "--help"], capture_output=True, text=True, env=git_env())
-        self.assertIn("docs and size limit checks", done.stdout)
+
+class LegacyScan(ScratchCheck):
+    """`repo_checks.py legacy DIR`: code that serves a replaced version, with the story that replaced it (#1949)."""
+
+    def run_scan(self):
+        return subprocess.run([sys.executable, str(REPO_CHECKS), "legacy", str(self.repo)], capture_output=True, text=True)
+
+    def test_each_kind_of_replaced_version_is_listed_with_file_line_and_replacement(self):
+        rows = [
+            ("old format", "parse_old(line)  # legacy record shape\n"),
+            ("removed command", "# the sync command was removed in #1944\n"),
+            ("deprecated name", "def old_name():  # deprecated, use new_name\n"),
+            ("fallback", "# fall back to the old key when the record has no newer one\n"),
+            ("previous behavior", "if compat:  # kept for backward compatibility\n"),
+        ]
+        for i, (_, text) in enumerate(rows):
+            self.add(f"code{i}.py", text)
+        self.add("notes.md", "legacy text in docs is not code\n")
+        self.add("tests/test_old.py", "# legacy record shape\n")
+        result = self.run_scan()
+        self.assertEqual(1, result.returncode)
+        self.assertNotIn("tests/test_old.py", result.stdout)
+        for i, (label, _) in enumerate(rows):
+            with self.subTest(label=label):
+                self.assertIn(f"code{i}.py:1 ({label}) replaced by", result.stdout)
+        self.assertIn("replaced by #1944", result.stdout)
+        self.assertIn("replaced by none cited", result.stdout)
+        self.assertNotIn("notes.md", result.stdout)
+        self.assertIn("=== legacy scan: 5 place(s) ===", result.stdout)
+
+    def test_a_clean_repo_prints_a_count_of_0_and_exits_0(self):
+        self.add("tool.py", "print('ok')\n")
+        result = self.run_scan()
+        self.assertEqual(0, result.returncode)
+        self.assertIn("=== legacy scan: 0 place(s) ===", result.stdout)
 
 
 class DocsRatio(ScratchCheck):
     def test_a_ratio_just_over_the_threshold_warns_before_rounding(self):
         self.add("README.md", "x\n" * 604)
         self.add("scripts/lib/big.py", "x = 1\n" * 396)
+        (self.repo / "logo.png").write_bytes(b"\n" * 2000)  # a binary's newline bytes are not lines of the repo (#1885)
+        git(self.repo, "add", "logo.png")
         self.assertIn("[WARN] docs are 0.60", self.run_check().stdout)

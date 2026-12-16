@@ -7,18 +7,13 @@ Status: Active
 1. `OliverCode/docs/RULES.md` ("Project structure")
 2. `OliverCode/docs/CONTRACT.md`
 
-## Profile
-
-This repo uses the GitHub Project backlog profile. Its backlog is the GitHub Project named
-in `docs/backlog-config.json`, read and written by the `backlog` skill.
-
 ## Required structure
 
 1. Root docs:
 - `README.md`
 - `CLAUDE.md`
 - `docs/repo-structure-contract.md`
-2. Backlog:
+2. Backlog: the GitHub Project named in `docs/backlog-config.json`, read and written by the `backlog` skill
 - `docs/backlog-config.json` — the `backlog` skill's config for this repo's Project
 
 ## Branches
@@ -28,14 +23,4 @@ what moves through it.
 
 ## Enforcement
 
-1. `bash scripts/validate.sh`, which also runs `npm run validate` when the repo has one
-
-## Learning loop
-
-Name the file or script behind each step, as `docs/CONTRACT.md` ("Learning loop") defines them.
-
-- Record: <where each action is logged with its date, reason and metric>
-- Read: <how the result is read after the review window>
-- Compare: <the market or peer signal the result is checked against>
-- Decide: <how a change is kept or reverted, and where the reason is logged>
-- Thin data: <what the repo reports when there are too few readings>
+1. `bash scripts/validate.sh`, which runs the pre-commit gates, the structure-contract and docs checks, then the repo's own tests: the first npm script named validate, check or test, else pytest, go, cargo, Maven, Gradle, rake, dotnet, phpunit, swift or `make test`, and the skill structure check when `skills/` exists. A pass is recorded with `olivercode validated record`, which the push gate checks. The structure-contract script checks script paths only; it does not check docs or tests

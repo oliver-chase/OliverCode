@@ -2,29 +2,94 @@
 """The findings ledger of a chunked audit: every chunk writes here, and one coordinator files and reports.
 
 Usage:
-    findings.py LEDGER start --target T --coordinator S --chunks a,b,c
-    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY]
+    findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole, skills, docs, ...
+    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
-    findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected [--priority P1] [--blocker TEXT]
-    findings.py LEDGER file --session S --id F3 --issue 812
-    findings.py LEDGER report --session S                  # one Findings table in one priority order
-LEDGER is one JSON file for the whole audit, such as <target>/docs/AUDIT-FINDINGS.json. Ids run F1, F2 and so on
-across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at start runs cross, file
-and report, and cross waits until every chunk is done. Exit 1 on a refusal, with the reason.
-Tests: python3 -m unittest test_findings
+    findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
+    findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
+        [--priority P1] [--blocker TEXT] [--evidence TEXT]
+    findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
+    findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
+    findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
+    findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
+        # file each confirmed finding as a story; --design is a JSON list of rows with the keys
+        # label (keep|merge|delete), what, files, evidence, loses, replaces and an optional title; a keep row needs only label
+    findings.py LEDGER report --full --session S [--target TARGET]
+        # the report for every route, from the ledger; closes the audit once no file is unread
+
+LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit". Only the
+coordinator named at start runs verdict, file, verdicts, stories and report, and a finding is added at any
+point. Filing and the report merge duplicates and rules broken in more than one chunk first. A test cut
+names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence.
+Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
+whole-target route cannot file before its cut pass. `report --full` prints the steps line first and exits 1 while a file is unread.
+
+For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
+(its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
+`findings.py LEDGER verdicts` and `audit_ledger.py <target> --mark FILE`.
+
+For verification (in the `read` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
+before readers start, `findings.py LEDGER verdicts --from FILE --claims DIR --session S` and
+`findings.py LEDGER report --brief --session S --epic N` for the brief, `findings.py LEDGER file
+--session S --id F3 --issue 812` to file. `audit_ledger.py <target> --reject FILE --claim TEXT`
+remembers a claim `verdicts` did not.
+
+Exit 1 on a refusal, with the reason. Tests: python3 -m unittest test_findings
 """
+import collections
 import json
 import re
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
-from check_report import LENSES
+import audit
+import audit_ledger
+import failure_log  # on the path audit.py adds
+import saved_state
+from _fleet import BACKLOG_SKILL, tracked
 
+ROOT = Path(__file__).resolve().parents[3]
 SCALE = ("P0", "P1", "P2")
+SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
+LENSES = {
+    "autonomy and user flow": r"autonomy|user flow",
+    "self-containment": r"self-contain",
+    "accuracy": r"accura",
+    "one home per concept": r"one home",
+    "over-engineering and unused parts": r"over-engineer|unused",
+    "cost in use": r"cost in use|cost to",
+    "voice": r"voice",
+    "design": r"design",
+    "documentation coverage": r"documentation|doc coverage",
+    "functionality gaps": r"gap",
+    "portability and sharing": r"portab|sharing|shareable",
+    "test necessity": r"test necessity",
+    "leftovers": r"leftover|old version",
+    "script candidates": r"script candidate",
+}
+# the lenses whose confirmed findings are cuts
+CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
+# shortcut: a flagged test area is a file of 300+ lines where a fifth of the lines repeat; tune once audits show the cut
+AREA_LINES, AREA_REPEAT = 300, 5
+# a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
+CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
+# a test cut's red field: the kept test, FILE::test or FILE::Class::test
+KEPT_TEST = re.compile(r"[\w./-]+\.py::[\w:]+")
+# a where entry's function, when the verifier wrote FILE:LINE::FUNCTION
+FUNC = re.compile(r"::([\w.]+)")
+# a figure written as saved or removed lines in a finding's fix or evidence, for the story's Size
+LINES_SAVED = re.compile(r"(?:(?:saves?|saved|removes?|removed|cuts?|deletes?|deleted)\s+(?:about\s+)?(\d+)\s*lines?\b|"
+                         r"(\d+)\s*lines?\s+(?:saved|removed|cut|deleted)\b)", re.I)
+FINDING_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+# a file name with a known extension, as a finding's fix writes it
+FILE_NAME = re.compile(r"[a-zA-Z_][\w\-./]*\.(?:py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|"
+                       r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)(?![\w-])")
 
 
 class Refused(Exception):
@@ -35,21 +100,27 @@ def load(path):
     p = Path(path)
     if not p.exists():
         raise Refused(f"no ledger at {path}. Fix: run start first")
-    return json.loads(p.read_text(encoding="utf-8"))
+    led = saved_state.read(p)  # an unreadable ledger under the home is set aside first
+    if not led:
+        raise Refused(f"the ledger at {path} cannot be read. Fix: run start first")
+    return led
 
 
 def save(path, led):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(led, indent=1) + "\n", encoding="utf-8")
+    with failure_log.locked(Path(path)):
+        if not saved_state.write(Path(path), led):
+            raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
 
 
-def start(path, target, coordinator, chunks):
+def start(path, target, coordinator, chunks, route="whole"):
     if Path(path).exists():
         raise Refused(f"{path} already holds an audit. Fix: every chunk adds to that ledger")
     if not chunks:
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
-    led = {"target": target, "coordinator": coordinator, "scale": list(SCALE), "next": 1,
-           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}, "cross": False}
+    if route not in audit.ROUTES:
+        raise Refused(f"route {route!r} is not one of {', '.join(audit.ROUTES)}. Fix: pass --route with one of them")
+    led = {"target": target, "coordinator": coordinator, "route": route, "steps": [], "next": 1,
+           "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}}
     save(path, led)
     return led
 
@@ -59,25 +130,86 @@ def _owner(led, session):
         raise Refused(f"session {session!r} is not the coordinator {led['coordinator']!r}. Fix: hand this step to the coordinator")
 
 
+def _audit(call, *args):
+    """Runs one of audit.py's driver calls, its refusal raised as this module's."""
+    try:
+        return call(*args)
+    except audit.Refused as e:
+        raise Refused(str(e)) from e
+
+
+def _driven(led, before):
+    """Refused until the ledger records every step of its route before BEFORE, the cut pass included on the whole-target route."""
+    _audit(audit.require, led.get("steps", []), before, led.get("route", "whole"))
+
+
+def _target_lines(target):
+    """The line total of the target's tracked files."""
+    return sum(audit_ledger.line_count(target, p) for p in tracked(target))
+
+
+def _saved(f):
+    """The lines a finding's fix or evidence says it saves, 0 when it names none."""
+    m = LINES_SAVED.search(f["fix"]) or LINES_SAVED.search(f["evidence"])
+    return int(m.group(1) or m.group(2)) if m else 0
+
+
+def _record_step(led, session, step):
+    """Records STEP as the ledger's next step, and mirrors it into the session's driver when that driver is due it.
+    The cut pass records the target's line count first, the start the report compares against."""
+    done = led.setdefault("steps", [])
+    due_step = next((s for s in audit.route_steps(led.get("route", "whole")) if s not in done), None)
+    if step != due_step:
+        raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
+    if step == "cut":
+        led["start_lines"] = _target_lines(led["target"])
+    done.append(step)
+    if _audit(audit.due, session) == step:
+        _audit(audit.mark, session, step)
+
+
+def _find(led, fid):
+    row = next((f for f in led["findings"] if f["id"] == led["merged"].get(fid, fid)), None)
+    if row is None:
+        raise Refused(f"no finding {fid}")
+    return row
+
+
+def _epic_number(epic):
+    if not str(epic).isdigit():
+        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
+
+
+def _judged(led, fix):
+    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
+    if unjudged:
+        raise Refused(f"findings with no verdict: {', '.join(unjudged)}. Fix: {fix}")
+
+
 def add(led, chunk, item):
     if chunk not in led["chunks"]:
         raise Refused(f"unknown chunk {chunk!r}. Fix: use one of {', '.join(led['chunks'])}")
-    if led["cross"]:
-        raise Refused("the cross-cutting pass already ran. Fix: the coordinator adds late findings to its report")
+    if led["chunks"][chunk]["done"]:
+        raise Refused(f"chunk {chunk!r} already ran done. Fix: add its late findings before done, or in a chunk still reading")
     missing = [f for f in FIELDS if not str(item.get(f) or "").strip()]
     if missing:
         raise Refused(f"finding lacks {', '.join(missing)}. Fix: give every field in the one schema")
-    if item["priority"] not in SCALE:
-        raise Refused(f"priority {item['priority']!r} is off the scale. Fix: use P0, P1 or P2")
+    if item["priority"] not in (*SCALE, "-"):  # a dash is an unproven line's priority, and verdict clears it
+        raise Refused(f"priority {item['priority']!r} is off the scale. Fix: use P0, P1 or P2, or - for an unproven line")
     lens = item["lens"].strip()
     if lens.lower() not in LENSES:
         raise Refused(f"unknown lens {lens!r}. Fix: use one of {', '.join(LENSES)}")
+    red = (item.get("red") or "").strip()
+    if lens.lower() == "test necessity" and not KEPT_TEST.fullmatch(red):
+        raise Refused("a test cut names its kept test. Fix: pass --red FILE::test, the test that must fail with the guarded code removed")
     where = item["where"] if isinstance(item["where"], list) else [item["where"]]
     fid = f"F{led['next']}"
     led["next"] += 1
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
-           "rule": (item.get("rule") or "").strip(), "issue": None, "verdict": None}
+           "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
+           "claim": (item.get("claim") or "").strip(), "job": (item.get("job") or "").strip(), "red": red,
+           "issue": None, "verdict": None}
     led["findings"].append(row)
     return fid
 
@@ -98,28 +230,47 @@ def _join(keep, other):
     return "; ".join(p for i, p in enumerate(parts) if _norm(p) not in [_norm(q) for q in parts[:i]])
 
 
+def _confirmed(row):
+    return (row["verdict"] or {}).get("status") == "confirmed"
+
+
+def _sealed(row):
+    """A finding already filed or dropped: a later one never joins it, so it keeps its story or its drop."""
+    return bool(row["issue"] or row.get("reason") or (row["verdict"] or {}).get("status") == "rejected")
+
+
+def _location(where):
+    """The first token of a where entry that names a file, or None: a command or a bare phrase is no location."""
+    return next((t for t in (w.strip(",;()\"'") for w in where.split()) if FILE_NAME.match(t)), None)
+
+
 def _absorb(keep, other, led):
-    keep["priority"] = min(keep["priority"], other["priority"])
+    judged = [r for r in (keep, other) if _confirmed(r)]  # a confirmed priority outranks an unjudged one
+    keep["priority"] = min((r["priority"] for r in judged or (keep, other) if r["priority"] in SCALE), default=None)
+    if judged:
+        keep["verdict"] = judged[0]["verdict"]
     for field in ("defect", "evidence", "fix"):
         keep[field] = _join(keep[field], other[field])
     keep["rule"] = keep["rule"] or other["rule"]
+    keep["red"] = " ".join(dict.fromkeys(f"{keep.get('red', '')} {other.get('red', '')}".split()))  # every kept test still needs its check
+    keep["job"] = keep.get("job") or other.get("job", "")
     keep["chunks"] = sorted(set(keep["chunks"]) | set(other["chunks"]))
     keep["where"] = keep["where"] + [w for w in other["where"] if w not in keep["where"]]
-    keep.setdefault("merged_from", []).append(other["id"])
     led["merged"][other["id"]] = keep["id"]
 
 
-def cross(led, session):
-    """Merge duplicates across chunks, then join the breaks of one rule in different chunks into one finding.
-    Return (merges, checks): merged ids, and rules seen in one chunk that the coordinator checks in the others."""
+def _merge(led, session):
+    """Merge duplicates across chunks, then join the breaks of one rule in different chunks into one finding. Filing and
+    the report run it first, so a finding added at any point is merged before it is filed or reported."""
     _owner(led, session)
-    open_chunks = [c for c, s in led["chunks"].items() if not s["done"]]
-    if open_chunks:
-        raise Refused(f"chunks still running: {', '.join(open_chunks)}. Fix: wait until each one runs done")
-    kept, merges = [], []
+    kept = []
     by_key = {}
     for f in led["findings"]:
-        keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in f["where"]]
+        if _sealed(f):
+            kept.append(f)
+            continue
+        places = [loc for loc in map(_location, f["where"]) if loc]
+        keys = [("defect", _norm(f["defect"]))] + [("where", f["lens"], w) for w in places]
         if f["rule"]:
             keys.append(("rule", _norm(f["rule"])))
         target = next((by_key[k] for k in keys if k in by_key), None)
@@ -128,54 +279,50 @@ def cross(led, session):
             target = f
         else:
             _absorb(target, f, led)
-            merges.append((f["id"], target["id"]))
-        for k in keys + [("where", target["lens"], w) for w in target["where"]]:
+        for k in keys + [("where", target["lens"], loc) for loc in map(_location, target["where"]) if loc]:
             by_key.setdefault(k, target)
     led["findings"] = kept
-    checks = []
-    for f in kept:
-        others = [c for c in led["chunks"] if c not in f["chunks"]]
-        if f["rule"] and others:
-            checks.append(f"check rule \"{f['rule']}\" ({f['id']}, found in {', '.join(f['chunks'])}) in {', '.join(others)}")
-    led["cross"] = True
-    return merges, checks
 
 
-def verdict(led, session, fid, reader, status, priority="", blocker=""):
+def verdict(led, session, fid, reader, status, priority="", blocker="", evidence=""):
     """A reader who did not write the finding tries to refute it. Confirmed takes a priority, unproven names its blocker
-    and carries no priority, rejected leaves the board and the report."""
+    and carries no priority, rejected leaves the board and the report. An unproven verdict leaves a confirmed one."""
     _owner(led, session)
-    if not led["cross"]:
-        raise Refused("the cross-cutting pass has not run. Fix: run cross first, so each merged finding gets one verdict")
-    row = next((f for f in led["findings"] if f["id"] == led["merged"].get(fid, fid)), None)
-    if row is None:
-        raise Refused(f"no finding {fid}")
+    row = _find(led, fid)
     if not reader.strip() or reader in row["chunks"] or reader == row.get("author"):
         raise Refused(f"reader {reader!r} wrote or has not been named for {row['id']}. Fix: a fresh reader who did not write it gives the verdict")
     if status not in VERDICTS:
         raise Refused(f"status {status!r} is not a verdict. Fix: use confirmed, unproven or rejected")
     if status == "unproven" and not blocker.strip():
         raise Refused("an unproven finding names its blocker. Fix: pass --blocker with what stopped the proof")
+    if status == "unproven" and _confirmed(row):  # a reader who could not prove it has not refuted it
+        return row["id"]
     if status == "confirmed":
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
-        row["priority"] = priority
+        proof = _join(row["evidence"], evidence)
+        reds = row.get("red", "").split()  # a ledger from before the red field has none
+        if reds and (not all(t in proof for t in reds) or not re.search(r"\bfail", proof, re.I)):
+            raise Refused(f"{row['id']} cuts a test with no mutation check. Fix: remove the "
+                          f"guarded line, run {', '.join(reds)} and pass its failure as --evidence")
+        row["priority"], row["evidence"] = priority, proof
     else:
         row["priority"] = None
     row["verdict"] = {"status": status, "reader": reader, "blocker": blocker.strip()}
     return row["id"]
 
 
-def file_issue(led, session, fid, issue):
-    _owner(led, session)
-    if not led["cross"]:
-        raise Refused("the cross-cutting pass has not run. Fix: run cross first, so no duplicate is filed")
-    fid = led["merged"].get(fid, fid)
-    row = next((f for f in led["findings"] if f["id"] == fid), None)
-    if row is None:
-        raise Refused(f"no finding {fid}")
-    if (row["verdict"] or {}).get("status") != "confirmed":
+def file_issue(led, session, fid, issue, reason=""):
+    """Records the story that holds a confirmed finding, or the reason it is dropped."""
+    _driven(led, "file")
+    _merge(led, session)
+    row = _find(led, fid)
+    fid = row["id"]
+    if not _confirmed(row):
         raise Refused(f"{fid} is not confirmed. Fix: a fresh reader gives it a verdict first, and only a confirmed finding is filed")
+    if reason.strip():
+        row["reason"] = reason.strip()
+        return fid
     number = str(issue).lstrip("#")
     if not number.isdigit() or int(number) == 0:
         raise Refused(f"issue {issue!r} is not an issue number. Fix: pass --issue 812")
@@ -183,31 +330,696 @@ def file_issue(led, session, fid, issue):
     return fid
 
 
-def report(led, session):
-    """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
+def _cell(text):
+    """One table cell: pipes escaped and the text on one line."""
+    return " ".join(str(text).replace("|", "\\|").split())
+
+
+def run(args, cwd=None, input=None):
+    """Every command this module starts goes through here, so a test can answer gh and the gates without a network."""
+    return subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True)
+
+
+def _path(where):
+    return where.partition("::")[0].rsplit(":", 1)[0]
+
+
+def _config(target):
+    """A target's backlog config file and its contents, {} when there is no file."""
+    config = Path(target) / "docs" / "backlog-config.json"
+    return config, json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
+
+
+def _slug(target):
+    """The config file and the repo slug of a target."""
+    config, cfg = _config(target)
+    if not config.exists():
+        raise Refused(f"no backlog config at {config}. Fix: set the ledger's target to a repo with docs/backlog-config.json")
+    return config, f"{cfg['repoOwner']}/{cfg['repoName']}"
+
+
+def _gh(failure, *args, fix="check gh auth, then run again"):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from lib import gh_budget  # noqa: PLC0415  findings.py is shared, so the module loads by path
+    r = gh_budget.run(list(args))
+    if r.returncode != 0:
+        raise Refused(f"{failure}: {r.stderr.strip()}. Fix: {fix}")
+    return r.stdout
+
+
+def _parse_verdict_lines(source, claims):
+    """Parse verdict lines into rows with lens and location extracted from claims."""
+    rows = []
+    for line in Path(source).read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("|", 4)]
+        if len(parts) != 5 or parts[1] not in VERDICTS:
+            raise Refused(f"verdict line {line[:80]!r} lacks a field. Fix: use `ID | confirmed|unproven|rejected | P0|P1|P2|- | what I ran | smallest fix`")
+        fid, status, prio, ran, fix = parts
+        claim = Path(claims) / f"{fid}.txt"
+        if not claim.exists():
+            raise Refused(f"no claim file {claim}. Fix: write the claim as {fid}.txt in the claims folder")
+        text = " ".join(claim.read_text(encoding="utf-8").split())
+        text = re.sub(r"^[-*]\s*", "", text).replace(f"**{fid}**", "").strip()
+        head = re.split(r"[,.:]", text, maxsplit=1)[0]
+        lens = next((k for k, rx in LENSES.items() if re.search(rx, head, re.I)), "")
+        code = re.search(r"`([^`\s]+)`", text)
+        rows.append({"id": fid, "status": status, "priority": prio, "ran": ran, "fix": fix,
+                     "lens": lens, "where": code.group(1) if code else "", "text": text})
+    return rows
+
+
+def verdicts(led, session, source, claims):
+    """Read `ID | status | P | what I ran | smallest fix` lines. Each confirmed or unproven
+    line becomes a finding with its claim's text, every line gets a verdict from a fresh reader,
+    and each rejected claim is remembered with audit_ledger."""
     _owner(led, session)
-    if not led["cross"]:
-        raise Refused("the cross-cutting pass has not run. Fix: run cross first")
-    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
-    if unjudged:
-        raise Refused(f"findings with no verdict: {', '.join(unjudged)}. Fix: a fresh reader confirms, rejects or marks each one unproven")
-    unfiled = [f["id"] for f in led["findings"] if f["verdict"]["status"] == "confirmed" and not f["issue"]]
+    rows = _parse_verdict_lines(source, claims)
+    counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
+    live = [r for r in rows if r["status"] != "rejected"]
+    for r in live:
+        chunk = r["id"].split("-")[0]
+        led["chunks"].setdefault(chunk, {})["done"] = False  # open for its own lines, closed again below
+        item = {"lens": r["lens"], "priority": r["priority"], "where": r["where"],
+                "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"],
+                "red": (CUT.search(r["fix"]) or [None, "", ""])[2]}
+        r["new"] = add(led, chunk, item)
+        led["chunks"][chunk]["done"] = True
+    if live:
+        for r in live:
+            blocker = r["ran"] if r["status"] == "unproven" else ""
+            verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=blocker)
+    remembered = 0
+    for r in rows:
+        if r["status"] == "rejected" and r["where"]:
+            audit_ledger_path = ROOT / "skills/audit/scripts/audit_ledger.py"
+            out = run([sys.executable, str(audit_ledger_path), led["target"], "--reject",
+                      _path(r["where"]), "--claim", r["text"]])
+            remembered += "rejection recorded" in out.stdout
+    return counts, remembered
+
+
+def _line(*cells):
+    """One table row, each cell escaped and on one line."""
+    return "".join(f"| {text} " if text else "| " for text in map(_cell, cells)) + "|"
+
+
+def _finding_row(f):
+    """The Findings row of one finding: its issue, its drop reason, or an unproven one with its blocker where the evidence goes."""
+    lens, where = f["lens"].capitalize(), ", ".join(f["where"])
+    if f["verdict"]["status"] == "unproven":
+        return _line(lens, "Unproven, no priority", f["id"], where, f["defect"], f"Blocker: {f['verdict']['blocker']}", "", "")
+    issue = f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}"
+    return _line(lens, f["priority"], f["id"], where, f["defect"], f["evidence"], f["fix"], issue)
+
+
+def _ready(led, session):
+    """The checks report and report --full share: the coordinator, the merge, a verdict on each finding, an issue on
+    each confirmed finding, or the reason it is dropped."""
+    _merge(led, session)
+    _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
+    unfiled = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason")]
     if unfiled:
-        raise Refused(f"findings with no issue: {', '.join(unfiled)}. Fix: file each one")
-    unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
-    order = sorted((f for f in led["findings"] if f["verdict"]["status"] == "confirmed"), key=lambda f: (f["priority"], int(f["id"][1:])))
-    lines = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
-    for f in order:
-        cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {f['lens'].capitalize()} | {f['priority']} | {f['id']} | {cell(', '.join(f['where']))} | "
-                     f"{cell(f['defect'])} | {cell(f['evidence'])} | {cell(f['fix'])} | #{f['issue']} |")
-    for f in unproven:
-        cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {f['lens'].capitalize()} | Unproven, no priority | {f['id']} | {cell(', '.join(f['where']))} | "
-                     f"{cell(f['defect'])} | Blocker: {cell(f['verdict']['blocker'])} | | |")
-    seen = {f["lens"] for f in order + unproven}
-    lines += [f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |" for lens in LENSES if lens not in seen]
+        raise Refused(f"findings with no issue or reason: {', '.join(unfiled)}. Fix: file each one, or run file --reason TEXT")
+
+
+def brief(led, session, epic):
+    """The verifier's brief, given to each fresh reader with its claim and code: the repeat rule with the epic's issue
+    range, the owner-held kinds, the reading-only rule and each finding's state."""
+    _owner(led, session)
+    _epic_number(epic)
+    config, cfg = _config(led["target"])
+    held = cfg.get("ownerHeld")
+    if not held:
+        raise Refused(f"no ownerHeld list in {config}. Fix: name the owner-held kinds there")
+    issues = sorted(f["issue"] for f in led["findings"] if f["issue"])
+    span = f"#{issues[0]} to #{issues[-1]}" if issues else "none filed yet"
+    lines = [
+        f"Repeat rule: a claim that repeats a finding filed under epic #{epic} (issues {span}),",
+        "or listed below, is a repeat. Drop it and name the issue or finding it repeats.",
+        f"Owner-held kinds: {', '.join(held)}. A claim of one of these kinds is the owner's call:",
+        "mark it unproven and name the owner decision as its blocker.",
+        "Reading-only rule: a claim from reading alone is unproven until its evidence is rerun.",
+        "Read only: no edits, tests or mutations.",
+        "Filed and kept list:",
+    ]
+    for f in led["findings"]:
+        status = (f["verdict"] or {}).get("status", "no verdict")
+        state = f"filed #{f['issue']}" if f["issue"] else f"not filed, {status}"
+        lines.append(f"- {f['id']} {state}: {_cell(f['defect'])}")
     return "\n".join(lines)
+
+
+def _size_pri(found):
+    """The priority of a story's findings, the highest, and its size: XS for one, S for up to three, else M."""
+    return min(f["priority"] for f in found), "XS" if len(found) == 1 else "S" if len(found) <= 3 else "M"
+
+
+def _held(f):
+    """The story that holds a finding, or why none does."""
+    return f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}" if f.get("reason") else ""
+
+
+def _stories(by_issue, state):
+    """The stories table: each issue with its findings' file, evidence and fix, and its live status."""
+    rows = ["| Story | Priority | Size | Status | Where | Defect | Evidence | Fix |", "|---|---|---|---|---|---|---|---|"]
+    for issue, fs in sorted(by_issue.items()):
+        pri, size = _size_pri(fs)
+        rows.append(_line(f"#{issue}", pri, size, state.get(issue, "Not found"),
+                          ", ".join(dict.fromkeys(w for f in fs for w in f["where"])),
+                          *("; ".join(f[k] for f in fs) for k in ("defect", "evidence", "fix"))))
+    return rows
+
+
+def _removed_and_cut(led):
+    """The design's delete and merge rows with their stories, then each confirmed cut finding with its story or reason."""
+    rows = ["| Item | Evidence | Effect | Story |", "|---|---|---|---|"]
+    stories = {**led.get("stage_epics", {}), **led.get("rewrites", {})}
+    for i, row in enumerate(led.get("design", [])):
+        if row["label"] != "keep":
+            rows.append(_line(f"{row['label'].capitalize()} {row['what']}", row["evidence"],
+                              f"Loses: {row['loses']} Replaced by: {row['replaces']}",
+                              f"#{stories[str(i)]}" if str(i) in stories else "not filed"))
+    for f in led["findings"]:
+        if _confirmed(f) and f["lens"] in CUT_LENSES:
+            rows.append(_line(f"Cut {f['defect']}", f["evidence"], f["fix"], _held(f)))
+    return rows
+
+
+def _cut_text(led, removed):
+    """The removed-and-cut table, led by the cut pass's line count at its start and the count once the confirmed cuts land."""
+    head = ""
+    if "start_lines" in led:
+        saved = sum(_saved(f) for f in led["findings"] if _confirmed(f) and f["lens"] in CUT_LENSES)
+        head = (f"Lines at the start: {led['start_lines']}. Expected once the confirmed cuts land: "
+                f"{led['start_lines'] - saved}.\n\n")
+    return head + ("\n".join(removed) if len(removed) > 2 else "None.")
+
+
+def _large_tests(target):
+    """Test files the size measure flags, as `path: lines, repeated`: cut_measure.py's rows of AREA_LINES or more lines
+    where a fifth repeat."""
+    done = run([sys.executable, str(ROOT / "skills/audit/scripts/cut_measure.py"), target])
+    if done.returncode:
+        raise Refused(f"cut_measure.py failed ({done.returncode}): {done.stderr.strip()[-200:]}. Fix: run it on {target} and repair the error")
+    rows = (l.split("\t") for l in done.stdout.splitlines() if l.startswith("test\t"))
+    return [f"{r[1]}: {r[2]} lines, {r[4]} repeated" for r in rows
+            if int(r[2]) >= AREA_LINES and int(r[4]) * AREA_REPEAT >= int(r[2])]
+
+
+def _architecture(target):
+    """The report's architecture section: the "## Architecture" section of the target's docs/SYSTEM-MAP.md, or why there is none."""
+    root = Path(target)
+    if not any(Path(f).suffix in (".py", ".sh", ".js", ".ts") for f in tracked(root)):
+        return "Skipped: the target holds only documents, no code to measure."
+    found = re.search(r"^## Architecture\n(.*?)(?=^## |\Z)", (root / "docs/SYSTEM-MAP.md").read_text() if (root / "docs/SYSTEM-MAP.md").exists() else "", re.M | re.S)
+    return found.group(1).strip() if found and found.group(1).strip() else "Not written. Fix: add an Architecture section to docs/SYSTEM-MAP.md per \"The target design\" in references/system.md"
+
+
+def _unread_files(target):
+    """The files no reader marked and their line total; none for a target that is no folder."""
+    paths = audit_ledger.pending(target) if Path(target).is_dir() else []
+    return paths, sum(audit_ledger.line_count(target, p) for p in paths)
+
+
+def report_full(led, session, target):
+    """The report of every route, written from the ledger and each issue's live state: the summary, the stories, the
+    findings dropped or unproven, what is removed or cut, the files nobody read and the large test areas. Returns the
+    text and the unread files, whose presence keeps the audit open."""
+    _ready(led, session)
+    by_issue = collections.defaultdict(list)
+    for f in led["findings"]:
+        if f["issue"]:
+            by_issue[f["issue"]].append(f)
+    state = {}
+    if by_issue:
+        repo = _slug(target)[1]
+        issues = json.loads(_gh(f"gh could not list the issues of {repo}", "issue", "list", "-R", repo, "--state", "all",
+                                "--limit", "10000", "--json", "number,state,stateReason"))
+        state = {x["number"]: "Open" if x["state"] != "CLOSED"
+                 else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
+    open_rows = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]
+    unread, lines = _unread_files(target)
+    large = _large_tests(target)
+    removed = _removed_and_cut(led)
+    kept = sum(f["verdict"]["status"] != "rejected" for f in led["findings"])
+    sections = [
+        ("Summary", f"{kept} findings of {len(led['findings'])} checked in {', '.join(led['chunks'])} of {target}: "
+                    f"{len(by_issue)} stories, {len(open_rows)} dropped or unproven, {len(unread)} files unread."
+                    + ("" if kept else f" Checked, nothing found across the {len(LENSES)} lenses.")
+                    + (" Map: docs/SYSTEM-MAP.md." if (Path(target) / "docs/SYSTEM-MAP.md").exists() else "")),
+        ("Stories", "\n".join(_stories(by_issue, state)) if by_issue else "None filed."),
+        ("Dropped and unproven", "\n".join([*FINDING_HEAD, *map(_finding_row, open_rows)]) if open_rows else "None."),
+        ("Removed and cut", _cut_text(led, removed)),
+        ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
+                   "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
+                   if unread else "None, every file was read."),
+        ("Architecture", _architecture(target)),
+        ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
+    return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread
+
+
+def _save_record(path, led, target):
+    """A dated record of this run beside the ledger: date, commit, line count and counts by lens and priority."""
+    try:
+        r = run(["git", "rev-parse", "HEAD"], cwd=target)
+        commit = r.stdout.strip() if r.returncode == 0 else "unknown"
+    except OSError:
+        commit = "unknown"
+    record = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit,
+              "line_count": _target_lines(target),
+              "counts": collections.Counter(f"{f['lens']}:{f['priority']}" for f in led["findings"])}
+    save(Path(path).parent / "runs" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-record.json", record)
+
+
+def _clean(text):
+    """One line of story text: backticks become quotes, file:line becomes the file and <word> the word, since
+    check_story_format refuses line numbers and unfilled placeholders."""
+    text = " ".join(text.replace("`", '"').split())
+    text = re.sub(r"<(\w+)>", r"\1", re.sub(r"(\.\w+):\d+\b", r"\1", text))
+    return re.sub(r"\blines? \d+\b", "line", text, flags=re.I)
+
+
+def group(found):
+    """The stories to file: the confirmed findings with no issue and no drop reason, one list for each job. A finding
+    that names no job is its own."""
+    jobs = {}
+    for f in sorted((f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")),
+                    key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
+        jobs.setdefault(f.get("job") or f["id"], []).append(f)
+    return list(jobs.values())
+
+
+def _folder(f):
+    top = _path(f["where"][0])
+    return top.split("/")[0] if "/" in top else "."
+
+
+def _function_map(where):
+    """{path: function} for each where entry the verifier wrote as FILE:LINE::FUNCTION."""
+    out = {}
+    for w in where:
+        m = FUNC.search(w)
+        if m:
+            out.setdefault(_path(w), m.group(1))
+    return out
+
+
+def _change_lines(fs, files, new):
+    """One `Change:` line per file: FILE::FUNCTION naming the finding's own function when the verifier gave one,
+    else the file alone, and the fixes as what changes."""
+    funcs = {}
+    for f in fs:
+        for path, func in _function_map(f["where"]).items():
+            funcs.setdefault(path, func)
+    fix = "; ".join(_clean(f["fix"]).rstrip(".") for f in fs)
+    lines = []
+    for p in files:
+        if p in new:
+            lines.append(f"Change: new {p}, {fix}\n")
+        elif p in funcs:
+            lines.append(f"Change: edit {p}::{funcs[p]}, {fix}\n")
+        else:
+            lines.append(f"Change: edit {p}, {fix}\n")
+    return "".join(lines)
+
+
+def _do_list(fix):
+    """The fix's own steps, one bullet each, for the story's Do list."""
+    steps = [s.strip() for s in re.split(r";\s+|\s+and then\s+", fix) if s.strip()]
+    cleaned = [_clean(s).rstrip(".") for s in steps]
+    return "\n".join(f"- {c[:1].upper() + c[1:]}" for c in cleaned) or f"- {_clean(fix)}"
+
+
+def _size(fs):
+    """XS, S or M from the lines saved that the fixes or evidence name, summed; XS with none named."""
+    n = sum(_saved(f) for f in fs)
+    return "XS" if n < 20 else "S" if n < 100 else "M"
+
+
+DESIGN_KEYS = ("label", "what", "files", "evidence", "loses", "replaces")  # a row may add "title"
+DESIGN_CEILINGS = (20, 100, 500, 2000)  # XS, S, M, L ceilings in lines; a design row names no size of its own
+
+
+def _design_size(target, files):
+    """XS to XL from the total lines of `files` under `target`, since a design row carries no size or line count."""
+    total = sum(len(Path(target, p).read_text(encoding="utf-8", errors="replace").splitlines())
+                for p in files if Path(target, p).is_file())
+    for size, ceiling in zip(("XS", "S", "M", "L"), DESIGN_CEILINGS):
+        if total < ceiling:
+            return size
+    return "XL"
+
+
+def _tests(fs, files):
+    """The kept or changed tests: each finding's red test, else the test files in the Files area, else the files' own tests."""
+    named = dict.fromkeys(t for f in fs for t in f.get("red", "").split()) or dict.fromkeys(
+        n for n in files if re.search(r"(^|/)(tests?_[^/]*|[^/]*_tests?\.\w+)$", n))
+    return ", ".join(named) or "the tests that cover these files"
+
+
+def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None):
+    """The one story template, for the findings `fs` of one job, each with its id, evidence and test. `near` names the open
+    stories sharing a file, as Related, not blockers. `new` names the files it creates. `rewrite` is the issue number of
+    the rewrite story that will remove this code, for a P0 patch the target design otherwise holds: the story says the
+    patch is temporary. A target design `row` makes the story its removal or merge, opening with a Removed section.
+    `stage` is "zero" for the stage 0 of a rewrite over size M, or that rewrite's size for the epic of its stages.
+    `target` is the audited checkout, whose system map names the story's Home line."""
+    sys.path.insert(0, str(BACKLOG_SKILL / "scripts"))
+    from check_story_format import home_for  # noqa: PLC0415
+    home = home_for((row["files"] if row else files)[0], target) if target else ""
+    if row:
+        what = row["what"].rstrip(".")
+        if stage == "zero":
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
+            return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
+                               f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n", home)
+        fs = [{"id": "design", "priority": "P1", "lens": "", "defect": what, "evidence": row["evidence"],
+               "fix": row["replaces"], "where": files,
+               "scenario": f"The design's {row['label']} {'lands in stages' if stage else 'lands'}"}]
+    head = _clean(fs[0]["defect"])
+    if len(fs) > 1:
+        head = f"{head.rstrip('.')}, and {len(fs) - 1} more of its job,"
+    gone = dict.fromkeys(dup for f in fs if f["lens"] == "test necessity" for dup, _ in CUT.findall(f["fix"]))
+    removes = f"Removes tests: {', '.join(gone)}\n" if gone else ""
+    nums = ", ".join(f"#{n}" for n in near)
+    checked = (f"the open-story check at filing names {nums} on the same files, as related"
+               if near else "the open-story check at filing finds none that covers it")
+    related = f"Related: {nums} (Files area overlaps)\n" if near else ""
+    fit = (f"Fit: no existing file fits {', '.join(new)}, so the fix adds "
+           f"{'that file' if len(new) == 1 else 'those files'}." if new
+           else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
+    creates = f"Creates: {', '.join(new)}\n" if new else ""
+    coverage = DESIGN_COVERAGE if row else (
+        f"the audit verified each defect by running it or reading the code (findings {", ".join(f["id"] for f in fs)}); "
+        f"{checked}. second opinion skipped: the verifier's run is the second reading")
+    temporary = (f"Temporary: #{rewrite} removes this code; this patch holds only until it lands.\n\n"
+                 if rewrite else "")
+    removed = (f"**Removed**\n- {row['what']} {row['evidence']} It is {row['label']}d by this story; "
+               f"{row['loses']} Replaced by: {row['replaces']}\n\n" if row and not stage else "")
+    scenarios = "".join(
+        f"  Scenario: {f.get('scenario') or 'Finding ' + f['id'] + ' is fixed'}\n"
+        f"    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
+        f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n" for f in fs)
+    docs = [f for f in files if f.endswith((".md", ".rst", ".txt")) or f.startswith("docs/")]
+    if docs:  # the story format check wants a named check on a document change
+        gone = bool(row and not stage)  # a row story deletes its files, so the check holds after the deletion
+        scenarios += f"    And {' and '.join(f'`test {'! -e' if gone else '-s'} {d}`' for d in docs)} {'are gone' if gone else 'still hold their text'}\n"
+    stages = ("**Stories, in order**\n1. Name the exact files, functions and tests the change touches\n\n"
+              if stage else "")
+    deletes = f"Deletes: {', '.join(files)}, because {row['evidence']}\n\n" if row and not stage else ""
+    return (f"{removed}**As the owner**, I want {head.rstrip('.')} fixed, "
+            f"so that the audit's finding does not return.\n\n"
+            f"```gherkin\nFeature: {head[:70]}\n{scenarios}```\n\n"
+            f"{stages}Epic: #{epic}\nBlocked by: none.\n{related}"
+            f"Priority: {min(f['priority'] for f in fs)}. Size: {stage or ('M' if row else _size(fs))}. "
+            f"Work type: {'Epic' if stage else 'Story'}.\n"
+            "Size goal: the same size or smaller; a change that grows names what its new lines buy.\n\n"
+            f"{temporary}"
+            f"Existing coverage checked: {coverage}.\n\n"
+            f"{fit}\n\n{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
+            f"Left out: Anything beyond the findings named.\n\n"
+            f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
+            f"Tests: change {_tests(fs, files)}, run the repo's validation command before and after the fix, which shows "
+            f"behavior unchanged except where the fix moves it\n"
+            f"{removes}{creates}Files area: {', '.join(files)}\n")
+
+
+DESIGN_COVERAGE = ("the target design names this module's evidence above; second opinion skipped: the audit's "
+                   "own design is the second reading")
+
+
+def _design_match(design, files):
+    """The index of the design row naming one of files, else None."""
+    return next((i for i, row in enumerate(design) if any(p in row.get("files", ()) for p in files)), None)
+
+
+def _gate(cmd, what, cwd):
+    try:
+        r = run(cmd, cwd=cwd)
+    except OSError as e:
+        raise Refused(f"{what} did not run ({e}). Fix: install the tool, then run again")
+    if r.returncode != 0:
+        raise Refused(f"{what} refused: {(r.stdout + r.stderr).strip()}. Fix: change the story body, then run again")
+    return r.stdout
+
+
+def _format_gate(text, title, target):
+    """Runs check_story_format.py on `text` for a new filing; the first refusal raises."""
+    _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"],
+          f"{title}: story format", target)
+
+
+def _file_design_story(text, title, body_text, target, repo, parent):
+    """Writes `body_text` to `text`, gates it, files it under `parent`, and returns its issue number."""
+    text.write_text(body_text, encoding="utf-8")
+    _format_gate(text, title, target)
+    return _file(repo, parent, title, text)
+
+
+def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
+    """Write the body, run its format, repo name and board fit checks; the first refusal raises. The open stories that
+    share a file are read from the format check's `MISSING Open story #N` lines, so the body can name them as related. A
+    check that cannot run gives none; the gate after it says why. `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's
+    number, for a P0 patch the target design otherwise holds."""
+    target = led["target"]
+    files = list(dict.fromkeys(files + sorted({n for f in fs for n in FILE_NAME.findall(f["fix"])})))
+    new = [p for p in files if not (Path(target) / p).exists()]
+    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target), encoding="utf-8")
+    if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
+        raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
+    fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
+    try:
+        out = run(fmt, cwd=target).stdout
+    except OSError:
+        out = ""
+    near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
+    if near:
+        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target), encoding="utf-8")
+    _gate(fmt, f"{title}: story format", target)
+    _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
+          f"{title}: repo name check", target)
+    fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)],
+                f"{title}: board fit", target)
+    if fit.strip():
+        print(fit.strip())
+
+
+def _epic_for(led, path, repo, epic, pri, opened):
+    """The epic a story files under: the parent while it has room, else its part-2 epic. A full epic opens its part once
+    and the ledger's parts keep it, so a stopped run reuses it. A new epic is added to opened for the board."""
+    parts = led.setdefault("parts", {})
+    cur = str(epic)
+    while True:
+        info = json.loads(_gh(f"gh could not read #{cur}", "api", f"repos/{repo}/issues/{cur}") or "{}")
+        if (info.get("sub_issues_summary") or {}).get("total", 0) < SUB_ISSUE_LIMIT:
+            return cur
+        nxt = parts.get(cur)
+        if nxt is None:
+            n = len(parts) + 2
+            nxt = _gh(f"gh could not open part {n} of #{cur}", "api", "-X", "POST", f"repos/{repo}/issues",
+                      "-f", f"title={info.get('title', '')} (part {n})",
+                      "-f", f"body=Part {n} of #{cur}, which holds GitHub's limit of {SUB_ISSUE_LIMIT} sub-issues."
+                      f"\n\n{info.get('body') or ''}",
+                      "--jq", ".number").strip()
+            parts[cur] = nxt
+            save(path, led)  # so a failed comment does not open a second part
+            opened.append((int(nxt), pri, "XS"))
+            _gh(f"part {n} is #{nxt}, but the comment on #{cur} failed", "api", "-X", "POST",
+                f"repos/{repo}/issues/{cur}/comments",
+                "-f", f"body=Full at {SUB_ISSUE_LIMIT} sub-issues: new stories continue under #{nxt}.",
+                fix=f"comment on #{cur} by hand, then run again")
+            print(f"opened part {n} as #{nxt} for #{cur}: it holds {SUB_ISSUE_LIMIT} sub-issues")
+        cur = str(nxt)
+
+
+def _file(repo, epic, title, text):
+    """Files the story text as an issue, links it under the epic, and returns its number."""
+    number, ident = _gh(f"gh could not file {title!r}", "api", "-X", "POST", f"repos/{repo}/issues",
+                        "-f", f"title={title}", "-F", f"body=@{text}", "--jq", '"\\(.number) \\(.id)"').split()
+    _gh(f"#{number} is filed but not linked to #{epic}", "api", "-X", "POST",
+        f"repos/{repo}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={ident}",
+        fix="link it by hand, then run again")
+    return int(number)
+
+
+def _batch(config, target, filed, opened, deletions, failed):
+    """Set the fields of the filed stories, parts and deletion stories. An earlier error is the one reported."""
+    if not (filed or opened or deletions):
+        return
+    rows = [{"number": n, "fields": {"status": status, "priority": p, "size": s, "workType": kind}}
+            for group_rows, status, kind in ((filed, "Ready", "Story"), (deletions, "Backlog", "Story"),
+                                             (opened, "Backlog", "Epic"))
+            for n, p, s in group_rows]
+    cmd = [sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config)]
+    r = run(cmd + ["--input", "-"], cwd=target, input=json.dumps({"issues": rows}))
+    if r.returncode != 0:
+        msg = (f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. "
+               "Fix: the stories are filed; run batch_project for them")
+        if not failed:
+            raise Refused(msg)
+        print(f"REFUSED: {msg}", file=sys.stderr)
+
+
+def stories(path, led, session, epic, design=None, dry_run=False):
+    """File each broken finding as a story under the epic after the format, guard and fit checks. A finding that holds an
+    issue is skipped, so a stopped run resumes; a full epic files under its part 2. A failure partway still sets the
+    board fields of what was filed.
+
+    `design` is the target design's keep/merge/delete rows (see the module docstring). Each delete or merge files its
+    own rewrite story, read once per run and kept in the ledger's `rewrites` map so a stopped run resumes without
+    refiling it: a row whose files total at most size M files one story into Backlog, and a row larger than that
+    files an epic of stages instead, with stage 0 (Ready, at most size M) naming the exact files; stages 1 and up
+    are filed from stage 0's table once it closes, by the usual filing procedure. A finding on one of the row's
+    files is then held under the rewrite story or stage 0 and files no patch story of its own, except a P0 there,
+    which gets one story saying its patch is temporary."""
+    _driven(led, "file")
+    _merge(led, session)
+    _epic_number(epic)
+    config, repo = _slug(led["target"])
+    _judged(led, "run verdicts for them")
+    design = design or []
+    if design and not dry_run:
+        led["design"] = design  # the report lists its removals
+    for i, row in enumerate(design):
+        need = ("label",) if row.get("label") == "keep" else DESIGN_KEYS
+        if lack := [k for k in need if not row.get(k)]:
+            raise Refused(f"design row {i} lacks {', '.join(lack)}. Fix: give each row {', '.join(DESIGN_KEYS)}")
+    rewrites = led.setdefault("rewrites", {})
+    stage_epics = led.setdefault("stage_epics", {})
+    plan, filed, opened, deletions, failed = group(led["findings"]), [], [], [], False
+    t0 = time.perf_counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        text = Path(tmp) / "story.md"
+        try:
+            for i, row in enumerate(design):
+                key = str(i)
+                if key in rewrites or dry_run or row["label"] == "keep":
+                    continue
+                title = (row.get("title") or f"{row['label'].capitalize()} {row['what']}")[:80]
+                target = _epic_for(led, path, repo, epic, "P1", opened)
+                size = _design_size(led["target"], row["files"])
+                if size in ("L", "XL"):
+                    stage_title = f"Stage {title}"[:80]
+                    if key not in stage_epics:  # recorded before stage 0 files, so a rerun reuses it
+                        stage_epics[key] = _file_design_story(text, stage_title, body(target, None, row["files"], row=row, stage=size, target=led["target"]),
+                                                              led["target"], repo, target)
+                        save(path, led)
+                    stage_epic = stage_epics[key]
+                    opened.append((stage_epic, "P1", size))
+                    number = _file_design_story(text, title, body(stage_epic, None, row["files"], row=row, stage="zero", target=led["target"]),
+                                                led["target"], repo, stage_epic)
+                    rewrites[key] = number
+                    save(path, led)
+                    filed.append((number, "P1", "S"))
+                    print(f"filed #{stage_epic} as a stage epic ({size}) and #{number} as its stage 0 "
+                          f"(design row {i}, Ready)")
+                    continue
+                number = _file_design_story(text, title, body(target, None, row["files"], row=row, target=led["target"]), led["target"], repo, target)
+                rewrites[key] = number
+                save(path, led)
+                deletions.append((number, "P1", "M"))
+                print(f"filed #{number} {title} (design row {i}, Backlog)")
+            for fs in plan:
+                f = fs[0]
+                pri = min(x["priority"] for x in fs)
+                title = _clean(f["defect"]).rstrip(".")  # cut at a word to 80 characters
+                title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
+                files = list(dict.fromkeys(_path(w) for x in fs for w in x["where"]))
+                row_i = _design_match(design, files) if design and not dry_run else None
+                rewrite = rewrites.get(str(row_i)) if row_i is not None else None
+                ids = ", ".join(x["id"] for x in fs)
+                if rewrite and pri != "P0":
+                    for x in fs:
+                        file_issue(led, session, x["id"], rewrite)
+                    save(path, led)
+                    print(f"{ids} held by rewrite #{rewrite}, no patch story filed")
+                    continue
+                target = epic if dry_run else _epic_for(led, path, repo, epic, pri, opened)
+                _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite)
+                if dry_run:
+                    print(f"{ids} | {_folder(f)} | {title} | {pri} | {_size(fs)} | {', '.join(files)}")
+                    continue
+                number = _file(repo, target, title, text)
+                for x in fs:
+                    file_issue(led, session, x["id"], number)
+                save(path, led)
+                filed.append((number, pri, _size(fs)))
+                print(f"filed #{number} {title} ({ids}, {pri}, {_size(fs)})")
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            _batch(config, led["target"], filed, opened, deletions, failed)
+    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed) + len(deletions)} issues"
+    print(f"stories: {len(plan)} {verb}, {sum(map(len, plan))} findings, {time.perf_counter() - t0:.2f}s")
+
+
+def _report_cli(path, led, opts, flags):
+    """The report: the verifier's brief or the full report."""
+    session = opts.get("session", "")
+    if "--brief" in flags:
+        print(brief(led, session, opts.get("epic", "")))
+        return 0
+    if "--full" in flags:
+        _driven(led, "report")
+        t0 = time.perf_counter()
+        target = opts.get("target") or led["target"]
+        text, unread = report_full(led, session, target)
+        if not unread:
+            if "report" not in led.get("steps", []):
+                _record_step(led, session, "report")
+            save(path, led)
+        print(audit.steps_line(led.get("steps", []), led.get("route", "whole")))
+        print(text)
+        _save_record(path, led, target)
+        issues = {f["issue"] for f in led["findings"] if f["issue"]}
+        print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
+              f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
+        if unread:
+            return 1
+        audit.close(session)
+        print("report: complete.")
+        return 0
+    raise Refused("report needs --brief or --full. Fix: pass one of them")
+
+
+def _ledger_cmd(path, led, cmd, opts, flags):
+    """The commands that change the ledger; main saves it after each one runs."""
+    if cmd == "add":
+        items = [opts]
+        if "from" in opts:
+            items = json.loads(Path(opts["from"]).read_text(encoding="utf-8"))
+        ids = [add(led, opts.get("chunk", ""), item) for item in items]
+        print(" ".join(ids))
+    elif cmd == "done":
+        done(led, opts.get("chunk", ""))
+        print(f"chunk {opts.get('chunk')} done")
+    elif cmd == "step":
+        _record_step(led, opts.get("session", ""), opts.get("step", ""))
+        print(f"{opts['step']} done")
+    elif cmd == "verdict":
+        fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
+                                                       "priority", "blocker", "evidence")))
+        print(f"{fid} {_find(led, fid)['verdict']['status']}")
+    elif cmd == "file":
+        fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"),
+                        opts.get("reason", ""))
+        print(f"{fid} dropped: {opts['reason']}" if opts.get("reason") else f"{fid} filed as #{str(opts.get('issue')).lstrip('#')}")
+    elif cmd == "verdicts":
+        t0 = time.perf_counter()
+        counts, remembered = verdicts(led, opts.get("session", ""), opts.get("from", ""),
+                                      opts.get("claims", ""))
+        print(f"verdicts: {sum(counts.values())} lines, {counts['confirmed']} confirmed, "
+              f"{counts['unproven']} unproven, {counts['rejected']} rejected "
+              f"({remembered} remembered), "
+              f"{time.perf_counter() - t0:.2f}s")
+    elif cmd == "stories":
+        design = json.loads(Path(opts["design"]).read_text(encoding="utf-8")) if opts.get("design") else None
+        stories(path, led, opts.get("session", ""), opts.get("epic", ""),
+               design=design, dry_run="--dry-run" in flags)
 
 
 def main(argv):
@@ -215,39 +1027,22 @@ def main(argv):
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
+    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief")}
+    rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
         if cmd == "start":
-            start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c])
+            start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c],
+                  opts.get("route", "whole"))
             print(f"ledger started at {path}")
             return 0
         led = load(path)
-        if cmd == "add":
-            items = json.loads(Path(opts["from"]).read_text(encoding="utf-8")) if "from" in opts else [opts]
-            ids = [add(led, opts.get("chunk", ""), item) for item in items]
-            print(" ".join(ids))
-        elif cmd == "done":
-            done(led, opts.get("chunk", ""))
-            print(f"chunk {opts.get('chunk')} done")
-        elif cmd == "cross":
-            merges, checks = cross(led, opts.get("session", ""))
-            for old, new in merges:
-                print(f"merged {old} into {new}")
-            for c in checks:
-                print(c)
-            print(f"cross pass: {len(merges)} merged, {len(led['findings'])} findings, {len(checks)} rule check(s)")
-        elif cmd == "verdict":
-            fid = verdict(led, opts.get("session", ""), opts.get("id", ""), opts.get("reader", ""), opts.get("status", ""),
-                          opts.get("priority", ""), opts.get("blocker", ""))
-            print(f"{fid} {opts['status']}")
-        elif cmd == "file":
-            print(f"{file_issue(led, opts.get('session', ''), opts.get('id', ''), opts.get('issue', '0'))} filed as #{str(opts.get('issue')).lstrip('#')}")
-        elif cmd == "report":
-            print(report(led, opts.get("session", "")))
-            return 0
-        else:
+        if cmd == "report":
+            return _report_cli(path, led, opts, flags)
+        if cmd not in ("add", "done", "step", "verdict", "file", "verdicts", "stories"):
             print(__doc__.strip())
             return 2
+        _ledger_cmd(path, led, cmd, opts, flags)
         save(path, led)
         return 0
     except Refused as e:

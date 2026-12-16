@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan for dangling skill and file references, plus the weight table.
 
-Two dangling-reference checks run by default and block a commit:
+Two dangling-reference checks run by default. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
     skill. A removed or retitled sibling skill leaves exactly this behind.
   - dangling-file-reference (SKILL-FILE-REF-1): a backticked file name or run
@@ -33,17 +33,18 @@ Usage:
     check_skill_structure.py <path-or-dir>   # scan one folder
     check_skill_structure.py --weight        # print the ranked weight table, then exit
     check_skill_structure.py --routes        # route rows that load more than 2,000 words for one task
-    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 16 and 17
+    check_skill_structure.py --with=dir <path-or-dir>  # also compare trigger phrases with the skills in dir (a copy of a scanned skill counts once)
+    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 13, 16 and 17,
+                                             # rule 13 through portability.py, with every skill finding of it, opted out or accepted
 Tests: python3 -m unittest test_check_skill_structure   (from this scripts/ folder)
 """
 
-import os
 import re
 import sys
 from pathlib import Path
 
 import _fleet
-from portability import PLACEHOLDER_USERS, SAFE_EMAIL
+import portability
 
 SKILLS_ROOT = _fleet.FLEET_ROOT
 DESCRIPTION_WORD_LIMIT = 150
@@ -55,10 +56,6 @@ STRONG_REF_RES = [
     re.compile(rf"\.claude/skills/({_NAME})"),
     re.compile(rf"`skills/({_NAME})(?:/SKILL\.md)?`"),
 ]
-
-
-def find_skill_dirs():
-    return _fleet.find_skills(SKILLS_ROOT)
 
 
 # A quote opens at a word edge and closes at one, so the apostrophe in 'review tonight's work' stays inside the phrase.
@@ -105,6 +102,8 @@ def extra_skill_dirs(argv, skill_dirs):
 def skill_ref_scan(skill_dirs):
     """Return {skill: {name}} for each name a skill cites as a skill that no folder in the scanned fleet holds."""
     fleet = {d.name for d in skill_dirs}
+    if len(skill_dirs) == 1:  # a single skill root: its sibling folders are the rest of its fleet
+        fleet |= {d.name for d in _fleet.find_skills(skill_dirs[0].parent)}
     dangling = {}
     for d in skill_dirs:
         files = [d / "SKILL.md"]
@@ -135,13 +134,6 @@ FILE_REF_RE = re.compile(r"`([^`\n]+?\.(?:md|py|json|js|sh))`")
 RUN_REF_RE = re.compile(r"\b(?:python3|node|bash)\s+\"?([^\s\"`]+\.(?:py|js|sh))")
 
 
-def _own_path(token):
-    token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
-    while token.startswith(("../", "./")):
-        token = token.split("/", 1)[1]
-    return token
-
-
 def file_ref_scan(skill_dirs):
     """Return {skill: {name}} for each file name a skill's text cites that the skill folder does not hold.
     A name with a slash resolves as a path from the skill folder, a bare name by file name inside it."""
@@ -156,32 +148,38 @@ def file_ref_scan(skill_dirs):
             if f.suffix != ".md" or f.name in ("DECISIONS.md", "README.md") or "tests" in parts:
                 continue
             text = f.read_text(encoding="utf-8", errors="ignore")
-            for token in FILE_REF_RE.findall(text) + RUN_REF_RE.findall(text):
-                if " " in token or token in OUTSIDE_FILES:
+            for line in text.splitlines():
+                if "$OC" in line or "the repo" in line.lower():
                     continue
-                token = _own_path(token)
-                if any(c in token for c in "*<>${}()[]") or token.startswith(("http", "~", "/")):
-                    continue
-                if "/" in token and token.split("/", 1)[0] not in SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}:
-                    continue  # a path in the repo the skill works on
-                found = any(q == token or q.endswith("/" + token) for q in paths) if "/" in token else token in names
-                if not found:
-                    dangling.setdefault(skill.name, set()).add(token)
+                for token in FILE_REF_RE.findall(line) + RUN_REF_RE.findall(line):
+                    if " " in token or token in OUTSIDE_FILES:
+                        continue
+                    token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
+                    while token.startswith(("../", "./")):
+                        token = token.split("/", 1)[1]
+                    bad_chars = "*<>${}()[]"
+                    if any(c in token for c in bad_chars) or token.startswith(("http", "~", "/")):
+                        continue
+                    path_start = token.split("/", 1)[0] if "/" in token else None
+                    allowed_roots = SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}
+                    if path_start is not None and path_start not in allowed_roots:
+                        continue  # a path in the repo the skill works on
+                    if "/" in token:
+                        found = any(q == token or q.endswith("/" + token) for q in paths)
+                    else:
+                        found = token in names
+                    if not found:
+                        dangling.setdefault(skill.name, set()).add(token)
     return dangling
 
 
-from skill_weight import (  # noqa: E402,F401
-    HEAVY_ROUTE_WORDS, ROUTE_ROW_FILE, SCRIPT_SUFFIXES, WEIGHT_EXEMPT_NAMES, WEIGHT_SKIP_DIRS, print_route_report,
-    print_weight_table, route_rows, skill_files, weight_row, weight_table)
+from skill_weight import print_route_report, print_weight_table, skill_files, weight_table
 
 # Baseline rules (skill-creation "Baseline"), checked only with --baseline. Each finding reads `file:line note`.
-OC_SKILLS = Path(__file__).resolve().parents[2]   # OliverCode's own skills/ folder, whose skills may read $OC/
+# The names under which --baseline reports portability.py's skill rules; any other kind reads `baseline-<kind>`.
+SKILL_RULE_NAMES = {"home-path": "baseline-local-path", "email": "baseline-local-path", "setup": "baseline-setup-missing"}
 BASELINE_SUFFIXES = {".md", ".py", ".js", ".json", ".sh", ".txt", ".example"}
 BASELINE_SKIP_DIRS = {"tests", "fixtures", "example", "examples", "__pycache__"}
-HOME_PATH_RES = [re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/"), re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z0-9._-]+)\\")]
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PARENT_RE = re.compile(r"(?<![\w.])((?:\.\./)+[\w./-]+)")   # a bare `../` in prose is a mention, not a read
-OTHER_SKILL_RE = re.compile(r"(?:\$\{?OC\}?|~|/)[^\s`'\"]*?skills/([\w.-]+)/(?:scripts/|\.env\.local)")
 HISTORY_RES = [re.compile(r"\b(?:DECISIONS?|SPEC|ACT)-\d+\b"), re.compile(r"\b(?:story|issue|PR) #\d+", re.I),
                re.compile(r"^##\s+(?:Known gaps|Change ?log)\b", re.I)]
 # Example people other than the three the baseline allows (Jane Doe, John Smith, Sally May). Stored in lower case and
@@ -190,11 +188,6 @@ SAMPLE_NAMES = ["john doe", "jane smith", "alice", "bob", "charlie", "carol", "d
 SAMPLE_NAME_RE = re.compile(r"\b(?:" + "|".join(n.title() for n in SAMPLE_NAMES) + r")\b")
 VERSION_SUFFIX_RE = re.compile(r"[-_](?:v\d+|\d{1,3}|ticket-?\d+|issue-?\d+)$", re.I)
 NAME_EXEMPT_RE = re.compile(r"\d{4}[-_]\d{1,2}|\d{8}|(?:utf|sha|md|base|iso|py|python|node)[-_]?\d+$", re.I)
-
-
-def baseline_files(skill_dir):
-    return [p for p in skill_files(skill_dir)
-            if not (BASELINE_SKIP_DIRS & set(p.relative_to(skill_dir).parts[:-1])) and not p.name.startswith("test_")]
 
 
 STEP_RE = re.compile(r"^\d+\. ", re.M)
@@ -236,9 +229,9 @@ def ungated_recurring_run(skill_md):
 
 def baseline_findings(skill_dir):
     """[(rule, note)] for the mechanical baseline rules over one skill folder."""
-    out, files = [], baseline_files(skill_dir)
-    inside_oc = skill_dir.resolve().is_relative_to(OC_SKILLS.resolve())
-    skill_root = os.path.normpath(skill_dir.resolve())
+    out = []
+    files = [p for p in skill_files(skill_dir)
+             if not (BASELINE_SKIP_DIRS & set(p.relative_to(skill_dir).parts[:-1])) and not p.name.startswith("test_")]
     for f in files:
         rel = f.relative_to(skill_dir).as_posix()
         stems = [skill_dir.name] if f.parent == skill_dir and f.name == "SKILL.md" else []
@@ -252,29 +245,15 @@ def baseline_findings(skill_dir):
             continue
         for n, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
             where = f"{rel}:{n}"
-            for rx in HOME_PATH_RES:
-                for u in rx.findall(line):
-                    if u not in PLACEHOLDER_USERS:
-                        out.append(("baseline-local-path", f"{where} absolute home path of `{u}`"))
-            for a in EMAIL_RE.findall(line):
-                if not SAFE_EMAIL.search(a.rstrip(".")):
-                    out.append(("baseline-local-path", f"{where} personal email address"))
-            for tok in PARENT_RE.findall(line):
-                target = os.path.normpath(os.path.join(f.resolve().parent, tok))
-                if target != skill_root and not target.startswith(skill_root + os.sep):
-                    out.append(("baseline-outside-read", f"{where} `{tok}` leaves the skill folder"))
-            for other in ([] if inside_oc else OTHER_SKILL_RE.findall(line)):
-                if other != skill_dir.name:
-                    out.append(("baseline-outside-read", f"{where} reads files of the `{other}` skill"))
             if any(rx.search(line) for rx in HISTORY_RES):
                 out.append(("baseline-history-note", f"{where} decision or ticket ID or change-log text"))
             for m in SAMPLE_NAME_RE.findall(line):
                 out.append(("baseline-sample-name", f"{where} sample name `{m}`"))
+    for kind, rel, n, fix in portability.skill_findings(skill_dir):
+        if kind == "note":   # a notice, never a finding
+            continue
+        out.append((SKILL_RULE_NAMES.get(kind, f"baseline-{kind}"), f"{rel}:{n} {fix}" if n else f"{rel} {fix}"))
     skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
-    has_setup = any("setup" in p.name.lower() for p in files if p.relative_to(skill_dir).parts[0] in ("modes", "references")) \
-        or re.search(r"^#+.*Setup", skill_md, re.M)
-    if any(p.name == ".env.local.example" for p in files) and not has_setup:
-        out.append(("baseline-setup-missing", "SKILL.md ships `.env.local.example` and has no setup mode"))
     ships_scripts = any(p.suffix in (".py", ".sh", ".js") and p.relative_to(skill_dir).parts[0] == "scripts" for p in files)
     gap = unscripted_procedure(skill_md) if ships_scripts else None
     if gap:
@@ -289,7 +268,10 @@ def main(argv=None):
     global SKILLS_ROOT
     argv = sys.argv[1:] if argv is None else argv
     SKILLS_ROOT = _fleet.scan_root(argv, SKILLS_ROOT)
-    skill_dirs = find_skill_dirs()
+    skill_dirs = _fleet.find_skills(SKILLS_ROOT)
+    if not skill_dirs:
+        print(f"No skill found under {SKILLS_ROOT}. Fix: pass a skills folder or a skill folder holding SKILL.md")
+        sys.exit(2)
     if "--weight" in argv:
         print_weight_table(weight_table(skill_dirs))
         sys.exit(0)
@@ -305,7 +287,7 @@ def main(argv=None):
     }
     for n, tokens in file_ref_scan(skill_dirs).items():
         findings.setdefault(n, []).extend(
-            ("dangling-file-reference", f"`{x}` matches no file in this fleet") for x in sorted(tokens))
+            ("dangling-file-reference", f"`{x}` matches no file in {n}/") for x in sorted(tokens))
     scanned = {d.name for d in skill_dirs}
     for n, pairs in trigger_clash_scan(skill_dirs + extra_skill_dirs(argv, skill_dirs)).items():
         if n not in scanned:

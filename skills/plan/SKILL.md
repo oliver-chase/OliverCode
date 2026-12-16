@@ -1,25 +1,25 @@
 ---
 name: plan
-description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan (Goal/Steps/Risks/Definition-of-Done) as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
+description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan (Goal/Steps/Risks/Definition of done) as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
 ---
 
 # Plan — Markdown planning protocol
 
 ## Process
 
-1. Understand what's being asked
-2. Decompose into sequential steps
-3. For each step: what, why, expected outcome, risk level
+1. Understand what the user is asking for
+2. Break the work into sequential steps
+3. For each step, say what it does and why. Put risks under Risks
 4. Write it to a markdown file and stop there
 
 ## Questions
 
-- Each open decision is asked as one question that states a recommended answer, so "yes" accepts it.
-- Before asking, read the answer from the repo's code or docs. Ask the owner only what they alone can decide.
+- Each open decision is asked as one question that states a recommended answer, so "yes" accepts it
+- Before asking, read the answer from the repo's code or docs. Ask the owner only what they alone can decide
 
 ## Claims discipline
 
-A claim across N named items is checked against all N, or the plan says how many were checked. The rule is in `audit/references/plan.md`.
+A claim across N named items is checked against all N, or the plan says how many were checked.
 
 ## Plan file location
 
@@ -44,16 +44,12 @@ What we're trying to accomplish.
 ## Risks
 - <risk> → <mitigation>
 
-## Definition of Done
+## Definition of done
 - [ ] Condition 1
 - [ ] Condition 2
 ```
 
 ## After approval
 
-1. Write plan → present to user
-2. User approves → execute step by step
-3. Mark steps done as completed
-4. If a step reveals new info, append a finding, don't rewrite the plan
-5. After a yes on a multi-phase plan, execute every phase without stopping to report, commit after each story, and stop only for an owner-only step. A separate QA agent reviews each phase before its issues close, and the builder never grades its own work
-6. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main
+1. An approved plan's steps are filed through the `backlog` skill as stories, and `olivercode drain REPO` builds them
+2. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main

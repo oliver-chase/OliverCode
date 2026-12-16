@@ -3,6 +3,9 @@
 # Generated from a shared hook source, and `olivercode sync-hooks` replaces a hand edit made here.
 # Change a gate at that source.
 set -euo pipefail
+# Every content gate reads bytes. In a UTF-8 locale grep skips a line that holds a byte that is not UTF-8,
+# so a secret behind one would pass, and the C locale reads every byte.
+export LC_ALL=C
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Git sets GIT_DIR when it runs a hook in a linked worktree, and `git -C <dir>` then takes
@@ -15,10 +18,13 @@ else
 fi
 # A commit checks only what it stages, so a clean commit says nothing about the rest of the tree.
 # `validate.sh --tree` sets this to run every gate over every tracked file.
-if [ "${OLIVERCODE_SCAN_TREE:-}" = 1 ]; then
+if [ -n "${OLIVERCODE_SCAN_BASE:-}" ]; then
+  STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off diff --name-only --no-renames --diff-filter=ACMT "$OLIVERCODE_SCAN_BASE..HEAD")
+  echo "  Pre-commit gates read the $(printf '%s' "$STAGED_FILES" | grep -c .) files changed since ${OLIVERCODE_SCAN_BASE:0:12}, a tree that passed."
+elif [ "${OLIVERCODE_SCAN_TREE:-}" = 1 ]; then
   STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off ls-files)
 else
-  STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off diff --cached --name-only --no-renames --diff-filter=ACM)
+  STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off diff --cached --name-only --no-renames --diff-filter=ACMT)
 fi
 cd "$REPO_ROOT"
 
@@ -39,18 +45,48 @@ staged_content() {
   fi
 }
 # TEXT_FILES is STAGED_FILES minus every binary file, so a gate that reads content never runs sed or grep
-# over a PNG, a font or a PDF. One `git grep -I` over the index lists the text files with git's own test
-# (a NUL in the first 8000 bytes, or a binary attribute), and the staged list is cut to those. A gate that
-# reads only names or sizes keeps using STAGED_FILES, so a staged binary still counts there.
-TEXT_FILES=""
-if [ -n "$STAGED_FILES" ]; then
-  TEXT_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null \
-    | grep -Fxf - <(printf '%s\n' "$STAGED_FILES") || true)
-fi
-# gate_list FILE KEY prints each string in the JSON array KEY of FILE as HEAD holds it.
+# over a PNG, a font or a PDF. A file is binary when its first 8000 staged bytes hold a NUL, git's own test, and no
+# .gitattributes entry changes that: a text file marked -diff or binary is still read. A gate that reads only names
+# or sizes keeps using STAGED_FILES, so a staged binary still counts there. A link and a file with no plain copy
+# in the snapshot count as text, because the commit records a link's target as its content. Without python3 every file counts as text.
+TEXT_FILES=$(printf '%s\n' "$STAGED_FILES" | python3 -c 'import os, sys
+root = os.fsencode(sys.argv[1])
+for name in sys.stdin.buffer.read().split(b"\n"):
+    path = os.path.join(root, name)
+    try:
+        binary = not os.path.islink(path) and b"\0" in open(path, "rb").read(8000)
+    except OSError:
+        binary = False
+    if name and not binary:
+        sys.stdout.buffer.write(name + b"\n")' "$OC_SNAPSHOT" 2>/dev/null) || TEXT_FILES="$STAGED_FILES"
+# Every file the index holds, which the repo-local gate reads too.
+INDEX_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off ls-files)
+# search_snapshot GREP_ARGS... prints the text files a gate has to read one by one: each one where one search
+# over the snapshot matches GREP_ARGS, and each one with no plain copy there. A failed search prints them all.
+search_snapshot() {
+  local file found="" unplain="" plain=()
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    if [ -f "$OC_SNAPSHOT/$file" ] && [ ! -L "$OC_SNAPSHOT/$file" ]; then
+      plain+=("./$file")   # grep reads a bare `-` as standard input
+    else
+      unplain="$unplain$file"$'\n'
+    fi
+  done <<< "$TEXT_FILES"
+  if [ ${#plain[@]} -gt 0 ]; then
+    # xargs returns one status for no match and for an error, so sh fails only on a grep status above 1.
+    if ! found=$(cd "$OC_SNAPSHOT" && printf '%s\0' "${plain[@]}" | xargs -0 sh -c 'grep "$@"; [ $? -le 1 ]' sh -l "$@" --); then
+      printf '%s\n' "$TEXT_FILES"
+      return
+    fi
+  fi
+  printf '%s' "$unplain"
+  [ -z "$found" ] || printf '%s\n' "$found" | sed 's|^\./||'
+}
+# gate_list FILE KEY [REV] prints each string in the JSON array KEY of FILE as REV (default HEAD) holds it.
 gate_list() {
-  # It reads the config from HEAD, because a commit that edits the config would otherwise exempt itself.
-  git show "HEAD:$1" 2>/dev/null | tr '\n' ' ' \
+  # It reads the config from a commit, because a commit that edits the config would otherwise exempt itself.
+  git show "${3:-HEAD}:$1" 2>/dev/null | tr '\n' ' ' \
     | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
     | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true
 }
@@ -63,5 +99,19 @@ matches_glob() {
   done <<< "$2"
   return 1
 }
+
+# resolve_launcher prints the launcher: OLIVERCODE_LAUNCHER, else the first executable of `olivercode` on PATH, the path a passing validation recorded
+# and the scripts/olivercode of the checkout ~/.claude/CLAUDE.md links to, which is where `olivercode land` runs from. A recorded path
+# whose worktree is gone is skipped, so a plain push from a fleet-repo worktree resolves with no setup.
+resolve_launcher() {
+  local c oc
+  [ -n "${OLIVERCODE_LAUNCHER:-}" ] && { printf '%s' "$OLIVERCODE_LAUNCHER"; return; }
+  oc="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
+  [ -n "$oc" ] && oc="$(dirname "$oc")/scripts/olivercode"
+  for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return; fi
+  done
+}
+LAUNCHER="$(resolve_launcher)"
 
 VIOLATIONS=0

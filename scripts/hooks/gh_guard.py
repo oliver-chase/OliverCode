@@ -1,168 +1,122 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a `gh` command while the shared GitHub limit holds.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `gh` command while the shared GitHub limit holds.
 
 Any agent that hit the limit was recorded by gh_watch.py, so the others stop before they spend more of
-the account's budget. `gh api rate_limit` is free and always allowed. Fails open on anything it cannot parse.
+the account's budget. `gh api rate_limit` is free and always allowed. Each write a command holds is counted against
+the hourly cap, and a command whose number of writes cannot be read is refused. Fails open on anything it cannot parse.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
+import shlex
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "lib"))
-import gh_budget  # noqa: E402
-import shlex  # noqa: E402
+from lib import failure_log, gh_budget, gh_cost, gitfiles, policy
+from lib.policy import gh_steps, gh_uses, gh_words, step_writes, uses_gh
 
 
-# OliverCode scripts that call gh themselves, which the hook cannot see inside.
-GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
-# batch_project owns a durable queue and deliberately accepts work during a hold; it checks the hold
-# before its own network calls. The outer guard must not reject it before it can queue the request.
-QUEUE_SCRIPTS = ("batch_project",)
+
+def _script_word(words: list[str]) -> tuple[str, bool] | None:
+    """(the file a command runs, whether a shell was named to read it), or None when it runs no file."""
+    if os.path.basename(words[0]) not in policy.SHELLS and words[0] not in ("source", "."):
+        return (words[0], False) if "/" in words[0] else None
+    options, args = policy.shell_options(words[1:])
+    if any(re.fullmatch(r"-[a-z]*n[a-z]*", o) for o in options):  # `bash -n` checks the syntax and runs nothing
+        return None
+    return (args[0], True) if args else None
 
 
-LEADERS = ("env", "time", "timeout", "nice", "sudo", "command", "exec")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
-
-
-def strip_heredocs(command: str) -> str:
-    """The command without heredoc bodies. A body is text for a program, such as a script a command writes or runs,
-    and none of its lines is a command the shell runs, so a line that starts with `gh` there is not a gh call."""
-    return HEREDOC.sub(lambda m: m.group(0)[:m.group(0).index("\n")], command)
-
-
-def segments(command: str) -> list[list[str]]:
-    """The words of each command the shell would run, with leading wrappers, variable assignments and an
-    interpreter removed, so the first word is the program or script that runs."""
-    out = []
-    for seg in re.split(r"&&|\|\||[;|\n`]|\$\(", strip_heredocs(command)):
-        try:
-            words = shlex.split(seg, comments=False)
-        except ValueError:
-            continue
-        while words and (os.path.basename(words[0]) in LEADERS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0])
-                         or re.fullmatch(r"-\S+|\d+[smh]?", words[0])):
-            words = words[1:]
-        if words and os.path.basename(words[0]).startswith(("python", "bash", "sh", "zsh")):
-            words = [w for w in words[1:] if not w.startswith("-")] or words
-            # `bash -c "gh pr merge 1"`: the command string is a command line of its own.
-            if len(words) == 1 and " " in words[0]:
-                out.extend(segments(words[0]))
-                continue
-        if words:
-            out.append(words)
-    return out
-
-
-def _launcher_backlog_setup(words: list[str]) -> bool:
-    """`olivercode backlog-setup`, which calls gh from inside the launcher."""
-    return os.path.basename(words[0]) == "olivercode" and words[1:2] == ["backlog-setup"]
-
-
-def _gh_use(words: list[str]) -> str:
-    """What one command spends: "" when it makes no gh call, "rest" for `gh api` on a REST path, which costs the core
-    budget and no GraphQL points, and "points" for any other gh call or a script that makes one."""
-    head = os.path.basename(words[0])
-    if head == "gh":
-        if words[1:3] == ["api", "rate_limit"]:
-            return ""
-        return "rest" if words[1:2] == ["api"] and "graphql" not in words else "points"
-    return "points" if (not head.startswith(QUEUE_SCRIPTS) and head.startswith(GH_SCRIPTS)) or _launcher_backlog_setup(words) else ""
-
-
-def uses_gh(command: str) -> bool:
-    """A command that runs gh or a script that calls gh. Naming one, as `sed` or `grep` on its file does, is not running it."""
-    return any(_gh_use(words) for words in segments(command))
-
-
-def spends_points(command: str) -> bool:
-    """A command that spends GraphQL points: a gh call that is not a REST `gh api`, or a script that calls gh."""
-    return any(_gh_use(words) == "points" for words in segments(command))
-
-
-WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("issue", "comment"), ("issue", "reopen"),
-               ("pr", "create"), ("pr", "merge"), ("pr", "comment"), ("pr", "close"), ("pr", "edit"),
-               ("project", "item-add"), ("project", "item-edit"), ("project", "item-create"), ("project", "item-delete"),
-               ("project", "create"), ("project", "edit"),
-               ("pr", "review"), ("pr", "ready"), ("pr", "reopen"), ("issue", "delete"), ("issue", "lock"), ("issue", "transfer"),
-               ("release", "create"), ("release", "edit"), ("release", "delete"),
-               ("repo", "create"), ("repo", "delete"), ("repo", "edit"), ("repo", "archive"), ("repo", "rename"),
-               ("workflow", "run"), ("workflow", "enable"), ("workflow", "disable"), ("run", "rerun"), ("run", "cancel"),
-               ("label", "create"), ("label", "edit"), ("label", "delete"), ("secret", "set"), ("secret", "delete"),
-               ("variable", "set"), ("variable", "delete")}
-WRITE_SCRIPTS = ("complete_story", "log_action", "backlog-setup")
-
-
-# gh's global flags whose value is the next word, which would otherwise read as the subcommand.
-GH_VALUE_FLAGS = {"-R", "--repo", "--hostname"}
-
-
-def is_write(command: str) -> bool:
-    """A command that changes GitHub: a gh write subcommand, a gh api call that is not a GET, or a script that writes."""
-    command = strip_heredocs(command)
-    try:
-        words = shlex.split(command, comments=False)
-    except ValueError:
+def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth: int) -> bool:
+    """A command that runs a shell script holding a gh write, where no git checkout tracks the script. A script the
+    same command writes through a heredoc is read from the heredoc, as its file is not written yet.
+    shortcut: a path built from a variable the command sets is not followed, resolve those if scripts slip through."""
+    found = _script_word(words)
+    if not found:
         return False
-    # A command string handed to a shell is judged as the command line it is.
-    for i, w in enumerate(words[:-1]):
-        if os.path.basename(w).startswith(("bash", "sh", "zsh")) and words[i + 1].startswith("-") and "c" in words[i + 1] \
-                and i + 2 < len(words) and is_write(words[i + 2]):
-            return True
-    if any(_launcher_backlog_setup(seg) for seg in segments(command)) and "--apply" in words:
+    word, by_shell = found
+    path = cwd / os.path.expanduser(os.path.expandvars(word))
+    text = None
+    for m in policy.HEREDOC.finditer(command):
+        opening, _, rest = m.group(0).partition("\n")
+        line = command[command.rfind("\n", 0, m.start()) + 1:m.start()] + opening
+        if any(word in policy._write_targets(*policy.head(words), True) for words in policy.write_segments(line)):
+            text = rest.rsplit("\n", 1)[0]
+    try:
+        exists = path.is_file()
+        if text is None:
+            if not exists or path.stat().st_size > 1_000_000:
+                return False
+            text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if not by_shell:
+        first = text.split("\n", 1)[0]
+        shell = re.match(r"#!.*\b(ba|z|da|k)?sh\b", first) if first.startswith("#!") else word.endswith((".sh", ".bash", ".zsh"))
+        if not shell:
+            return False
+    if count_writes(text, str(cwd), depth + 1) == 0:
+        return False
+    if not exists:
         return True
-    for head in segments(command):
-        if any(os.path.basename(head[0]).startswith(name) for name in WRITE_SCRIPTS):
-            return True
-    for i, w in enumerate(words):
-        if os.path.basename(re.split(r"[(`=]", w)[-1]) != "gh":  # a gh inside $(...), backticks or a subshell
-            continue
-        rest, skip = [], False
-        for x in words[i + 1:i + 8]:
-            if skip:
-                skip = False
-            elif x in GH_VALUE_FLAGS:
-                skip = True
-            elif not x.startswith("-"):
-                rest.append(x)
-        if tuple(rest[:2]) in WRITE_WORDS:
-            return True
-        graphql_read = rest[1:2] == ["graphql"] and "mutation" not in command  # a query sends its text with -f too
-        api_write_flags = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
-        explicit = any(x in api_write_flags or x.startswith(("--method=", "--input=")) for x in words)
-        if rest[:1] == ["api"] and explicit and not any(m in words for m in ("GET", "--method=GET")) and not graphql_read:
-            return True
-    return False
+    real = path.resolve()
+    # 1 is an untracked file and 128 a folder outside any checkout. A git that did not finish refuses nothing.
+    return gitfiles.run(real.parent, "ls-files", "--error-unmatch", "--", real.name, timeout=5).returncode in (1, 128)
 
 
-def per_field_edit(command: str) -> bool:
-    """A direct `gh project item-edit`, which sets one field of one card and spends about five points each."""
-    return bool(re.search(r"\bgh\s+project\s+item-edit\b", command))
+def count_writes(command: str, cwd: str = "", depth: int = 0, steps: list | None = None) -> int | None:
+    """How many writes to GitHub a command sends, or None when the number cannot be read: a write in a loop, run by
+    xargs, or in a shell script that git does not track. `steps` is the command's gh_steps when the caller built them."""
+    here, total = Path(cwd or "."), 0
+    steps = list(gh_steps(command)) if steps is None else steps
+    every = [w for words in policy.commands(command, spell=True) for w in words]
+    for raw, words, repeated in steps:
+        if raw[0] == "cd" and raw[1:]:
+            here = here / os.path.expanduser(os.path.expandvars(raw[-1]))
+        if depth < 2 and _writes_by_untracked_script(raw, command, here, depth):
+            return None
+        if step_writes(words, every):
+            if repeated:
+                return None
+            total += 1
+    return total
 
 
-def refusal(command: str, session: str = "") -> str:
-    """Why a `gh` command is refused, or '' when it may run. A write that passes the other checks is counted."""
-    if not uses_gh(command):
+ONE_PER_COMMAND = ("The GitHub writes in this command cannot be counted: one runs in a loop, through xargs or from a shell script git "
+                   "does not track. Send one write per command. See docs/RULES.md, Execution.")
+# A step that starts with one of these is part of a compound command, so replacing it would break the shell syntax.
+COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "function"}
+
+
+def refusal(command: str, session: str = "", cwd: str = "", steps: list | None = None) -> str:
+    """Why a `gh` command is refused, or '' when it may run. Each write of a command that passes the other checks is counted.
+    `steps` is the command's gh_steps when the caller built them."""
+    steps = list(gh_steps(command)) if steps is None else steps
+    # Counted before the gh test: `bash w.sh` shows no gh until its script is read.
+    writes = count_writes(command, cwd, steps=steps)
+    if writes is None:
+        return ONE_PER_COMMAND
+    uses = gh_uses(steps)
+    if not uses:
         return ""
-    why = gh_budget.refusal("graphql" if spends_points(command) else "rest") or (spends_points(command) and (gh_budget.points_refusal() or gh_budget.share_refusal(session))) or ""
-    if not why and per_field_edit(command):
+    points = "points" in uses
+    why = gh_budget.refusal("graphql" if points else "rest") or (points and (gh_budget.points_refusal() or gh_cost.share_refusal(session))) or ""
+    if not why and any(os.path.basename(w[0]) == "gh" and gh_words(w)[:2] == ["project", "item-edit"] for _, w, _ in steps):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
-    return why or gh_budget.reserve_call() or (gh_budget.reserve_write() if is_write(command) else "")
+    lane = "drain" if failure_log.headless() else ""  # a runner's session spends the drain's share
+    return why or gh_budget.reserve_call() or (gh_budget.reserve_write(lane=lane, count=writes) if writes else "")
 
 
 def check(data: dict) -> str:
     """The refusal for one hook payload, or '' when the call may run. A gh call that may run is costed: the GraphQL points
     and REST requests left before it are noted, and gh_watch.py logs the drop afterwards."""
     command = (data.get("tool_input") or {}).get("command") or ""
-    why = refusal(command, data.get("session_id") or "")
-    if not why and data.get("tool_use_id") and uses_gh(command):
-        gh_budget.note_before(data["tool_use_id"])
+    steps = list(gh_steps(command))
+    why = refusal(command, data.get("session_id") or "", data.get("cwd") or "", steps)
+    if not why and data.get("tool_use_id") and gh_uses(steps):
+        gh_cost.note_before(data["tool_use_id"])
     return why
 
 
@@ -191,38 +145,13 @@ def top_level_steps(command: str) -> list[tuple[str, str]] | None:
 
 def hold_only_gh(command: str, why: str) -> str | None:
     """A command with a git step and a gh step, rewritten so each gh step prints the refusal and fails while the git
-    steps run as written. None when the command holds no git step or cannot be split safely."""
+    steps run as written. None when the command holds no git step or cannot be split safely, which includes a loop or a
+    condition, and a command whose writes cannot be counted."""
     steps = top_level_steps(command)
-    if not steps or not any(os.path.basename(w[0]) == "git" for s, _ in steps for w in segments(s)):
+    if why == ONE_PER_COMMAND or not steps or any(COMPOUND_WORDS.intersection(s.split()[:1]) for s, _ in steps):
+        return None
+    if not any(name == "git" for s, _ in steps for _, _, name, _ in policy.commands_with_env(s)):
         return None
     stub = f"{{ echo {shlex.quote(why)} >&2; false; }}"
-    # A refused step must not stop the git steps after it, so `&&` after a stub becomes `;`.
-    return "".join(f"{stub}{';' if sep == '&&' else sep}" if uses_gh(s) else f"{s}{sep}" for s, sep in steps)
-
-
-def main() -> int:
-    try:
-        data = json.load(sys.stdin)
-        why = check(data)
-    except (json.JSONDecodeError, AttributeError) as exc:
-        print(f"gh_guard: unreadable hook input, allowing: {type(exc).__name__}", file=sys.stderr)
-        return 0
-    if why:
-        tool_input = data.get("tool_input") or {}
-        mixed = hold_only_gh(tool_input.get("command") or "", why)
-        if mixed:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                     "permissionDecisionReason": why,
-                                                     "updatedInput": {**tool_input, "command": mixed}}}))
-            return 0
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": why}}))
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as exc:  # noqa: BLE001 -- fail open
-        print(f"gh_guard failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-        raise SystemExit(0)
+    # The stub fails, so a step joined to it by `&&` is skipped and steps after `;` or a newline still run.
+    return "".join(f"{stub}{sep}" if uses_gh(s) else f"{s}{sep}" for s, sep in steps)

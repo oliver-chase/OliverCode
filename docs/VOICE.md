@@ -13,6 +13,8 @@ This applies to everything written for a person: chat replies, emails, notes, do
 
 ## How to apply it
 
+- Decide each choice from the evidence unless it is a release, spending, an account change, a permanent deletion or an outside write, act on it, and tell the owner in one or two sentences what you chose and why
+- For those kinds of choice, or a change to how a function behaves for the owner, bring the owner your recommendation, the evidence, the effect on the owner and what you will do on a yes, and never ask which option to pick
 - Separate what happened, what it means and what should happen next, and let the weight of the finding decide how much each part gets. Never force three sentences onto a small fact
 - Never force an insight the data does not support. "No post results yet" and "one reading so far" are honest. A single reading is never a trend
 - Give an instruction only where the reader would not know what to do, and then name the action and the control
@@ -22,6 +24,7 @@ This applies to everything written for a person: chat replies, emails, notes, do
 - In an email, the subject states the ask and its date, and the first sentence gives the ask, who owes it and by when
 - In a document, each section answers one question the reader has and describes how things work now
 - Say what you verified, what you found and what is still unknown. Never invent a fact, an owner, a date, a quote, a statistic or a scene
+- During work that takes several steps, say in one or two sentences what each step found and what you check next, naming the figure, story or file. Say nothing when a step changes nothing
 - Give every action one owner and a date
 - Never use contrast framing: no "not X, but Y", "rather than", "instead of", "less X, more Y", "it is not about X" or "X matters more than Y". State the plain fact
 - Keep process notes, history and implementation detail out of anything a person reads

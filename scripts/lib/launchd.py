@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import os
 import plistlib
+import pwd
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import failure_log
-from lib.cli import newer_python
+from lib.cli import MIN_PYTHON, newer_python
 from lib.local_config import OC_ROOT
+
+
+RULE_LINKS = {"CLAUDE.md": Path("CLAUDE.md"), "VOICE.md": Path("docs") / "VOICE.md", "DESIGN.md": Path("docs") / "DESIGN.md"}
+AGENT_LINKS = {"agents/audit-reader.md": Path("core") / "agents" / "audit-reader.md"}
+REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
 
 
 def supported() -> bool:
@@ -25,15 +32,46 @@ def agents_dir(home: Path | None = None) -> Path:
     return (home or Path.home()) / "Library" / "LaunchAgents"
 
 
-def plist_path(label: str, home: Path | None = None) -> Path:
-    return agents_dir(home) / f"{label}.plist"
+def loaded(label: str) -> bool:
+    """True when launchd holds the job LABEL for this user."""
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
+
+
+def unload(label: str) -> None:
+    """Take the job LABEL out of launchd and leave its plist, so `load` can bring it back."""
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+
+
+def load(label: str) -> bool:
+    """Load the job LABEL from its plist again. False when launchd refuses it or the plist is gone."""
+    path = agents_dir() / f"{label}.plist"
+    return path.is_file() and subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True).returncode == 0
+
+
+def removed_path(label: str) -> Path:
+    """The marker the unschedule command leaves for LABEL, in the OliverCode home (OLIVERCODE_HOME overrides it)."""
+    return failure_log.home_path() / "unscheduled" / label
+
+
+def is_removed(label: str) -> bool:
+    """True when the user ran LABEL's unschedule command and has not run its schedule command since, so install and health leave it off (#1609)."""
+    return removed_path(label).exists()
+
+
+def job_arguments(plist_file: Path) -> list:
+    """The ProgramArguments of the job file PLIST_FILE, or [] when the file is missing, corrupt or has none."""
+    try:
+        args = plistlib.loads(plist_file.read_bytes()).get("ProgramArguments")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return args or []
 
 
 def cron_line(plist: dict) -> str:
     """The crontab line that does what the plist's job does, from its interval or calendar timing."""
     if "StartInterval" in plist:
-        minutes = max(1, plist["StartInterval"] // 60)
-        when = f"*/{minutes} * * * *" if minutes < 60 else f"0 */{max(1, minutes // 60)} * * *"
+        minutes = plist["StartInterval"] // 60
+        when = f"*/{minutes} * * * *"
     else:
         cal = plist.get("StartCalendarInterval", {})
         when = f"{cal.get('Minute', 0)} {cal.get('Hour', 0)} * * *"
@@ -49,31 +87,44 @@ def job_path() -> str:
     return os.pathsep.join(dict.fromkeys(folders))
 
 
+def job_python() -> str:
+    """The python3 every scheduled job runs: one that meets the minimum, else the system python3 so the job still installs."""
+    if sys.version_info[:2] >= MIN_PYTHON:
+        return sys.executable
+    return newer_python() or shutil.which("python3") or "/usr/bin/python3"
+
+
 def job(label: str, args: list[str], log: str, **timing) -> dict:
     """The plist of a job that runs `olivercode ARGS` and writes its output to LOG in the failure-log folder."""
     out = str(failure_log.home() / log)
-    return {"Label": label, "ProgramArguments": [newer_python() or sys.executable, str(OC_ROOT / "scripts" / "olivercode"), *args],
+    return {"Label": label, "ProgramArguments": [job_python(), str(OC_ROOT / "scripts" / "olivercode"), *args],
             "StandardOutPath": out, "StandardErrorPath": out, **timing}
 
 
 def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
-    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false."""
-    domain, path = f"gui/{os.getuid()}", plist_path(label)
-    if not supported():
-        return _schedule_without_launchd(on, label, build, removed)
-    subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
+    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false. Removing it leaves a marker that install and
+    health read, and turning it on clears the marker (#1609)."""
+    domain, path = f"gui/{os.getuid()}", agents_dir() / f"{label}.plist"
+    if not supported():  # off macOS nothing is installed: print the crontab line to add, or the one to remove
+        if not on:
+            print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
+            return 1
+        print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
+        print(cron_line(build()))
+        return 1
+    marker = removed_path(label)
+    if on:
+        marker.unlink(missing_ok=True)
+    unload(label)
     if not on:
         path.unlink(missing_ok=True)
+        failure_log.home()  # creates the home folder private, before the marker goes in
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         print(f"Removed the {removed} ({label}).")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    failure_log.home().mkdir(parents=True, exist_ok=True)
     plist = build()
-    from lib import schedules
-    why = schedules.refusal(label, plist)
-    if why:
-        print(why)
-        return 1
     plist.setdefault("EnvironmentVariables", {}).setdefault("PATH", job_path())
     path.write_bytes(plistlib.dumps(plist))
     ran = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
@@ -84,21 +135,39 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     return 0
 
 
-def _schedule_without_launchd(on: bool, label: str, build, removed: str) -> int:
-    """Off macOS nothing is installed: print the crontab line to add, or the one to remove, and exit 1."""
-    if not on:
-        print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
-        return 1
-    print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
-    print(cron_line(build()))
-    return 1
+GH_REPLAY_LABEL = "com.olivercode.gh-replay"
+MAINTAIN_LABEL = "com.olivercode.maintain"
 
 
-def command_with_schedule(argv: list[str], usage: str, schedule_job, run) -> int:
-    """The shared body of a command that runs once or installs and removes its daily job."""
-    if argv in (["--schedule"], ["--unschedule"]):
-        return schedule_job(argv == ["--schedule"])
-    if argv:
-        print(usage)
-        return 1
-    return run()
+def real_home() -> bool:
+    """True on a Mac when HOME is the real home folder, so a test or a relocated HOME never loads or removes a job."""
+    return sys.platform == "darwin" and Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+
+
+class Job(NamedTuple):
+    """A job install schedules, with the words install, health and the session start check say about it."""
+    name: str
+    label: str  # the launchd label of the job
+    command: str  # `olivercode <command> --schedule` loads it
+    when: str
+    changes: str
+    stops: str  # what stops working without it
+    summary: str  # one line, which `olivercode guide` prints
+
+
+def install_jobs() -> tuple[Job, ...]:
+    """The jobs install schedules."""
+    return (
+        Job("GitHub replay job", GH_REPLAY_LABEL, "gh-limit", "every 10 minutes",
+            "Sends the GitHub writes queued during a rate limit, such as issues, comments and board cards, and deletes each from the queue "
+            "once sent. One that keeps failing moves to your owner queue, and the report is saved in ~/.olivercode/gh-queue-report.txt",
+            "GitHub writes queued during a rate limit are never sent",
+            "Sends the GitHub writes queued during a rate limit"),
+        Job("daily maintenance job", MAINTAIN_LABEL, "maintain", "daily at 06:30",
+            "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
+            "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
+            "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",
+            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and, with dailyRepoChanges on, adopted "
+            "repos stop being repaired",
+            "Checks this machine and repairs what is safe"),
+    )

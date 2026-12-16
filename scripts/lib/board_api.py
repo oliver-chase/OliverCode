@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
+from pathlib import Path
 
-from lib.local_config import OC_ROOT
+from lib import gh_budget, gitfiles, repo_state
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 
@@ -20,7 +21,7 @@ COLORS = ["GRAY", "BLUE", "GREEN", "YELLOW", "ORANGE", "RED", "PINK", "PURPLE"]
 LANE_COLORS = {"backlog": "GRAY", "ready": "BLUE", "in progress": "YELLOW", "qa": "ORANGE", "complete": "GREEN"}
 # GitHub's default Status field ships Todo, In Progress and Done. These carry their items to the baseline lanes.
 DEFAULT_STATUS_MAP = {"todo": "Backlog", "done": "Complete"}
-FIELD_KEYS = {"status": "status", "priority": "priority", "size": "size", "work type": "workType", "area": "area"}
+FIELD_KEYS = {"status": "status", "priority": "priority", "size": "size", "work type": "workType"}
 BATCH = 25
 
 
@@ -37,8 +38,13 @@ def field_key(name: str) -> str:
 
 
 def default_runner(args, stdin=None):
-    p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
-    return p.returncode, p.stdout, p.stderr
+    done = gh_budget.run(args, input=stdin)
+    return done.returncode, done.stdout, done.stderr
+
+
+def project_url(owner_type: str, owner: str, number) -> str:
+    """A Project's web address: an Organization's Projects sit under orgs/, a person's under users/ (#1884)."""
+    return f"https://github.com/{'orgs' if owner_type == 'Organization' else 'users'}/{owner}/projects/{number}"
 
 
 class Api:
@@ -53,7 +59,11 @@ class Api:
             if value is None:
                 continue
             args += ["-F" if isinstance(value, int) and not isinstance(value, bool) else "-f", f"{name}={value}"]
+        if held := gh_budget.refusal("graphql"):
+            raise SetupError(held)
         code, out, err = self.runner(args, None)
+        if gh_budget.is_limit(err) or gh_budget.is_limit(out):
+            gh_budget.note_limit(who="backlog-setup", resources=gh_budget.limit_resources("gh", f"{err}\n{out}"))
         try:
             data = json.loads(out) if out.strip() else {}
         except json.JSONDecodeError:
@@ -66,9 +76,12 @@ class Api:
         return data["data"]
 
 
-# The labels the backlog skill and the audit's done check read: an issue only the owner can do, and one a fleet program tracks elsewhere (#687).
+# The labels the backlog skill, the audit's done check and the model route read: an issue only the owner can do, one a fleet program tracks
+# elsewhere (#687), and a security fix (#1641).
 LABELS = (("owner-action", "D93F0B", "Only the owner can do this: an account sign-in, a device, a purchase or a decision"),
-          ("program", "5319E7", "Tracked by a fleet program on its own epic, outside this repo's audit"))
+          ("program", "5319E7", "Tracked by a fleet program on its own epic, outside this repo's audit"),
+          ("security", "B60205", "Fixes a security fault, so it builds on at least Sonnet"),
+          ("design", "1D76DB", "A design call, so it builds on the largest model"))
 
 
 def missing_labels(api: Api, slug: str) -> list[tuple[str, str, str]]:
@@ -88,16 +101,37 @@ def create_labels(api: Api, slug: str, labels) -> None:
             raise SetupError(f"gh could not create the label {name} in {slug}: {(err or out).strip() or 'no output'}")
 
 
+def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> bool | None:
+    """Whether GitHub already deletes a merged pull request's branch, turning that on first with `apply` (#2855). None when this account
+    cannot see the setting. Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
+    def call(*args) -> str:
+        if why := gh_budget.refusal("rest") or ("-X" in args and gh_budget.reserve_write()):
+            raise ValueError(why)
+        code, out, err = (runner or default_runner)(["api", f"repos/{owner}/{name}", *args], None)
+        if code:
+            if gh_budget.is_limit(err):
+                gh_budget.note_limit(who="delete-on-merge", resources=gh_budget.limit_resources("gh", err))
+            raise ValueError(err.strip() or "gh api gave no setting")
+        return out.strip()
+
+    state = call("--jq", ".delete_branch_on_merge")
+    if state == "null":
+        return None
+    if state not in ("true", "false"):
+        raise ValueError("gh api gave no setting")
+    if state == "false" and apply:
+        call("-X", "PATCH", "-F", "delete_branch_on_merge=true")
+    return state == "true"
+
+
 FIELDS_QUERY = """query($p:ID!){node(id:$p){... on ProjectV2{id title number
- owner{... on User{login} ... on Organization{login}}
+ owner{__typename ... on User{login} ... on Organization{login}}
  fields(first:100){nodes{__typename ... on ProjectV2FieldCommon{id name}
  ... on ProjectV2SingleSelectField{options{id name color description}}}}}}}"""
 
-WORKFLOWS_QUERY = """query($p:ID!){node(id:$p){... on ProjectV2{workflows(first:50){nodes{name enabled}}}}}"""
-
 ITEMS_QUERY = """query($p:ID!,$c:String){node(id:$p){... on ProjectV2{items(first:100,after:$c){
  pageInfo{hasNextPage endCursor}
- nodes{id content{__typename ... on Issue{number title} ... on PullRequest{number title} ... on DraftIssue{title}}
+ nodes{id content{__typename ... on Issue{number title state} ... on PullRequest{number title} ... on DraftIssue{title}}
  fieldValues(first:30){nodes{... on ProjectV2ItemFieldSingleSelectValue{optionId name field{... on ProjectV2FieldCommon{id name}}}}}}}}}}"""
 
 
@@ -112,18 +146,8 @@ def read_fields(api: Api, project_id: str) -> dict:
             continue
         fields.append({"id": f["id"], "name": f["name"], "type": f["__typename"], "options": f.get("options") or []})
     return {"id": node["id"], "title": node["title"], "number": node["number"],
-            "owner": (node.get("owner") or {}).get("login", ""), "fields": fields}
-
-
-def read_workflows(api: Api, project_id: str) -> dict[str, bool] | None:
-    """{workflow name: enabled} for a Project, or None when GitHub does not let this account read them."""
-    try:
-        node = api.graphql(WORKFLOWS_QUERY, p=project_id).get("node")
-    except SetupError:
-        return None
-    if not node or "workflows" not in node:
-        return None
-    return {w["name"]: bool(w["enabled"]) for w in node["workflows"]["nodes"] if w}
+            "owner": (node.get("owner") or {}).get("login", ""), "ownerType": (node.get("owner") or {}).get("__typename", ""),
+            "fields": fields}
 
 
 def read_items(api: Api, project_id: str) -> list[dict]:
@@ -137,7 +161,7 @@ def read_items(api: Api, project_id: str) -> list[dict]:
                 if v and v.get("field"):
                     values[v["field"]["id"]] = {"optionId": v["optionId"], "name": v["name"]}
             items.append({"id": n["id"], "number": content.get("number"), "title": content.get("title", ""),
-                          "values": values})
+                          "state": content.get("state"), "values": values})
         if not page["pageInfo"]["hasNextPage"]:
             return items
         cursor = page["pageInfo"]["endCursor"]
@@ -153,10 +177,6 @@ def gh_field_list(board: dict) -> dict:
     """The board's fields in the shape `gh project field-list --format json` returns, for the baseline checker."""
     return {"fields": [{"name": f["name"], "type": f["type"], "options": [{"name": o["name"]} for o in f["options"]]}
                        for f in board["fields"]]}
-
-
-def find_field(board: dict, name: str) -> dict | None:
-    return next((f for f in board["fields"] if f["name"].lower() == name.lower()), None)
 
 
 def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, str]) -> dict:
@@ -195,14 +215,14 @@ def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, st
     return {"final": final, "added": added, "renamed": renamed, "dropped": dropped, "remap": remap}
 
 
-def plan_board(board: dict | None, baseline: dict, config: dict | None) -> list[dict]:
+def plan_board(board: dict | None, baseline: dict) -> list[dict]:
     """One entry per baseline field: {name, key, action: create|update|ok, plan, field}."""
     specs = [("Status", baseline["lanes"])]
     for name, wanted in baseline["fields"].items():
-        specs.append((name, list(((config or {}).get("fields", {}).get("area") or {}).get("options") or ["General"]) if wanted == "config" else wanted))
+        specs.append((name, wanted))
     plans = []
     for name, desired in specs:
-        field = find_field(board, name) if board else None
+        field = next((f for f in board["fields"] if f["name"].lower() == name.lower()), None) if board else None
         key = field_key(name)
         if field is None or field["type"] != kanban.SINGLE_SELECT:
             plans.append({"name": name, "key": key, "action": "create", "field": None,
@@ -316,3 +336,63 @@ def create_field(api: Api, project_id: str, name: str, options: list[dict]) -> N
     api.graphql("mutation{createProjectV2Field(input:{projectId:%s,dataType:SINGLE_SELECT,name:%s,singleSelectOptions:[%s]}){"
                 "projectV2Field{... on ProjectV2SingleSelectField{id}}}}"
                 % (json.dumps(project_id), json.dumps(name), ",".join(_option_literal({**o, "id": None}) for o in options)))
+
+
+def origin_owner_name(target: Path) -> tuple[str, str] | None:
+    found = repo_state.origin(target, timeout=30, any_host=True)
+    return tuple(found.split("/")) if found else None
+
+
+def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready", fields: dict | None = None) -> int | None:
+    """Create the issue over REST and set its card's status (Ready unless told otherwise) and any other FIELDS. Returns its number, or None when it was not created."""
+    done = gh(["-X", "POST", f"repos/{slug}/issues", "-f", f"title={title}", "-f", f"body={body}"])
+    try:
+        n = int(json.loads(done.stdout)["number"]) if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+    if n:
+        import batch_project  # noqa: PLC0415 -- it loads check_story_format, which loads the modules that import this one
+        cfg = backlog_config(root)
+        batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status, **(fields or {})}}]}]))
+    return n
+
+
+def gh_api(args, lane: str = ""):
+    """One `gh api` call through gh_budget.run. A write is recorded in `lane`, else the environment's, and never refused."""
+    return gh_budget.run(["api", *args], lane)
+
+
+def epic_state(slug: str, epic: int, gh=gh_api) -> str:
+    """'open' or 'closed' as GitHub reports the epic, 'deleted' on HTTP 404 or 410, else 'unreadable' (a hold or a failed read)."""
+    done = gh([f"repos/{slug}/issues/{epic}"])
+    if done.returncode:
+        return "deleted" if any(code in str(done.stderr or "") for code in ("HTTP 404", "HTTP 410")) else "unreadable"
+    try:
+        state = json.loads(done.stdout).get("state")
+    except (ValueError, AttributeError):
+        return "unreadable"
+    return state if state in ("open", "closed") else "unreadable"
+
+
+def refused(slug: str, where: Path, gh, asked: dict) -> bool:
+    """True when OliverCode sends no issue or comment to SLUG for checkout WHERE (log_action.write_refusal). ASKED keeps each answer, so
+    one run reads a repo once and says why once, on stderr, which the daily job keeps."""
+    from log_action import write_refusal  # noqa: PLC0415
+    if (slug, where) not in asked:
+        asked[slug, where] = why = write_refusal(slug, where, gh)
+        if why:
+            config = where / (LOCAL_BACKLOG_CONFIG if (where / LOCAL_BACKLOG_CONFIG).is_file() else BACKLOG_CONFIG)
+            print(f"No issue or comment is sent to {slug} for {config}: {why}.", file=sys.stderr)
+    return bool(asked[slug, where])
+
+
+def epic_of(where: Path, root: Path, gh=gh_api, *, asked: dict) -> tuple[str, int, str] | None:
+    """(repo slug, error epic, state) a story files under: ROOT's own repo, or the origin of the user's OliverCode checkout for a fault in
+    OliverCode's code. The state is epic_state's, or 'refused' when nothing may be written there. None when no epic is named."""
+    cfg = backlog_config(where)
+    epic = cfg.get("errorEpic")
+    slug = gitfiles.origin_of(where) if where != root else f"{cfg['repoOwner']}/{cfg['repoName']}"
+    if not (slug and isinstance(epic, int)):
+        return None
+    state = "refused" if refused(slug, where, gh, asked) else epic_state(slug, int(epic), gh)
+    return slug, int(epic), state

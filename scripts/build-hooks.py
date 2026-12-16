@@ -3,7 +3,7 @@
 
 OliverCode's own .githooks are links to these templates. The public and private templates run the same
 gates, so each gate's body lives once in core/hooks/gates/ and this script assembles every variant. The
-built hooks are gitignored (HOOK-OUTPUTS-1), so install, bootstrap, sync-hooks, conform and validate.sh
+built hooks are gitignored (HOOK-OUTPUTS-1), so install, bootstrap, sync-hooks and validate.sh
 run this script before they read them. A hook is rewritten only when its build differs, through a
 temporary file and a rename, so parallel runs never leave a half-written hook.
 
@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,8 +23,10 @@ HEADER = OC_ROOT / "core" / "hooks" / "header.sh"
 FAILURE_LOG = OC_ROOT / "core" / "hooks" / "failure-log.sh"
 # The secret patterns live once and fill both the commit gate and the push hook.
 SECRET_PATTERNS = OC_ROOT / "core" / "hooks" / "secret-patterns.sh"
+# personal_rows and my_rows live once too, for the same two hooks.
+PII_ROWS = OC_ROOT / "core" / "hooks" / "pii-rows.sh"
 PRE_PUSH = OC_ROOT / "core" / "hooks" / "pre-push.sh"
-PRE_PUSH_TARGETS = ("core/templates/project/pre-push",)
+PRE_PUSH_TARGET = "core/templates/project/pre-push"
 # The commit-msg hook is a hook of its own, because git shows a commit message only to
 # commit-msg and never to pre-commit. Every variant gets the same one.
 COMMIT_MSG_HEADER = """#!/usr/bin/env bash
@@ -35,7 +38,7 @@ set -euo pipefail
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 """
-COMMIT_MSG_TARGETS = ("core/templates/project/commit-msg",)
+COMMIT_MSG_TARGET = "core/templates/project/commit-msg"
 COMMIT_MSG_HEADER += FAILURE_LOG.read_text(encoding="utf-8") + 'GATE_NAME="Commit message"\n'
 
 TITLES = {
@@ -43,22 +46,21 @@ TITLES = {
     "pii": "PII",
     "owner-identifiers": "Owner identifiers",
     "archive-files": "Archive files",
-    "version-files": "Version files",
     "repo-local": "Repo-local gates",
 }
 # Runs after the numbered gates and prints no "Gate N/M" banner, so it is not counted.
-UNNUMBERED = {"version-files", "repo-local"}
+UNNUMBERED = {"repo-local"}
 
 # The one gate list. Private repos hold personal data by design, so they skip PII and
 # the public-repo checks.
 VARIANTS = {
     "core/templates/project/pre-commit": {
         "variant": "public repos",
-        "gates": ["secrets", "pii", "owner-identifiers", "archive-files", "version-files", "repo-local"],
+        "gates": ["secrets", "pii", "owner-identifiers", "archive-files", "repo-local"],
     },
     "core/templates/project/pre-commit-private": {
         "variant": "private repos",
-        "gates": ["secrets", "owner-identifiers", "archive-files", "version-files", "repo-local"],
+        "gates": ["secrets", "owner-identifiers", "archive-files", "repo-local"],
     },
 }
 
@@ -83,7 +85,8 @@ def build(spec: dict) -> str:
             parts.append(banner(f"Gate {number}: {TITLES[gate]}"))
             parts.append(f'GATE_NAME="{TITLES[gate]}"\n')
             body = body.replace("{{N}}", str(number)).replace("{{TOTAL}}", str(total))
-        body = body.replace("{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8"))
+        body = body.replace("{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")) \
+                   .replace("{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
         parts.append(body + "\n")
     parts.append(banner("All gates passed"))
     parts.append('echo "[pre-commit] All gates passed."\nexit 0\n')
@@ -91,12 +94,16 @@ def build(spec: dict) -> str:
 
 
 def main() -> int:
-    pre_push = PRE_PUSH.read_text(encoding="utf-8").replace(
-        "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8"))
+    # The push hook reads a config with the header's gate_list, so it takes that function from the header.
+    gate_list = re.search(r"^# gate_list .*?^}\n", HEADER.read_text(encoding="utf-8"), re.S | re.M).group(0)
+    resolve = re.search(r"^# resolve_launcher .*?^}\n", HEADER.read_text(encoding="utf-8"), re.S | re.M).group(0)
+    pre_push = PRE_PUSH.read_text(encoding="utf-8").replace("{{GATE_LIST}}\n", gate_list).replace(
+        "{{RESOLVE_LAUNCHER}}", resolve).replace(
+        "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")).replace(
+        "{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
     builds = {rel: build(spec) for rel, spec in VARIANTS.items()}
-    builds.update({rel: pre_push for rel in PRE_PUSH_TARGETS})
-    commit_msg = COMMIT_MSG_HEADER + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
-    builds.update({rel: commit_msg for rel in COMMIT_MSG_TARGETS})
+    builds[PRE_PUSH_TARGET] = pre_push
+    builds[COMMIT_MSG_TARGET] = COMMIT_MSG_HEADER + resolve + 'LAUNCHER="$(resolve_launcher)"\n' + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
     for rel, text in builds.items():
         path = OC_ROOT / rel
         if path.is_file() and path.read_text(encoding="utf-8") == text and os.access(path, os.X_OK):

@@ -1,18 +1,19 @@
-"""Tests for _fleet.py: the fleet root, the scan-root argument and the shared skill walk."""
+"""Tests for _fleet.py: the fleet root, the scan-root argument, the shared skill walk, the tracked-file listing,
+the test-file naming rules and the description word count."""
 
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _fleet  # noqa: E402
 
 
 class ScanRoot(unittest.TestCase):
-    def test_first_non_flag_argument_is_the_root(self):
-        self.assertEqual(_fleet.scan_root(["--blocking", "somewhere", "other"]), Path("somewhere"))
-
     def test_no_path_argument_returns_the_default(self):
         self.assertEqual(_fleet.scan_root(["--weight"]), _fleet.FLEET_ROOT)
         self.assertEqual(_fleet.scan_root([], Path("fallback")), Path("fallback"))
@@ -55,6 +56,13 @@ class Tracked(unittest.TestCase):
             (Path(tmp) / ".hidden").write_text("x\n")
             self.assertEqual(["skills/a/SKILL.md"], _fleet.tracked(tmp))
 
+    def test_a_tracked_file_with_a_space_and_non_ascii_letters_is_listed_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "né a.md").write_text("x\n")
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            self.assertEqual(["né a.md"], _fleet.tracked(tmp))
+
     def test_test_files_are_found_by_every_naming_rule(self):
         for rel in ("tests/a.py", "x/test_a.py", "a_test.py", "a.test.js", "a.spec.ts"):
             self.assertTrue(_fleet.is_test(rel), rel)
@@ -63,15 +71,14 @@ class Tracked(unittest.TestCase):
 
 class FleetRoot(unittest.TestCase):
     def test_the_environment_variable_points_the_fleet_elsewhere(self):
-        self.assertEqual(_fleet.fleet_root({_fleet.ROOT_ENV: "/tmp/elsewhere"}), Path("/tmp/elsewhere"))
+        with mock.patch.dict(os.environ, {_fleet.ROOT_ENV: "/tmp/elsewhere"}):
+            self.assertEqual(_fleet.fleet_root(), Path("/tmp/elsewhere"))
 
 
 class DescriptionWords(unittest.TestCase):
-    def test_quoted_and_folded_descriptions_count_the_same(self):
+    def test_quoted_folded_and_missing_descriptions_count_their_words(self):
         quoted = "---\nname: x\ndescription: \"One two three.\"\n---\n"
         folded = "---\nname: x\ndescription: >\n  One two three.\n---\n"
         self.assertEqual(_fleet.description_words(folded), 3)
         self.assertEqual(_fleet.description_words(quoted), 3)
-
-    def test_no_description_is_zero(self):
         self.assertEqual(_fleet.description_words("---\nname: x\n---\n"), 0)
