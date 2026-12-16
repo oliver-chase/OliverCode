@@ -2,6 +2,22 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.1.0 - 2026-12-16
+
+This release makes the test suite faster, fixes the iCloud sync check and lets the fresh reader see each new test function. It is a MINOR release: nothing is removed and no command changes.
+
+### Faster tests
+
+Eight test files drop about 330 spare candidate tests and empty test classes are removed too. The eight files now run in about 89 seconds, down from about 220.
+
+### iCloud sync check
+
+Documents and Desktop count as synced only when iCloud manages them.
+
+### New-test list for the reader
+
+The fresh reader's brief lists each new test function that a diff adds.
+
 ## 3.0.0 - 2026-12-15
 
 This release streamlines the command set around `drain`, consolidates status and health, and simplifies fleet management. Nine commands are removed with upgrade notes for each. The focus shifts to headless story work and clearer owner decisions.
