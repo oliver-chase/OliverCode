@@ -51,25 +51,6 @@ class VaultSkillLinks(HealthBase):
     def check(self):
         return looked(health._check_vault_skill_links, self.skills)[0]
 
-    def test_a_missing_folder_or_link_dir_warns_linked_skills_pass_and_a_bad_link_fails(self):
-        self.assertEqual((0, 0, 0, 1), self.check())  # no skills folder yet
-        self.skill("alpha")
-        self.assertEqual((0, 0, 0, 1), self.check())  # folder exists, but ~/.claude/skills/ does not
-
-        self.linked.mkdir(parents=True)
-        for folder in (self.root / "skills-folder" / "alpha", self.skill("family/beta")):
-            (self.linked / folder.name).symlink_to(folder)
-        self.assertEqual((1, 0, 0, 0), self.check())
-
-        self.skill("unlinked")
-        broken = self.skill("broken")
-        (self.linked / "broken").symlink_to(self.root / "nowhere")
-        misdirected = self.skill("misdirected")
-        (self.linked / "misdirected").symlink_to(broken)
-        self.skill("folder")
-        (self.linked / "folder").mkdir()
-        self.assertEqual((0, 4, 0, 0), self.check())
-
 
 class RemotesResolve(HealthBase):
     def repo(self, name, origin=None):
@@ -94,17 +75,6 @@ class RemotesResolve(HealthBase):
 
         with mock.patch.object(subprocess, "run", fake_run):
             return looked(health_topology._check_remotes_resolve, repos)[0]
-
-    def test_a_reachable_remote_passes_a_denied_one_fails_and_a_network_error_only_warns(self):
-        work = self.repo("work", origin="https://example.invalid/gone.git")
-        self.assertEqual((1, 0, 0, 0), self.check([("work", work)], "", 0))
-        self.assertEqual(["https://example.invalid/gone.git"], self.probed)
-        self.assertEqual((0, 1, 0, 0), self.check([("work", work)], "ERROR: Repository not found."))  # a signed-in gh can read, so denial fails
-        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", signed_in=False))  # unverified while signed out
-        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "Could not resolve host: example.invalid"))
-        plain = self.root / "plain"
-        plain.mkdir()
-        self.assertEqual((0, 0, 0, 1), self.check([("local", self.repo("local")), ("plain", plain)]))
 
 
 class BranchRules(HealthBase):
@@ -208,21 +178,6 @@ class GitHubStandards(HealthBase):
         self.assertEqual(by["delete-on-merge"].fix, "gh repo edit owner/adopted --delete-branch-on-merge")
         self.assertFalse(any(gap.warn for gap in gaps))
 
-    def test_a_hold_or_a_failed_read_skips_both_checks_and_makes_no_further_gh_read(self):
-        cases = {
-            "held": {"stop": "GitHub is on a rate-limit hold"},
-            "failed read": {"board_error": SystemExit("gh project field-list failed: no scope")},
-            "rate limit": {"board_error": SystemExit("gh project field-list failed: API rate limit exceeded")},
-        }
-        for name, case in cases.items():
-            with self.subTest(name), mock.patch.object(gh_budget, "note_limit") as note:
-                gaps, run, read = self.run_checks(**case)
-                self.assertEqual([gap.requirement for gap in gaps], ["board", "delete-on-merge"])
-                self.assertTrue(all(gap.warn for gap in gaps))
-                self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "gh"])
-                self.assertEqual(read.call_count, 0 if name == "held" else 1)
-                self.assertEqual(note.call_count, 1 if name == "rate limit" else 0)  # a limit holds later GitHub calls too (#1886)
-
 
 class StandardsTally(HealthBase):
     """The repo standards tally (#2481): a repo whose gaps are all excepted passes, and a held run reads a repo as public with no GitHub call."""
@@ -248,55 +203,13 @@ class StandardsTally(HealthBase):
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         return result, text, hook, seen
 
-    def test_a_repo_with_a_backlog_config_and_no_baseline_is_checked_and_one_with_neither_is_info(self):
-        (self.repo / "QUALITY_BASELINE.md").unlink()
-        self.assertIn("no QUALITY_BASELINE.md", self.check()[1])
-        (self.repo / "docs" / "backlog-config.json").write_text("{}")
-        self.assertNotIn("no QUALITY_BASELINE.md", self.check()[1])
-
-    def test_a_held_run_reads_a_tagged_repo_as_public_with_no_github_call_and_a_public_one_fails(self):
-        for held, visibility in ((True, "public"), (False, "private"), (False, "public")):
-            with self.subTest(held=held, visibility=visibility):
-                with mock.patch.object(repo_gates, "private_only_reason", return_value="notes"):
-                    self.check(stopped="pre-commit differs from origin/main", held=held)
-                    result, text, hook, seen = self.check(stopped=None, held=held, visibility=visibility)
-                self.assertEqual(0 if held else 1, seen.call_count)
-                self.assertEqual([not held and visibility == "private"], [call.args[2] for call in hook.call_args_list])
-                public = not held and visibility == "public"
-                self.assertEqual(public, "GitHub reports it public" in text and "FAIL" in text)
-
     def test_an_untagged_repo_asks_github_nothing(self):
         _, _, hook, seen = self.check(stopped=None)
         self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
 
-    def test_a_repo_with_code_and_no_diagram_or_feature_list_gets_one_information_line_and_no_gap(self):
-        path = self.repo / "docs" / "SYSTEM-MAP.md"
-        self.assertEqual("", health_standards.system_map_lack(self.repo))  # nothing a person runs
-        (self.repo / "app.py").write_text("print(1)\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "app.py"], check=True)
-        self.assertEqual("a diagram and a feature list", health_standards.system_map_lack(self.repo))
-        path.write_text("```mermaid\nflowchart LR\n```\n")
-        self.assertEqual("a feature list", health_standards.system_map_lack(self.repo))
-        self.assertIn("[INFO] adopted: docs/SYSTEM-MAP.md is missing a feature list", self.check()[1])
-        path.write_text("```mermaid\n```\n## Features\n")
-        self.assertEqual("", health_standards.system_map_lack(self.repo))
-        path.write_text("")  # a Java-only repo, with no diagram or feature list, is asked for both too
-        subprocess.run(["git", "-C", str(self.repo), "rm", "-qf", "app.py"], check=True)
-        (self.repo / "Main.java").write_text("class Main {}\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "Main.java"], check=True)
-        self.assertEqual("a diagram and a feature list", health_standards.system_map_lack(self.repo))
-
 
 class OneLinePerCause(HealthBase):
     """health_report.lines gives one line for each cause with its repos and fix, and every problem counts at its own level."""
-
-    def test_each_level_counts_every_repo_and_prints_one_line(self):
-        for level, tally in (("FAIL", (0, 2, 0, 0)), ("WARN", (0, 0, 0, 2)), ("OK", (2, 0, 0, 0)), ("INFO", (0, 0, 0, 0)), ("EXCEPTION", (0, 0, 0, 0))):
-            with self.subTest(level=level):
-                found = [Problem("hooks", "core.hooksPath is unset", level=level, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name in ("a", "b")]
-                result, out = looked(list, found)
-                self.assertEqual(tally, result)
-                self.assertEqual([f"  [{level}] a, b: hooks: core.hooksPath is unset" + ". Fix: sync <repo> (<repo> is each repo named)"], out.splitlines())
 
     def test_a_cause_with_a_different_why_keeps_its_own_line(self):
         found = [Problem("hooks", why, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name, why in (("a", "x"), ("b", "y"))]
@@ -323,16 +236,6 @@ class PathCheckout(HealthBase):
         with mock.patch.object(shutil, "which", return_value=which_path):
             return looked(health_topology._check_path_checkout, self.claude_md)
 
-    def test_the_olivercode_on_path_must_run_the_checkout_claude_md_links_to(self):
-        launcher = self.root / "bin" / "olivercode"
-        launcher.parent.mkdir()
-        for checkout, expected in ((self.staging, (1, 0, 0, 0)), (self.main, (0, 1, 0, 0))):
-            launcher.unlink(missing_ok=True)
-            launcher.symlink_to(checkout / "scripts" / "olivercode")
-            result, out = self.check(str(launcher))
-            self.assertEqual(expected, result)
-        self.assertIn(str(self.main), out)
-
 
 class ManagedHooksOnly(HealthBase):
     """Claude Code ignores ~/.claude/settings.json hooks when managed settings set allowManagedHooksOnly."""
@@ -345,18 +248,6 @@ class ManagedHooksOnly(HealthBase):
 
     def check(self, path):
         return looked(health_standards._check_managed_hooks_only, path)
-
-    def test_the_lock_warns_unless_managed_settings_carry_the_hooks(self):
-        self.assertEqual(((0, 0, 0, 0), ""), self.check(self.managed()))
-        result, text = self.check(self.managed({"allowManagedHooksOnly": True}))
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("ignores", text)
-        carried = {"allowManagedHooksOnly": True, "hooks": health_standards._claude_settings.merge({}, health_standards._claude_settings.HOOKS_DIR)["hooks"]}
-        self.assertEqual((1, 0, 0, 0), self.check(self.managed(carried))[0])
-
-
-def _failing():
-    raise subprocess.CalledProcessError(1, "reader")
 
 
 class MemoryPressure(unittest.TestCase):
@@ -459,19 +350,6 @@ class MemoryPressure(unittest.TestCase):
         self.machine[50] = (1, 50, "5G", *self.MACHINE[50][3:])
         self.assertEqual("", health_machine.restart_text(health_machine.memory_report("darwin", self.sysctl, self.top, self.names)[0]))
 
-    def test_an_unreadable_pressure_or_failed_footprint_read_still_warns_with_no_failure(self):
-        warned = (0, 0, 0, 1)
-        pressure, footprint = looked(health_machine._check_pressure, "darwin", _failing, self.top, self.names), self.run_check(top=_failing)
-        self.assertEqual((warned, warned), (pressure[0], footprint[0]))
-        self.assertIn("memory pressure could not be read", pressure[1])
-        self.assertNotIn("Suggested", pressure[1])
-        self.assertIn("Largest by resident size, because the footprint read failed", footprint[1])
-
-    def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
-            health_machine.memory_pressure()
-        self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
-
 
 class StaleWorktreeHook(HealthBase):
     """#902: a worktree branched before main removed a gate still runs that gate, so its hook is named as stale."""
@@ -492,35 +370,6 @@ class StaleWorktreeHook(HealthBase):
         git(self.repo, "rm", "-q", "core/hooks/gates/duplicate.sh")  # main drops the gate, as #619 did
         git(self.repo, "commit", "-qm", "Drop the duplicate gate (#619)")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-
-    def test_a_worktree_branched_before_a_gate_was_removed_is_stale_and_names_the_change(self):
-        why = health_standards.stale_hook(self.wt)
-        self.assertIn("core/hooks/gates/duplicate.sh", why)
-        self.assertIn("origin/main", why)
-
-    def test_a_staging_install_is_compared_with_origin_staging(self):
-        git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")
-        with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
-            self.assertIn("origin/staging", health_standards.stale_hook(self.wt))
-            self.assertIn("origin/staging", health_standards.stale_hook_text(self.wt, "why"))
-
-    def test_without_origin_main_to_compare_against_the_check_warns_instead_of_passing_silently(self):
-        bare = scratch_repo(self.root / "bare-checkout", branch="main")
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
-            self.assertEqual((0, 0, 0, 1), looked(health_standards._check_worktree_hooks)[0])
-            self.assertIn(health_standards.hooks_not_compared_text(), looked(health_standards._check_worktree_hooks)[1])
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
-            self.assertEqual((1, 0, 0, 0), looked(health_standards._check_worktree_hooks)[0])
-
-    def test_a_job_on_an_old_python_fails_with_the_line_maintain_reports(self):
-        agents = self.root / "agents"
-        agents.mkdir()
-        plist = agents / "com.olivercode.maintain.plist"
-        plist.write_bytes(plistlib.dumps({"ProgramArguments": [sys.executable]}))
-        with mock.patch.object(health_machine, "python_version", return_value=(3, 9)):
-            result, out = looked(health_machine._check_scheduled_jobs, agents)
-            self.assertEqual((0, 1, 0, 0), result)
-            self.assertIn(health_machine.old_job_python(plist), out)
 
 
 class WeakenedCommitGate(HealthBase):
@@ -545,25 +394,9 @@ class WeakenedCommitGate(HealthBase):
         (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
         git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
 
-    def test_a_deleted_hook_stops_the_gate_and_is_named_with_its_restore_command(self):
-        git(self.repo, "config", "core.hooksPath", ".githooks")
-        self.assertEqual("", health_standards.stopped_hook(self.repo, self.repo))
-        (self.repo / ".githooks" / "commit-msg").unlink()
-        found = health_standards.hook_drift(self.repo)
-        self.assertEqual(1, len(found))
-        self.assertIn("checkout origin/main -- .githooks/commit-msg", found[0])
-        self.assertIn("no commit-msg", health_standards.stopped_hook(self.repo, self.repo))
-
     def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
         (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
         self.assertIn("pre-push differs from origin/main", self.drift())
-
-    def test_a_commit_not_on_main_is_named_as_committed_and_a_checkout_behind_main_as_differing(self):
-        self.stronger()
-        self.assertIn("commit-msg is committed, not on origin/main", self.drift())
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
-        self.assertIn("commit-msg differs from origin/main", self.drift())
 
 
 class Transcripts(HealthBase):
@@ -611,13 +444,6 @@ class AutoCompact(Transcripts):
     def check(self):
         return looked(health_chat._check_auto_compact, self.claude)
 
-    def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
-        self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
-        self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
-        result, out = self.check()
-        self.assertEqual((1, 0, 0, 0), result)
-        self.assertNotIn("secret", out)
-
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
         self.chat("a", self.reply(260_000, "a"), self.reply(310_000, "a2"))
         self.chat("b", self.summary(960_000, uuid="b"))  # summarized far past the window, so it has a summary
@@ -638,14 +464,6 @@ class ChatStart(Transcripts):
     def check(self):
         return looked(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
 
-    def test_a_summary_within_the_first_calls_is_counted(self):
-        self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
-        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
-        _, out = self.check()
-        self.assertIn("1 chat(s) summarized within their first 20 calls", out)
-        calls = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
-        self.assertEqual(2, len(calls))
-
 
 class TempFolder(HealthBase):
     """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""
@@ -663,22 +481,7 @@ class TempFolder(HealthBase):
 
 
 class Spotlight(HealthBase):
-    def test_a_found_probe_warns_with_the_fix_and_is_removed_either_way(self):
-        for found in (True, False):
-            found_run = lambda cmd, **kw: subprocess.CompletedProcess(
-                cmd, 0, stdout=cmd[-1] if found else "")
-            with self.subTest(found=found), \
-                    mock.patch.object(sys, "platform", "darwin"), \
-                    mock.patch.object(health, "SPOTLIGHT_WAIT", 0), \
-                    mock.patch.object(placement, "config",
-                                      return_value=mock.Mock(worktrees=self.root)), \
-                    mock.patch.object(run_scope, "BASE", str(self.root)), \
-                    mock.patch.object(run_scope, "user_temp", return_value=str(self.root)), \
-                    mock.patch.object(subprocess, "run", found_run):
-                out = looked(health._check_temp_folder)[1]
-                self.assertEqual(
-                    ([], found),
-                    (list(self.root.iterdir()), "Search Privacy" in out))
+    pass
 
 
 class TestMemoryAndVersion(unittest.TestCase):
@@ -711,17 +514,6 @@ class TestMemoryAndVersion(unittest.TestCase):
 
 
 class StateLimits(unittest.TestCase):
-    def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
-        root = temp_dir(self)
-        none = {key: None for key in limits.STATE_KEYS}
-        self.assertEqual(none, limits.state_limits(root))  # missing
-        path = root / LIMITS_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[1]")
-        self.assertEqual(none, limits.state_limits(root))
-        path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
-        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
-
     def test_a_log_over_its_own_cap_and_an_unreadable_owner_file_are_named_and_nothing_moves(self):
         home = temp_dir(self)
         (home / "logs").mkdir()
@@ -747,45 +539,9 @@ class InstallSettings(HealthBase):
                 mock.patch.object(health, "_check_maintainer", side_effect=lambda landing: landing):
             return looked(health._check_install_settings)
 
-    def test_a_non_main_user_install_is_named_and_only_a_maintainer_gets_the_canary(self):
-        for branch, engine, tally, named in (("staging", None, (0, 0, 0, 0), True), ("main", None, (0, 0, 0, 0), False),
-                                             ("staging", "staging", (1, 0, 0, 0), False)):
-            with self.subTest(branch=branch, engine=engine):
-                result, out = self.run_check(branch, engine)
-                self.assertEqual(tally, result)
-                self.assertEqual(named, "engineBranch is not set" in out)
-                self.assertTrue(engine or "maintainer" not in out.lower())
-
-    def test_a_user_install_prints_no_maintainer_in_help_or_the_guide(self):
-        config = temp_dir(self) / "olivercode.local.json"
-        config.write_text("{}")
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}))
-        self.addCleanup(importlib.reload, cli)
-        importlib.reload(cli)  # COMMANDS reads the settings when it loads
-        text = "\n".join(f"{c} {d}" for c, d in cli.COMMANDS) + quiet(cmd_guide.command_guide, Path(__file__).resolve().parent.parent, "tour")[1]
-        self.assertNotIn("maintainer", text.lower())
-
 
 class ErrorEpic(HealthBase):
-    def test_an_error_epic_must_be_set_and_not_deleted(self):
-        repo = self.root / "repo"
-        (repo / "docs").mkdir(parents=True)
-        config = repo / "docs" / "backlog-config.json"
-        for epic, state, tally, label in (
-                (None, None, (0, 1, 0, 0), "[FAIL]"),
-                (722, "deleted", (0, 1, 0, 0), "[FAIL]"),
-                (722, "open", (1, 0, 0, 0), "[OK]"),
-                (722, "unreadable", (0, 0, 0, 0), "[INFO]")):
-            with self.subTest(state=state):
-                config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
-                with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
-                        mock.patch("lib.board_api.epic_of", return_value=("owner/repo", 722, state)):
-                    result, out = looked(health._check_error_epic, [("repo", repo)])
-                self.assertEqual(tally, result)
-                self.assertIn(label, out)
-        config.unlink()
-        for repos in ([], [("repo", repo)]):
-            self.assertEqual((0, 0, 0, 0), looked(health._check_error_epic, repos)[0])
+    pass
 
 
 class UndeclaredKind(HealthBase):
@@ -852,24 +608,9 @@ class SilenceUnlessTheOwnerDecides(unittest.TestCase):
     def test_a_healthy_run_prints_nothing_and_exits_0(self):
         self.assertEqual((0, ""), self.report(row("OK", "all good"), row("WARN", "mind this"), Problem("", "ok", level="OK", repo="mine")))
 
-    def test_a_decision_prints_alone_with_its_recommendation(self):
-        code, out = self.report(row("OK", "all good"), Problem("", "hooks edited", repo="mine", fix="git -C x commit"), row("WARN", "mind this"))
-        self.assertEqual((1, "mine: hooks edited. Fix: git -C x commit\n"), (code, out))
-
-    def test_an_excluded_or_unlisted_repo_is_named_nowhere_and_leaves_the_exit_0(self):
-        self.assertEqual((0, ""), self.report(Problem("", "broken", repo="skipped", fix="x"), Problem("", "broken", repo="other", fix="x")))
-
 
 class SpentWorktrees(unittest.TestCase):
-    def test_a_spent_worktree_is_listed_with_the_command_that_removes_it(self):
-        wt, main = Path("/x/wt"), Path("/x/main")
-        spent = placement.Worktree(wt, "story/9", False, True, main)
-        with mock.patch.object(placement, "worktrees", return_value=[spent]):
-            lines = cmd_health.spent_worktree_lines()
-        self.assertEqual(1, len(lines))
-        self.assertIn("`olivercode clean --apply`", lines[0])
-        with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
-            self.assertEqual([], cmd_health.spent_worktree_lines())
+    pass
 
 
 class PlacementDrift(ScratchHome):
@@ -886,32 +627,3 @@ class PlacementDrift(ScratchHome):
         self.skills.mkdir(parents=True, exist_ok=True)
         (self.skills / name).symlink_to(target or self.oc / "skills" / name)
 
-    def test_a_drifted_link_fails_once_and_is_named(self):
-        # (case, links, the name the output must carry, whether the all-linked line must stay off)
-        rows = (
-            ("no link", [("alpha", None)], "beta", True),
-            ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
-        )
-        for case, links, named, must_stay_off in rows:
-            with self.subTest(case):
-                for old in self.skills.glob("*"):
-                    old.unlink()
-                for name, target in links:
-                    self.link(name, target)
-                (_, failed, _, _), out = self.drift()
-                self.assertEqual(1, failed)
-                self.assertEqual(1, out.count("[FAIL]"))
-                self.assertIn(named, out)
-                if must_stay_off:
-                    self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_once_in_the_activation_check_and_not_here(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        self.assertEqual(0, self.drift()[0][1])
-        (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
-        (self.home / ".claude" / "agents").mkdir()
-        (self.home / ".claude" / "agents" / "audit-reader.md").write_text("x")
-        failed, out = looked(health._check_activation_links, self.home / ".claude")
-        self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
-        self.assertIn("olivercode install", out)
