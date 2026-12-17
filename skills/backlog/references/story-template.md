@@ -93,3 +93,12 @@ A story that cannot be split this way, such as one atomic change that no file bo
 A story that cuts code names a behavior a reader can check and never a line count.
 
 When the job counts N things, state the command that counts them in the story, and run it before and after.
+
+## A shape that lands in one build
+
+A new story lands in one build when it has this shape:
+
+- A long analysis, such as `overlap.py` or `cut_measure.py --map`, runs in the session before filing, and the story names its result. A Change, When or Then line never asks the builder to run it.
+- The story names each item to change, one `Change:` line each.
+- Each named check states the fixed answer it must print, such as "prints 29" or "finds no match", never "lower than 98 by the number removed". A named check must run in the repo: `check_story_format.py --new` refuses one that errors.
+- The builder deletes any file, test or section its change leaves empty.

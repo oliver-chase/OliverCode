@@ -36,6 +36,7 @@ def with_fit(text):
 
 GOOD = body("story-good.body")
 GOOD_PATH = str(HERE / "fixtures" / "story-good.body")
+ROOT = HERE.parents[2]  # the repo root, where a new story's named checks run
 # the complete fixture, with a Fit line, a second-opinion result and a Repeatable line, so every flag passes at once
 FULL = with_fit(GOOD) + "\nRepeatable: yes, every nightly job can use this alert.\n"
 
@@ -84,10 +85,28 @@ class CheckBody(unittest.TestCase):
                                                    + "\nUnsplittable: one migration that cannot run half-done.\n", {}, []),
             "size M needs no unsplittable line": (GOOD.replace("Size: S", "Size: M"), {}, []),
             "an epic may hold Size L with no unsplittable line": (body("epic-good.body").replace("Size: M", "Size: L"), {}, []),
+            "a named check that cannot run": (FULL.replace("Then no message is sent", "Then `git grep -c` prints 2"), {"new": True, "root": ROOT},
+                                              ["Named check `git grep -c` does not run"]),
+            "a count check with no stated value": (FULL.replace("Then no message is sent", "Then `grep -c old docs/RULES.md` lower than 98 by the number removed"),
+                                                   {"new": True}, ["Count check `grep -c old docs/RULES.md` has no fixed answer"]),
+            "a long analysis in a then line": (FULL.replace("Then no message is sent", "Then overlap.py lists no pair"), {"new": True},
+                                               ["Long analysis in a Change, When or Then line"]),
+            "a change that edits overlap.py passes": (FULL + "Change: edit skills/audit/scripts/overlap.py::main, one fix\n", {"new": True}, []),
         }
         for name, (text, flags, expect) in rows.items():
             with self.subTest(name):
                 self.assertEqual(expect, parts_of(text, **flags))
+
+    def test_a_named_check_that_cannot_run_prints_its_error_and_a_well_formed_count_passes(self):
+        """A new story's named check that errors prints its output, and a count check that runs in the repo and states its value passes."""
+        bad = FULL.replace("Then no message is sent", "Then `git grep -c` prints 2")
+        [fix] = [f for p, f in sf.check_body(bad, new=True, root=ROOT) if p.startswith("Named check")]
+        self.assertIn("no pattern given", fix)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "test_x.py").write_text("def a():\n    pass\ndef b():\n    pass\n", encoding="utf-8")
+            good = FULL.replace("Then no message is sent", r'Then `grep -c -E "def (a|b)\(" tests/test_x.py` prints 2')
+            self.assertEqual([], parts_of(good, new=True, root=Path(tmp)))
 
     def test_scenario_kind_and_value_checks(self):
         self.assertTrue(any("lacks Then" in p for p in parts_of(body("story-incomplete-scenario.body"))))

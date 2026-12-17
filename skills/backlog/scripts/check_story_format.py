@@ -6,7 +6,7 @@ Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Pr
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage. `--config` names the repo the story
+for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage, and that its named checks run and state a fixed value. `--config` names the repo the story
 changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
 change and a `Tests: none|add|change|new ...` line.
 """
@@ -201,6 +201,41 @@ def named_code(body, answer):
     return any(n in where for n in names)
 
 
+COUNT_CHECK = re.compile(r"^(?:git grep|grep)\b.*\s-c\b|^wc -l\b")  # a count check, which must state the value it prints
+COUNT_VALUE = re.compile(r"\bprints \d+\b|\bfinds no match\b|\bfinds at least \d+\b", re.I)
+COUNT_VAGUE = re.compile(r"\b(?:lower than|fewer than|more than|by the number)\b", re.I)  # a count with no fixed answer
+LONG_ANALYSIS = re.compile(r"^[ \t*-]*(?:Change:|When\b|Then\b)[^\n]*\b(?:overlap\.py|cut_measure\.py --map)\b", re.I | re.M)  # a build cannot finish it
+CHANGE_FILE = re.compile(r"^([ \t*-]*Change:[ \t]*(?:edit|repair|new)[ \t]+)\S+", re.I | re.M)  # the file a Change line edits, which may be overlap.py itself
+
+
+def check_run_problems(body, root):
+    """(part, fix) for each named check of a new story that does not run in `root`, exits 2 or more, or times out, with its output."""
+    return [(f"Named check `{command}` does not run",
+             f"fix the command so it runs in this repo: it printed {(output or f'exited {code}')[:300]}")
+            for command, _, code, output in agent_loop.run_named_checks(root, agent_loop.named_checks(body))
+            if code is None or code >= 2]
+
+
+def count_value_problems(body):
+    """(part, fix) for each `grep -c` or `wc -l` check on a Then or And line whose prose states no value it prints, or states a vague one."""
+    problems = []
+    for line in agent_loop.CHECK_LINE.findall(body):
+        prose = agent_loop.NAMED_CHECK.sub("", line)
+        if COUNT_VAGUE.search(prose) or not COUNT_VALUE.search(prose):
+            problems += [(f"Count check `{command}` has no fixed answer",
+                          "state the value it must print, such as \"prints 29\" or \"finds no match\", not a comparison")
+                         for command in agent_loop.NAMED_CHECK.findall(line) if COUNT_CHECK.search(command)]
+    return problems
+
+
+def analysis_problems(body):
+    """(part, fix) when a Change, When or Then line asks the builder to run a long analysis, not when a Change line edits the file named."""
+    if not LONG_ANALYSIS.search(CHANGE_FILE.sub(r"\1", body)):
+        return []
+    return [("Long analysis in a Change, When or Then line",
+             "the session runs overlap.py or cut_measure.py --map before filing: name its result in the story, not the command")]
+
+
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
@@ -211,8 +246,9 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
-    `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; only the
-    command's `--new` sets it, so a filed story is not judged.
+    `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; with `root`, each
+    named check must run there, a count check must state its value, and no Change, When or Then line may ask for a long analysis. Only the
+    command's `--new` and the settle path set it, so a filed story is not judged.
     """
     problems = []
     wt = field(WORK_TYPE, body)
@@ -260,6 +296,10 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     if new and kind == "Story" and any(f.endswith((".md", ".rst", ".txt")) or f.startswith("docs/") for f in files_of(body)) and not agent_loop.named_checks(body):
         problems.append(("Named check for a document change", "add a Then or And line naming a backticked `grep`, `git grep`, `wc -l` or `test` command "
                                                                "that proves the change, such as `grep -c phrase FILE` with \"finds no match\" for removed text"))
+    if new and kind == "Story":
+        problems += count_value_problems(body) + analysis_problems(body)
+        if root is not None:
+            problems += check_run_problems(body, root)
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
