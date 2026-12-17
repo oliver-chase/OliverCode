@@ -252,6 +252,51 @@ class TestWhere(unittest.TestCase):
         _, lines = self.where(["r"])
         self.assertIn("Validation turns, the last hour: landing 60%, builder 40% of the held seconds. Longest wait 90 seconds.", lines)
 
+    def test_a_run_with_a_cap_shows_its_repos_spend_and_cap(self):  # #3380
+        now = time.time()
+        record = {"repos": [{"slug": "o/app"}, {"slug": "o/web"}], "spent": 18.07, "cap": 20.0, "until": now + 3600}
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value=record), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertIn("Heads down: o/app, o/web, spent $18.07, $20.00 cap, until", run_line_text)
+
+    def test_a_run_with_no_cap_shows_no_spending_cap(self):  # #3380
+        record = {"repos": [{"slug": "o/repo"}], "spent": 5.5, "cap": None, "until": None}
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value=record), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertIn("Heads down: o/repo, spent $5.50, no spending cap, no end time", run_line_text)
+
+    def test_no_run_line_when_no_run_is_in_progress(self):  # #3380
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value={}), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertNotIn("Heads down:", run_line_text)
+
 
 class TestRunReport(unittest.TestCase):  # #1662
     START = datetime(2026, 11, 22, 10, tzinfo=timezone.utc).timestamp()

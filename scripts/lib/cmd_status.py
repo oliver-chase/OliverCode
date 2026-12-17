@@ -415,6 +415,17 @@ def needs_list(items: list[dict]) -> list[dict]:
     return out
 
 
+def run_line(record: dict, now: float) -> str:
+    """The heads down run's repos, spend, cap and end time, or ''."""
+    if not record:
+        return ""
+    repos = ", ".join(r["slug"] for r in record.get("repos", []))
+    spent = f"${record.get('spent', 0.0):.2f}"
+    cap = f"${record['cap']:.2f} cap" if record.get("cap") else "no spending cap"
+    until = f"until {clock(record['until'], now)}" if record.get("until") else "no end time"
+    return f"Heads down: {repos}, spent {spent}, {cap}, {until}."
+
+
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
     and the last check's problem (today's spend is the drain's rounds only; chats are in `report`). It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
@@ -441,18 +452,20 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = day_spend(today, stamp)
     problem = problem_line()
+    run_record = cmd_headsdown.active(stamp)
     if as_json:
         landed_by: dict[str, list[str]] = {}
         for r in today:
             if r.get("stage") == "landed":
                 landed_by.setdefault(str(r.get("repo")), []).append(_number(r))
-        runs = run_entries(stamp, log, claims(stamp), cmd_headsdown.active(stamp))
+        runs = run_entries(stamp, log, claims(stamp), run_record)
         out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": sum(len(r["stories"]) for r in runs),
                         "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
                         "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
         return 0
     texts = [n["line"] for n in needs]
-    for line in [*lines, "Needs you: " + ("; ".join(texts[:3]) + (f" (and {len(texts) - 3} more; see `olivercode owner list`)" if len(texts) > 3 else "") if texts else "nothing."), f"Drain spend today: {spend}.", *([problem] if problem else [])]:
+    run_msg = run_line(run_record, stamp)
+    for line in [*lines, "Needs you: " + ("; ".join(texts[:3]) + (f" (and {len(texts) - 3} more; see `olivercode owner list`)" if len(texts) > 3 else "") if texts else "nothing."), f"Drain spend today: {spend}.", *(([run_msg] if run_msg else [])), *([problem] if problem else [])]:
         out(line)
     return 0
 
