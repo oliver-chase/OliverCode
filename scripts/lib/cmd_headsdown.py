@@ -311,6 +311,11 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
+            if cap is not None:
+                run_cap = f"a cap of {figures.cost_words(running['cap'])}" if running.get("cap") else "no spending cap"
+                print(f"Refused: a heads down run is in progress with {run_cap}, and ${running.get('spent', 0.0):.2f} spent. "
+                      f"To set a new cap, use `cap {cap:.2f}`.")
+                return 1
             if running.get("answers_closed"):
                 print("Refused: the run is closing and takes no more repos.")
                 return 1

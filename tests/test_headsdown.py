@@ -179,6 +179,41 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("already holds o/a, o/b", out)
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
 
+    def test_a_start_that_names_a_cap_while_a_run_is_going_is_refused_with_the_runs_cap_and_spend(self):  # #3379
+        io = FakeDrains()
+        code, out = self.start(io, repos=self.repos[:1], cap=20.0)  # start with 20 dollar cap
+        self.assertEqual(0, code)
+        self.assertIn("Heads down run started", out)
+        cmd_headsdown.write({**cmd_headsdown.read(), "spent": 18.07})  # simulate some spending
+        code, out = self.start(io, repos=self.repos[1:], cap=10.0)  # try to start with 10 dollar cap while run is live
+        self.assertEqual(1, code)
+        self.assertIn("Refused: a heads down run is in progress with a cap of", out)
+        self.assertIn("$18.07 spent", out)
+        self.assertIn("cap 10.00", out)
+        self.assertEqual(["o/a"], [r["slug"] for r in cmd_headsdown.read()["repos"]])  # b was not added
+
+    def test_a_start_without_a_cap_still_joins_a_run_in_progress(self):  # #3379
+        io = FakeDrains()
+        code, out = self.start(io, repos=self.repos[:1], cap=20.0)
+        self.assertEqual(0, code)
+        code, out = self.start(io, repos=self.repos[1:])  # no cap
+        self.assertEqual(0, code)
+        self.assertIn("The run now holds o/a, o/b", out)
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
+
+    def test_a_start_that_names_a_cap_while_a_run_with_no_cap_is_going_is_refused(self):  # #3379
+        io = FakeDrains()
+        code, out = self.start(io, repos=self.repos[:1])  # start with no cap
+        self.assertEqual(0, code)
+        self.assertIn("no spending cap", out)
+        cmd_headsdown.write({**cmd_headsdown.read(), "spent": 10.5})  # simulate some spending
+        code, out = self.start(io, repos=self.repos[1:], cap=10.0)  # try to start with cap while run has no cap
+        self.assertEqual(1, code)
+        self.assertIn("no spending cap", out)
+        self.assertIn("$10.50 spent", out)
+        self.assertIn("cap 10.00", out)
+        self.assertEqual(["o/a"], [r["slug"] for r in cmd_headsdown.read()["repos"]])  # b was not added
+
     def test_stop_with_nothing_running_says_so_and_a_plain_drain_is_marked_to_stop_after_its_work(self):  # #3239
         io = FakeDrains()
         failure_log.write_private(run_lock.path("o/a"), json.dumps({"pid": 5555, "beat": io.now(), "who": "drain a"}))
