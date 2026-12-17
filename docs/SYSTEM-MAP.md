@@ -115,7 +115,7 @@ Stage 0 of epic #3363. Each row is a file, function or test that a later stage (
 | Audit outcome | skills/audit/scripts/test_findings.py | Report text and refusals | Edit one case for the column |
 | Audit plan steps | skills/audit/references/plan.md | Six steps that pressure-test a plan file | Add a step that checks each plan step against the read's answer |
 | Audit plan steps | skills/audit/SKILL.md, "The procedure" | Four steps, five on the whole-target route | None; the plan route's step list is `references/plan.md` |
-| Plan skill | skills/plan/SKILL.md | Goal, Steps, Risks, Definition of done | Add the read's answer and the measure to the plan header; point "After approval" at the filing check |
+| Plan skill | skills/plan/SKILL.md | What exists today, Options, Goal, Steps, Risks, Definition of done, Measure | Add the read's answer and the measure to the plan header; point "After approval" at the filing check |
 | Plan skill | tests/test_skills_catalog.py | Skill catalog | None, unless the description changes |
 | Map | docs/SYSTEM-MAP.md job rows "Story intake and reading", "Builder brief", "Fresh reader", "Story format and filing", "Audit" | Places and tests | Add each file a stage adds, in the stage's own change |
 
