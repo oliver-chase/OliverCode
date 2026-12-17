@@ -354,6 +354,8 @@ class TestRunLogHistory(unittest.TestCase):
         self.assertEqual("old", moved.read_text())
 
 class TestLoop(unittest.TestCase):
+    CHECK_TASK = "Scenario: x\n  Then `grep -c match data.txt` prints 29\n"  # #3359: a count check that states its value
+
     def setUp(self):
         self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
@@ -436,6 +438,22 @@ class TestLoop(unittest.TestCase):
         again = self.loop(agent, [])
         self.assertEqual((True, 0, 1), (again["capped"], again["rounds"], len(agent.prompts)))
 
+    def test_one_named_check_failing_with_different_output_in_three_rounds_stops_the_build(self):  # #3359
+        scratch_repo(self.repo)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        counts = iter([32, 36, 40])
+
+        def run(prompt, cwd, **kw):
+            (self.repo / "data.txt").write_text("match\n" * next(counts))
+            return reply("built")
+
+        out = agent_loop.run_loop(self.CHECK_TASK, self.repo, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
+        self.assertEqual((False, True, "grep -c match data.txt", 3), (out["done"], out["stuck"], out["check_repeats"], out["rounds"]))
+        for n in (32, 36, 40):
+            self.assertIn(str(n), out["reason"])
+
     def test_the_judge_brief_starts_one_reviewer_whose_cost_counts_for_the_story_only_when_it_answers(self):  # #1655
         self.addCleanup(agent_loop.STORY_SLUG.pop, "story-5", None)
         self.addCleanup(agent_loop.SPEND.pop, "story-5", None)
@@ -512,6 +530,12 @@ class TestLoop(unittest.TestCase):
                 out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
                 self.assertEqual("pass", out["verdict"])
                 (self.assertIn if listed else self.assertNotIn)(listed or "named checks", seen["prompt"])
+
+    def test_a_stated_printed_value_that_differs_fails_the_check_and_a_matching_one_passes(self):  # #3359
+        (self.repo / "data.txt").write_text("match\n" * 32)
+        self.assertEqual("`grep -c match data.txt` fails:\nprints 32, the story says 29", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
+        (self.repo / "data.txt").write_text("match\n" * 29)
+        self.assertEqual("", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
 
     def test_a_diff_adding_test_functions_lists_them_beside_the_storys_tests_line_and_adding_none_adds_no_list(self):  # #3356
         added = "+    def test_one(self):\n+        pass\n+\n+    def test_two(self):\n+        pass\n"

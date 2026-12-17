@@ -52,6 +52,7 @@ VALIDATE_TIMEOUT = 3600
 LADDER = ("haiku", "sonnet", "opus")
 BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts
 SPLIT_RETURNS = 2  # the reader's nth return of findings on the same story that marks it struggling too, so a third fix session never starts
+CHECK_REPEATS = 3  # the nth round in which the same named check fails that stops the build, in any wording of its output
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
 # unittest's and pytest's lines that name a failing test
 FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+))", re.M)
@@ -622,22 +623,30 @@ def usage_limit(reply: dict) -> dict:
 CHECK_LINE = re.compile(r"^\s*(?:Then|And)\b[^\n]*", re.M)  # a scenario's own Then and And lines, where its named checks live
 NAMED_CHECK = re.compile(r"`((?:git grep|grep|wc -l|test)\b[^`]*)`")  # left out: a command outside this set stays with the reader
 CHECK_TIMEOUT = 60  # seconds a story's named check gets before it counts as a failure
+CHECK_FAIL = re.compile(r"^`([^`]+)` fails:")  # story_checks' own finding, read back in run_loop to count a repeating check by its command
 
 
 ABSENCE = re.compile(r"\b(?:no|not|none|nothing|never|absent|without|zero|empty|gone|removed)\b", re.I)  # a Then line that expects a grep to find nothing
-ZERO_COUNT = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) 0\b")  # a stated zero count, where grep -c exits 1
+PRINTED = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) (\d+)\b")  # a stated printed value, such as "prints 29"; "prints 0" is also a stated zero count
 
 
-def named_checks(task: str) -> list[tuple[str, int | None]]:
-    """(command, wanted exit code) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines name, each once, in the
-    order they first appear. The code is 0 for `test` and a grep on a line that expects a match, 1 for a grep on a line that expects none, and None
-    for a check that is evidence only."""
-    found: dict[str, int | None] = {}
+def named_checks(task: str) -> list[tuple[str, int | None, str | None]]:
+    """(command, wanted exit code, wanted printed value) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines
+    name, each once, in the order they first appear. The code is 0 for `test` and a grep on a line that expects a match, 1 for a grep on a line that
+    expects none, and None for a check that is evidence only. The printed value is the number a `grep -c`, `git grep -c` or `wc -l` line states with
+    "prints N" or "is N", read against the check's own last output line, and None when the line states none."""
+    found: dict[str, tuple[int | None, str | None]] = {}
     for line in CHECK_LINE.findall(task):
         for command in NAMED_CHECK.findall(line):
-            found.setdefault(command, 0 if command.startswith("test ") else
-                             (1 if ABSENCE.search(NAMED_CHECK.sub("", line)) or (" -c " in command and ZERO_COUNT.search(NAMED_CHECK.sub("", line))) else 0) if command.startswith(("grep", "git grep")) else None)
-    return list(found.items())
+            if command in found:
+                continue
+            rest = NAMED_CHECK.sub("", line)
+            stated = PRINTED.search(rest)
+            value = stated.group(1) if stated and (" -c " in command or command.startswith("wc -l")) else None
+            code = (0 if command.startswith("test ") else
+                   (1 if ABSENCE.search(rest) or value == "0" else 0) if command.startswith(("grep", "git grep")) else None)
+            found[command] = (code, value)
+    return [(command, code, value) for command, (code, value) in found.items()]
 
 
 def plain_argv(command: str) -> list[str] | None:
@@ -651,11 +660,12 @@ def plain_argv(command: str) -> list[str] | None:
     return None if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words) else words
 
 
-def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None]]) -> list[tuple[str, int | None, int | None, str]]:
-    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`. A command with a shell operator or substitution is not
-    run: it comes back with no wanted code and no code, left to the reader. A command that ran past CHECK_TIMEOUT has no code and the timeout's own message."""
+def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None, str | None]]) -> list[tuple[str, int | None, int | None, str]]:
+    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`, its wanted printed value dropped: story_checks reads
+    that from named_checks directly. A command with a shell operator or substitution is not run: it comes back with no wanted code and no code, left to
+    the reader. A command that ran past CHECK_TIMEOUT has no code and the timeout's own message."""
     results = []
-    for command, want in checks:
+    for command, want, _ in checks:
         argv = plain_argv(command)
         if argv is None:
             results.append((command, None, None, "not run: it holds a shell operator or substitution"))
@@ -669,12 +679,19 @@ def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None]]) -> l
 
 
 def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
-    """(finding, listing) from running the story's named checks in `cwd`: the finding names the first check whose exit code is not the one wanted, with its
-    output, and is '' when none failed; the listing shows each check's result for a reader, and is '' when the story names none."""
-    ran = run_named_checks(cwd, named_checks(task))
+    """(finding, listing) from running the story's named checks in `cwd`: the finding names the first check whose exit code is not the one wanted, or
+    whose last output line differs from a stated printed value, naming both; '' when none failed. The listing shows each check's result for a reader,
+    and is '' when the story names none."""
+    checks = named_checks(task)
+    wanted_output = {command: value for command, _, value in checks}
+    ran = run_named_checks(cwd, checks)
     for command, want, code, output in ran:
         if want is not None and code != want:
             return f"`{command}` fails:\n{(output or f'exited {code}')[:2000]}", ""
+        stated = wanted_output.get(command)
+        last = (output or "").strip().splitlines()[-1] if output else ""
+        if stated is not None and last != stated:
+            return f"`{command}` fails:\nprints {last or 'nothing'}, the story says {stated}", ""
     return "", "\n\nThe story's named checks:\n" + "\n".join(
         f"`{c}` passes" if want is not None else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
 
@@ -999,7 +1016,8 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. 'split' marks a struggling story that stops before the hard backstop: a reader
     returned findings a second time, in any wording, which also adds 'held' with the latest finding and 'earlier' with the first. A reader that gave
-    no verdict twice adds 'reader_failed' with the cause. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
+    no verdict twice adds 'reader_failed' with the cause. A named check that keeps failing, with any output, stops the build at its CHECK_REPEATS'th
+    round and adds 'check_repeats' with the command. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
     with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read.
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records.
     `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
@@ -1023,6 +1041,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
     first_finding = held_at = ""  # the reader's findings that earned this build's one reader fix session, and the commit it held
     finding_returns = 0  # how many times the reader has already returned findings on this build, read against SPLIT_RETURNS
+    check_rounds: dict[str, list[str]] = {}  # a failed named check's command -> the finding of each round it failed, read against CHECK_REPEATS
     commits, made = 0, 0  # commits the plan numbers, and the branch's commits when the last round ended
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
@@ -1091,6 +1110,16 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                 return halted(n, tokens, summary)
             if "done" in outcome:
                 return outcome
+            if outcome.get("check"):
+                match = CHECK_FAIL.match(outcome["finding"])
+                command = match.group(1) if match else outcome["finding"]
+                rounds = check_rounds.setdefault(command, [])
+                rounds.append(outcome["finding"])
+                if len(rounds) >= CHECK_REPEATS:
+                    return {"done": False, "stuck": True, "check_repeats": command,
+                            "reason": f"Stuck: `{command}` failed its named check in {len(rounds)} rounds, so no further round starts. "
+                                      "Each round's output:\n" + "\n".join(rounds),
+                            "rounds": n, "tokens": tokens, "summary": summary}
             tell(f"Round {n}: " + ("a named check failed. A fix session, then validation runs again." if outcome.get("check")
                                    else "the reader found a problem. A fix session, then the reader reads again."))
             first_finding, last = outcome["finding"], None  # validation passed in between
