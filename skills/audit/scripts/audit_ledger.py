@@ -5,7 +5,7 @@ Usage:
     audit_ledger.py [repo] --pending            # files new or changed since the ledger, then their count, total lines and the paths gone
     audit_ledger.py [repo] --pending --all      # every tracked file, ignoring the ledger, for a read of everything
     audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader (--all batches every file)
-    audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD
+    audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD; a file with uncommitted changes is refused, exit 1
     audit_ledger.py [repo] --mark FILE --findings N   # also add a run line with today's date and the finding count
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
     audit_ledger.py [repo] --check-claim FILE --claim TEXT   # exit 1 and name the earlier rejection when FILE is unchanged since
@@ -142,11 +142,16 @@ def gone(repo):
     return sorted(p for p in read_ledger(repo) if p not in now)
 
 
+def differs_from_head(repo):
+    """The tracked paths whose working copy differs from HEAD. Marking one would record a HEAD version the builder has not committed."""
+    return set(p for p in git(repo, "diff", "--no-renames", "--name-only", "-z", "HEAD").split("\0") if p)
+
+
 def mark(repo, paths, findings=None, today=None):
-    """Record each listed path that exists at HEAD, and return how many were recorded. With `findings`,
+    """Record each listed path that exists at HEAD and has no uncommitted change, and return how many were recorded. With `findings`,
     also add a run line holding today's date, the finding count and the number of files read."""
-    now, have = blobs(repo), read_ledger(repo)
-    recorded = [p for p in paths if p in now]
+    now, have, dirty = blobs(repo), read_ledger(repo), differs_from_head(repo)
+    recorded = [p for p in paths if p in now and p not in dirty]
     for p in recorded:
         have[p] = now[p]
     run = None
@@ -183,7 +188,10 @@ def main(argv):
         listing = [l.strip() for l in Path(args[args.index("--mark") + 1]).read_text(encoding="utf-8").splitlines() if l.strip()]
         findings = args[args.index("--findings") + 1] if "--findings" in args else None
         print(f"marked {mark(repo, listing, findings=findings)} file(s)")
-        return 0
+        stale = [p for p in listing if p in differs_from_head(repo)]
+        for p in stale:
+            print(f"{p}: commit it first, then mark")
+        return 1 if stale else 0
     if "--reject" in args or "--check-claim" in args:
         flag = "--reject" if "--reject" in args else "--check-claim"
         path, claim = args[args.index(flag) + 1], args[args.index("--claim") + 1] if "--claim" in args else ""
