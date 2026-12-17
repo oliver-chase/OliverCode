@@ -18,7 +18,10 @@ from lib.local_config import OC_ROOT
 
 
 RULE_LINKS = {"CLAUDE.md": Path("CLAUDE.md"), "VOICE.md": Path("docs") / "VOICE.md", "DESIGN.md": Path("docs") / "DESIGN.md"}
-AGENT_LINKS = {"agents/audit-reader.md": Path("core") / "agents" / "audit-reader.md"}
+AGENT_LINKS = {"agents/audit-reader.md": Path("core") / "agents" / "audit-reader.md",
+               "agents/product-owner.md": Path("core") / "agents" / "product-owner.md",
+               "agents/architect.md": Path("core") / "agents" / "architect.md",
+               "agents/strategist.md": Path("core") / "agents" / "strategist.md"}
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
 
 

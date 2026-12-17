@@ -5,12 +5,14 @@ import unittest
 from _support import load_script, looked, temp_dir
 
 health_checks = load_script("scripts/lib/health_checks.py")
+launchd = load_script("scripts/lib/launchd.py")
 
 
 class TestActivationLinks(unittest.TestCase):
     def run_check(self, claude):
         (claude / "agents").mkdir(exist_ok=True)
-        (claude / "agents" / "audit-reader.md").write_text("x")
+        for name in launchd.AGENT_LINKS:
+            (claude / name).write_text("x")
         return looked(health_checks._check_activation_links, claude)
 
     def test_broken_rules_link_fails_and_prints_the_fix(self):
@@ -42,6 +44,10 @@ class TestActivationLinks(unittest.TestCase):
     def test_a_missing_reader_definition_fails_and_names_the_install_command(self):
         claude = temp_dir(self)
         (claude / "CLAUDE.md").symlink_to(claude)
+        (claude / "agents").mkdir(exist_ok=True)
+        for name in launchd.AGENT_LINKS:
+            if name != "agents/audit-reader.md":
+                (claude / name).write_text("x")
         (result, text) = looked(health_checks._check_activation_links, claude)
         self.assertEqual(result[1], 1)
         self.assertIn("agents/audit-reader.md", text)

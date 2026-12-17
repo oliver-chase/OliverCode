@@ -582,6 +582,21 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         cmd_install.command_uninstall(self.root)
         self.assertEqual("mine", link.read_text())
 
+    def test_the_role_agents_are_linked_and_list_only_read_grep_glob_tools(self):
+        agents = ["product-owner", "architect", "strategist"]
+        agents_dir = self.root / "core" / "agents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        for agent in agents:
+            source = agents_dir / f"{agent}.md"
+            source.write_text(f"---\nname: {agent}\ntools: Read, Grep, Glob\n---\n")
+        claude_dir = self._claude()
+        self.assertEqual(cmd_install.command_install(self.root), 0)
+        for agent in agents:
+            link = claude_dir / "agents" / f"{agent}.md"
+            self.assertEqual(link.resolve(), (agents_dir / f"{agent}.md").resolve())
+            content = link.read_text()
+            self.assertIn("tools: Read, Grep, Glob", content, f"{agent}.md does not have correct tools line")
+
     def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
         git(self.root, "config", "core.hooksPath", ".git/hooks")
         self._install(self.root)
