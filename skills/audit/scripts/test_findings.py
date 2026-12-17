@@ -50,6 +50,13 @@ def item(**kw):
     return base
 
 
+def architecture_text(omit=(), **parts):
+    """A "## Architecture" section: the architect role's five parts, one line each, any overridden by `parts`
+    and any in `omit` left out, to test a report missing one of them."""
+    lines = [f"**{p}**: {parts.get(p, p.lower() + ' text')}" for p in findings.ARCHITECTURE_PARTS if p not in omit]
+    return "## Architecture\n\n" + "\n\n".join(lines) + "\n"
+
+
 def design_row(**kw):
     base = {"files": ["skills/old.md"], "label": "delete", "what": "the old guide.",
             "evidence": "sweep.py finds no caller.", "loses": "the reader loses nothing, it was never linked.",
@@ -116,6 +123,10 @@ class OneLedger(Base):
         src = Path(self.tmp.name) / "chunk.json"
         src.write_text(json.dumps([item(), item(where="b.py:2", defect="other")]))
         self.assertEqual(self.run_cli("add", "--chunk", "scripts", "--from", str(src))[1].split(), ["F2", "F3"])
+        fid = findings.add(self.led, "scripts", item(
+            kind="strategic", defect="misses the retention goal",
+            evidence="olivercode report shows 42% weekly retention; docs/PRODUCT.md names a goal of 60%, a gap of 18 points"))
+        self.assertEqual(findings._find(self.led, fid)["kind"], "strategic")
         led = findings.load(self.path)
         self.assertEqual([f["id"] for f in led["findings"]], ["F1", "F2", "F3"])
 
@@ -135,7 +146,8 @@ class OneLedger(Base):
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
         for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),
-                           ("nowhere", item())):
+                           ("nowhere", item()), ("skills", item(kind="strategic", evidence="users say it feels slow")),
+                           ("skills", item(kind="opinion"))):
             with self.subTest(bad=bad, chunk=chunk):
                 self.assertRefused(findings.add, self.led, chunk, bad)
 
@@ -620,6 +632,9 @@ class Pipeline(Base):
         self.assertEqual(step("read")[0], 1)  # out of order
         self.assertEqual(step("map")[0], 0)
         code, out = stories()
+        self.assertEqual((code, "outcome" in out), (1, True))
+        step("outcome")
+        code, out = stories()
         self.assertEqual((code, "read" in out), (1, True))
         step("read")
         code, out = stories()
@@ -631,7 +646,7 @@ class Pipeline(Base):
         step("file")
         code, out = report(run=fake_run([], issues))
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("steps: map ok, read ok, cut ok, file ok, report ok"))
+        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, cut ok, file ok, report ok"))
 
     def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_and_the_cut_pass(self):
         self.judged("skills/a.md:1")
@@ -639,11 +654,14 @@ class Pipeline(Base):
         self.set_steps("map")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual(code, 1)
+        self.assertIn("outcome", out)
+        self.set_steps("map", "outcome")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertIn("read", out)
-        self.set_steps("map", "read")
+        self.set_steps("map", "outcome", "read")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "cut" in out), (1, True))
-        self.set_steps("map", "read", "cut")
+        self.set_steps("map", "outcome", "read", "cut")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual(code, 0, out)
 
@@ -652,7 +670,7 @@ class Pipeline(Base):
         self.set_steps("map")
         self.assertFalse(audit.is_open("resumed"))
         code, out = self.run_cli("stories", "--epic", "1", "--session", "resumed")
-        self.assertEqual((code, "read" in out), (1, True))
+        self.assertEqual((code, "outcome" in out), (1, True))
 
     def test_a_docs_route_files_with_no_cut_pass(self):
         self.judged("skills/a.md:1")
@@ -667,7 +685,7 @@ class Pipeline(Base):
         self.cross_all()
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", 900)
-        self.set_steps("map", "read")
+        self.set_steps("map", "outcome", "read")
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut")[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
         issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
@@ -689,12 +707,18 @@ class Pipeline(Base):
         big = lambda args, line: (0, "test\ttests/test_big.py\t400\t9\t90\t0\t0\t3\n", "") if "cut_measure.py" in line else None
         full = ("report", "--full", "--session", "lead")
         with mock.patch.object(audit_ledger, "pending", return_value=["x.md", "y.py"]):
+            (self.target / "docs" / "SYSTEM-MAP.md").write_text(architecture_text(omit=("Measure",)))
+            code, out = self.run_cli(*full, run=fake_run([], issues, big))
+            self.assertEqual(code, 1, out)
+            self.assertIn("Architecture section lacks Measure", out)
+            (self.target / "docs" / "SYSTEM-MAP.md").write_text(architecture_text(Today="the read today"))
             code, out = self.run_cli(*full, run=fake_run([], issues, big))
             self.assertEqual(code, 1, out)
             self.assertIn("| #900 | P1 | XS | Open | skills/a.md:1 | a \\| b c |", out)
             self.assertIn("Dropped: a rewrite answers it", out)
             self.assertIn("2 files (5 lines) not read, so the audit stays open: x.md, y.py", out)
             self.assertIn("- tests/test_big.py: 400 lines, 90 repeated", out)
+            self.assertIn("the read today", out)
             self.assertNotIn("report: complete.", out)
             self.assertTrue(Path(self.path).exists())
             crashed = lambda args, line: (1, "", "Traceback") if "cut_measure.py" in line else None

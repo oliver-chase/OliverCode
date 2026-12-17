@@ -37,11 +37,13 @@ class AuditDriver(unittest.TestCase):
             audit.mark("s1", "map")
 
     def test_require_refuses_the_first_missing_step_and_names_the_cut_pass_on_the_whole_route(self):
-        with self.assertRaisesRegex(audit.Refused, "'read'"):
+        with self.assertRaisesRegex(audit.Refused, "'outcome'"):
             audit.require(["map"], "file")
+        with self.assertRaisesRegex(audit.Refused, "'read'"):
+            audit.require(["map", "outcome"], "file")
         with self.assertRaisesRegex(audit.Refused, "cut pass"):
-            audit.require(["map", "read"], "file")
-        audit.require(["map", "read", "cut"], "file")  # passes once the cut pass is recorded
+            audit.require(["map", "outcome", "read"], "file")
+        audit.require(["map", "outcome", "read", "cut"], "file")  # passes once the cut pass is recorded
 
     def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
         audit.require(["map", "read"], "file", "docs")
@@ -53,7 +55,8 @@ class AuditDriver(unittest.TestCase):
         self.assertEqual(audit.missing("s1"), ["read", "file", "report"])
 
     def test_steps_line_lists_each_step_of_the_route_and_whether_it_ran(self):
-        self.assertEqual(audit.steps_line(["map"]), "steps: map ok, read pending, cut pending, file pending, report pending")
+        self.assertEqual(audit.steps_line(["map"]),
+                         "steps: map ok, outcome pending, read pending, cut pending, file pending, report pending")
         self.assertEqual(audit.steps_line(["map"], "docs"), "steps: map ok, read pending, file pending, report pending")
 
     def test_close_stops_mark_and_leaves_the_audit_recorded_closed(self):

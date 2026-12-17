@@ -21,7 +21,14 @@ git log --follow -- <file>            # a function patched three or more times, 
 
    Record what each area is now, the areas that grew fastest, each function patched three or more
    times, and each path a later feature took over and left in place
-3. Count the files and lines per folder:
+3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --step outcome` right after
+   `map`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
+   exist, record the step with a note that the target names no goal and skip the rest of this step. Run
+   what the metric names against the target (a command, a count, a report already in the target) for the
+   live figure, never a guess, and compare it with the goal. When the target misses the goal, file one
+   finding with `findings.py LEDGER add --kind strategic`, citing the live figure and the gap to the goal
+   as its evidence; `add` refuses a strategic finding with no figure in its evidence
+4. Count the files and lines per folder:
 
 ```bash
 git ls-files | wc -l
@@ -29,11 +36,11 @@ git ls-files -z | xargs -0 wc -l 2>/dev/null | awk '$2 != "total" {n += $1} END 
 for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s lines\n" "$d" "$(git ls-files "$d" | wc -l)" "$(git ls-files "$d" | xargs cat 2>/dev/null | wc -l)"; done
 ```
 
-4. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
-5. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
-6. A reader judges the sweep rows and does not search for them again
-7. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
-8. The audit session runs the mutation that moves the cutoff of each `edge` row rule 4 covers, in a scratch copy, within the cap of 10 mutations and only while `load_guard.py` prints `mutations: yes`, and files a row whose mutation no test fails as a finding
+5. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
+6. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
+7. A reader judges the sweep rows and does not search for them again
+8. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
+9. The audit session runs the mutation that moves the cutoff of each `edge` row rule 4 covers, in a scratch copy, within the cap of 10 mutations and only while `load_guard.py` prints `mutations: yes`, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
 

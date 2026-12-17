@@ -3,7 +3,7 @@
 
 Usage:
     findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole, skills, docs, ...
-    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test]
+    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
     findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
@@ -21,7 +21,10 @@ Usage:
 LEDGER's path, ids, scale and coordinator rules are SKILL.md's "A chunked audit". Only the
 coordinator named at start runs verdict, file, verdicts, stories and report, and a finding is added at any
 point. Filing and the report merge duplicates and rules broken in more than one chunk first. A test cut
-names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence.
+names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence. The
+whole-target route's outcome step adds `--kind strategic`, a finding that the target misses its own purpose;
+its evidence must cite a figure read from the target, the live result and the gap to docs/PRODUCT.md's goal,
+or `add` refuses it.
 Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
 whole-target route cannot file before its cut pass. `report --full` prints the steps line first and exits 1 while a file is unread.
 
@@ -75,6 +78,9 @@ LENSES = {
 }
 # the lenses whose confirmed findings are cuts
 CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
+KINDS = ("strategic",)  # a finding's kind beyond its lens; strategic is the outcome step's own
+# a strategic finding's evidence cites a figure read from the target: a number, with or without a decimal or percent
+FIGURE = re.compile(r"\d")
 # shortcut: a flagged test area is a file of 300+ lines where a fifth of the lines repeat; tune once audits show the cut
 AREA_LINES, AREA_REPEAT = 300, 5
 # a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
@@ -87,6 +93,8 @@ FUNC = re.compile(r"::([\w.]+)")
 LINES_SAVED = re.compile(r"(?:(?:saves?|saved|removes?|removed|cuts?|deletes?|deleted)\s+(?:about\s+)?(\d+)\s*lines?\b|"
                          r"(\d+)\s*lines?\s+(?:saved|removed|cut|deleted)\b)", re.I)
 FINDING_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+# the five parts the report's Architecture section must hold, named in docs/SYSTEM-MAP.md
+ARCHITECTURE_PARTS = ("Today", "Existing candidates", "Options", "Recommendation", "Measure")
 # a file name with a known extension, as a finding's fix writes it
 FILE_NAME = re.compile(r"[a-zA-Z_][\w\-./]*\.(?:py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|"
                        r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)(?![\w-])")
@@ -202,6 +210,12 @@ def add(led, chunk, item):
     red = (item.get("red") or "").strip()
     if lens.lower() == "test necessity" and not KEPT_TEST.fullmatch(red):
         raise Refused("a test cut names its kept test. Fix: pass --red FILE::test, the test that must fail with the guarded code removed")
+    kind = (item.get("kind") or "").strip().lower()
+    if kind and kind not in KINDS:
+        raise Refused(f"unknown kind {kind!r}. Fix: use one of {', '.join(KINDS)}")
+    if kind == "strategic" and not FIGURE.search(item["evidence"]):
+        raise Refused("a strategic finding cites a figure read from the target. "
+                      "Fix: pass --evidence with the live figure and the gap to docs/PRODUCT.md's goal")
     where = item["where"] if isinstance(item["where"], list) else [item["where"]]
     fid = f"F{led['next']}"
     led["next"] += 1
@@ -209,7 +223,7 @@ def add(led, chunk, item):
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
            "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
            "claim": (item.get("claim") or "").strip(), "job": (item.get("job") or "").strip(), "red": red,
-           "issue": None, "verdict": None}
+           "kind": kind, "issue": None, "verdict": None}
     led["findings"].append(row)
     return fid
 
@@ -529,12 +543,22 @@ def _large_tests(target):
 
 
 def _architecture(target):
-    """The report's architecture section: the "## Architecture" section of the target's docs/SYSTEM-MAP.md, or why there is none."""
+    """The report's architecture section: the "## Architecture" section of the target's docs/SYSTEM-MAP.md, holding
+    the architect role's five parts (Today, Existing candidates, Options, Recommendation, Measure), or why there is
+    none. Refused for a code target missing one, so the report never ships an opinion with no measure."""
     root = Path(target)
     if not any(Path(f).suffix in (".py", ".sh", ".js", ".ts") for f in tracked(root)):
         return "Skipped: the target holds only documents, no code to measure."
     found = re.search(r"^## Architecture\n(.*?)(?=^## |\Z)", (root / "docs/SYSTEM-MAP.md").read_text() if (root / "docs/SYSTEM-MAP.md").exists() else "", re.M | re.S)
-    return found.group(1).strip() if found and found.group(1).strip() else "Not written. Fix: add an Architecture section to docs/SYSTEM-MAP.md per \"The target design\" in references/system.md"
+    text = found.group(1).strip() if found else ""
+    if not text:
+        raise Refused("Architecture section not written. Fix: add an Architecture section to docs/SYSTEM-MAP.md "
+                      f"with the architect role's parts: {', '.join(ARCHITECTURE_PARTS)} (see \"The target design\" in references/system.md)")
+    missing = [p for p in ARCHITECTURE_PARTS if p.lower() not in text.lower()]
+    if missing:
+        raise Refused(f"Architecture section lacks {', '.join(missing)}. Fix: add each part the architect role "
+                      "returns to docs/SYSTEM-MAP.md's Architecture section")
+    return text
 
 
 def _unread_files(target):
