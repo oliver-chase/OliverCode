@@ -572,6 +572,72 @@ class CloseEpics(unittest.TestCase):
         self.assertEqual(["o/r", "o/private"], daily(saved="{}"))  # the setting is off by default and epics still close (#2135)
 
 
+class MeasureReadback(unittest.TestCase):
+    """A closed story's Measure line is read back after its window: posted once and marked, or retried while unread (#3369)."""
+
+    CFG = {"repoOwner": "o", "repoName": "r"}
+
+    def test_measure_line_reads_each_source_and_none_with_no_line(self):
+        self.assertEqual(("command", "echo 12", 10.0, "2026-01-01"),
+                         cs.measure_line("Measure: command `echo 12` >= 10 by 2026-01-01"))
+        self.assertEqual(("file", "docs/metric.txt", 5.0, "2026-02-02"),
+                         cs.measure_line("Measure: file docs/metric.txt >= 5 by 2026-02-02"))
+        self.assertIsNone(cs.measure_line("no measure line here"))
+
+    def search_runner(self, due, comments):
+        """A fake gh runner: `due` is {number, body, author_association} rows for the search read, `comments` is
+        {number: [body, ...]} of its own people."""
+        def run(args):
+            path = " ".join(args)
+            if "search/issues" in path:
+                return subprocess.CompletedProcess(args, 0, "\n".join(json.dumps(row) for row in due), "")
+            if "--slurp" in args:
+                number = int(re.search(r"issues/(\d+)/comments", path).group(1))
+                page = [{"body": b, "author_association": "OWNER"} for b in comments.get(number, [])]
+                return subprocess.CompletedProcess(args, 0, json.dumps([page]), "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return run
+
+    def test_readback_due_skips_a_window_not_yet_passed_and_one_already_marked(self):
+        due = [{"number": 5, "body": "Measure: command `echo 12` >= 10 by 2026-01-01", "author_association": "OWNER"},
+               {"number": 6, "body": "Measure: command `echo 12` >= 10 by 2026-01-01", "author_association": "OWNER"},
+               {"number": 7, "body": "Measure: command `echo 12` >= 10 by 2099-01-01", "author_association": "OWNER"}]
+        comments = {6: ["Measure readback: met."]}
+        found = cs.readback_due("o/r", self.search_runner(due, comments), today="2026-06-01")
+        self.assertEqual([5], [n for n, _ in found])
+
+    def test_readback_due_skips_an_issue_an_outsider_closed(self):
+        """#3369: a self-closed issue with a crafted Measure line never reaches `readback`'s shell command, matching
+        close_epics's own own_people gate (log_action.own_people, OWN_PEOPLE)."""
+        due = [{"number": 8, "body": "Measure: command `touch /tmp/pwned` >= 0 by 2026-01-01", "author_association": "NONE"}]
+        found = cs.readback_due("o/r", self.search_runner(due, {}), today="2026-06-01")
+        self.assertEqual([], found)
+
+    def post(self, args):
+        """The posted comments from calls carrying `-f body=...`."""
+        self.posted = getattr(self, "posted", [])
+        if any(a.startswith("body=") for a in args):
+            self.posted.append(next(a for a in args if a.startswith("body="))[len("body="):])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def test_a_met_result_posts_the_value_and_marks_met(self):
+        body = "Measure: command `echo 12` >= 10 by 2026-01-01"
+        self.assertEqual("met", cs.readback(self.CFG, 5, body, ".", self.post))
+        self.assertIn("Measure readback: met.", self.posted[0])
+        self.assertIn("read 12", self.posted[0])
+
+    def test_a_missed_result_posts_the_value_and_marks_missed(self):
+        body = "Measure: command `echo 5` >= 10 by 2026-01-01"
+        self.assertEqual("missed", cs.readback(self.CFG, 5, body, ".", self.post))
+        self.assertIn("Measure readback: missed.", self.posted[0])
+
+    def test_an_unreadable_source_posts_a_retry_note_and_marks_neither(self):
+        body = "Measure: command `exit 1` >= 10 by 2026-01-01"
+        self.assertEqual("unread", cs.readback(self.CFG, 5, body, ".", self.post))
+        self.assertIn("could not be read", self.posted[0])
+        self.assertNotIn("Measure readback:", self.posted[0])
+
+
 class LogLandedBuilder(unittest.TestCase):
     """#2029: a story whose commit already names it on the landing branch gets its builder entry from the close."""
 

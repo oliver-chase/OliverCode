@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
@@ -418,6 +419,74 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                 print(f"complete_story: {name} was not checked: {exc}", file=err)
         if len(closed) == before:
             return closed
+
+
+MEASURE = re.compile(r"^[ \t*-]*Measure:\s*(command|file)\s+`?(.*?)`?\s*>=\s*(-?\d+(?:\.\d+)?)\s+by\s+(\d{4}-\d{2}-\d{2})\s*$",
+                     re.I | re.M)  # a story's own "Measure: command `CMD`|file PATH >= N by DATE" line
+READBACK_MARKER = re.compile(r"^Measure readback:\s*(met|missed)\.\s*$", re.M)  # the last line of a `readback` comment that records a result
+READ_SECONDS = 120  # a measure's source runs no longer than this, so a hung command never holds the daily job
+
+
+def measure_line(body):
+    """(kind, source, target, by) of the story's own Measure line ("command" or "file", its own text, the target number and the
+    window's end date, "YYYY-MM-DD"), or None when the body carries none."""
+    found = MEASURE.search(body or "")
+    return (found[1].lower(), found[2].strip(), float(found[3]), found[4]) if found else None
+
+
+def read_source(kind, source, root):
+    """The measure's own number, read from `source`: a file under `root`, or a command run there. None when it could not be read."""
+    try:
+        if kind == "file":
+            return float((Path(root) / source).read_text(encoding="utf-8").strip())
+        done = subprocess.run(source, shell=True, cwd=root, capture_output=True, text=True, timeout=READ_SECONDS)
+        return float(done.stdout.strip()) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def readback_due(repo, runner, today=None):
+    """(number, body) of each closed story of `repo` whose Measure window has passed and that holds no `met` or `missed` readback
+    comment yet. Skips an issue whose own author is not the repo's own people (#3369: a self-closed issue never runs a shell
+    command), matching close_epics's own_people gate. Raises RuntimeError on a failed search or comment read."""
+    today = today or date.today().isoformat()
+    q = f'repo:{repo} is:issue is:closed "Measure:" in:body'
+    text = call(runner, ["--paginate", "-X", "GET", "search/issues", "--jq",
+                         ".items[] | {number, body, author_association} | @json", "-f", f"q={q}"])
+    due = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        number, body = row["number"], row["body"]
+        if not own_people(row):
+            continue
+        measure = measure_line(body)
+        if not measure or measure[3] > today:
+            continue
+        comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, number)
+        if why:
+            raise RuntimeError(" ".join(why.split()))
+        if not any(READBACK_MARKER.search(c.get("body") or "") for c in comments):
+            due.append((number, body))
+    return due
+
+
+def readback(cfg, number, body, root, runner):
+    """Run #number's Measure source at `root`, post the result and return "met", "missed" or "unread". A failed read posts a retry
+    note and leaves no marker, so the next day's `readback_due` finds it due again."""
+    repo = repo_name_guard.own_repo(cfg)
+    kind, source, target, by = measure_line(body)
+    value = read_source(kind, source, root)
+    if value is None:
+        call(runner, [f"repos/{repo}/issues/{number}/comments", "-f",
+                      f"body=Measure: the {kind} `{source}` could not be read; retrying tomorrow."])
+        return "unread"
+    met = value >= target
+    comment = (f"Measure: the {kind} `{source}` read {value:g}, target {target:g} by {by}.\n\n"
+               f"Measure readback: {'met' if met else 'missed'}.")
+    call(runner, [f"repos/{repo}/issues/{number}/comments", "-f", f"body={comment}"])
+    return "met" if met else "missed"
 
 
 if __name__ == "__main__":

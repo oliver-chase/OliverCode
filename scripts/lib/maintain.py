@@ -690,6 +690,38 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
+def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """With --fix, read back each closed story's Measure whose window has passed (complete_story.readback_due, complete_story.readback)
+    of each repo with a backlog config that bug intake covers and each adopted private repo, only where the config names the checkout's
+    origin. A miss queues one owner item naming the story and its gap; a source that could not be read is reported and tried again the
+    next day. It returns no problem, since each post and failed check prints its own line."""
+    if not fix:
+        return []
+    import complete_story  # intake puts the backlog skill's scripts on the path
+    from lib import owner_queue
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            print(f"maintain: the measure readback for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
+            continue
+        try:
+            due = complete_story.readback_due(slug, board_api.gh_api)
+        except Exception as exc:  # noqa: BLE001 -- one repo's readback never stops the daily repair
+            print(f"maintain: the measure readback for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+            continue
+        for number, body in due:
+            try:
+                state = complete_story.readback(board, number, body, repo, board_api.gh_api)
+            except Exception as exc:  # noqa: BLE001 -- one story's failed readback never stops the rest
+                print(f"maintain: {slug}#{number} was not read back: {type(exc).__name__}: {exc}", file=sys.stderr)
+                continue
+            if state == "missed":
+                _, _, target, by = complete_story.measure_line(body)
+                with contextlib.suppress(ValueError):
+                    owner_queue.add("maintain", f"measure missed: {slug}#{number} did not reach its target of {target:g} by {by}",
+                                    key=f"measure:{slug}:{number}")
+    return []
+
+
 # shortcut: a longer undo counts as failed, upgrade to a limit per record when one needs more
 UNDO_SECONDS = 600
 
@@ -821,7 +853,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
-               *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_outsiders(fix),
+               *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
                *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]

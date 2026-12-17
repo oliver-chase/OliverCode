@@ -42,6 +42,47 @@ class TestEpics(Base):
         close.assert_called_once_with(board, maintain.OC_ROOT)
 
 
+class TestReadbacks(Base):
+    """A closed story's Measure is read back once its window passes: a miss reaches the owner queue, and an unread source
+    is not recorded as met, so the next day's readback_due still finds it due (#3369)."""
+
+    def readbacks(self, due, back, measure):
+        with mock.patch.dict(sys.modules, {"complete_story": mock.Mock(readback_due=due, readback=back, measure_line=measure)}), \
+                mock.patch.object(maintain.local_config, "has_backlog_config", return_value=True), \
+                mock.patch.object(maintain.local_config, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), \
+                mock.patch.object(maintain.intake, "engine_checkout", return_value=False), \
+                mock.patch.object(maintain.agent_loop, "origin_of", return_value="o/r"), \
+                mock.patch.object(maintain.repo_state, "fleet_repos", return_value=[]), mock.patch.object(maintain.repo_repair, "adopted", return_value=[]):
+            return maintain.check_readbacks(self.cfg, True)
+
+    def test_a_miss_reaches_the_owner_queue_and_a_check_only_run_reads_nothing(self):
+        due, back = mock.Mock(return_value=[(5, "body-5")]), mock.Mock(return_value="missed")
+        measure = mock.Mock(return_value=("command", "echo 5", 10.0, "2026-01-01"))
+        self.assertEqual([], maintain.check_readbacks(self.cfg, False))
+        due.assert_not_called()
+        self.assertEqual([], self.readbacks(due, back, measure))
+        due.assert_called_once_with("o/r", maintain.board_api.gh_api)
+        back.assert_called_once_with({"repoOwner": "o", "repoName": "r"}, 5, "body-5", maintain.OC_ROOT, maintain.board_api.gh_api)
+        lines = self.lines()
+        self.assertEqual(1, len(lines))
+        self.assertIn("measure missed: o/r#5", lines[0])
+        self.assertIn("10", lines[0])
+
+    def test_an_unread_source_is_not_recorded_as_met_and_reaches_no_owner_queue(self):
+        due = mock.Mock(return_value=[(6, "body-6")])
+        back = mock.Mock(return_value="unread")
+        measure = mock.Mock(return_value=("command", "exit 1", 10.0, "2026-01-01"))
+        self.assertEqual([], self.readbacks(due, back, measure))
+        self.assertEqual([], self.lines())
+
+    def test_a_met_result_reaches_no_owner_queue(self):
+        due = mock.Mock(return_value=[(7, "body-7")])
+        back = mock.Mock(return_value="met")
+        measure = mock.Mock(return_value=("command", "echo 12", 10.0, "2026-01-01"))
+        self.assertEqual([], self.readbacks(due, back, measure))
+        self.assertEqual([], self.lines())
+
+
 class TestMemory(Base):
     """Daily maintenance reports low memory with its suggestions, and the pressure before and after its fixes, with no owner queue line (#1637).
     Fake readers stand in for `sysctl`, `top` and `ps`."""
