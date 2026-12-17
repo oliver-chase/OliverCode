@@ -168,6 +168,13 @@ def plan_body(plan: dict, k: int, rows: list[dict], waits: int, home: str) -> st
             f"Existing coverage checked: stage 0 #{plan['stage0']} tabled the code, tests and docs of this stage. Second opinion skipped: "
             f"stage 0's table is the reading.\n\n{home and home + chr(10) * 2}"
             f"Fit: extends {joined}, as stage 0 #{plan['stage0']} tabled. Nothing runs only for the maintainer.\n\n"
+            f"Discovery: stage 0 #{plan['stage0']}'s table already searched and named every file, function and test this "
+            f"stage touches, so this stage follows that reading with no further search.\n\n"
+            f"Options considered: splitting this stage further, versus building it as stage 0 tabled it; stage 0's table "
+            f"was picked as the one reading, so there is nothing further to weigh.\n\n"
+            f"Existing candidates: {joined}.\n\n"
+            f"Measure: a later audit finding this stage's change incomplete, from the audit's own findings log, over 30 "
+            f"days, target zero.\n\n"
             f"Repeatable: no: one stage of one plan.\n\n"
             f"Left out: the other stages of the plan, filed as their own stories.\n\n"
             f"{changes}{test_line}\nFiles area: {', '.join(dict.fromkeys(files + tests))}\n")

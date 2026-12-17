@@ -8,7 +8,8 @@ missing part with its fix and exits 1 when any part is missing, 0 when the body 
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
 for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage, and that its named checks run and state a fixed value. `--config` names the repo the story
 changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
-change and a `Tests: none|add|change|new ...` line.
+change and a `Tests: none|add|change|new ...` line. A body with a Creates line, a size of M or more, an epic work type, or a
+recent repair also needs a `Discovery:` brief with a Measure, Options considered and, for a new file, Existing candidates.
 """
 import argparse
 import json
@@ -29,7 +30,8 @@ STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
 BLOCKER_VALUE = re.compile(r"(?:none\b|(?:[\w.-]+/[\w.-]+)?#\d+)", re.I)  # what a Blocked by line must start with
 FENCE = re.compile(r"^\s*```.*?^\s*```", re.M | re.S)
-LINE_NUMBER = re.compile(r"\blines? \d+\b|[\w/.-]+\.(?:py|sh|md|js|ts|tsx|jsx|json|ya?ml|go|rb|rs|java|c|h|cpp|txt):\d+\b", re.I)
+FILE_EXT = r"py|sh|md|js|ts|tsx|jsx|json|ya?ml|go|rb|rs|java|c|h|cpp|txt"  # extensions a file citation may carry
+LINE_NUMBER = re.compile(rf"\blines? \d+\b|[\w/.-]+\.(?:{FILE_EXT}):\d+\b", re.I)
 PRIORITY = re.compile(r"\bPriority:\s*(\S+?)[.,;\s]", re.I)
 SIZE = re.compile(r"\bSize:\s*(\S+?)[.,;\s]", re.I)
 WORK_TYPE = re.compile(r"\bWork type:\s*(\w+)", re.I)
@@ -103,9 +105,19 @@ def field(pattern, body):
     return re.search(FIELDS_LINE + ".*?" + pattern.pattern, body, re.M | re.I) or pattern.search(body)
 
 
+def size_field(body):
+    """The Size field's match on BODY, as `field` reads it, shared by every reader of the declared size."""
+    return field(SIZE, body + " ")
+
+
+def work_type_field(body):
+    """The Work type field's match on BODY, as `field` reads it, shared by every reader of the declared work type."""
+    return field(WORK_TYPE, body)
+
+
 def kind_of(body, kind=None):
     """The kind a body is checked as: the one asked for, else its Work type line, else a story."""
-    wt = field(WORK_TYPE, body)
+    wt = work_type_field(body)
     return (kind or (wt.group(1) if wt else "Story")).capitalize()
 
 
@@ -236,6 +248,75 @@ def analysis_problems(body):
              "the session runs overlap.py or cut_measure.py --map before filing: name its result in the story, not the command")]
 
 
+DISCOVERY_LINE = re.compile(r"^[ \t*-]*Discovery:[ \t*]*\S", re.I | re.M)
+DISCOVERY_TEXT = re.compile(r"^[ \t*-]*Discovery:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)
+MEASURE_LINE = re.compile(r"^[ \t*-]*Measure:[ \t*]*\S[^\n]*?\bfrom\b[^\n]*?\b\d+\s*days?\b[^\n]*?\btarget\b", re.I | re.M)
+OPTIONS_LINE = re.compile(r"^[ \t*-]*Options considered:[ \t*]*\S", re.I | re.M)
+CANDIDATES_LINE = re.compile(r"^[ \t*-]*Existing candidates:(.*)$", re.I | re.M)
+OPEN_QUESTION_LINE = re.compile(r"^[ \t*-]*Open question:(.*)$", re.I | re.M)
+SEARCHED_CUE = re.compile(r"\bsearched\b.*?(?:`[^`\n]+`|[\w.-]*[/.][\w./-]*\w|\d)", re.I)
+RECOMMEND_CUE = re.compile(r"\brecommend(?:s|ed|ation)?\b", re.I)
+CITED_FILE = re.compile(rf"[\w./-]+\.(?:{FILE_EXT})\b", re.I)
+
+
+def discovery_required(body, root=None):
+    """The trigger phrase when BODY needs a `Discovery:` brief: a Creates line, a size of M or more, an epic work type, or
+    a repair of a function that recent_repairs finds repaired in the last REPAIR_DAYS days. "" when none apply."""
+    if intake.creates(body):
+        return "a Creates line"
+    s = size_field(body)
+    if s and s.group(1).upper() in ("M", "L", "XL"):
+        return f"a size of {s.group(1).upper()}"
+    wt = work_type_field(body)
+    if wt and wt.group(1).capitalize() == "Epic":
+        return "an epic work type"
+    if root is not None:
+        for verb, backticked_path, unquoted_path, name in CHANGE_LINE.findall(body):
+            if verb.lower() == "repair" and name and recent_repairs(root, backticked_path or unquoted_path, name):
+                return f"a repair of {name} in the last {REPAIR_DAYS} days"
+    return ""
+
+
+def cited_files_missing(text, root, creates):
+    """The file names TEXT cites, backticked or bare, that resolve to no path under ROOT and sit on no CREATES list."""
+    names = set(re.findall(r"`([^`\n]+)`", text)) | set(CITED_FILE.findall(text))
+    return sorted(n for n in names if ("/" in n or CITED_FILE.fullmatch(n)) and n not in creates and not (Path(root) / n).exists())
+
+
+def discovery_problems(body, root):
+    """(part, fix) for a body's decision brief. `discovery_required` names the trigger that makes a `Discovery:` line required;
+    once found, the brief needs `Measure`, `Options considered`, an `Existing candidates` line naming what was checked
+    before a `Creates:` line adds a file, cited files that exist in the repo, and a searched, recommended answer on every
+    `Open question` line. An epic's `Work type` line is itself a trigger, so its Measure line is required the same way."""
+    trigger = discovery_required(body, root)
+    if trigger and not DISCOVERY_LINE.search(body):
+        return [("Discovery line", f"add `Discovery: <the brief: what you searched, the options considered and your "
+                                    f"recommendation>`, because {trigger} needs the read, as in " + TEMPLATE)]
+    if not trigger:
+        return []
+    problems = []
+    if not MEASURE_LINE.search(body):
+        problems.append(("Measure line", "add `Measure: <metric>, from <source>, over <N> days, target <value>`, naming a metric, "
+                                         "its source, a window in days and a target"))
+    if not OPTIONS_LINE.search(body):
+        problems.append(("Options considered line", "add `Options considered: <the options weighed and why one was picked>`"))
+    creates = set(intake.creates(body))
+    candidates = CANDIDATES_LINE.search(body)
+    if creates and not (candidates and candidates.group(1).strip()):
+        problems.append(("Existing candidates line", "add `Existing candidates: <the files, functions or documents you checked>` "
+                                                      "naming what was examined before adding a new file"))
+    brief = DISCOVERY_TEXT.search(body)
+    if root is not None and brief:
+        for missing in cited_files_missing(brief.group(1), root, creates):
+            problems.append((f"Discovery brief cites {missing} which is not in the repo",
+                             "name a file that exists, or add a `Creates:` line for it"))
+    for q in OPEN_QUESTION_LINE.findall(body):
+        if not (SEARCHED_CUE.search(q) and RECOMMEND_CUE.search(q)):
+            problems.append((f"Open question \"{q.strip()[:80]}\" has no search or recommendation",
+                             "name the file or figure searched and the answer you recommend"))
+    return problems
+
+
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
@@ -247,11 +328,12 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
     `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; with `root`, each
-    named check must run there, a count check must state its value, and no Change, When or Then line may ask for a long analysis. Only the
-    command's `--new` and the settle path set it, so a filed story is not judged.
+    named check must run there, a count check must state its value, and no Change, When or Then line may ask for a long analysis. It also
+    requires a `Discovery:` brief, with a Measure and the rest `discovery_problems` names, on any body `discovery_required` marks, story
+    or epic alike. Only the command's `--new` and the settle path set it, so a filed story is not judged.
     """
     problems = []
-    wt = field(WORK_TYPE, body)
+    wt = work_type_field(body)
     work_type = wt.group(1).capitalize() if wt else None
     kind = kind_of(body, kind)
 
@@ -300,6 +382,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems += count_value_problems(body) + analysis_problems(body)
         if root is not None:
             problems += check_run_problems(body, root)
+    if new:
+        problems += discovery_problems(body, root)
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
@@ -307,7 +391,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems.append((f"Priority \"{p.group(1)}\" is not valid", "use P0, P1 or P2"))
     elif p.group(1).upper() == "P0" and kind == "Story" and intake.is_rewrite(body):
         problems.append(("Small change on a P0 story", "remove the `Rewrite:` line, because a rewrite that grows is discarded"))
-    s = field(SIZE, body + " ")
+    s = size_field(body)
     if not s:
         problems.append(("Size", "add `Size: XS`, `S`, `M`, `L` or `XL`"))
     elif s.group(1).upper() not in SIZES:

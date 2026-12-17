@@ -715,6 +715,14 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
     coverage = DESIGN_COVERAGE if row else (
         f"the audit verified each defect by running it or reading the code (findings {", ".join(f["id"] for f in fs)}); "
         f"{checked}. second opinion skipped: the verifier's run is the second reading")
+    old_files = [f for f in files if f not in new]
+    discovery = (
+        f"Discovery: the audit's own run already searched the code for this defect, named in Existing coverage checked above.\n\n"
+        f"Options considered: leaving the defect as found, versus fixing it now with {', '.join(new)}; fixing it now was "
+        f"picked because the defect returns otherwise.\n\n"
+        f"Existing candidates: {', '.join(old_files) or 'none found nearby'}.\n\n"
+        f"Measure: this finding returning in a later audit, from the audit's own findings log, over 30 days, target zero.\n\n"
+    ) if new else ""
     temporary = (f"Temporary: #{rewrite} removes this code; this patch holds only until it lands.\n\n"
                  if rewrite else "")
     removed = (f"**Removed**\n- {row['what']} {row['evidence']} It is {row['label']}d by this story; "
@@ -739,7 +747,7 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
             "Size goal: the same size or smaller; a change that grows names what its new lines buy.\n\n"
             f"{temporary}"
             f"Existing coverage checked: {coverage}.\n\n"
-            f"{fit}\n\n{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
+            f"{fit}\n\n{discovery}{home and home + chr(10) * 2}{deletes}Repeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
             f"{_change_lines(fs, files, new)}**Do**\n{chr(10).join(_do_list(f['fix']) for f in fs)}\n\n"
             f"Tests: change {_tests(fs, files)}, run the repo's validation command before and after the fix, which shows "
