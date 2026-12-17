@@ -29,7 +29,7 @@ from lib.repo_state import MAX_DEPTH, SKIP_DIRS, WORKTREES, Config, _p, checkout
 FRESH_HOURS = 2
 
 STORY_BRANCH = re.compile(r"story/(\d+)")
-CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?)(\d+)")  # a story's, never a date's
+CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?|stash/story-)(\d+)(?:-[0-9a-f]{8})?")  # a story's, never a date's
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 LEGACY_WORKTREES = "_worktrees"
 

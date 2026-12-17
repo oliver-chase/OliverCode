@@ -315,18 +315,25 @@ class TestClosedStorySweep(Base):
     def test_a_just_closed_story_goes_and_a_preview_or_unread_list_removes_nothing(self):
         repo = self.make()
         git(repo, "branch", "backup/2026-12-10")  # a date, not story 10
+        self.assertIsNone(placement.CLOSED_BRANCH.fullmatch("backup/pre-realign-2026-11-17"))  # a date in a name is never read as a story, #3377
+        stashes = ("stash/story-7-0a1b2c3d", "stash/story-8-0a1b2c3d")  # a saved-work branch sweeps with its story, #3377
+        for branch in stashes:
+            git(repo, "branch", branch)
+        git(repo, "push", "-q", "origin", *stashes)
         with mock.patch.object(placement, "FRESH_HOURS", 0):
-            preview = "REMOVE app: branch story/7 (story #7 is closed; run with --apply)"
+            preview = [f"REMOVE app: branch {b} (story #7 is closed; run with --apply)"
+                       for b in ("stash/story-7-0a1b2c3d", "story/7")]  # story 7's saved-work branch is bundled with it
             waits = [f"KEEP   {self.tree('app', f'story/{n}')} "
                      f"(branch story/{n} goes only once its story closes)" for n in (7, 8)]
-            self.assertEqual([waits[1], preview], placement.sweep(repo, apply=False))
+            self.assertEqual([waits[1], *preview], placement.sweep(repo, apply=False))
             with mock.patch.object(open_issues, "fetch", return_value=None):
                 self.assertEqual(waits, placement.sweep(repo))
-        kept = ["backup/2026-12-10", "story/7", "story/8"]
-        self.assertEqual((kept, ["story/7", "story/8"]), self.left(repo))
+        kept = ["backup/2026-12-10", "stash/story-7-0a1b2c3d", "stash/story-8-0a1b2c3d", "story/7", "story/8"]
+        self.assertEqual((kept, kept[1:]), self.left(repo))  # backup/2026-12-10 is never pushed
         with mock.patch.object(open_issues, "fetch", return_value=[{"number": 7}, {"number": 8}]):
             placement.sweep(repo, done=8)
-        self.assertEqual((["backup/2026-12-10", "story/7"], ["story/7"]), self.left(repo))
+        kept = ["backup/2026-12-10", "stash/story-7-0a1b2c3d", "story/7"]
+        self.assertEqual((kept, kept[1:]), self.left(repo))  # story 8 closes with its stash; story 7's stash waits, still open
 
     def test_no_bundle_means_nothing_is_removed(self):
         repo = self.make()
