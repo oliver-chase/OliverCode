@@ -32,14 +32,17 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         self.assertEqual(old, self.sha("refs/tags/archive/main-" + time.strftime("%Y-%m-%d")))
         self.assertEqual(self.sha(f"{stg}^{{tree}}"), self.sha("origin/main^{tree}"))
 
-    def test_a_failing_rehearsal_pushes_nothing_and_prints_the_step_and_its_output(self):
+    def test_a_failing_rehearsal_pushes_nothing_and_prints_every_failed_at_line(self):
         main = self.sha("origin/main")
-        self.rehearsal_result = (False, "Upgrade rehearsal failed at: olivercode update\n'conform' is not a valid command.")
+        self.rehearsal_result = (False, "Upgrade rehearsal failed at: olivercode update\n'conform' is not a valid command.\n"
+                                  "Upgrade rehearsal failed at: settings.json hooks and launchd jobs\nruns a missing file")
         code, out = self.promote()
         git(self.main, "fetch", "-q", "origin", "--tags")
         self.assertEqual(1, code)
         self.assertIn("failed at: olivercode update", out)
         self.assertIn("'conform' is not a valid command", out)
+        self.assertIn("failed at: settings.json hooks and launchd jobs", out)
+        self.assertIn("runs a missing file", out)
         self.assertEqual([], self.runs)  # no validation ran
         self.assertEqual((main, []), (self.sha("origin/main"), self.labels))
         self.assertEqual("", git(self.main, "tag", "-l", "archive/main-*").stdout)
