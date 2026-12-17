@@ -3,6 +3,7 @@
 
 import contextlib
 import io
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -95,3 +96,33 @@ class ScreenTest(unittest.TestCase):
                        "    def test_covers_same(self):\n        self.assertEqual(helper_mod.f(2), 3)\n")
         code, rows, _ = screen({"helper_mod.py": stuck_helper, "test_pair.py": stuck_tests}, mutations=True)
         self.assertEqual(0, code)
+
+    def test_story_prints_a_story_body_with_spare_tests_and_their_covers(self):
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--story"))
+        self.assertEqual(0, code)
+        body = "\n".join(rows)
+        self.assertIn("Summary", body)
+        self.assertIn("Spare test", body)
+        self.assertIn("test_a", body)
+        self.assertIn("test_b", body)
+        self.assertIn("test_a_leaked_secret_is_refused", body)
+        self.assertIn("Steps", body)
+        self.assertIn("Then", body)
+        self.assertIn("Files area: T", body)
+        self.assertIn("grep -c -E", body)
+
+    def test_story_then_line_runs_as_a_named_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS})
+            _, rows, _ = screen({}, ("overlap", "--story"), repo=d)
+            [then] = [line for line in rows if line.startswith("Then `")]
+            command = then.split("`")[1].replace(" T", f" {d}/test_pair.py")
+            ran = subprocess.run(shlex.split(command), capture_output=True, text=True)
+        self.assertEqual(0, ran.returncode)
+        self.assertEqual("1", ran.stdout.strip())
+
+    def test_story_prints_no_spare_tests_for_a_file_with_none(self):
+        simple_tests = "import unittest\nimport helper_mod\n\n\nclass Simple(unittest.TestCase):\n    def test_only(self):\n        self.assertEqual(helper_mod.f(1), 2)\n"
+        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": simple_tests}, ("overlap", "--story"))
+        self.assertEqual(0, code)
+        self.assertEqual(["no spare tests"], rows)
