@@ -230,8 +230,9 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
 
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
-    folder (~/.olivercode/work) that nothing changed for 7 days. With --fix each is removed and named."""
+    folder that nothing changed for 7 days, except the owner's Work folder (workRoot), whose files stay. With --fix each is removed and named."""
     work = Path(os.path.realpath(placement.work_dir()))
+    swept = [cfg.worktrees] + ([work] if work != Path(os.path.realpath(cfg.work)) else [])  # shortcut: Work is never swept, until a story sets its expiry
 
     def ours(path: Path) -> bool:
         if path.parent == work:
@@ -242,7 +243,7 @@ def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
             placement.remove_checkout(path)  # saves its changes first and keeps it when it cannot
         else:
             remove_temp(path)
-    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
+    return sweep(fix, swept, "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
 
 
 def clear_leftovers() -> list[Problem]:

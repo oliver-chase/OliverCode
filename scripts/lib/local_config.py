@@ -47,7 +47,7 @@ DEFAULTS: dict = {
     "repoRoot": None, "rescuedDays": None,
     "schedules": {},
     "skillsRoot": None, "statusBand": True, "temporary": [], "timeZone": "local",
-    "validationTurns": None, "voiceFile": None, "watchRoots": None,
+    "validationTurns": None, "voiceFile": None, "watchRoots": None, "workRoot": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file

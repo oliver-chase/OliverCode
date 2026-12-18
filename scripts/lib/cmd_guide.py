@@ -89,6 +89,7 @@ SETTING_LINES = {
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
+    "workRoot": "The one folder for files that are not part of a repo (default a folder named Work beside the repo root)",
 }
 # One line for each mode a user asks for by words in a chat: what it does and how to ask.
 MODE_LINES = {

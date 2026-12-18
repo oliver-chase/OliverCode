@@ -81,6 +81,9 @@ class TestFindings(unittest.TestCase):
         scratch_repo(self.other / "vault")
         self.cfg.allow = [self.other / "vault"]
         self.assertEqual([], placement.findings(self.cfg))
+        (self.other / "notes.txt").write_text("x")
+        (self.other / ".DS_Store").write_text("x")
+        self.assertEqual([("loose", self.other / "notes.txt")], [(f.kind, f.path) for f in placement.findings(self.cfg)])  # #3374
 
     def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
         for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
@@ -372,11 +375,22 @@ class TestViolation(unittest.TestCase):
                     (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
                     ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
                     (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
-                    ("mv out-x.txt ~/.olivercode/work/", "", False),
+                    (f"mv out-x.txt {placement.work_dir()}/", "", False),
                     ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
                 with self.subTest(command=command):
                     self.assertEqual(refused, bool(placement_gate.scratch_violation(next(policy.write_segments(command)), self.cwd, self.cfg, lambda: request)))
-        self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+        self.assertIn(str(self.cfg.work), placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+        desktop = self.cfg.root.parent / "Desktop"  # a loose file or a Write under a watch root (#3374)
+        repo = scratch_repo(desktop / "app")
+        cfg = make_config(self.cfg.root, [desktop, self.cfg.root.parent])
+        cfg.work.mkdir()
+        with mock.patch.object(Path, "home", return_value=home):
+            for target, refused in ((desktop / "notes.txt", True), (desktop / "new" / "a.md", True), (repo / "a.md", False), (cfg.work / "a.md", False),
+                                    (cfg.root / "newrepo", False), (home / "Elsewhere" / "a.md", True)):
+                with self.subTest(target=str(target)):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(target)}, desktop, cfg)))
+            self.assertIn(str(cfg.work), placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
+            self.assertTrue(placement_gate.scratch_violation(["cp", "a", str(desktop / "b")], desktop, cfg))
 
 
 class TestGuardScript(unittest.TestCase):

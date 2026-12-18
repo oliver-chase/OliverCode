@@ -65,7 +65,7 @@ class Checkout(unittest.TestCase):
         scratch_repo(self.clone)  # the identity the tests commit with
         self.home, self.ohome = temp_dir(self, resolve=True), temp_dir(self, resolve=True)
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.ohome)}),
-                      mock.patch("lib.repo_gates.hook_templates"),
+                      mock.patch("lib.repo_gates.hook_templates"), mock.patch.object(cmd_install, "_work_folder"),
                       mock.patch("lib.repo_gates.has_gates", return_value=False)):
             self.enterContext(patch)
 

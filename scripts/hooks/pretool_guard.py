@@ -29,7 +29,7 @@ import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import brief, failure_log, local_config, main_checkout, policy, saved_state, usage_sessions  # noqa: E402
+from lib import brief, failure_log, local_config, main_checkout, placement_gate, policy, saved_state, usage_sessions  # noqa: E402
 
 # shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
 # silent for longer.
@@ -173,6 +173,8 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
               lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
         _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
         _deny(found, "suite_guard", cwd, suite_reason, command)
+    else:
+        _deny(found, "placement_guard", cwd, placement_gate.write_violation, data.get("tool_input") or {}, cwd)
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
     _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)

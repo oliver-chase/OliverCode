@@ -10,16 +10,33 @@ from collections.abc import Callable
 from pathlib import Path
 
 from lib import policy, repo_state
-from lib.placement import Config, _p, belongs_to_other_device, config, inside, work_dir
+from lib.placement import LOOSE_PLACES, Config, _p, belongs_to_other_device, config, inside
 
 # A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.
 SCRATCH_NAME = re.compile(r"(out-.*|scratch-.*|tmp-.*|.*-copy|.*-backup.*)", re.IGNORECASE)
 _WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
 
 
+def loose_violation(dest: Path, cfg: Config) -> str:
+    """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''."""
+    dest = dest.resolve()
+    places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
+    if not any(inside(dest, p) for p in places) or any(inside(dest, k) for k in (cfg.root, cfg.work, cfg.worktrees, *cfg.allow)):
+        return ""
+    if any((folder / ".git").exists() for folder in (dest, *dest.parents)):
+        return ""
+    return f"{dest.name} is outside every repo, so write it in {cfg.work}/ instead. See docs/RULES.md, Work folder."
+
+
+def write_violation(tool_input: dict, cwd: Path, cfg: Config | None = None) -> str:
+    """The refusal text when the Write or Edit tool names a file that is loose (see loose_violation), or ''."""
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    return loose_violation(cwd / _p(path), cfg or config()) if path else ""
+
+
 def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
-    """The refusal text when a command writes or redirects a scratch-named file into the session folder, ~/Documents or the worktrees folder, or ''.
-    A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
+    """The refusal text when a command writes or redirects a scratch-named file into the session folder, ~/Documents or the worktrees folder,
+    or any file that is loose (see loose_violation), or ''. A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
     cfg = cfg or config()
     words = list(command_words)
     targets = policy.redirect_targets(words, own=True)
@@ -29,8 +46,10 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
     guarded = [cwd.resolve(), (Path.home() / "Documents").resolve(), cfg.worktrees.resolve()]
     for target in targets:
         dest = (cwd / _p(target)).resolve()
+        if loose := loose_violation(dest, cfg):
+            return loose
         if SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
-            return f"{dest.name} is a scratch file, so write it in {work_dir()}/ instead. See docs/RULES.md, File locations."
+            return f"{dest.name} is a scratch file, so write it in {cfg.work}/ instead. See docs/RULES.md, File locations."
     return ""
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse hook helper (Bash): refuses a clone, worktree or `gh repo create` made outside its home, and a scratch file (out-*, scratch-*, tmp-*, *-copy, *-backup*) written into the session folder, ~/Documents or the worktrees folder.
+The Write and Edit tools are checked by pretool_guard through placement_gate.write_violation.
 
 Repos live under repoRoot and worktrees under repoRoot/_worktrees.noindex (scripts/lib/placement_gate.py).
 The hook reads every simple command in the line and refuses `git clone` and `git worktree add`

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, voice_file
+from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
 from lib.local_config import from_update as _from_update
 from lib.local_config import save_local
 
@@ -479,6 +479,15 @@ def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
         print(f"  [LINKED] {name} to {source}")
 
 
+def _work_folder() -> None:
+    """Name the work folder in olivercode.local.json (workRoot, kept once set) and make it. Nothing happens with no local file in use."""
+    if str(local_path()) == os.devnull:
+        return
+    if not setting("workRoot"):
+        save_local({"workRoot": str(placement.config().work)})
+    print(f"  [OK] work folder: {placement.work_dir()} (open your sessions here)")
+
+
 def _converge_local_config() -> list[str]:
     """Bring olivercode.local.json in line with this version. A key the version does not read is removed
     and a list names each repo once.
@@ -718,6 +727,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         print(f"  {line}")
         if line.startswith("[FAIL]"):
             failed.append("config")
+    _work_folder()
     print(f"  [INFO] {role_line()}")
     _check_install_settings()
     expected = {k: oc_root / rel for k, rel in {**launchd.RULE_LINKS, **launchd.AGENT_LINKS}.items()}

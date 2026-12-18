@@ -28,5 +28,6 @@
   "timeZone": "local",
   "validationTurns": null,
   "voiceFile": null,
-  "watchRoots": null
+  "watchRoots": null,
+  "workRoot": null
 }

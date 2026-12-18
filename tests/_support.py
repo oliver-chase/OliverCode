@@ -278,7 +278,7 @@ def run_install(claude, owner=False, **extra_patches):
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
-               "command_repos": None, "_inherit_memory": None, **extra_patches}
+               "command_repos": None, "_inherit_memory": None, "_work_folder": None, **extra_patches}
     with contextlib.ExitStack() as stack:
         for name, value in patches.items():
             target = claude_settings if name == "keeps_memory" else cmd_install

@@ -4,6 +4,8 @@
 the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
 and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
 `<repoRoot>/_worktrees.noindex` and backups in `<repoRoot>/_archive`.
+Every file that is not part of a repo lives in the work folder (`workRoot`, default a folder named Work beside the repo root); an entry loose in a
+watch root or the iCloud Drive root is a finding. Sessions open in the work folder.
 Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
 
 `health`, `place` and the session-start hook read findings from here, placement_gate.py holds
@@ -27,6 +29,9 @@ from lib.gitfiles import is_worktree
 from lib.repo_state import MAX_DEPTH, SKIP_DIRS, WORKTREES, Config, _p, checkouts, config, main_checkout  # noqa: F401
 
 FRESH_HOURS = 2
+# Folder besides the watch roots whose loose entries are findings: the iCloud Drive root. The session folder is the work folder, where sessions open.
+LOOSE_PLACES = ("Library/Mobile Documents/com~apple~CloudDocs",)
+LOOSE_ALLOWED = {".DS_Store", ".claude", "Library", ".localized"}
 
 STORY_BRANCH = re.compile(r"story/(\d+)")
 CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?|stash/story-)(\d+)(?:-[0-9a-f]{8})?")  # a story's, never a date's
@@ -36,7 +41,7 @@ LEGACY_WORKTREES = "_worktrees"
 
 @dataclass
 class Finding:
-    kind: str  # repo, worktree, backup, broken-link, other-device, worktree-hooks
+    kind: str  # repo, worktree, backup, loose, broken-link, other-device, worktree-hooks
     path: Path
     fix: str
 
@@ -47,8 +52,10 @@ def worktree_folders(cfg: Config) -> list[Path]:
 
 
 def work_dir() -> Path:
-    """The one home for scratch, output and backup files a session makes; maintain clears what sits unchanged for 7 days."""
-    return Path.home() / ".olivercode" / "work"
+    """The work folder (workRoot): the one home for every file that is not part of a repo, made on first use."""
+    work = config().work
+    work.mkdir(parents=True, exist_ok=True)
+    return work
 
 
 def inside(path: Path, parent: Path) -> bool:
@@ -149,7 +156,20 @@ def findings(cfg: Config | None = None) -> list[Finding]:
                 out.append(Finding("repo", child, f"only linked worktrees belong in {folder.name}"))
             elif repo_gates.has_gates(child) and repo_gates.gate_problem(child):
                 out.append(Finding("worktree-hooks", child, f"run `{repo_gates.fix_command(child)}`, so its first commit is not refused ({repo_gates.gate_problem(child)})"))
+    for place in dict.fromkeys([*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]):
+        out += [Finding("loose", child, f"move it into {cfg.work}, or into a repo under {cfg.root} when it belongs to one")
+                for child in _loose(place, cfg)]
     return out
+
+
+def _loose(place: Path, cfg: Config) -> list[Path]:
+    """The entries directly in `place` that are no repo, no allowed name, not the repo root, work folder or an allowOutside folder, and hold none of them."""
+    if not place.is_dir():
+        return []
+    keep = [cfg.root, cfg.work, *cfg.allow]
+    return [c for c in sorted(place.iterdir())
+            if c.name not in LOOSE_ALLOWED and not (c / ".git").exists()
+            and not any(inside(k, c) or inside(c, k) for k in keep)]
 
 
 @dataclass

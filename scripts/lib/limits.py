@@ -12,7 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, saved_state
+from lib import failure_log, gitfiles, local_config, repo_state, saved_state
 from lib.local_config import setting
 
 LIMITS_FILE = "docs/LIMITS.json"
@@ -83,6 +83,17 @@ def check(root: Path) -> list[str]:
     return [line, test_line, kind_line]
 
 
+def work_line(root: Path) -> str:
+    """The work folder's entries and size against workEntries and workBytes in docs/LIMITS.json, with a warning when over; '' when it does not exist."""
+    work, data = repo_state.config().work, read_limits(root)
+    if not work.is_dir():
+        return ""
+    entries, size = len(list(work.iterdir())), sum(f.lstat().st_size for f in work.rglob("*") if f.is_file() and not f.is_symlink())
+    line = f"The work folder {work} holds {entries} entries and {size / 2**20:.1f} MB against {data.get('workEntries')} and {(data.get('workBytes') or 0) / 2**20:.0f} MB."
+    over = (isinstance(data.get("workEntries"), int) and entries > data["workEntries"]) or (isinstance(data.get("workBytes"), int) and size > data["workBytes"])
+    return line + (" It is over: move or delete what is done." if over else "")
+
+
 def command_limits(argv: list[str]) -> int:
     if argv[:1] != ["check"] or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--root"):
         print(USAGE)
@@ -91,7 +102,8 @@ def command_limits(argv: list[str]) -> int:
     if top.returncode != 0:
         print("limits runs inside a git repository.")
         return 1
-    print("\n".join(check(Path(top.stdout.strip()))))
+    repo = Path(top.stdout.strip())
+    print("\n".join([*check(repo), *filter(None, [work_line(repo)])]))
     return 0
 
 

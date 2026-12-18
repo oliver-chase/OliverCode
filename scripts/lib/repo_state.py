@@ -217,6 +217,10 @@ class Config:
     archive: Path
     watch: list
     allow: list
+    work: Path | None = None  # the one folder for files that are not repos: workRoot, default a folder named Work beside the repo root
+
+    def __post_init__(self):
+        self.work = self.work or self.root.parent / "Work"
 
 
 def _p(value: str) -> Path:
@@ -229,7 +233,8 @@ def config() -> Config:
     home = Path.home()
     watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
     return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
-                  watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
+                  watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])],
+                  work=_p(local["workRoot"]) if local.get("workRoot") else None)
 
 
 def main_checkout(path: Path) -> Path | None:
