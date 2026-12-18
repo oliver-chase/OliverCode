@@ -41,12 +41,6 @@ class Schedules(unittest.TestCase):
         kw.setdefault("archived", lambda p: None)
         return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)[0]
 
-    def test_missing_path_fails(self):
-        self.task("nightly", f"Run {self.repo}/gone.py now.")
-        found = self.check()
-        self.assertEqual([(f.level, f.task) for f in found], [("FAIL", "nightly")])
-        self.assertIn("gone.py", found[0].text)
-
     def test_a_path_the_task_recreates_is_not_missing_but_one_nothing_recreates_is(self):
         wt = self.tmp / "ops-wt"
         self.task("refresh", f"Step 1: git -C {self.repo} worktree add {wt} -b refresh. Step 2: cd {wt} and run.")
