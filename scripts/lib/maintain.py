@@ -25,7 +25,7 @@ from lib import agent_loop, board_api, failure_log, health_machine, hygiene, int
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, saved_state, update_state
 from lib.local_config import OC_ROOT, claude_dir
-from lib import gitfiles, storage
+from lib import gitfiles, limits, storage
 from lib.health_report import NO_ADVICE
 from lib.main_checkout import fast_forward
 from lib.repo_state import Problem
@@ -357,7 +357,8 @@ MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to 
 
 def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
     """On the monthly day of a --fix run, one owner question per repo that names its blank CSV columns, unread files and replaced v1 twins with a
-    recommendation each. Nothing is removed."""
+    recommendation each. A repo whose test lines pass twice its other lines gets one more line naming the ratio and asking for a cut.
+    Nothing is removed."""
     now = now or datetime.now()
     if not fix or now.day != MONTHLY_DAY:
         return []
@@ -365,6 +366,9 @@ def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = N
     for repo in repo_state.fleet_repos(cfg.root):
         if lines := hygiene.dead_weight(repo, now.timestamp()):
             found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
+        code, tests = limits.line_totals(repo)
+        if tests > 2 * code:
+            found.append(Problem("test growth", f"{repo.name}: {tests} test lines against {code} code lines, {tests / max(code, 1):.1f} times; run \"do a cut\"", fixable=False))
     return found
 
 
@@ -905,7 +909,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
         problems += check_update(start)
     if fix:
         ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ()),
-               *(("dead weight",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+               *(("dead weight", "test growth") if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 

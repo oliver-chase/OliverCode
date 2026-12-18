@@ -8,7 +8,7 @@ from datetime import datetime
 
 from _maintain_case import Base
 from _support import git, git_env, scratch_repo
-from lib import hygiene, maintain, owner_queue
+from lib import hygiene, limits, maintain, owner_queue
 
 
 class TestStrayCopies(Base):
@@ -84,6 +84,17 @@ class TestDeadWeight(Base):
         self.assertTrue(all(f"data/gone{i}.txt" in found[0].text for i in range(12)))
         maintain._queue_decision(maintain._owner_step(found[0]))
         self.assertEqual(len(owner_queue.items()), 1)
+        repo = self.root / "app"
+        self.assertEqual([p.step for p in found], ["dead weight"])  # tests stay in proportion: no test line
+        code, _ = limits.line_totals(repo)
+        (repo / "tests").mkdir()
+        (repo / "tests" / "test_main.py").write_text("x\n" * (2 * code + 1))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "tests")
+        found = maintain.check_dead_weight(self.cfg, True, datetime(2027, 3, maintain.MONTHLY_DAY))
+        self.assertEqual([p.step for p in found], ["dead weight", "test growth"])
+        self.assertIn('run "do a cut"', found[1].text)
+        self.assertEqual(maintain.check_dead_weight(self.cfg, True, datetime(2027, 3, 2)), [])
 
 
 class TestStaleDocs(Base):
