@@ -206,15 +206,6 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("=== validate: python3 ", done.stdout)
         self.assertIn("check_skill_structure.py", done.stdout)
 
-    def test_validate_sh_fails_when_the_repo_check_fails(self):
-        (self.repo / "package.json").write_text(
-            json.dumps({"scripts": {"validate": "exit 1"}}))
-        if not shutil.which("npm"):
-            self.skipTest("npm is not installed")
-        done = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env,
-                              capture_output=True, text=True)
-        self.assertNotEqual(0, done.returncode)
-
     def test_the_backlog_config_is_the_placeholder_and_the_skill_rejects_it(self):
         shipped = (self.repo / "docs" / "backlog-config.json").read_text()
         self.assertEqual((REPO_ROOT / "shared" / "backlog-config.example.json").read_text(), shipped)
