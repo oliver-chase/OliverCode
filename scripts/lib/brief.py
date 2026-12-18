@@ -154,20 +154,33 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
     return found[:CALLERS_PER_FUNCTION]
 
 
-def map_rows(body: str, repo) -> list[str]:
+def map_rows(body: str, repo, stories=None, product_facts: str = "", facts_file=None) -> list[str]:
     """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS: a job's row names its places, an older
-    map's row its folder. [] when the repo has no map."""
+    map's row its folder. [] when the repo has no map. With `facts_file`, also writes the map rows, the open `stories`
+    ({number: {body}}) whose Files area overlaps this ask, and `product_facts` (docs/PRODUCT.md's data-source command output) as one
+    facts file the role read's agents read, since they run no command themselves."""
     try:
         text = (Path(repo) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
     except OSError:
-        return []
-    area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
-    named = intake.folders(area, repo)
-    folders = [p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area]
-    rows = [line for line in text.splitlines() if line.startswith("| ")]
-    found = [line for folder in folders for line in rows if line.split("|")[1].strip() == folder]
-    found += [line for path in area for line in rows if path in re.split(r"[|,\s`]+", line)]
-    return list(dict.fromkeys(found))[:MAP_ROWS]
+        text = None
+    found = []
+    if text is not None:
+        area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
+        named = intake.folders(area, repo)
+        folders = [p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area]
+        rows = [line for line in text.splitlines() if line.startswith("| ")]
+        found = [line for folder in folders for line in rows if line.split("|")[1].strip() == folder]
+        found += [line for path in area for line in rows if path in re.split(r"[|,\s`]+", line)]
+        found = list(dict.fromkeys(found))[:MAP_ROWS]
+    if facts_file is not None:
+        related = intake.related_to(body, stories or {})
+        parts = ["Job rows:\n" + "\n".join(found) if found else "Job rows: none.",
+                 ("Open stories touching this ask: " + ", ".join(f"#{n}" for n in related) + ".") if related
+                 else "Open stories touching this ask: none."]
+        if product_facts:
+            parts.append("docs/PRODUCT.md data sources:\n" + product_facts)
+        Path(facts_file).write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    return found
 
 
 def modules(created: list[str], repo) -> list[str]:

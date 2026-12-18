@@ -17,6 +17,8 @@ A story body has these parts, in this order:
 9. A `Deletes:` line that names a story number has a `Reverses #N:` line giving the figure #N protected and how this story keeps it or why it no longer holds
 10. A new story is laid out from the code: one `Change: edit|repair|new FILE::FUNCTION, what changes` line for each change, and one `Tests: none|add|change|new ...` line with why or which case, by the test rule in `$OC/scripts/lib/standard.py`. Read the code before writing them. A `repair` change also needs a `Reproduced: `COMMAND` and what it printed` line, so the story holds a tested problem, and a `Repairs: #<number>` line naming the story that introduced the fault, or `Repairs: none found, because ...`; the report counts a later story's Repairs lines as repairs of the story it names. A function repaired twice in the last 30 days takes no third repair: file a `Rewrite:` line for its whole job, or for a P0 a `Temporary:` line naming the rewrite story. Editing or repairing what exists comes first
 
+An ask that earns the role read (`SKILL.md`, "File a story or epic", step 2 and step 3) also has a `Discovery:` line naming the decision brief comment the role read posted on this story, once filed. A `Creates:` line, a size of M or more, an epic work type, or a repair of a function repaired in the last 30 days needs the same `Discovery:` line, with its `Measure:`, `Options considered:` and, for a new file, `Existing candidates:` lines.
+
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 
 A story that fixes a security fault carries the `security` label, so it builds on at least Sonnet.
@@ -45,6 +47,14 @@ Feature: Backup failure alert
 Epic: #50
 Blocked by: none.
 Priority: P1. Size: S. Work type: Story.
+
+Discovery: the architect, product owner and strategist's read, posted as the decision brief comment on this story.
+
+Existing candidates: no script in the repo reads a job's exit status or sends an alert, so none fits the job.
+
+Options considered: alerting from each backup script separately, versus one shared alert script every job calls on a non-zero exit; the shared script was picked because it covers every job from one place.
+
+Measure: backups with a same-day alert on failure, from the alert log, over 30 days, target 100%.
 
 Existing coverage checked: a search of the repo for `backup alert` finds none. The nightly backup job exits non-zero on failure and nothing reads that status. The second opinion agreed.
 

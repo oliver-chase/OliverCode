@@ -28,7 +28,13 @@ class TestSizeAndPriority(unittest.TestCase):
                 (intake.priority_of, {"title": "Add a flag", "body": ""}, "P2"),  # #1867: the line wins over the word, the lowest line too, and a bold line reads
                 (intake.priority_of, {"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}, "P2"),
                 (intake.priority_of, {"title": "security", "body": "Given a security leak\n\nPriority: P3. Size: S."}, "P3"),
-                (intake.priority_of, {"title": "x", "body": "**Priority:** P1. Size: S."}, "P1")):
+                (intake.priority_of, {"title": "x", "body": "**Priority:** P1. Size: S."}, "P1"),
+                (intake.read_kind, {"title": "x", "body": "Our goal is to grow weekly signups."}, "roles"),
+                (intake.read_kind, {"title": "x", "body": "So that the team sees a better outcome for new users."}, "roles"),
+                (intake.read_kind, {"title": "x", "body": "Set up a new repo for the mobile app."}, "roles"),
+                (intake.read_kind, {"title": "x", "body": "How should the cache be designed for the new jobs?"}, "roles"),
+                (intake.read_kind, {"title": "x", "body": "Fix the typo in the README and fix the broken link and fix the title."}, "roles"),
+                (intake.read_kind, {"title": "Fix the typo", "body": "Fix the typo in the README."}, "")):
             with self.subTest(story=story):
                 self.assertEqual(want, read(story))
 

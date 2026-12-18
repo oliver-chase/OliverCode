@@ -72,10 +72,13 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "commit", "-m", "fixture")
         return repo
 
-    def test_the_named_function_and_its_callers_are_in_the_excerpts(self):
-        repo = self.make_repo()
+    def add_map(self, repo):
         (repo / "docs").mkdir()
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
+
+    def test_the_named_function_and_its_callers_are_in_the_excerpts(self):
+        repo = self.make_repo()
+        self.add_map(repo)
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py scripts/wide.sh"
         out = brief.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
@@ -88,6 +91,19 @@ class TestFileExcerpts(unittest.TestCase):
         with mock.patch.object(brief, "EXCERPT_CHARS", fits), spy as callers:
             brief.file_excerpts(body, repo)
         self.assertEqual(1, callers.call_count)  # a full budget stops the grep for the rest
+
+    def test_map_rows_writes_the_job_rows_open_stories_and_product_facts_to_one_facts_file(self):
+        repo = self.make_repo()
+        self.add_map(repo)
+        body = "Files area: scripts/thing.py"
+        stories = {9: {"body": body}}
+        facts = repo / "facts.txt"
+        rows = brief.map_rows(body, repo, stories, "backups run: 3 failed today", str(facts))
+        self.assertIn("| scripts | The helper scripts |", rows)
+        text = facts.read_text(encoding="utf-8")
+        self.assertIn("| scripts | The helper scripts |", text)
+        self.assertIn("Open stories touching this ask: #9", text)
+        self.assertIn("backups run: 3 failed today", text)
 
     def test_a_story_that_names_no_function_or_file_adds_nothing(self):
         repo = self.make_repo()
