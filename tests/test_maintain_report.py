@@ -244,8 +244,7 @@ class TestTidy(Base):
         self.assertTrue(any(p.fixed and "removed 1" in p.text and " freed" in p.text for p in found))
         self.assertIn(("deleted 1 origin branch(es) whose changes main holds: origin/story/7", "1 origin branch(es)"), [(p.text, p.removed) for p in found])
         text = " ".join(p.text for p in found)
-        self.assertIn("uncommitted changes", text)
-        self.assertIn("commits not on the default branch (s)", text)
+        self.assertEqual(2, text.count("1 unproven worktree(s) hold uncommitted or unlanded work, oldest 0 hours old"))  # one line per repo
         self.assertNotIn("merged (", text)
         found, clean = self.tidy(False)
         clean.assert_not_called()
@@ -297,7 +296,7 @@ class TestTidy(Base):
                 quiet(maintain.report, maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none"), True)
         open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
         self.assertEqual(1, len(open_steps))
-        self.assertTrue(open_steps[0].startswith("maintain tidy: 1 worktree(s) stay for the owner's decision"))
+        self.assertTrue(open_steps[0].startswith("maintain tidy: dirty: 1 unproven worktree(s)"))
         self.assertIn(str(c), open_steps[0])
         self.assertNotIn(str(a), open_steps[0])
         self.assertNotIn(str(b), open_steps[0])

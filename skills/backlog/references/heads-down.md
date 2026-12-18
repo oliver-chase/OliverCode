@@ -17,7 +17,7 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
 5. **On stop**, when the owner says stop while a run is in progress, run `olivercode drain --stop` and say the run ends after the work in progress.
 
-**Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files stage 0 of an open L or XL story with no `Unsplittable:` line (`references/story-template.md`, "A job over size M") and the stages of each closed stage 0 whose table names them, without asking; every other sweep still asks.
+**Only the owner answers** a release, a permission, spending, deleting unproven work (a stash, branch or worktree not proven landed; maintenance bundles and removes a proven one), a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files stage 0 of an open L or XL story with no `Unsplittable:` line (`references/story-template.md`, "A job over size M") and the stages of each closed stage 0 whose table names them, without asking; every other sweep still asks.
 
 When a drain stops a story because its builder shows a named file, caller or claim is false, the session rewrites that story at once through "Work an item" (the rewrite hold, then set it to Ready), with no question to the owner. A rewrite is not on the owner-only list above.
 

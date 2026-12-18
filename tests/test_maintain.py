@@ -214,6 +214,39 @@ class TestBranches(Base):
         self.assertIn("old", found[0].text)
         self.assertFalse(found[0].fixable)
         self.assertIn("old", git(repo, "branch", "--format=%(refname:short)").stdout.split())
+        self.assertIn("unproven", found[0].text)
+        self.assertIn("24 hours old", found[0].text)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "moved on")  # so the pick is a new commit, not old itself
+        git(repo, "cherry-pick", "old")  # main now holds old's change under another commit
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "checkout", "-q", "-b", "other", "HEAD~2")
+        (repo / "c.txt").write_text("c")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "z")
+        git(repo, "checkout", "-q", "main")
+        home = temp_dir(self)
+        with mock.patch.object(failure_log, "home", return_value=home):
+            found = maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)
+        self.assertEqual(["other"], [b for b in ("old", "other") if b in git(repo, "branch", "--format=%(refname:short)").stdout.split()])
+        self.assertEqual(1, len(list((home / "backups" / "branches").glob("app-*.bundle"))))  # bundled before the removal
+        self.assertEqual(1, len([p for p in found if "landed local" in p.removed]))
+
+    def test_a_stash_is_kept_with_one_line_until_main_holds_it_then_bundled_and_dropped(self):
+        repo = self.make()
+        (repo / "a.txt").write_text("changed")
+        git(repo, "stash", "push", "-q", "-m", "wip")
+        found = maintain.check_stashes(self.cfg, True)
+        self.assertEqual(1, len(found))
+        self.assertIn("1 unproven stash(es)", found[0].text)
+        self.assertEqual(1, len(git(repo, "stash", "list").stdout.splitlines()))
+        (repo / "a.txt").write_text("changed")
+        git(repo, "commit", "-q", "-am", "same change")
+        git(repo, "push", "-q", "origin", "main")
+        home = temp_dir(self)
+        with mock.patch.object(failure_log, "home", return_value=home):
+            found = maintain.check_stashes(self.cfg, True)
+        self.assertEqual([True], [p.fixed for p in found])
+        self.assertEqual("", git(repo, "stash", "list").stdout)
+        self.assertEqual(1, len(list((home / "backups" / "stashes").glob("app-*.bundle"))))
 
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()

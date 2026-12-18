@@ -331,6 +331,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
         branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
         story = STORY_BRANCH.fullmatch(branch.stdout.strip())
         merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
+        merged = merged or held_by_default(repo, "HEAD", default)  # every commit has an equal change by patch id on default
         if not merged:  # landed under another name or branch: every file it touched since the merge base already matches default
             fork = gitfiles.run(repo, "merge-base", "HEAD", default, timeout=30).stdout.strip()
             touched = gitfiles.run(repo, "diff", "--name-only", fork, "HEAD", timeout=30).stdout.split() if fork else []

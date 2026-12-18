@@ -135,9 +135,31 @@ def _open_story_numbers(repo: Path) -> set[int] | None:
         return None
 
 
+def _oldest(now: float, stamps: dict[str, int], names: list[str]) -> str:
+    return f"{int(now - min(stamps[n] for n in names)) // 3600} hours old"
+
+
+def _story_landed(repo: Path, base: str, text: str, open_now: set[int] | None) -> bool:
+    """True when `text` (a branch name or stash subject) names a story that is closed and has its landing commit on `base`. open_now None: not read, so false."""
+    story = placement.STORY_BRANCH.search(text)
+    return bool(story and open_now is not None and int(story[1]) not in open_now and placement.landing_sha(repo, base, story[1]))
+
+
+def _save_bundle(repo: Path, sha: str, base: str, kind: str) -> Path | None:
+    """Bundle the history of commit SHA that `base` lacks under backups/KIND, once git has written it. None when it did not."""
+    ref = f"refs/olivercode/{kind}/{sha}"  # a bundle takes refs, not bare commits
+    bundle = failure_log.home() / "backups" / kind / f"{repo.name}-{sha[:12]}.bundle"
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    gitfiles.run(repo, "update-ref", ref, sha, timeout=60)
+    made = gitfiles.run(repo, "bundle", "create", str(bundle), ref, "--not", base, timeout=60)
+    gitfiles.run(repo, "update-ref", "-d", ref, timeout=60)
+    return bundle if made.returncode == 0 else None
+
+
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
     """Merged local branches are clutter, and with --fix only those are deleted, each through `placement.remove_branch`, which keeps one it cannot clear.
-    An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
+    An unmerged branch older than 24 hours that no worktree has checked out has no live session: with --fix one proven landed (patch-equivalent on the base, or its
+    story closed with the landing commit there) is bundled and removed, and an unproven one is reported and left."""
     now = time.time() if now is None else now
     found, swept = [], swept_repos(cfg)
     for repo in repo_state.fleet_repos(cfg.root):
@@ -158,18 +180,29 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
                 if deleted := [name for name in mergeable if name not in after]:
                     problem.removed = f"{repo.name}: {len(deleted)} merged local branch(es): {', '.join(deleted[:4])}"
             found.append(problem)
-        stale = []
+        stale = {}  # name -> commit time
         for line in gitfiles.run(repo, "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads", timeout=60).stdout.splitlines():
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
-                stale.append(name)
-        open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
+                stale[name] = int(stamp)
+        open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.search(n) for n in stale) else None  # None: not read, so nothing is judged closed
+        proven = sorted(n for n in stale if placement.held_by_default(repo, n, base) or _story_landed(repo, base, n, open_now))
+        if proven:
+            problem = Problem("branches", f"{repo.name}: {len(proven)} landed local branch(es) ({', '.join(proven[:4])})", fixable=True)
+            if fix:
+                deleted = [n for n in proven if _save_bundle(repo, gitfiles.out(repo, "rev-parse", n, timeout=60).strip(), base, "branches")
+                           and placement.remove_branch(repo, n, "local", saved=True).startswith("REMOVE")]
+                problem.fixed = len(deleted) == len(proven)
+                if deleted:
+                    problem.removed = f"{repo.name}: {len(deleted)} landed local branch(es), bundled first: {', '.join(deleted[:4])}"
+            found.append(problem)
+        stale = {n: t for n, t in stale.items() if n not in proven and not theirs(n)}
         waiting = sorted(n for n in stale if open_now is not None and (m := placement.STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed
-            found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
-        stale = [n for n in stale if n not in waiting and not theirs(n)]
-        if stale:
-            found.append(Problem("branches", f"{repo.name}: {len(stale)} unmerged branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree: {', '.join(sorted(stale)[:4])}"))
+            found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open, oldest {_oldest(now, stale, waiting)} ({', '.join(waiting[:4])}): land when validation passes"))
+        unproven = sorted(n for n in stale if n not in waiting)
+        if unproven:
+            found.append(Problem("branches", f"{repo.name}: {len(unproven)} unproven branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree, oldest {_oldest(now, stale, unproven)}: {', '.join(unproven[:4])}"))
     return found
 
 
@@ -181,17 +214,18 @@ def drop_stash(repo: Path, sha: str) -> bool:
 
 
 def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A stash that adds nothing to the base branch is clutter, and with --fix it is saved to a
-    bundle and dropped. One that holds other work is named for the owner and stays.
+    """A stash that adds nothing to the base branch, or whose story is closed with its landing commit there, is clutter, and with --fix it is
+    saved to a bundle and dropped. One that holds other work is named for the owner and stays.
     shortcut: merge-tree --merge-base needs git 2.40, so an older git keeps every stash;
     upgrade when a machine on an older git piles them up."""
-    found = []
+    found, now = [], time.time()
     for repo in repo_state.fleet_repos(cfg.root):
         if (base := _base_ref(repo)) is None:
             continue
         tree = gitfiles.out(repo, "rev-parse", f"{base}^{{tree}}", timeout=60).split() or [None]
         held = set(gitfiles.out(repo, "ls-tree", "-r", base, timeout=60).splitlines())
         listed = gitfiles.out(repo, "stash", "list", "--format=%H %gs", timeout=60).splitlines()
+        open_now, holding = None, []
         for sha, _, subject in (line.partition(" ") for line in listed):
             name = f"{repo.name}: stash {sha[:8]} ({subject})"
             # the working and staged changes each merge into base, and ^3 holds the untracked files
@@ -199,26 +233,21 @@ def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
                                    base, side, timeout=60).split()[:1]
                       for side in (sha, f"{sha}^2")]
             untracked = gitfiles.out(repo, "ls-tree", "-r", f"{sha}^3", timeout=60).splitlines()
-            if merged != [tree, tree] or not held.issuperset(untracked):
-                files = gitfiles.out(repo, "stash", "show", "--include-untracked",
-                                     "--name-only", sha, timeout=60).splitlines()
-                more = f" and {len(files) - 10} more" if len(files) > 10 else ""
-                found.append(Problem("stashes", f"{name} holds changes not on {base}: "
-                                                f"{', '.join(files[:10])}{more}"))
+            nothing = merged == [tree, tree] and held.issuperset(untracked)
+            if not nothing and placement.STORY_BRANCH.search(subject):
+                open_now = open_now if open_now is not None else _open_story_numbers(repo)
+            landed = not nothing and _story_landed(repo, base, subject, open_now)
+            if not (nothing or landed):
+                holding.append((sha, int(gitfiles.out(repo, "log", "-1", "--format=%ct", sha, timeout=60).strip() or now)))
                 continue
-            problem = Problem("stashes", f"{name} adds nothing to {base}", fixable=True)
+            problem = Problem("stashes", f"{name} {'adds nothing to' if nothing else 'is of a story landed on'} {base}", fixable=True)
             if fix:
-                ref = f"refs/olivercode/stash/{sha}"  # a bundle takes refs, not bare commits
-                folder = failure_log.home() / "backups" / "stashes"
-                bundle = folder / f"{repo.name}-{sha[:12]}.bundle"
-                bundle.parent.mkdir(parents=True, exist_ok=True)
-                gitfiles.run(repo, "update-ref", ref, sha, timeout=60)
-                made = gitfiles.run(repo, "bundle", "create", str(bundle), ref, "--not", base,
-                                    timeout=60)
-                gitfiles.run(repo, "update-ref", "-d", ref, timeout=60)
-                problem.fixed = made.returncode == 0 and drop_stash(repo, sha)
+                bundle = _save_bundle(repo, sha, base, "stashes")
+                problem.fixed = bool(bundle) and drop_stash(repo, sha)
                 problem.removed = f"{name}, saved to {bundle}" if problem.fixed else ""
             found.append(problem)
+        if holding:  # one line per repo
+            found.append(Problem("stashes", f"{repo.name}: {len(holding)} unproven stash(es) hold changes not on {base}, oldest {_oldest(now, dict(holding), [s for s, _ in holding])} ({', '.join(s[:8] for s, _ in holding[:4])})"))
     return found
 
 
@@ -438,7 +467,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day,
     and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
-    removed, kept = [], []
+    removed, kept = [], {}  # kept: repo name -> (path, commit time) of each worktree held for the owner
     found += [*stray_worktree_files(cfg, fix), *check_plans(cfg, fix)]
     for repo in sorted(swept_repos(cfg)) if fix else []:  # before the read
         swept = placement.sweep(repo)
@@ -449,6 +478,9 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     trees = placement.worktrees(cfg)
     sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
+        for wt in trees:  # a proven-landed worktree's commits are bundled before its checkout goes
+            if wt.merged and not wt.dirty and (base := _base_ref(wt.common)) and (head := gitfiles.out(wt.path, "rev-parse", "HEAD", timeout=60).strip()):
+                _save_bundle(wt.common, head, base, "worktrees")  # no bundle when base holds every commit: nothing to save
         lines = placement.clean(swept_repos(cfg), cfg, apply=True)  # a branch whose changes main holds loses nothing
         removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
         if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
@@ -476,16 +508,20 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         else:
             why, owner = placement.held_reason(wt), False
         if why:
-            age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
-            (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
+            stamp, _, age = gitfiles.run(wt.path, "log", "-1", "--format=%ct %cr", timeout=60).stdout.strip().partition(" ")
+            if owner:
+                kept.setdefault(wt.common.name, []).append((str(wt.path), int(stamp) if stamp.isdigit() else time.time()))
+            else:
+                busy.append(f"{wt.path} ({why}; last commit {age or 'no commits'})")
     if fix:
         _sync_unlanded(unlanded, stranded)
     if removed:
         freed = storage.readable(sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed))
         what = f"{len(removed)} merged or landed and clean worktree(s), {freed} freed"
         found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
-    if kept:
-        found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
+    for name, rows in sorted(kept.items()):  # one line per repo: its count and oldest age
+        old = int(time.time() - min(t for _, t in rows)) // 3600
+        found.append(Problem("tidy", f"{name}: {len(rows)} unproven worktree(s) hold uncommitted or unlanded work, oldest {old} hours old ({', '.join(p for p, _ in rows[:4])})"))
     if busy:
         found.append(Problem(IN_USE_STEP, f"{len(busy)} worktree(s) stay while in use:\n    " + "\n    ".join(busy)))
     if ps_text is None:
