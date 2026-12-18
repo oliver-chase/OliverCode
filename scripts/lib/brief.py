@@ -71,7 +71,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     return text
 
 
-EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
+EXCERPT_CHARS = 9000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
 TESTS_PER_FUNCTION = 4
@@ -112,6 +112,13 @@ def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
                     if len(found) >= TESTS_PER_FUNCTION:
                         return found
     return found
+
+
+def _test_source(repo: Path, test_file: str, test_func: str) -> str:
+    """The source of one Python test function, or '' for another language or a file that cannot be read."""
+    if not test_file.endswith(".py"):
+        return ""
+    return next((source for name, source in _functions(repo / test_file, test_func) if name == test_func), "")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -208,14 +215,20 @@ def file_excerpts(body: str, repo) -> str:
             callers = _callers(repo, name, rel)
             tests = _referencing_tests(repo, name) if total + len(callers) * 20 <= EXCERPT_CHARS else []
             called = "\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""
-            test_lines = []
+            test_lines, kept = [], []
             for test_file, test_func in tests:
                 test_line = f"{test_file}: {test_func}"
                 if len("\n".join(test_lines + [test_line])) <= 200:  # reasonable space for tests section
                     test_lines.append(test_line)
+                    kept.append((test_file, test_func))
             tested = "\nTests:\n" + "\n".join(f"  {t}" for t in test_lines) if test_lines else ""
             part = f"{rel}: {name}\n```{Path(rel).suffix[1:]}\n{source}\n```" + called + tested
             if total + len(part) <= EXCERPT_CHARS:  # a part too large for what is left is skipped alone, and the smaller ones after it still appear
+                for test_file, test_func in kept:  # each named Python test's source while the budget allows; its name prints either way
+                    src = _test_source(repo, test_file, test_func)
+                    block = f"\n{test_file}: {test_func}\n```py\n{src}\n```" if src else ""
+                    if block and total + len(part) + len(block) <= EXCERPT_CHARS:
+                        part += block
                 parts.append(part)
                 total += len(part)
     out = "".join(part + "\n\n" for part in parts)

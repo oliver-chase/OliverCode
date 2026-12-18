@@ -95,7 +95,7 @@ Stage 0 of epic #3363. Each row is a file, function or test that a later stage (
 | Sorter | scripts/lib/intake.py::size_of, priority_of | Size from the fields line, else body length; priority from the line, label or words | Add one script rule beside them that sorts an ask by its size and kind and names the read it earns. No model call |
 | Sorter | scripts/lib/agent_loop.py::route, review_mode, reader_for | Model and review lane by size, label, risky path and rewrite | Read the sorter's answer for the size of read; model choice stays here |
 | Sorter | scripts/lib/intake.py::models | Names builder, reader and the rule | Name the read the sorter chose in the same tuple, so brief and status print one reason |
-| Facts gather | scripts/lib/brief.py::file_excerpts, map_rows, modules, _callers, _referencing_tests | Excerpts, callers, tests and map rows for the Files area, at most EXCERPT_CHARS and MAP_ROWS | Reuse as the one gather, and add the job rows and open stories that touch the ask. Extend, no second gatherer |
+| Facts gather | scripts/lib/brief.py::file_excerpts, map_rows, modules, _callers, _referencing_tests | Excerpts, callers, tests, the source of each named Python test and map rows for the Files area, at most EXCERPT_CHARS and MAP_ROWS | Reuse as the one gather, and add the job rows and open stories that touch the ask. Extend, no second gatherer |
 | Facts gather | scripts/lib/intake.py::fit, related_to, missing | Related line, missing paths, map rows and modules at filing | Hand its output to the same gather, so filing and the brief read one set of facts |
 | Facts gather | docs/SYSTEM-MAP.md | Job rows, features, saved state | This section holds the read's own rows. No other file holds them |
 | Charters | core/agents/audit-reader.md | The one read-only agent: Read, Grep, Glob | Add one charter file beside it for each role, same shape and tools. Loads only when spawned |
@@ -133,7 +133,7 @@ The ask was this stage's own story. The read took the files above whole, which i
 | Of which agent_loop.py and findings.py | about 32600, nearly half |
 | Minutes | about 3 across 9 tool calls, estimated; the sandbox clock gave no usable start time |
 
-A read of only the named functions and map rows (the brief's own excerpt budget is `EXCERPT_CHARS` 6000 plus 12 map rows) is about 2000 tokens before the story, so the whole-file read is the ceiling and the gather is the cost to cut.
+A read of only the named functions and map rows (the brief's own excerpt budget is `EXCERPT_CHARS` 9000 plus 12 map rows) is about 2000 tokens before the story, so the whole-file read is the ceiling and the gather is the cost to cut.
 
 Proposed cap per size of ask, with the sizes `intake.SIZES` already names. These are proposals from one trial and stage 1 sets them from more:
 

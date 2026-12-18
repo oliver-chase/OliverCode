@@ -132,12 +132,13 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "src").mkdir()
         (repo / "src" / "calc.go").write_text("package calc\n\nfunc Total(x int) int {\n\treturn x\n}\n", encoding="utf-8")
         (repo / "src" / "main.go").write_text("package main\n\nfunc main() { Total(1) }\n", encoding="utf-8")
-        (repo / "src" / "calc_test.go").write_text("func TestTotal(t *testing.T) { Total(2) }\n", encoding="utf-8")
+        (repo / "src" / "calc_test.go").write_text("func TestTotal(t *testing.T) {\n\tcheck(Total(2))\n}\n", encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "go")
         out = brief.file_excerpts("Fix Total.\n\nFiles area: src/calc.go", repo)
         self.assertIn("src/main.go:3", out)
-        self.assertIn("src/calc_test.go: func TestTotal", out)
+        self.assertIn("src/calc_test.go: check(Total(2))", out)  # the first line that names it, as today
+        self.assertNotIn("func TestTotal", out)  # and no source for a test in another language
         (repo / "docs.md").write_text("a function that works\n\nsub task\n", encoding="utf-8")
         self.assertEqual(brief.file_excerpts("Fix that task.\n\nFiles area: docs.md", repo), "")
 
@@ -180,6 +181,11 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("Tests:", out, "Should include Tests section")
         self.assertIn("test_thing.py", out, "Should name test file")
         self.assertIn("test_build_thing", out, "Should name test function")
+        self.assertIn("tests/test_thing.py: test_build_thing\n```py\ndef test_build_thing():\n    assert build_thing(1) == 2\n```", out)  # the test's source under its file and name
+        with mock.patch.object(brief, "EXCERPT_CHARS", 300):  # the function and the test's name fit, the test's source does not
+            small = brief.file_excerpts(body, repo)
+        self.assertIn("tests/test_thing.py: test_build_thing", small)
+        self.assertNotIn("def test_build_thing():", small)
 
 
 class TestBriefRules(unittest.TestCase):
