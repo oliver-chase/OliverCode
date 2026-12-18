@@ -259,6 +259,7 @@ class TestTidy(Base):
         (folder / "out-new.txt").write_text("x")
         mock.patch("pathlib.Path.home", return_value=self.home).start()  # the Trash is under it
         self.addCleanup(mock.patch.stopall)
+        mock.patch("sys.platform", "darwin").start()  # only macOS has that Trash; elsewhere the sweep deletes
         work = self.root / "work"  # #2361: the work folder goes by the same sweep at 14 days
         work.mkdir()
         (work / "a.txt").write_text("x")
