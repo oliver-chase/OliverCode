@@ -217,6 +217,8 @@ class TestBugIntake(unittest.TestCase):
     def setUp(self):
         self.home, self.settings = _maintainer_home(self)  # a test of a user's install rewrites the settings
         _own_origin(self)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(scratch_repo(temp_dir(self, resolve=True) / "checkout", branch="main"))  # "." is this folder, so no test reads the real checkout's origin, branch or docs
         self.calls, self.prompts, self.bodies = [], [], []
 
     def stop(self, reason, at="2999-01-01T00:00:00Z", repo=""):
@@ -254,8 +256,9 @@ class TestBugIntake(unittest.TestCase):
     def test_a_user_install_reads_and_files_nothing_for_an_olivercode_checkout_or_a_bug_saved_for_it(self):  # #1596
         self.settings.write_text("{}")
         self.stop("Close refused: no commit")
-        for root in (intake.OC_ROOT, Path(".")):
-            self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=root))
+        with mock.patch.object(intake.agent_loop, "is_engine_repo", return_value=True):  # the working folder stands for another checkout of OliverCode's repo, by its origin
+            for root in (intake.OC_ROOT, Path(".")):
+                self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=root))
         held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
         bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
         self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
@@ -303,7 +306,6 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(1, len(self.prompts))
 
     def test_with_no_error_epic_only_a_bug_says_which_key_and_file_and_it_files_once_the_key_is_there(self):  # #1511
-        self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.home)  # a root with no config file, wherever the tests run from
         bare, said = {"repoOwner": "o", "repoName": "r"}, []
         self.run_bugs("", cfg=bare, say=said.append)
