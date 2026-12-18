@@ -30,7 +30,7 @@ from lib.health_report import NO_ADVICE
 from lib.main_checkout import fast_forward
 from lib.repo_state import Problem
 from lib.storage import STORAGE_STEP
-from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
+from lib.maintain_state import _free_lock, _gone, check_plans, check_run_folders, check_state, stray_worktree_files
 
 LABEL = launchd.MAINTAIN_LABEL
 DOWNLOAD_SECONDS = 60
@@ -439,7 +439,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
     removed, kept = [], []
-    found += stray_worktree_files(cfg, fix)
+    found += [*stray_worktree_files(cfg, fix), *check_plans(cfg, fix)]
     for repo in sorted(swept_repos(cfg)) if fix else []:  # before the read
         swept = placement.sweep(repo)
         found += [Problem("tidy", l, fixable=False) for l in swept if l.startswith("FAILED")]

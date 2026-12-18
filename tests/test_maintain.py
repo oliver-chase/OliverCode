@@ -173,7 +173,7 @@ class TestWorktrees(Base):
         (wt / "new.txt").write_text("unsaved")
         home = temp_dir(self)
         with mock.patch.object(placement, "work_dir", return_value=work), mock.patch.object(failure_log, "home", return_value=home), \
-                mock.patch.object(maintain_state.time, "time", return_value=time.time() + 8 * 86400):  # ctime cannot be set back, so the clock moves on
+                mock.patch.object(maintain_state.time, "time", return_value=time.time() + 15 * 86400):  # ctime cannot be set back, so the clock moves on
             maintain_state.stray_worktree_files(self.cfg, True)
         self.assertFalse(wt.exists())
         self.assertIn("unsaved", next((home / "rescued").glob("*.patch")).read_text())

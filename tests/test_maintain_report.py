@@ -257,7 +257,9 @@ class TestTidy(Base):
         (folder / "out-b.txt").write_text("x")
         (folder / "keep").mkdir()
         (folder / "out-new.txt").write_text("x")
-        work = self.root / "work"  # #2361: the work folder goes by the same sweep at 7 days
+        mock.patch("pathlib.Path.home", return_value=self.home).start()  # the Trash is under it
+        self.addCleanup(mock.patch.stopall)
+        work = self.root / "work"  # #2361: the work folder goes by the same sweep at 14 days
         work.mkdir()
         (work / "a.txt").write_text("x")
         later = time.time() + 4 * 86400  # ctime cannot be set back, so the clock moves on and out-new is touched after it
@@ -266,12 +268,20 @@ class TestTidy(Base):
             maintain_state.stray_worktree_files(self.cfg, True)  # the first sweep, at 4 days
             self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])
         self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
-        with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 - 60), mock.patch.object(placement, "work_dir", return_value=work):
+        with mock.patch.object(maintain.time, "time", return_value=time.time() + 14 * 86400 - 60), mock.patch.object(placement, "work_dir", return_value=work):
             maintain_state.stray_worktree_files(self.cfg, True)
-            self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])  # a minute short of 7 days: stays
-        with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 + 60), mock.patch.object(placement, "work_dir", return_value=work):
+            self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])  # a minute short of 14 days: stays
+        with mock.patch.object(maintain.time, "time", return_value=time.time() + 14 * 86400 + 60), mock.patch.object(placement, "work_dir", return_value=work):
             self.assertIn("a.txt", maintain_state.stray_worktree_files(self.cfg, True)[0].text)  # a minute past: removed
+        self.assertEqual("x", (self.home / ".Trash" / "a.txt").read_text())  # to the Trash, not deleted
         self.assertEqual([], list(work.iterdir()))
+        for n, name in enumerate(("old", "mid", "new")):  # #3375: over the entries cap, the oldest go first, a folder among them
+            (work / name).mkdir() if name == "old" else (work / name).write_text("x")
+            os.utime(work / name, (time.time() - 100 + n, time.time() - 100 + n))
+        with mock.patch("lib.limits.read_limits", return_value={"workEntries": 2}), mock.patch.object(placement, "work_dir", return_value=work):
+            found = maintain_state.stray_worktree_files(self.cfg, True)
+        self.assertEqual(["mid", "new"], sorted(p.name for p in work.iterdir()))
+        self.assertIn("old", found[0].removed)
 
     def test_a_worktree_in_use_is_named_but_never_queued_and_a_decision_is_queued_once(self):  # #1840
         a, b, c = (self.root / n for n in ("busy", "running", "dirty"))

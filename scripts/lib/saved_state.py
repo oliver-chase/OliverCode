@@ -75,7 +75,7 @@ FILES: dict[str, Row] = {
     **_rows("folder", "wip", "30 days", "wip-restore/*", days=30),
     **_rows("folder", "placement", "rescuedDays, the owner's setting", "rescued/*", loses=True),
     **_rows("folder", "failure_log.cut, placement, maintain, cmd_install", "kept on purpose", "backups/*", loses=True),
-    **_rows("folder", "placement", "7 days unchanged, by maintain_state", "work/*", days=7, loses=True),
+    **_rows("folder", "placement", "14 days unchanged, by maintain_state", "work/*", days=14, loses=True),
     **_rows("object", "findings.save", "none", "audits/*/AUDIT-FINDINGS.json"),
     **_rows("folder", "findings", "30 days", "audits/*/runs/*", days=30),
     **_rows("folder", "audit", "30 days", "audits/sessions/*", days=30),

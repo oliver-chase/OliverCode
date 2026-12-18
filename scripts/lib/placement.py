@@ -157,9 +157,15 @@ def findings(cfg: Config | None = None) -> list[Finding]:
             elif repo_gates.has_gates(child) and repo_gates.gate_problem(child):
                 out.append(Finding("worktree-hooks", child, f"run `{repo_gates.fix_command(child)}`, so its first commit is not refused ({repo_gates.gate_problem(child)})"))
     for place in dict.fromkeys([*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]):
-        out += [Finding("loose", child, f"move it into {cfg.work}, or into a repo under {cfg.root} when it belongs to one")
+        out += [Finding("loose", child, f"{_megabytes(child)}. Recommended: move it into {cfg.work}, or into a repo under {cfg.root} when it belongs to one. Nothing here is moved for you")
                 for child in _loose(place, cfg)]
     return out
+
+
+def _megabytes(path: Path) -> str:
+    """The size of the file or folder in whole megabytes, 'under 1 MB' below one, so a small change names no new size."""
+    total = sum(f.lstat().st_size for f in [path, *path.rglob("*")] if not f.is_symlink() and f.is_file()) if path.is_dir() else path.lstat().st_size
+    return f"{total >> 20} MB" if total >> 20 else "under 1 MB"
 
 
 def _loose(place: Path, cfg: Config) -> list[Path]:

@@ -84,6 +84,8 @@ class TestFindings(unittest.TestCase):
         (self.other / "notes.txt").write_text("x")
         (self.other / ".DS_Store").write_text("x")
         self.assertEqual([("loose", self.other / "notes.txt")], [(f.kind, f.path) for f in placement.findings(self.cfg)])  # #3374
+        self.assertIn("under 1 MB. Recommended", placement.findings(self.cfg)[0].fix)  # #3375: sized and advised, and nothing moved
+        self.assertTrue((self.other / "notes.txt").is_file())
 
     def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
         for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):

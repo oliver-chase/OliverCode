@@ -7,10 +7,11 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 from pathlib import Path
 
-from lib import agent_loop, failure_log, launchd, owner_queue, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
 from lib.local_config import OC_ROOT
 from lib.repo_state import Problem
@@ -228,22 +229,76 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     return sweep(fix, folders, "old test leftover(s)", lambda path: _is_old(path, LEFTOVER_NAME, False), remove_temp, TEMP_SWEEP_STEP)
 
 
+def _over_cap(work: Path, expired) -> set[Path]:
+    """The oldest entries of the work folder, bar those `expired` removes, to remove until what stays holds no more entries or bytes than
+    workEntries and workBytes in docs/LIMITS.json. A cap the file lacks is off. shortcut: an entry's age is its own mtime, upgrade to the newest file under it."""
+    from lib.limits import read_limits
+    cap = read_limits(OC_ROOT)
+    kept = sorted((p for p in work.iterdir() if not expired(p)), key=lambda p: _size_mtime(p)[1]) if work.is_dir() else []
+    sizes = {p: storage.measure(p) or 0 for p in kept}
+    entries, total, cut = len(kept), sum(sizes.values()), set()
+    for path in kept:
+        if entries <= (cap.get("workEntries") or entries) and total <= (cap.get("workBytes") or total):
+            break
+        cut.add(path)
+        entries, total = entries - 1, total - sizes[path]
+    return cut
+
+
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
-    folder that nothing changed for 7 days, except the owner's Work folder (workRoot), whose files stay. With --fix each is removed and named."""
+    folder (workRoot) that nothing changed for 14 days, then the oldest of the rest while it holds more than the workEntries or workBytes cap.
+    With --fix each is removed and named, a work entry to the Trash."""
     work = Path(os.path.realpath(placement.work_dir()))
-    swept = [cfg.worktrees] + ([work] if work != Path(os.path.realpath(cfg.work)) else [])  # shortcut: Work is never swept, until a story sets its expiry
+
+    def expired(path: Path) -> bool:
+        return unchanged_since(path, time.time() - saved_state.FILES["work/*"].age)
+    cut = _over_cap(work, expired)
 
     def ours(path: Path) -> bool:
         if path.parent == work:
-            return unchanged_since(path, time.time() - saved_state.FILES["work/*"].age)
+            return path in cut or expired(path)
         return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
+
     def remove(path: Path) -> None:
         if (path / ".git").exists():
             placement.remove_checkout(path)  # saves its changes first and keeps it when it cannot
+        elif path.parent == work and sys.platform == "darwin":
+            storage.trash(path, Path.home() / ".Trash")
         else:
             remove_temp(path)
-    return sweep(fix, swept, "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
+    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
+
+
+def check_plans(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """Each plan in a fleet repo's docs/plans that names stories (#N) and no open one is finished. It is named, and with --fix one story per plan
+    files its removal, unless an open story already has that title. A repo with no backlog config or no origin, one OliverCode may not write in, and
+    a board that cannot be read are skipped. shortcut: a #N is read as a story whether or not it is one, upgrade when a plan lists its steps' stories."""
+    from lib.board_api import epic_of, file_story, gh_api
+    from lib.local_config import has_backlog_config
+    found, asked = [], {}
+    for repo in repo_state.fleet_repos(cfg.root):
+        slug = repo_state.origin(repo, timeout=30)
+        plans = sorted((repo / "docs" / "plans").glob("*.md"))
+        rows = open_issues.fetch(slug) if plans and slug and has_backlog_config(repo) else None
+        for plan in plans if rows is not None else []:
+            numbers = {int(n) for n in re.findall(r"#(\d+)\b", plan.read_text(errors="replace"))}
+            if not numbers or numbers & {r["number"] for r in rows}:
+                continue
+            title = f"Delete the finished plan {plan.name}"
+            text = f"{repo.name}: {plan.relative_to(repo)} names only closed stories ({', '.join(f'#{n}' for n in sorted(numbers))}), so it can go"
+            epic = epic_of(repo, OC_ROOT, gh_api, asked=asked) if fix and title not in {r["title"] for r in rows} else None
+            if epic and epic[2] in ("open", "closed") and (n := file_story(epic[0], repo, title, _plan_story(plan, epic[1]), gh_api)):
+                text += f"; filed story #{n} to delete it"
+            found.append(Problem("plans", text, fixable=False))
+    return found
+
+
+def _plan_story(plan: Path, epic: int) -> str:
+    return (f"**As the owner**, I want {plan.name} deleted, so that a finished plan leaves no stale file behind.\n\n```gherkin\nFeature: A finished plan goes\n"
+            f"  Scenario: The plan is deleted\n    Given docs/plans/{plan.name} names only closed stories\n    When this story is built\n"
+            f"    Then docs/plans/{plan.name} is deleted\n```\n\nChange: delete docs/plans/{plan.name}\nTests: none, because a deleted document has no behavior\n"
+            f"Files area: docs/plans/{plan.name}\n\nFit: removes one finished document; no code.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P3. Size: XS. Work type: Story.\n")
 
 
 def clear_leftovers() -> list[Problem]:

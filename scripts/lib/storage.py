@@ -103,6 +103,23 @@ def sweep(fix: bool, folders: list, what: str, ours: Callable[[Path], bool], rem
     return problems
 
 
+def unused(path: Path, sep: str) -> Path:
+    """path, or path plus `sep` and the first number from 2 up that is free (a link that dangles still counts as taken)."""
+    found, n = path, 1
+    while found.exists() or found.is_symlink():
+        n += 1
+        found = path.with_name(f"{path.name}{sep}{n}")
+    return found
+
+
+def trash(path: Path, folder: Path) -> Path:
+    """Move path into the Trash `folder` under its own name, numbered when that name is taken, and return where it landed."""
+    folder.mkdir(exist_ok=True)
+    dest = unused(folder / path.name, " ")
+    shutil.move(str(path), dest)
+    return dest
+
+
 def remove_temp(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         run_scope.remove(path)

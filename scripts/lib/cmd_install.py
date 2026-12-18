@@ -20,7 +20,7 @@ from lib.local_config import from_update as _from_update
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state
+from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
@@ -222,20 +222,11 @@ def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
             and os.readlink(claude_dir / k) == record.get(k)}
 
 
-def _unused(path: Path, sep: str) -> Path:
-    """path, or path plus `sep` and the first number from 2 up that is free (a link that dangles still counts as taken)."""
-    found, n = path, 1
-    while found.exists() or found.is_symlink():
-        n += 1
-        found = path.with_name(f"{path.name}{sep}{n}")
-    return found
-
-
 def set_aside(path: Path, backups: list[str]) -> None:
     """Rename `path` to a free backup name, never replacing an earlier backup, and add the name to `backups`."""
     # BACKUP-COLLISION-1: rename() overwrites an existing destination on POSIX, so the
     # backup name keeps counting until it is free and no earlier backup is ever replaced.
-    backup = _unused(path.with_name(path.name + BACKUP_SUFFIX), ".")
+    backup = storage.unused(path.with_name(path.name + BACKUP_SUFFIX), ".")
     path.rename(backup)
     backups.append(str(backup))
 
@@ -521,7 +512,7 @@ def _converge_local_config() -> list[str]:
     backups = failure_log.home() / "backups"
     backups.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d%H%M%S")
-    backup = _unused(backups / f"{path.name}.{stamp}", ".")
+    backup = storage.unused(backups / f"{path.name}.{stamp}", ".")
     shutil.copy2(path, backup)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -854,15 +845,6 @@ def _trash_dir() -> Path:
     return Path.home() / ".Trash"
 
 
-def _trash(path: Path) -> Path:
-    """Move path into the Trash under its own name, numbered when that name is taken, and return where it landed."""
-    trash = _trash_dir()
-    trash.mkdir(exist_ok=True)
-    dest = _unused(trash / path.name, " ")
-    shutil.move(str(path), dest)
-    return dest
-
-
 def _unset_hooks(repos: list[tuple[str, Path]]) -> tuple[list[str], bool]:
     """Unset core.hooksPath in each repo where it still names OliverCode's `.githooks`, the value sync-hooks sets.
     Any other value is the owner's and stays. Returns the lines to print and whether a unset failed."""
@@ -1006,7 +988,7 @@ def command_uninstall(oc_root: Path) -> int:
         if own_skills:
             print(f"  [WARN] {override_dir()} holds your own skills ({', '.join(own_skills)}); they go to the Trash with the home folder")
         try:
-            trashed = _trash(home)
+            trashed = storage.trash(home, _trash_dir())
             print(f"OliverCode home moved to the Trash: {trashed}. Finder hides dotfiles there, so press Cmd+Shift+. in the Trash to see it")
         except OSError as exc:
             print(f"  [FAIL] {home} could not be moved to the Trash ({exc}); left as it is")
