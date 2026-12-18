@@ -463,6 +463,16 @@ class TestGroom(unittest.TestCase):
         filed.assert_not_called()
         self.assertEqual(1, len(self.queued(50)))
 
+    def test_a_closed_plan_whose_parent_epic_is_closed_files_nothing_and_queues_no_owner_line(self):  # #3386
+        table = "| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |"
+        filed = mock.patch.object(settle_groom.board_api, "file_story").start()  # stopped by setUp's stopall
+        for body in (table, "No table here."):
+            self.plan(body)
+            self.history[0] = {**self.history[0], "state": "closed"}
+            self.groom(GroomIo(_drain_case.issue(7, "Priority: P1.")))
+        self.assertFalse(filed.called)
+        self.assertEqual([], self.queued(50))
+
 
 class TestOneMoreJudgement(SettleStoppedCase):
     """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""

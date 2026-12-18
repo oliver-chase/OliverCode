@@ -181,8 +181,9 @@ def plan_body(plan: dict, k: int, rows: list[dict], waits: int, home: str) -> st
 
 
 def groom_plans(io, repo: dict, say) -> None:
-    """File the stages of each closed stage 0 whose table has stages and which no later story names, once each, in Backlog under the
-    stage 0's epic, each blocked by the stage before it (#3079). A table it cannot read, or a stage whose body fails its format check,
+    """File the stages of each closed stage 0 whose parent is open, whose table has stages and which no later story names, once each, in Backlog
+    under the stage 0's epic, each blocked by the stage before it (#3079). A closed parent ends its plan: it files nothing and asks no one (#3386).
+    A table it cannot read, or a stage whose body fails its format check,
     files none and queues one owner line naming the plan. A stage whose "Stage k of #n:" title already exists is skipped, and the stage after
     it is blocked by that one; a refused stage stops the plan, which the next groom files on from there. Nothing is made Ready: starting the spend is the owner's.
     shortcut: one read of every issue each groom, upgrade to a `since` read when a repo's history grows large."""
@@ -190,12 +191,15 @@ def groom_plans(io, repo: dict, say) -> None:
     if rows is None or io.write_refusal():
         return
     rows = [r for r in rows if "pull_request" not in r]
+    states = {r["number"]: r.get("state") for r in rows}
     for issue in rows:
         found = STAGE_ZERO.match(issue.get("title") or "")
         s = issue["number"]
         if not found or issue.get("state") != "closed" or issue.get("state_reason") == "not_planned" or not claims.own_people(issue):
             continue
         parent = int(found.group(1))
+        if states.get(parent) == "closed":
+            continue  # the parent epic is closed: its plan needs no stages and no owner line (#3386)
         body = issue.get("body") or ""
         epic = EPIC_NUMBER.search(body)
         stages = plan_stages(body)
