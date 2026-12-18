@@ -386,12 +386,16 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     listed = {path.resolve() for path in private.values()}
     found = [(path.name, path) for path in repo_state.repos_under_root(placement.config().root, oc_root)
              if path.resolve() not in listed and not gitfiles.is_worktree(path)]
+    oc_origin = repo_state.origin(oc_root)
     for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
         engine = path.resolve() == oc_root.resolve()
         if not (path / ".git").exists() or (engine and not linked):
             continue
         if not engine:
             if belongs_to_other_device(name, repo_state.origin(path)):
+                continue
+            path_origin = repo_state.origin(path)
+            if path_origin is not None and path_origin == oc_origin:
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file() and not has_backlog_config(path):
                 problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))

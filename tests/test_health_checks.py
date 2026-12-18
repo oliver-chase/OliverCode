@@ -207,6 +207,78 @@ class StandardsTally(HealthBase):
         _, _, hook, seen = self.check(stopped=None)
         self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
 
+    def test_a_second_oliver_code_checkout_with_the_installed_origin_is_skipped(self):
+        """A separate clone of OliverCode at another path is not checked as an adopted repo when its origin matches the engine's."""
+        second = self.root / "OliverCode-alt"
+        scratch_repo(second)
+        (second / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc or p == second:
+                return oc_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[second]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 0, 0, 0), result)
+        self.assertEqual("", text)
+
+    def test_a_repo_with_a_different_origin_still_reports_missing_files(self):
+        """A repo with a different origin than OliverCode gets checked normally, so a gap is reported."""
+        adopted = self.root / "adopted"
+        scratch_repo(adopted)
+        (adopted / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+        adopted_origin = "user/my-repo"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc:
+                return oc_origin
+            elif p == adopted:
+                return adopted_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 1, 0, 0), result)
+        self.assertIn("ignore", text)
+
+    def test_a_repo_with_no_origin_still_reports_missing_files(self):
+        """A repo with no GitHub origin (local only) gets checked normally, so a gap is reported."""
+        adopted = self.root / "adopted"
+        scratch_repo(adopted)
+        (adopted / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc:
+                return oc_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 1, 0, 0), result)
+        self.assertIn("ignore", text)
+
 
 class OneLinePerCause(HealthBase):
     """health_report.lines gives one line for each cause with its repos and fix, and every problem counts at its own level."""
