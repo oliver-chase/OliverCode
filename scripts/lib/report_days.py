@@ -71,11 +71,14 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
     stops = [figures.stop_kind(str(r.get("reason") or ""), str(r.get("code") or ""))
              for r in mine if r.get("stage") == "stopped"]
     costed = [r for r in figures.priced(mine) if "round" in r]
+    builds = [r for r in mine if r.get("kind") == "build"]
     utc_range = _utc_range(start)
     values = {"completed": _gh_count(slugs, f"is:closed reason:completed closed:{utc_range}"),
                "added": _gh_count(slugs, f"created:{utc_range}"),
                "not_planned": _gh_count(slugs, f"is:closed reason:not_planned closed:{utc_range}"),
                "builder_tokens": _sum((total.get("builders") or {}).get("tokens", [])),
+               "builder_calls": len(builds),
+               "turn_limit_calls": sum(r.get("stop") == "max_turns" for r in builds),
                "chat_tokens": _sum((total.get("chats") or {}).get("tokens", [])),
                "model_tokens": models or None,
                "active_hours": round(a / 3600, 1) if
@@ -101,6 +104,20 @@ def day_lines(record: dict | None) -> list[str]:
                        for n, k in (("builders", "builder_tokens"), ("chats", "chat_tokens")))
     models = sorted((record.get("model_tokens") or {}).items(), key=lambda kv: -kv[1])
     by_model = ", ".join(f"{m} {figures.token_words(t)}" for m, t in models) or "unknown"
+    done, spent = record.get("completed"), record.get("builder_tokens")
+    if done == 0:
+        per_story = "no completed story"
+    elif done is None or spent is None:
+        per_story = "unknown"
+    else:
+        per_story = f"{figures.token_words(spent / done)} per completed story"
+    calls, turned = record.get("builder_calls"), record.get("turn_limit_calls")
+    if calls is None or turned is None:
+        share = "unknown"
+    elif not calls:
+        share = "no builder calls"
+    else:
+        share = f"{turned / calls * 100:.0f} percent of {calls} builder calls"
     active = _or_unknown(record.get("active_hours"), lambda h: f"{h:.1f} hours")
     ran, waited = record.get("validation_seconds"), record.get("validation_wait_seconds")
     validated = "unknown" if ran is None or waited is None else \
@@ -109,6 +126,7 @@ def day_lines(record: dict | None) -> list[str]:
     stops = record.get("stops") or {}
     named = [name for name, n in stops.items() for _ in range(n)]
     return [f"- Stories: {stories}.", f"- Tokens: {tokens}.",
+            f"- Builder efficiency: {per_story}; turn-limit share: {share}.",
             f"- Tokens by model, output: {by_model}.", f"- Active builder hours: {active}.",
             f"- Validation: {validated}.",
             f"- Stops by reason: {figures.count_words(named) or 'none recorded'}.",

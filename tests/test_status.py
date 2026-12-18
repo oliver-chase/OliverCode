@@ -446,7 +446,7 @@ class TestReportDays(HomeCase):
                    "at": f"{self.DAY}T12:00:00Z"}
         validated = {"check": "validation", "at": f"{self.DAY}T11:00:00Z", "seconds": 300,
                     "waited": 20}
-        return [{"story": "story-5", "round": 1, "kind": "build", "model": "sonnet", "slug": "o/a",
+        return [{"story": "story-5", "round": 1, "kind": "build", "model": "sonnet", "slug": "o/a", "stop": "max_turns",
                  "cost_usd": 1.5, "output": 100, "at": f"{self.DAY}T10:00:00Z"},
                 validated, stopped]
 
@@ -467,6 +467,7 @@ class TestReportDays(HomeCase):
         self.assertEqual(1.0, saved["active_hours"])
         self.assertEqual({"sonnet": 100}, saved["model_tokens"])
         self.assertEqual({"usage limit": 1}, saved["stops"])
+        self.assertEqual((1, 1), (saved["builder_calls"], saved["turn_limit_calls"]))
         self.assertEqual(1.5, saved["cost"])
         with mock.patch.object(report_days, "_gh_count", side_effect=[5, 3, 1]):
             report_days.save_day(self.DAY, rows=self.rows())  # gh now answers
@@ -477,6 +478,18 @@ class TestReportDays(HomeCase):
         self.assertEqual(5, saved["completed"])
         self.assertEqual(500, saved["builder_tokens"])
         self.assertEqual({"usage limit": 2}, saved["stops"])  # not replaced by the smaller count
+        self.assertEqual(1, saved["builder_calls"])
+
+    def test_builder_efficiency_line_gives_tokens_per_story_and_the_turn_limit_share_or_says_why_not(self):
+        busy = {"completed": 20, "builder_tokens": 60_000_000, "builder_calls": 100, "turn_limit_calls": 30}
+        self.assertIn("- Builder efficiency: 3.0 million tokens per completed story; turn-limit share: 30 percent of 100 builder calls.",
+                      report_days.day_lines(busy))
+        none = {**busy, "completed": 0, "builder_tokens": 0}
+        self.assertIn("- Builder efficiency: no completed story; turn-limit share: 30 percent of 100 builder calls.",
+                      report_days.day_lines(none))
+        before_counts = {"completed": 20, "builder_tokens": 60_000_000}  # saved before the call counts existed
+        self.assertIn("- Builder efficiency: 3.0 million tokens per completed story; turn-limit share: unknown.",
+                      report_days.day_lines(before_counts))
 
     def test_printed_lines_reuse_the_heads_down_reports_words_and_say_unknown_when_missing(self):
         record = {"completed": 5, "added": 3, "not_planned": None, "builder_tokens": 500_000,
