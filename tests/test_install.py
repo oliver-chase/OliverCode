@@ -582,8 +582,8 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         cmd_install.command_uninstall(self.root)
         self.assertEqual("mine", link.read_text())
 
-    def test_the_role_agents_are_linked_and_list_only_read_grep_glob_tools(self):
-        agents = ["product-owner", "architect", "strategist"]
+    def test_the_role_agent_is_linked_and_lists_only_read_grep_glob_tools(self):
+        agents = ["read-roles"]
         agents_dir = self.root / "core" / "agents"
         agents_dir.mkdir(parents=True, exist_ok=True)
         for agent in agents:

@@ -25,7 +25,7 @@ A drain stops starting work after 100 US dollars of spend at API prices, or the 
 | --- | --- | --- |
 | heads down | Start, stop or give a new cap to a run of queued stories | `olivercode drain`, which a chat runs for you |
 | where are we | What is building, what landed, what is next, what needs you, today's spend and any problem the last check found | `olivercode where` |
-| role read | Before a story is written for an ask that names a goal or spans jobs, three fresh agents (architect, product owner, strategist) read it against the repo's goal and job map, and post one decision brief on the story | The backlog skill's step 3, with `scripts/lib/brief.py` building the facts file |
+| role read | Before a story is written for an ask that names a goal or spans jobs, one fresh agent (`read-roles`) reads it against the repo's goal and job map, and post one decision brief on the story | The backlog skill's step 3, with `scripts/lib/brief.py` building the facts file |
 | do a cut | Reports code, tests and settings the repo no longer needs, with the evidence counted, and files each confirmed cut on its story. It removes nothing unless you say "audit and fix" | The `audit` skill's cut pass |
 
 ## What it guards

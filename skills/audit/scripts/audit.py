@@ -101,7 +101,7 @@ def require(done, before, route="whole"):
     left = [s for s in order[:order.index(before)] if s not in done]
     if left:
         fix = ("run the cut pass (references/cut.md), then" if left[0] == "cut" else
-               "run the plan step (product owner, architect and strategist roles, findings.py LEDGER plan), then"
+               "run the plan step (the read-roles agent, findings.py LEDGER plan), then"
                if left[0] == "plan" else "do it, then")
         raise Refused(f"step {left[0]!r} has not run. Fix: {fix} run findings.py LEDGER step --step {left[0]} --session S")
 

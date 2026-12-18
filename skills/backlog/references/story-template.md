@@ -48,7 +48,7 @@ Epic: #50
 Blocked by: none.
 Priority: P1. Size: S. Work type: Story.
 
-Discovery: the architect, product owner and strategist's read, posted as the decision brief comment on this story.
+Discovery: the role read, posted as the decision brief comment on this story.
 
 Existing candidates: no script in the repo reads a job's exit status or sends an alert, so none fits the job.
 

@@ -26,8 +26,8 @@ point. Filing and the report merge duplicates and rules broken in more than one 
 names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence. The
 whole-target route's outcome step adds `--kind strategic`, a finding that the target misses its own purpose;
 its evidence must cite a figure read from the target, the live result and the gap to docs/PRODUCT.md's goal,
-or `add` refuses it. The whole-target route's plan step, right after the cut pass, runs fresh product owner,
-architect and strategist agents over the confirmed findings and docs/PRODUCT.md, with no chat history; `plan_record`
+or `add` refuses it. The whole-target route's plan step, right after the cut pass, runs one fresh read-roles
+agent over the confirmed findings and docs/PRODUCT.md, with no chat history; `plan_record`
 stores their filing plan, grouping by root cause, which `group` and `stories` file from. A group's open question
 gets its recommended answer applied and named in the story as `Open question:`, with no question put to the owner.
 Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
@@ -205,7 +205,7 @@ PLAN_KEYS = ("ids", "title", "candidates", "options", "recommendation", "priorit
 
 
 def plan_record(led, session, groups):
-    """Stores the product owner, architect and strategist roles' filing plan and records the plan step: each of
+    """Stores the read-roles agent's filing plan and records the plan step: each of
     GROUPS holds one root cause's finding ids and the fields in PLAN_KEYS. `group` files by these groups, falling
     back to one story per job for a finding no group names."""
     _owner(led, session)
@@ -796,7 +796,7 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
     if plan:
         pri = min(f["priority"] for f in fs)
         discovery = (
-            f"Discovery: the plan step's product owner, architect and strategist roles read the ledger's confirmed "
+            f"Discovery: the plan step's read-roles agent read the ledger's confirmed "
             f"findings and the repo's own goal for this root cause: {_clean(plan['title'])}.\n\n"
             f"Options considered: {_clean(plan['options'])} Recommended: {_clean(plan['recommendation'])}, "
             f"priority {pri} because {_clean(plan['priority_reason'])}.\n\n"

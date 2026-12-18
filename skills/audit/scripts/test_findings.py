@@ -437,7 +437,7 @@ class Pipeline(Base):
         plan_text = lambda: findings.body(1, found[1:], ["skills/a.md"], target=str(self.target), plan=grp)
         valid = lambda t: self.assertEqual(
             check_story_format.check_body(t, root=str(self.target), files=True, fit=True, new=True), [])
-        for part in ("Discovery: the plan step's product owner, architect and strategist roles",
+        for part in ("Discovery: the plan step's read-roles agent",
                      "Options considered: leave it, or fix the shared counter",
                      "Existing candidates: skills/a.md, scripts/b.py",
                      "Measure: this finding returning, from the audit's own findings log, over 30 days, target zero"):
