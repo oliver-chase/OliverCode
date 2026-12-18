@@ -42,6 +42,7 @@ Every claim is checked against the code, and the code wins.
 ## 5. Over-engineering and unused parts
 
 - Code, config keys, flags, gates, templates, docs and whole skills that nothing uses. Grep the whole target for each name, including shell calls and same-folder imports. A reference only from its own test does not count
+- **One-caller wrapper.** A function whose body only forwards to one other function, and that has one caller, is a finding: name it, the function it forwards to and its caller. Grep the whole target for its name to count callers, then inline it at the caller
 - A mechanism bigger than its job: a mode no one selects, a baseline that never drops, a gate that cannot name the defect it prevents, a menu no real user takes, a workaround for a problem that no longer exists (rerun the problem to check), or a skill that fires on nothing a person says
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
 - **Broken-up feature.** One feature spread over many files, functions, settings, tests or documents that a reader has to join up. Report it once, naming its files; its parts are never filed one at a time
