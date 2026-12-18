@@ -7,6 +7,8 @@ Usage:
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
     findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
+    findings.py LEDGER plan --session S --from FILE.json   # record the roles' filing plan: a list of groups, each
+        # {ids: [F1, F2], title, candidates, options, recommendation, priority, priority_reason, measure[, question, answer]}
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
@@ -24,9 +26,12 @@ point. Filing and the report merge duplicates and rules broken in more than one 
 names its kept test in `--red`, and its confirming verdict needs that test failing in the evidence. The
 whole-target route's outcome step adds `--kind strategic`, a finding that the target misses its own purpose;
 its evidence must cite a figure read from the target, the live result and the gap to docs/PRODUCT.md's goal,
-or `add` refuses it.
+or `add` refuses it. The whole-target route's plan step, right after the cut pass, runs fresh product owner,
+architect and strategist agents over the confirmed findings and docs/PRODUCT.md, with no chat history; `plan_record`
+stores their filing plan, grouping by root cause, which `group` and `stories` file from. A group's open question
+gets its recommended answer applied and named in the story as `Open question:`, with no question put to the owner.
 Filing (`stories`, `file`) and `report --full` refuse until the ledger's steps hold every step of its route before them, so the
-whole-target route cannot file before its cut pass. `report --full` prints the steps line first and exits 1 while a file is unread.
+whole-target route cannot file before its cut pass, or its plan. `report --full` prints the steps line first and exits 1 while a file is unread.
 
 For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000`, `load_guard.py`
 (its own docstring names the retry), ask owner for AUDIT_READER_LIMIT, then after each reader
@@ -192,6 +197,30 @@ def _judged(led, fix):
     unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
     if unjudged:
         raise Refused(f"findings with no verdict: {', '.join(unjudged)}. Fix: {fix}")
+
+
+# a plan group: the finding ids of one root cause, with its story title, existing candidates, options with a
+# recommendation, a priority with its reason and a measure; question and answer are set only for an open question
+PLAN_KEYS = ("ids", "title", "candidates", "options", "recommendation", "priority", "priority_reason", "measure")
+
+
+def plan_record(led, session, groups):
+    """Stores the product owner, architect and strategist roles' filing plan and records the plan step: each of
+    GROUPS holds one root cause's finding ids and the fields in PLAN_KEYS. `group` files by these groups, falling
+    back to one story per job for a finding no group names."""
+    _owner(led, session)
+    known = {f["id"] for f in led["findings"]}
+    for i, g in enumerate(groups):
+        if lack := [k for k in PLAN_KEYS if not g.get(k)]:
+            raise Refused(f"plan group {i} lacks {', '.join(lack)}. Fix: give each group {', '.join(PLAN_KEYS)}")
+        if g["priority"] not in SCALE:
+            raise Refused(f"plan group {i} priority {g['priority']!r} is off the scale. Fix: use P0, P1 or P2")
+        unknown = [fid for fid in g["ids"] if fid not in known]
+        if unknown:
+            raise Refused(f"plan group {i} names {', '.join(unknown)}, no finding by that id. Fix: use ids from the ledger")
+    led["plan"] = {"groups": groups}
+    _record_step(led, session, "plan")
+    return len(groups)
 
 
 def add(led, chunk, item):
@@ -450,12 +479,18 @@ def _finding_row(f):
 
 def _ready(led, session):
     """The checks report and report --full share: the coordinator, the merge, a verdict on each finding, an issue on
-    each confirmed finding, or the reason it is dropped."""
+    each confirmed finding, or the reason it is dropped, and, once a plan is recorded, a plan group on each."""
     _merge(led, session)
     _judged(led, "a fresh reader confirms, rejects or marks each one unproven")
     unfiled = [f["id"] for f in led["findings"] if _confirmed(f) and not f["issue"] and not f.get("reason")]
     if unfiled:
         raise Refused(f"findings with no issue or reason: {', '.join(unfiled)}. Fix: file each one, or run file --reason TEXT")
+    if led.get("plan"):
+        grouped = {fid for g in led["plan"]["groups"] for fid in g["ids"]}
+        ungrouped = [f["id"] for f in led["findings"] if _confirmed(f) and not f.get("reason") and f["id"] not in grouped]
+        if ungrouped:
+            raise Refused(f"findings with no plan group: {', '.join(ungrouped)}. "
+                          f"Fix: run file --reason TEXT to drop each one, or add it to a plan group")
 
 
 def brief(led, session, epic):
@@ -625,14 +660,30 @@ def _clean(text):
     return re.sub(r"\blines? \d+\b", "line", text, flags=re.I)
 
 
-def group(found):
-    """The stories to file: the confirmed findings with no issue and no drop reason, one list for each job. A finding
-    that names no job is its own."""
+def group(found, plan=None):
+    """The stories to file: the confirmed findings with no issue and no drop reason, grouped by PLAN's root-cause
+    groups (see `plan_record`) when it is given, falling back to one list per job, as before, for a finding no
+    group names and for every finding when PLAN is None. A finding that names no job is its own."""
+    eligible = {f["id"]: f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")}
+    grouped_ids = set()
+    groups = []
+    for g in (plan or {}).get("groups", []):
+        fs = [eligible[fid] for fid in g["ids"] if fid in eligible]
+        grouped_ids.update(g["ids"])
+        if fs:
+            groups.append(fs)
     jobs = {}
-    for f in sorted((f for f in found if _confirmed(f) and not f["issue"] and not f.get("reason")),
+    for f in sorted((f for fid, f in eligible.items() if fid not in grouped_ids),
                     key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
         jobs.setdefault(f.get("job") or f["id"], []).append(f)
-    return list(jobs.values())
+    return groups + list(jobs.values())
+
+
+def _plan_for(plan, fs):
+    """The recorded PLAN group holding any of FS's ids, else None, so `body` can write its options, candidates and
+    measure into the story."""
+    ids = {f["id"] for f in fs}
+    return next((g for g in (plan or {}).get("groups", []) if ids & set(g["ids"])), None)
 
 
 def _folder(f):
@@ -703,13 +754,15 @@ def _tests(fs, files):
     return ", ".join(named) or "the tests that cover these files"
 
 
-def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None):
+def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, target=None, plan=None):
     """The one story template, for the findings `fs` of one job, each with its id, evidence and test. `near` names the open
     stories sharing a file, as Related, not blockers. `new` names the files it creates. `rewrite` is the issue number of
     the rewrite story that will remove this code, for a P0 patch the target design otherwise holds: the story says the
     patch is temporary. A target design `row` makes the story its removal or merge, opening with a Removed section.
     `stage` is "zero" for the stage 0 of a rewrite over size M, or that rewrite's size for the epic of its stages.
-    `target` is the audited checkout, whose system map names the story's Home line."""
+    `target` is the audited checkout, whose system map names the story's Home line. `plan` is the recorded plan
+    group (`plan_record`) holding `fs`, else None: its options, candidates and measure write the Discovery brief,
+    and its open question, when it has one, writes an `Open question:` line with the roles' recommended answer."""
     sys.path.insert(0, str(BACKLOG_SKILL / "scripts"))
     from check_story_format import home_for  # noqa: PLC0415
     home = home_for((row["files"] if row else files)[0], target) if target else ""
@@ -740,13 +793,29 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
         f"the audit verified each defect by running it or reading the code (findings {", ".join(f["id"] for f in fs)}); "
         f"{checked}. second opinion skipped: the verifier's run is the second reading")
     old_files = [f for f in files if f not in new]
-    discovery = (
-        f"Discovery: the audit's own run already searched the code for this defect, named in Existing coverage checked above.\n\n"
-        f"Options considered: leaving the defect as found, versus fixing it now with {', '.join(new)}; fixing it now was "
-        f"picked because the defect returns otherwise.\n\n"
-        f"Existing candidates: {', '.join(old_files) or 'none found nearby'}.\n\n"
-        f"Measure: this finding returning in a later audit, from the audit's own findings log, over 30 days, target zero.\n\n"
-    ) if new else ""
+    if plan:
+        pri = min(f["priority"] for f in fs)
+        discovery = (
+            f"Discovery: the plan step's product owner, architect and strategist roles read the ledger's confirmed "
+            f"findings and the repo's own goal for this root cause: {_clean(plan['title'])}.\n\n"
+            f"Options considered: {_clean(plan['options'])} Recommended: {_clean(plan['recommendation'])}, "
+            f"priority {pri} because {_clean(plan['priority_reason'])}.\n\n"
+            f"Existing candidates: {_clean(plan['candidates'])}.\n\n"
+            f"Measure: {_clean(plan['measure'])}.\n\n"
+        )
+        if plan.get("question"):
+            discovery += (f"Open question: {_clean(plan['question'])} Searched the ledger and docs/PRODUCT.md; "
+                          f"recommend {_clean(plan['answer'])}.\n\n")
+    elif new:
+        discovery = (
+            f"Discovery: the audit's own run already searched the code for this defect, named in Existing coverage checked above.\n\n"
+            f"Options considered: leaving the defect as found, versus fixing it now with {', '.join(new)}; fixing it now was "
+            f"picked because the defect returns otherwise.\n\n"
+            f"Existing candidates: {', '.join(old_files) or 'none found nearby'}.\n\n"
+            f"Measure: this finding returning in a later audit, from the audit's own findings log, over 30 days, target zero.\n\n"
+        )
+    else:
+        discovery = ""
     temporary = (f"Temporary: #{rewrite} removes this code; this patch holds only until it lands.\n\n"
                  if rewrite else "")
     removed = (f"**Removed**\n- {row['what']} {row['evidence']} It is {row['label']}d by this story; "
@@ -811,15 +880,15 @@ def _file_design_story(text, title, body_text, target, repo, parent):
     return _file(repo, parent, title, text)
 
 
-def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
+def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=None):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises. The open stories that
     share a file are read from the format check's `MISSING Open story #N` lines, so the body can name them as related. A
     check that cannot run gives none; the gate after it says why. `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's
-    number, for a P0 patch the target design otherwise holds."""
+    number, for a P0 patch the target design otherwise holds; `plan` is the recorded plan group holding `fs`, else None."""
     target = led["target"]
     files = list(dict.fromkeys(files + sorted({n for f in fs for n in FILE_NAME.findall(f["fix"])})))
     new = [p for p in files if not (Path(target) / p).exists()]
-    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target), encoding="utf-8")
+    text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
     if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:
         raise Refused(f"{', '.join(unheld)} is held by no story. Fix: the story for its job must carry the finding")
     fmt = [sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"]
@@ -829,7 +898,7 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None):
         out = ""
     near = sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
     if near:
-        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target), encoding="utf-8")
+        text.write_text(body(epic, fs, files, near, new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
     _gate(fmt, f"{title}: story format", target)
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text), "--repo", repo],
           f"{title}: repo name check", target)
@@ -921,7 +990,8 @@ def stories(path, led, session, epic, design=None, dry_run=False):
             raise Refused(f"design row {i} lacks {', '.join(lack)}. Fix: give each row {', '.join(DESIGN_KEYS)}")
     rewrites = led.setdefault("rewrites", {})
     stage_epics = led.setdefault("stage_epics", {})
-    plan, filed, opened, deletions, failed = group(led["findings"]), [], [], [], False
+    recorded_plan = led.get("plan")
+    groups, filed, opened, deletions, failed = group(led["findings"], recorded_plan), [], [], [], False
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         text = Path(tmp) / "story.md"
@@ -954,10 +1024,11 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                 save(path, led)
                 deletions.append((number, "P1", "M"))
                 print(f"filed #{number} {title} (design row {i}, Backlog)")
-            for fs in plan:
+            for fs in groups:
                 f = fs[0]
                 pri = min(x["priority"] for x in fs)
-                title = _clean(f["defect"]).rstrip(".")  # cut at a word to 80 characters
+                plan_group = _plan_for(recorded_plan, fs)
+                title = (_clean(plan_group["title"]) if plan_group else _clean(f["defect"])).rstrip(".")  # cut at a word to 80 characters
                 title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
                 files = list(dict.fromkeys(_path(w) for x in fs for w in x["where"]))
                 row_i = _design_match(design, files) if design and not dry_run else None
@@ -970,7 +1041,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     print(f"{ids} held by rewrite #{rewrite}, no patch story filed")
                     continue
                 target = epic if dry_run else _epic_for(led, path, repo, epic, pri, opened)
-                _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite)
+                _check(led, config, repo, text, fs, files, title, target, rewrite=rewrite, plan=plan_group)
                 if dry_run:
                     print(f"{ids} | {_folder(f)} | {title} | {pri} | {_size(fs)} | {', '.join(files)}")
                     continue
@@ -986,7 +1057,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
         finally:
             _batch(config, led["target"], filed, opened, deletions, failed)
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed) + len(deletions)} issues"
-    print(f"stories: {len(plan)} {verb}, {sum(map(len, plan))} findings, {time.perf_counter() - t0:.2f}s")
+    print(f"stories: {len(groups)} {verb}, {sum(map(len, groups))} findings, {time.perf_counter() - t0:.2f}s")
 
 
 def _report_cli(path, led, opts, flags):
@@ -1030,8 +1101,14 @@ def _ledger_cmd(path, led, cmd, opts, flags):
         done(led, opts.get("chunk", ""))
         print(f"chunk {opts.get('chunk')} done")
     elif cmd == "step":
+        if opts.get("step") == "plan":
+            raise Refused("the plan step records itself with its data. Fix: run findings.py LEDGER plan --session S --from FILE.json")
         _record_step(led, opts.get("session", ""), opts.get("step", ""))
         print(f"{opts['step']} done")
+    elif cmd == "plan":
+        groups = json.loads(Path(opts["from"]).read_text(encoding="utf-8"))
+        n = plan_record(led, opts.get("session", ""), groups)
+        print(f"plan recorded: {n} groups")
     elif cmd == "verdict":
         fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
                                                        "priority", "blocker", "evidence")))
@@ -1071,7 +1148,7 @@ def main(argv):
         led = load(path)
         if cmd == "report":
             return _report_cli(path, led, opts, flags)
-        if cmd not in ("add", "done", "step", "verdict", "file", "verdicts", "stories"):
+        if cmd not in ("add", "done", "step", "plan", "verdict", "file", "verdicts", "stories"):
             print(__doc__.strip())
             return 2
         _ledger_cmd(path, led, cmd, opts, flags)

@@ -5,7 +5,9 @@ No command line. `findings.py LEDGER step NAME --session S` records a step, and 
 `close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the session driver's
 order, which the hooks nag from: map, read, file, report. `map` is the purpose, journeys, history and measures
 `references/system.md` describes, and `read` includes verification. LEDGER_STEPS adds the outcome step, right
-after `map`, and the cut pass, which only the whole-target route runs (`route_steps`). The ledger holds the
+after `map`, the cut pass, and the plan step, right after the cut pass: the whole-target route alone runs all
+three (`route_steps`). The plan step records itself only through `findings.py`'s `plan_record`, never the bare
+`step` command, so it is never marked done with no plan behind it. The ledger holds the
 steps that were recorded, and `require` checks them
 before any filing or report, so a resumed chat with no open audit is gated too. `steps_line` is the line the full
 report prints first.
@@ -20,9 +22,9 @@ import failure_log  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
-LEDGER_STEPS = ("map", "outcome", "read", "cut", "file", "report")
+LEDGER_STEPS = ("map", "outcome", "read", "cut", "plan", "file", "report")
 ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers")
-WHOLE_ONLY = ("outcome", "cut")  # ledger-only steps the whole-target route alone runs
+WHOLE_ONLY = ("outcome", "cut", "plan")  # ledger-only steps the whole-target route alone runs
 
 
 def route_steps(route):
@@ -98,7 +100,9 @@ def require(done, before, route="whole"):
     order = route_steps(route)
     left = [s for s in order[:order.index(before)] if s not in done]
     if left:
-        fix = "run the cut pass (references/cut.md), then" if left[0] == "cut" else "do it, then"
+        fix = ("run the cut pass (references/cut.md), then" if left[0] == "cut" else
+               "run the plan step (product owner, architect and strategist roles, findings.py LEDGER plan), then"
+               if left[0] == "plan" else "do it, then")
         raise Refused(f"step {left[0]!r} has not run. Fix: {fix} run findings.py LEDGER step --step {left[0]} --session S")
 
 
