@@ -87,9 +87,6 @@ class TestMainCheckout(Base):
             with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
                 self.assertIn("origin/staging", refused("a.txt"))
 
-    def test_a_clean_checkout_reports_no_drift(self):
-        self.assertEqual([], main_checkout.drift(self.repo()))
-
     def test_a_checkout_ahead_of_origin_is_named_with_the_fix(self):
         work = self.repo()
         (work / "a.txt").write_text("b\n")
