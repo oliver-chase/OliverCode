@@ -245,10 +245,13 @@ class TestBugIntake(unittest.TestCase):
         return gh
 
     def run_bugs(self, answer, opened=None, cfg=None, say=lambda *_: None, gh=None, root=Path(".")):
+        """One intake run whose reader answers ANSWER, or each of ANSWER's replies in turn when it is a list."""
+        replies = iter(answer) if isinstance(answer, list) else None
         def read(task, *a, **k):
             self.prompts.append((task, k))
-            parsed, _ = bug_intake.parse(answer)
-            return {"verdict": "none" if parsed is None else bug_intake.verdict_word(parsed), "text": answer}
+            text = next(replies) if replies else answer
+            parsed, _ = bug_intake.parse(text)
+            return {"verdict": "none" if parsed is None else bug_intake.verdict_word(parsed), "text": text}
         _intake_patches(self, opened or [], cfg)
         with mock.patch.object(bug_intake, "file_story", side_effect=lambda slug, root, t, b, gh, **_: self.bodies.append(b) or 77):
             return bug_intake.bugs(root, gh=gh or self.gh, read=read, say=say)
@@ -453,6 +456,25 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("Close refused: no commit", line)
         self.assertIn('the story fails the format check (Scenario "y" lacks Then)', line)
         self.assertIn("Root cause: scripts/lib/a.py:1", line)
+
+    def test_a_whole_suite_step_is_asked_for_the_covering_tests_once_and_refused_when_it_stays(self):
+        self.prime()
+        flagged = "BUG\n" + BODY.replace("Then c", "Then the full test suite passes")
+        fixed = "BUG\n" + BODY.replace("Then c", "Then `python3 scripts/lib/smoke_runner.py . test_intake.py` passes")
+        for replies, filed in (([flagged, fixed], 1), ([flagged, flagged], 0)):
+            with self.subTest(filed=filed):
+                bug_intake.seen_path().unlink(missing_ok=True)
+                owner_queue.path().unlink(missing_ok=True)
+                self.prompts.clear(), self.bodies.clear()
+                self.run_bugs(replies)
+                self.assertEqual(2, len(self.prompts))  # the reader is asked once, and only once
+                self.assertIn("smoke_runner.py . FILE", self.prompts[1][0])
+                if filed:
+                    self.assertIn("Then `python3 scripts/lib/smoke_runner.py . test_intake.py` passes", self.bodies[0])
+                else:
+                    self.assertEqual([], self.bodies)
+                    line, = [i["step"] for i in owner_queue.open_items()]
+                    self.assertIn('Whole-suite run in "Then the full test suite passes"', line)
 
     def test_a_red_ci_run_carries_the_end_of_the_failing_job_log(self):  # #1483
         log = "\n".join([*(f"line {i}" for i in range(1, 100)), f"line 100 {Path.home()}/work/a.py mail builder@example.com"]) + "\n"

@@ -188,7 +188,8 @@ class TestRewrite(SettleStoppedCase):
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
-                 (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line")]
+                 (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line"),
+                 (put("Then it prints its file name", "Then the full test suite passes"), 'Whole-suite run in "Then the full test suite passes"')]
         for body, why in cases:
             with self.subTest(why):
                 io = RewriteIo()
@@ -275,6 +276,16 @@ class TestSplit(SettleStoppedCase):
                 filed.assert_not_called()
                 self.assertEqual([], [c for c in io.comments if c[1].startswith(settle_stopped.SPLIT)])
                 self.assertNotIn("hunter2", repr(self.queued()))  # the owner line names the refusal, never the report (#3186)
+
+    def test_a_part_that_asks_for_the_whole_suite_files_nothing_and_names_the_step_and_the_runner(self):
+        io = SettleIo([_drain_case.issue(1, BIG.replace("Then it prints 6\n", "Then the full test suite passes\n"), status="Backlog")])
+        self.stop(1, reason=HALF_DONE.format(", then it ran out of turns."))
+        with mock.patch.object(settle_stopped.board_api, "file_story", return_value=101) as filed:
+            self.settle(io)
+        filed.assert_not_called()
+        line = {i["key"]: i["step"] for i in self.queued()}["settle-split:o/r#1"]
+        self.assertIn('Whole-suite run in "Then the full test suite passes"', line)
+        self.assertIn("smoke_runner.py", line)
 
     def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
         io = SettleIo([_drain_case.issue(1, BIG, status="Backlog")])

@@ -33,6 +33,8 @@ BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it ag
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
              "already covers it), or NOT A BUG. A feature, cleanup, refactor or new gate is NOT A BUG. For BUG or REGRESSION write the story after the first line: " + STORY_ASK
              + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
+SUITE_ASK = ("\n\nYour story has a step or Change line that asks for the whole test suite to run or pass, which the builder cannot run. Write the story again, "
+             "with a step that runs the tests that cover the change, as `python3 scripts/lib/smoke_runner.py . FILE...`, and not the whole suite.")
 
 
 def seen_path() -> Path:
@@ -175,7 +177,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
     places in OliverCode's code is filed nowhere.
     bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice."""
-    from check_story_format import check_body, home_for  # noqa: PLC0415
+    from check_story_format import check_body, home_for, suite_problems  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     maintainer = is_maintainer()
     if not maintainer and engine_checkout(root):
@@ -238,7 +240,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         return {"repo": str(where), "title": title, "body": body}
 
     def format_problems(entry: dict) -> list:
-        return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True, home=True)
+        return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True, home=True) + suite_problems(entry["body"])
 
     if opened is None:  # GitHub is held or unreadable, so the next run reads again
         return 0
@@ -276,8 +278,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             answer, rest = parse(reply["text"])
             if answer is None:
                 continue  # the reader gave no verdict, so nothing is recorded and the next run reads it again
-            if answer in ("bug", "regression") and (ask := rewrite_ask(root, rest)):
-                again = read(prompt + ask, root, "bug-intake", "", brief=BUG_BRIEF, say=say)
+            if answer in ("bug", "regression") and (asks := rewrite_ask(root, rest) + (SUITE_ASK if suite_problems(rest) else "")):
+                again = read(prompt + asks, root, "bug-intake", "", brief=BUG_BRIEF, say=say)
                 if again["verdict"] != "none" and parse(again["text"])[0] in ("bug", "regression"):
                     answer, rest = parse(again["text"])  # a reader that gives no rewrite story leaves the first one
             entry = seen[c["sig"]] = {"verdict": verdict_word(answer), "at": c["at"]}

@@ -39,7 +39,7 @@ from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_lo
 from lib.open_issues import owner_gated, priority
 from lib.story_state import Story, close_lines, move
 
-from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
+from check_story_format import check_body, suite_problems  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
 
@@ -221,6 +221,10 @@ def frozen(body: str) -> dict[str, list[str]]:
                                                  for section in claims.CHECK_SECTION.findall(body)]
     return parts
 
+def problem_reason(problems: list) -> str:
+    """Each failed part with its fix, as a refusal reason gives them to the owner."""
+    return "; ".join(f"{part} ({fix})" for part, fix in problems)
+
 def loosened(issue: dict, new: str, root) -> str:
     """Why the new body may not replace the story's, judged by code against the old one, or ''."""
     old = (issue.get("body") or "").replace("\r\n", "\n")
@@ -231,8 +235,8 @@ def loosened(issue: dict, new: str, root) -> str:
         return f"the rewrite drops the scenario {', '.join(gone)}"
     if gone := set(intake.files_area(old)) - set(intake.files_area(new)):
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
-    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True)
-    return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
+    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True) + suite_problems(new)
+    return f"the rewrite fails the format check: {problem_reason(problems)}" if problems else ""
 
 def record_change(repo: dict, story: int, field: str, old, new) -> None:
     """Keep one write to a story for the run report."""
@@ -404,8 +408,10 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     if why := unsafe(report, repo):
         return refused_split(io, n, why), False
     parts = [(f"{title} (part {k} of {len(bodies)})"[:120], body) for k, body in enumerate(bodies, 1)]
-    if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) for _, body in parts):
-        return refused_split(io, n, "a part fails the format check"), False
+    flagged = [f"{part}: {problem_reason(problems)}" for part, body in parts
+               if (problems := check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) + suite_problems(body))]
+    if flagged:
+        return refused_split(io, n, "a part fails the format check, " + "; ".join(flagged)), False
     filed = []
     for part, body in parts:
         if (number := board_api.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
