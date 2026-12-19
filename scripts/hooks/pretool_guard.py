@@ -62,15 +62,21 @@ def suite_reason(command: str) -> str:
     """Why a headless builder may not run the full suite, which the landing runs once."""
     if not failure_log.headless():
         return ""
+    if not any(suite_run(command)):
+        return ""
+    return f"A build runs only the tests that cover its change. {brief.test_advice(Path.cwd())}"
+
+
+def suite_run(command: str) -> tuple[bool, bool]:
+    """(whether a command line runs the whole suite, whether it runs more test files than a build may): the whole suite is the
+    repo's validate.sh, a unittest discover, or a test tool with nothing to narrow it. Read by suite_reason and the story filing check."""
     suite = many = False
     for _, _, name, args in policy.commands_with_env(command):
         base = [os.path.basename(w) for w in args]
-        suite |= (name == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
+        suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
                   or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
         many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
-    if not (suite or many):
-        return ""
-    return f"A build runs only the tests that cover its change. {brief.test_advice(Path.cwd())}"
+    return suite, many
 
 
 def _safely(check, *args):

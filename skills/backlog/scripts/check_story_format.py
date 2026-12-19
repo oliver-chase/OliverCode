@@ -25,6 +25,8 @@ cli.use_newer_python(sys.argv, required=True)  # before the imports below, which
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
 from lib import agent_loop, gitfiles, repo_name_guard  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "hooks"))
+from pretool_guard import suite_run  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -248,6 +250,26 @@ def analysis_problems(body):
              "the session runs overlap.py or cut_measure.py --map before filing: name its result in the story, not the command")]
 
 
+SUITE_LINE = re.compile(r"^[ \t*-]*(?:(?:Given|When|Then|And|But)\b|Change:).*$", re.I | re.M)  # a step or Change line
+RUN_ASK = re.compile(r"\b(?:run|runs|running|pass|passes|passing)\b", re.I)
+WHOLE_SUITE_WORDS = re.compile(r"\b(?:full|whole|entire)\s+(?:test\s+)?suite\b", re.I)
+BACKTICKED = re.compile(r"`([^`\n]+)`")
+
+
+def suite_problems(body):
+    """(part, fix) for each step or Change line that asks for the whole suite to run or pass: a backticked command runs_suite
+    reads as one, or the words full or whole test suite. A Change line's edited file is no run, so `validate.sh` edited passes."""
+    problems = []
+    for line in SUITE_LINE.findall(CHANGE_FILE.sub(r"\1", body)):
+        if not RUN_ASK.search(line):
+            continue
+        if WHOLE_SUITE_WORDS.search(line) or any(suite_run(command)[0] for command in BACKTICKED.findall(line)):
+            problems.append((f"Whole-suite run in \"{line.strip()[:120]}\"",
+                             "run the tests that cover the change with `python3 scripts/lib/smoke_runner.py . FILE...`, because the landing "
+                             "runs the full suite once; as in " + TEMPLATE))
+    return problems
+
+
 DISCOVERY_LINE = re.compile(r"^[ \t*-]*Discovery:[ \t*]*\S", re.I | re.M)
 DISCOVERY_TEXT = re.compile(r"^[ \t*-]*Discovery:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)
 MEASURE_LINE = re.compile(r"^[ \t*-]*Measure:[ \t*]*\S[^\n]*?\bfrom\b[^\n]*?\b\d+\s*days?\b[^\n]*?\btarget\b", re.I | re.M)
@@ -328,7 +350,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
     `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; with `root`, each
-    named check must run there, a count check must state its value, and no Change, When or Then line may ask for a long analysis. It also
+    named check must run there, a count check must state its value, no Change, When or Then line may ask for a long analysis, and no
+    step or Change line may ask for the whole suite to run or pass. It also
     requires a `Discovery:` brief, with a Measure and the rest `discovery_problems` names, on any body `discovery_required` marks, story
     or epic alike. Only the command's `--new` and the settle path set it, so a filed story is not judged.
     """
@@ -379,7 +402,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems.append(("Named check for a document change", "add a Then or And line naming a backticked `grep`, `git grep`, `wc -l` or `test` command "
                                                                "that proves the change, such as `grep -c phrase FILE` with \"finds no match\" for removed text"))
     if new and kind == "Story":
-        problems += count_value_problems(body) + analysis_problems(body)
+        problems += count_value_problems(body) + analysis_problems(body) + suite_problems(body)
         if root is not None:
             problems += check_run_problems(body, root)
     if new:
