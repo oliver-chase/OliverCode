@@ -887,7 +887,9 @@ def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=N
     check that cannot run gives none; the gate after it says why. `fs` are one job's findings; `rewrite` is passed to `body`: the rewrite story's
     number, for a P0 patch the target design otherwise holds; `plan` is the recorded plan group holding `fs`, else None."""
     target = led["target"]
-    files = list(dict.fromkeys(files + sorted({n for f in fs for n in FILE_NAME.findall(f["fix"])})))
+    # A bare name the target root lacks is no file to edit or create: a fix may mean a same-named file deeper in the repo.
+    named = {n for f in fs for n in FILE_NAME.findall(f["fix"]) if "/" in n or (Path(target) / n).exists()}
+    files = list(dict.fromkeys(files + sorted(named)))
     new = [p for p in files if not (Path(target) / p).exists()]
     text.write_text(body(epic, fs, files, new=new, rewrite=rewrite, target=target, plan=plan), encoding="utf-8")
     if unheld := [f["id"] for f in fs if f["id"] not in text.read_text(encoding="utf-8")]:

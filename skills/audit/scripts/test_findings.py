@@ -461,6 +461,16 @@ class Pipeline(Base):
                 findings._check(self.led, "cfg", "acme/widgets", Path(self.tmp.name) / "s.md", [f],
                                 ["skills/a.md"], "title", 1)
 
+    def test_a_bare_file_name_the_root_lacks_is_left_out_and_a_folder_path_is_created(self):
+        f = dict(fnd("F8", "skills/a.md:1"), fix="add the rule to SKILL.md; add skills/new/rule.md")
+        self.led["target"] = self.tmp.name
+        with mock.patch.object(findings, "body", return_value="F8 is in this story") as body, \
+                mock.patch.object(findings, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            findings._check(self.led, "cfg", "acme/widgets", Path(self.tmp.name) / "s.md", [f], [], "title", 1)
+        args, kwargs = body.call_args
+        self.assertEqual(args[2], ["skills/new/rule.md"])
+        self.assertEqual(kwargs["new"], ["skills/new/rule.md"])
+
     def test_the_change_line_names_the_findings_function_and_the_do_list_holds_its_steps(self):
         f = dict(fnd("F9", "skills/audit/scripts/audit.py:60::due", "P1"),
                  fix="split due into two helpers; keep require unchanged")
