@@ -114,7 +114,7 @@ def command_owner(argv: list[str]) -> int:
             print(f"Refused: owner step #{target} is about no story. Nothing was written.")
             return 1
         for item in found:
-            close(item["id"], answer=answer, allow_skip={"story": item["story"], "allow_skip": skip} if skip else None)
+            close(item["id"], answer=answer, allow_skip={"story": item["story"], "repo": item.get("repo"), "allow_skip": skip} if skip else None)
             print(f"Closed owner step #{item['id']}")
             if item.get("tab"):  # what the agent does once the owner says a prepared step is done: check the result, then carry on
                 check = item.get("check") or "the page in the tab or the service's API"

@@ -156,6 +156,12 @@ class TestOwnerLines(Base):
         self.assertEqual(2, len(queued))
         self.assertEqual(queued, self.lines())
         self.assertEqual(3, len(owner_queue.items()))
+        def loose(size):
+            found = [placement.Finding("loose", self.root / "c", f"{size}. Recommended: move it")]
+            with mock.patch.object(placement, "findings", return_value=found):
+                return maintain._same(maintain.check_placement(self.cfg)[0].text)
+        self.assertEqual(loose("3 MB"), loose("under 1 MB"))
+        self.assertEqual(maintain._same("oldest 5 hours old"), maintain._same("oldest 9 hours old"))
 
     def test_several_repos_failing_hooks_hold_one_question_that_names_the_rest_once_one_is_fixed(self):  # #1841
         def health(lines):

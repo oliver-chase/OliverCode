@@ -48,7 +48,8 @@ MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull 
                  "temp sweep", "backups", "update")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
-                     r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more")
+                     r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more"
+                     r"|(?<=oldest )\d+(?= hours old)|(?<=\. )(?:\d+|under 1) MB(?=\. Recommended)")
 GONE_REASON = "the daily job no longer reports it"
 
 
