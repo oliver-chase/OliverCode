@@ -21,7 +21,7 @@ git log --follow -- <file>            # a function patched three or more times, 
 
    Record what each area is now, the areas that grew fastest, each function patched three or more
    times, and each path a later feature took over and left in place
-3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --step outcome` right after
+3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --session S --step outcome` right after
    `map`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
    exist, record the step with a note that the target names no goal and skip the rest of this step. Run
    what the metric names against the target (a command, a count, a report already in the target) for the
@@ -84,6 +84,8 @@ loses it, and what replaces it; `stories` refuses a row without them, and the re
 section lists each one with its story. State the order to migrate in, so a keep never waits on a delete.
 
 Judge how the modules connect from the sweep's `import-loop`, `upward-import`, `tool-spread` and `long-function` rows. Write a verdict (sound, weak or tangled), the rows that are the evidence, and the order to untangle: break each loop first, then each upward import, then one home for a tool run from many files, then split a long function. Put it in `docs/SYSTEM-MAP.md` under `## Architecture`, in three short parts the owner reads: what is sound, what is wrong, and what it costs the owner. Each structural finding gets one story like any finding. A target with no code skips the section, and the report says so.
+
+The audit session writes that section at the report step, when it rewrites `docs/SYSTEM-MAP.md`, before `report --full`. For a target with code the section also holds the architect role's five parts, each labelled with its name: **Today**, **Existing candidates**, **Options**, **Recommendation** and **Measure**. `report --full` refuses the section when any one is missing.
 
 Redesign the repo, not only its modules. Three more parts go in the same `## Architecture` section:
 
