@@ -61,7 +61,7 @@ class TestReadbacks(Base):
         self.assertEqual([], maintain.check_readbacks(self.cfg, False))
         due.assert_not_called()
         self.assertEqual([], self.readbacks(due, back, measure))
-        due.assert_called_once_with("o/r", maintain.board_api.gh_api)
+        due.assert_called_once_with("o/r", maintain.board_api.gh_api, ())
         back.assert_called_once_with({"repoOwner": "o", "repoName": "r"}, 5, "body-5", maintain.OC_ROOT, maintain.board_api.gh_api)
         lines = self.lines()
         self.assertEqual(1, len(lines))

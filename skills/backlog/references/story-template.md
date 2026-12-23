@@ -19,6 +19,8 @@ A story body has these parts, in this order:
 
 A `Discovery:` line is an inline brief: what was searched, the options considered and the recommendation. A `Creates:` line, a size of M or more, an epic work type, or a repair of a function repaired in the last 30 days needs one, with its `Measure:`, `Options considered:` and, for a new file, `Existing candidates:` lines. An ask that earns the role read (`SKILL.md`, "File a story or epic", step 2 and step 3) also names on that line the decision brief comment the role read posted, once the story is filed; a story with no role read names no comment.
 
+A `Measure:` line takes one of two forms. `Measure: command `CMD` >= N by YYYY-MM-DD` or `Measure: file PATH >= N by YYYY-MM-DD` is read back by the daily maintain run once the date passes: it posts the value and `Measure readback: met.` or `missed.`, and a miss reaches the owner queue. The run executes the command unattended with `shell=True` in the checkout, and only when the issue's author is the owner or a collaborator and the command text is listed in the repo's `docs/backlog-config.json` under `measureCommands`; an unlisted command is reported and never run. The prose form `Measure: <metric>, from <source>, over <N> days, target <value>` passes the filing check and is read by a person.
+
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 
 A story that fixes a security fault carries the `security` label, so it builds on at least Sonnet.

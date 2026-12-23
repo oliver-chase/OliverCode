@@ -745,7 +745,7 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
             print(f"maintain: the measure readback for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
             continue
         try:
-            due = complete_story.readback_due(slug, board_api.gh_api)
+            due = complete_story.readback_due(slug, board_api.gh_api, board.get("measureCommands", ()))
         except Exception as exc:  # noqa: BLE001 -- one repo's readback never stops the daily repair
             print(f"maintain: the measure readback for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue

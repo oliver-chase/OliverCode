@@ -601,16 +601,17 @@ class MeasureReadback(unittest.TestCase):
     def test_readback_due_skips_a_window_not_yet_passed_and_one_already_marked(self):
         due = [{"number": 5, "body": "Measure: command `echo 12` >= 10 by 2026-01-01", "author_association": "OWNER"},
                {"number": 6, "body": "Measure: command `echo 12` >= 10 by 2026-01-01", "author_association": "OWNER"},
-               {"number": 7, "body": "Measure: command `echo 12` >= 10 by 2099-01-01", "author_association": "OWNER"}]
+               {"number": 7, "body": "Measure: command `echo 12` >= 10 by 2099-01-01", "author_association": "OWNER"},
+               {"number": 9, "body": "Measure: command `echo 1` >= 10 by 2026-01-01", "author_association": "OWNER"}]
         comments = {6: ["Measure readback: met."]}
-        found = cs.readback_due("o/r", self.search_runner(due, comments), today="2026-06-01")
+        found = cs.readback_due("o/r", self.search_runner(due, comments), ["echo 12"], today="2026-06-01")
         self.assertEqual([5], [n for n, _ in found])
 
     def test_readback_due_skips_an_issue_an_outsider_closed(self):
         """#3369: a self-closed issue with a crafted Measure line never reaches `readback`'s shell command, matching
         close_epics's own own_people gate (log_action.own_people, OWN_PEOPLE)."""
         due = [{"number": 8, "body": "Measure: command `touch /tmp/pwned` >= 0 by 2026-01-01", "author_association": "NONE"}]
-        found = cs.readback_due("o/r", self.search_runner(due, {}), today="2026-06-01")
+        found = cs.readback_due("o/r", self.search_runner(due, {}), ["touch /tmp/pwned"], today="2026-06-01")
         self.assertEqual([], found)
 
     def post(self, args):

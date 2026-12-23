@@ -272,6 +272,8 @@ def suite_problems(body):
 
 DISCOVERY_LINE = re.compile(r"^[ \t*-]*Discovery:[ \t*]*\S", re.I | re.M)
 DISCOVERY_TEXT = re.compile(r"^[ \t*-]*Discovery:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)
+READBACK_MEASURE = re.compile(r"^[ \t*-]*Measure:\s*(command|file)\s+`?(.*?)`?\s*>=\s*(-?\d+(?:\.\d+)?)\s+by\s+(\d{4}-\d{2}-\d{2})\s*$",
+                              re.I | re.M)  # "Measure: command `CMD`|file PATH >= N by DATE", the form the daily readback reads (complete_story.measure_line)
 MEASURE_LINE = re.compile(r"^[ \t*-]*Measure:[ \t*]*\S[^\n]*?\bfrom\b[^\n]*?\b\d+\s*days?\b[^\n]*?\btarget\b", re.I | re.M)
 OPTIONS_LINE = re.compile(r"^[ \t*-]*Options considered:[ \t*]*\S", re.I | re.M)
 CANDIDATES_LINE = re.compile(r"^[ \t*-]*Existing candidates:(.*)$", re.I | re.M)
@@ -317,9 +319,9 @@ def discovery_problems(body, root):
     if not trigger:
         return []
     problems = []
-    if not MEASURE_LINE.search(body):
-        problems.append(("Measure line", "add `Measure: <metric>, from <source>, over <N> days, target <value>`, naming a metric, "
-                                         "its source, a window in days and a target"))
+    if not (READBACK_MEASURE.search(body) or MEASURE_LINE.search(body)):
+        problems.append(("Measure line", "add `Measure: command `CMD` >= N by YYYY-MM-DD` (read back daily) or `Measure: <metric>, from <source>, "
+                                         "over <N> days, target <value>` (read by a person), as in " + TEMPLATE))
     if not OPTIONS_LINE.search(body):
         problems.append(("Options considered line", "add `Options considered: <the options weighed and why one was picked>`"))
     creates = set(intake.creates(body))

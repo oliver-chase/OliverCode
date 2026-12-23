@@ -26,6 +26,7 @@ from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claims, placement  # noqa: E402
 import board_rest  # noqa: E402
+from check_story_format import READBACK_MEASURE  # noqa: E402  the one Measure format the filing check and the readback share
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
 from live_check import installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate
@@ -421,8 +422,6 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
             return closed
 
 
-MEASURE = re.compile(r"^[ \t*-]*Measure:\s*(command|file)\s+`?(.*?)`?\s*>=\s*(-?\d+(?:\.\d+)?)\s+by\s+(\d{4}-\d{2}-\d{2})\s*$",
-                     re.I | re.M)  # a story's own "Measure: command `CMD`|file PATH >= N by DATE" line
 READBACK_MARKER = re.compile(r"^Measure readback:\s*(met|missed)\.\s*$", re.M)  # the last line of a `readback` comment that records a result
 READ_SECONDS = 120  # a measure's source runs no longer than this, so a hung command never holds the daily job
 
@@ -430,7 +429,7 @@ READ_SECONDS = 120  # a measure's source runs no longer than this, so a hung com
 def measure_line(body):
     """(kind, source, target, by) of the story's own Measure line ("command" or "file", its own text, the target number and the
     window's end date, "YYYY-MM-DD"), or None when the body carries none."""
-    found = MEASURE.search(body or "")
+    found = READBACK_MEASURE.search(body or "")
     return (found[1].lower(), found[2].strip(), float(found[3]), found[4]) if found else None
 
 
@@ -445,10 +444,11 @@ def read_source(kind, source, root):
         return None
 
 
-def readback_due(repo, runner, today=None):
+def readback_due(repo, runner, listed=(), today=None):
     """(number, body) of each closed story of `repo` whose Measure window has passed and that holds no `met` or `missed` readback
     comment yet. Skips an issue whose own author is not the repo's own people (#3369: a self-closed issue never runs a shell
-    command), matching close_epics's own_people gate. Raises RuntimeError on a failed search or comment read."""
+    command), matching close_epics's own_people gate. A `command` readback runs only when its text is in `listed`, the config's
+    `measureCommands`; any other is reported and skipped. Raises RuntimeError on a failed search or comment read."""
     today = today or date.today().isoformat()
     q = f'repo:{repo} is:issue is:closed "Measure:" in:body'
     text = call(runner, ["--paginate", "-X", "GET", "search/issues", "--jq",
@@ -463,6 +463,9 @@ def readback_due(repo, runner, today=None):
             continue
         measure = measure_line(body)
         if not measure or measure[3] > today:
+            continue
+        if measure[0] == "command" and measure[1] not in listed:
+            print(f"complete_story: #{number} Measure command `{measure[1]}` is not in measureCommands, so it is not run", file=sys.stderr)
             continue
         comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, number)
         if why:
