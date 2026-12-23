@@ -262,7 +262,7 @@ def screen(path):
         shutil.rmtree(scratch)
 
     spare = []
-    for i in sorted((i for i in caught if caught[i] and i not in harm), key=lambda i: len(caught[i])):
+    for i in sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])):
         if all(any(b in caught[o] for o in caught if o != i and o not in spare) for b in caught[i]):
             spare.append(i)
     kept = {i for i in reached if i not in spare}
@@ -302,7 +302,10 @@ def main(argv):
         return 0
     if story_mode:
         rows, why = screen(argv[2])
-        if why or len(rows) == 1:
+        if why:
+            print(why)
+            return 1
+        if len(rows) == 1:
             print("no spare tests")
             return 0
         path = argv[2]

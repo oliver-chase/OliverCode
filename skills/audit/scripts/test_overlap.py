@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -53,6 +54,14 @@ class ScreenTest(unittest.TestCase):
                           "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
                           "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
 
+    def test_a_test_outside_the_candidate_set_is_never_declared_spare(self):
+        outside = ("import unittest\nimport helper_mod\n\n\nclass Outside(unittest.TestCase):\n"
+                   "    def test_a_reads_f_and_g(self):\n        self.assertEqual(helper_mod.f(0) + helper_mod.g(), 3)\n\n"
+                   "    def test_z_reads_f(self):\n        self.assertEqual(helper_mod.f(1), 2)\n")
+        _, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": outside})
+        self.assertEqual(["T::Outside.test_z_reads_f\tcovered by T::Outside.test_a_reads_f_and_g",
+                          "tests 2 to 1, test lines 4 to 2, 50% removed; 0 erroring tests kept, 0 failing unbroken"], rows)
+
     def test_a_test_that_fails_in_the_unbroken_copy_is_kept_and_catches_no_break(self):
         needs_file = "\n    def test_reads_a_file_git_does_not_track(self):\n        import pathlib\n        pathlib.Path(__file__).with_name('data.txt').read_text()\n        self.assertEqual(helper_mod.f(1), 2)\n"
         with tempfile.TemporaryDirectory() as d:
@@ -61,20 +70,47 @@ class ScreenTest(unittest.TestCase):
             _, rows, _ = screen({}, repo=d)
         self.assertEqual(["T::Pair.test_a", "T::Pair.test_b"], [r.split("\t")[0] for r in rows[:-1]])
 
-    def test_a_run_resumed_from_saved_breaks_gives_the_same_list(self):
+    def test_a_run_stopped_after_two_breaks_resumes_with_only_the_rest(self):
+        resume_tests = ("import unittest\nimport helper_mod\n\n\nclass Resume(unittest.TestCase):\n"
+                        "    def test_f_once(self):\n        self.assertEqual(helper_mod.f(1), 2)\n\n"
+                        "    def test_f_twice(self):\n        self.assertEqual(helper_mod.f(2), 3)\n\n"
+                        "    def test_g_once(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
+                        "    def test_g_twice(self):\n        self.assertEqual(helper_mod.g(), 2)\n\n"
+                        "    def test_k0_once(self):\n        self.assertEqual(helper_mod.k0(), 0)\n\n"
+                        "    def test_k0_twice(self):\n        self.assertEqual(helper_mod.k0(), 0)\n")
+        real, ran, lock = overlap.run_break, [], threading.Lock()
+
+        def run_break_up_to(limit):
+            def run(*args, **kwargs):
+                with lock:
+                    if len(ran) >= limit:
+                        raise RuntimeError("stopped early")
+                    ran.append(args[3])
+                return real(*args, **kwargs)
+            return run
+
         with tempfile.TemporaryDirectory() as d:
-            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": TESTS})
-            first = screen({}, repo=d)[1]
-            second = screen({}, repo=d)[1]
-        self.assertEqual(first, second)
+            git_repo(d, {"helper_mod.py": HELPER, "test_pair.py": resume_tests})
+            with mock.patch("overlap.run_break", run_break_up_to(2)), self.assertRaises(RuntimeError):
+                screen({}, repo=d)
+            saved = list(ran)
+            ran.clear()
+            with mock.patch("overlap.run_break", run_break_up_to(10 ** 9)):
+                resumed_rows = screen({}, repo=d)[1]
+            fresh_rows = screen({}, repo=d)[1]  # the resumed run removed its scratch, so this one runs every break
+        self.assertEqual(2, len(saved))
+        self.assertEqual(1, len(ran))  # three breaks in all: the saved two are not run again
+        self.assertFalse(set(saved) & set(ran))
+        self.assertEqual(fresh_rows, resumed_rows)
 
     def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
         self.assertEqual((1, ["no result: 1 of 5 tests error before any break"]), (code, rows))
 
     def test_no_break_runs_while_the_machine_is_loaded(self):
-        code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, mutations=False)
-        self.assertEqual((1, ["no result: load_guard.py does not allow mutations now"]), (code, rows))
+        for args in (("overlap",), ("overlap", "--story")):
+            code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, args, mutations=False)
+            self.assertEqual((1, ["no result: load_guard.py does not allow mutations now"]), (code, rows))
 
     def test_the_map_lists_each_test_and_module(self):
         code, rows, root = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS}, ("overlap", "--map"))
