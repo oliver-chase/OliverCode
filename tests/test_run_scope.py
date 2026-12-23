@@ -289,7 +289,9 @@ class TestStoppedRun(Base):
 
     def test_a_drain_whose_terminal_closes_ends_the_run_on_its_builder_thread(self):
         main, terminal = os.openpty()
-        drain = subprocess.Popen([sys.executable, "-c", DRAINS], cwd=self.repo, stdin=subprocess.DEVNULL, stdout=terminal, stderr=terminal, start_new_session=True)
+        # nohup leaves SIGHUP ignored, and an ignored signal would never end the drain
+        drain = subprocess.Popen([sys.executable, "-c", DRAINS], cwd=self.repo, stdin=subprocess.DEVNULL, stdout=terminal, stderr=terminal, start_new_session=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         os.close(terminal)
         self.addCleanup(drain.wait)
         self.addCleanup(drain.kill)
