@@ -125,8 +125,10 @@ def failing(run, ids):
 def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
     """The finished unittest run of `names` in the scratch copy's folder for test_file, or None when it hangs."""
     try:
+        # No .pyc: a break of the same size inside one mtime second would reuse the stale copy (#3472).
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=os.setsid)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=os.setsid, env=env)
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:

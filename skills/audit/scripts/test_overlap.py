@@ -3,7 +3,9 @@
 
 import contextlib
 import io
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,6 +104,19 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(1, len(ran))  # three breaks in all: the saved two are not run again
         self.assertFalse(set(saved) & set(ran))
         self.assertEqual(fresh_rows, resumed_rows)
+
+    def test_two_breaks_of_equal_size_in_one_second_each_run_their_own_source(self):
+        root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, root)
+        (root / "test_pair.py").write_text("import unittest\nimport helper_mod\n\n\nclass Same(unittest.TestCase):\n"
+                                           "    def test_v(self):\n        self.assertEqual(helper_mod.v, 222)\n")
+        helper = root / "helper_mod.py"
+        codes = []
+        for text in ("v = 111\n", "v = 222\n"):  # same size, same mtime: a stale .pyc would be reused
+            helper.write_text(text)
+            os.utime(helper, (1000, 1000))
+            codes.append(overlap.run_tests(root, root, root / "test_pair.py", ["test_pair.Same.test_v"]).returncode)
+        self.assertEqual([1, 0], codes)
 
     def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
