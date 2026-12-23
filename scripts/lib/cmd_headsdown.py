@@ -365,9 +365,10 @@ def stop(io=None, now: bool = False, slug: str = "") -> int:
     With a SLUG only that repo's drain is told, and the run's record names the repo as stopped, so the run starts it no more and its end time stays."""
     io = io or Io()
     drains = [d for d in run_lock.live_locks(io.now()) if not slug or d[0] == slug]
+    finishing = [f for f in run_lock.finishers(io.now()) if not slug or f[0] == slug]  # a run only finishing still ends after its work
     record = active(io.now())
     named = bool(slug) and any(r["slug"] == slug for r in record.get("repos", []))
-    if not (record if not slug else named) and not drains:
+    if not (record if not slug else named) and not drains and not finishing:
         print("Nothing is running.")
         return 1
     if named:
@@ -381,7 +382,7 @@ def stop(io=None, now: bool = False, slug: str = "") -> int:
         run_lock.mark_stopping(held, rec["pid"])
         if now:
             os.kill(rec["pid"], signal.SIGTERM)  # the drain releases its claims on the way out
-    run_lock.stop_repos(([slug] if slug else [r["slug"] for r in record.get("repos", [])] + [held for held, _ in drains]), io.now())
+    run_lock.stop_repos(([slug] if slug else [r["slug"] for r in record.get("repos", [])] + [held for held, _ in drains + finishing]), io.now())
     print("The run was told to stop. No new story starts, and "
           + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0

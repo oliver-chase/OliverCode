@@ -226,6 +226,8 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual((1, {}), (code, cmd_headsdown.read()))
         self.assertIn("only the owner starts it again, with `olivercode resume o/a`", out)
         self.assertEqual((1, "Nothing is running.\n"), quiet(cmd_headsdown.stop, io))
+        with mock.patch.object(run_lock, "finishers", return_value=[("o/a", {"pid": 7})]):  # a run only finishing is still running
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io)[0])
 
 
 class TestHeadsDownReport(HeadsDownCase):
