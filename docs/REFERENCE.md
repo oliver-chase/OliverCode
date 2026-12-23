@@ -36,6 +36,12 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
 
+## Owner steps and gaps
+
+`olivercode owner` lists the steps only you can take, and `olivercode owner done ID --answer "TEXT"` closes one. With `--allow-skip FILE` the close also approves one test skip the story adds to FILE, for that story only. The weakened-test gate passes that skip and refuses any other, and the command is refused in a headless session. See [GATES.md](GATES.md).
+
+`olivercode gap WHAT_FAILED --fix LOCAL_FIX --undo UNDO_COMMAND [--issue OWNER/REPO#N]` is the request that a failing check names when OliverCode lacks support for your setup. It drafts an issue for the OliverCode repo, or a story for the board on an install that owns it, and posts nothing. Once you post it, rerun with `--issue` and its number: the daily job then undoes the local fix when that issue closes as completed, and keeps it when the issue closes as not planned.
+
 ## What daily maintenance repairs
 
 `olivercode maintain --fix` makes these repairs. Without `--fix` it names what it would change and changes nothing.

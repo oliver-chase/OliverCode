@@ -55,7 +55,7 @@ COMMAND_SETS = (
     ("Build and deliver work",
      "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "owner · report"),
+    ("Keep track of work", "owner · report · gap"),
     ("Releases and documentation", "commit-check · guide"),
 )
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
