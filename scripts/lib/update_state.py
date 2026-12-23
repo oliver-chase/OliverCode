@@ -7,6 +7,7 @@ same path. Every fix runs without write access to origin, so a user who cannot p
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import subprocess
@@ -158,16 +159,32 @@ def _included_to_sync(oc_root: Path) -> list[Path]:
 
 
 def _repair_story(path: Path) -> str | None:
-    """File a story in Ready under the repo's own errorEpic for its hook sync and return its number, or None when the epic is neither
-    open nor closed, or the story was not filed."""
+    """The number of the open story titled for this repo's hook sync, filed in Ready under the repo's own errorEpic when none is open.
+    None when the epic is neither open nor closed, the open stories cannot be read, or the story was not filed."""
     found = board_api.epic_of(path, OC_ROOT, asked={}) if local_config.has_backlog_config(path) else None
     if not found or found[2] not in ("open", "closed"):
         return None
     slug, epic, _ = found
+    title = f"Sync the hooks of {path.name}"
+    listed = board_api.gh_api([f"repos/{slug}/issues?state=open&per_page=100"])
+    if listed.returncode:  # a failed read files nothing, so a retry never doubles the story
+        return None
+    try:
+        same = [i["number"] for i in json.loads(listed.stdout) if i.get("title") == title and "pull_request" not in i]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if same:
+        return str(same[0])
     body = (f"`olivercode update` finds the hooks or test runner of {path} differ from OliverCode's current copy, so syncing them needs a story to cite.\n\n"
             f"Fit: run `olivercode sync-hooks --repo {path} --commit` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
-    number = board_api.file_story(slug, path, f"Sync the hooks of {path.name}", body, board_api.gh_api, status="Ready")
+    number = board_api.file_story(slug, path, title, body, board_api.gh_api, status="Ready")
     return str(number) if number else None
+
+
+def _close_repair_story(path: Path, number: str) -> None:
+    """Close the hook-sync story once its sync commit landed, so a drain never picks up finished work. A refused close
+    leaves it open, and the next update reuses it."""
+    board_api.gh_api(["-X", "PATCH", f"repos/{gitfiles.origin_of(path)}/issues/{number}", "-f", "state=closed"])
 
 
 def _update(root: Path, story: str | None, at: list[str]) -> int:
@@ -212,8 +229,10 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])], env=env).returncode
     for path in _included_to_sync(root):  # each included repo gets its own story and its own sync
         ref = None if gitfiles.changed_paths(path, ".githooks", repo_gates.RUNNER) else _repair_story(path)
-        sync_code = sync_code or subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])],
-                                                env=env).returncode
+        code = subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])], env=env).returncode
+        if ref and not code:  # the sync commit landed, so the story is done
+            _close_repair_story(path, ref)
+        sync_code = sync_code or code
     if install_code:
         at[0] = "install"  # the first failure names the row
     return install_code or sync_code

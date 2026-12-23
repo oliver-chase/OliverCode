@@ -285,24 +285,48 @@ class UpdateRunsInstall(unittest.TestCase):
 class UpdateSyncsIncludedRepos(unittest.TestCase):
     setUp = UpdateRunsInstall.setUp
 
-    def test_each_included_repo_gets_its_own_story_and_an_excluded_one_gets_none(self):
-        fleet = [Path(f"/fleet/{n}") for n in ("a", "b", "c")]
-        values = {"repairIncluded": True, "excludedRepos": ["c"]}
-        stories = iter(["11", "12"])
-        argvs = []
+    def run_fleet(self, names, excluded, code_of):
+        """command_update over the repos NAMES, every one a hook-sync candidate, each sync's exit code from code_of(argv).
+        Returns (exit code, the sync argvs, the (repo, story) pairs closed)."""
+        argvs, closed = [], []
+
+        def fake_run(argv, **kw):
+            argvs.append(argv)
+            return mock.Mock(returncode=code_of(argv))
+
         with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(local_config, "setting", side_effect=values.get), \
-                mock.patch.object(local_config, "included_repos", return_value=["a", "b", "c"]), \
-                mock.patch.object(update_state.repo_state, "repos_under_root", return_value=fleet), \
+                mock.patch.object(local_config, "setting", side_effect={"repairIncluded": True, "excludedRepos": excluded}.get), \
+                mock.patch.object(local_config, "included_repos", return_value=list(names)), \
+                mock.patch.object(update_state.repo_state, "repos_under_root", return_value=[Path(f"/fleet/{n}") for n in names]), \
                 mock.patch.object(update_state.repo_gates, "hook_variant", return_value=(False, "", False)), \
                 mock.patch.object(update_state.repo_gates, "hooks_differ", return_value=True), \
                 mock.patch.object(update_state.gitfiles, "changed_paths", return_value=[]), \
-                mock.patch.object(update_state, "_repair_story", side_effect=lambda p: next(stories)), \
-                mock.patch.object(update_state.subprocess, "run",
-                                  side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
-            update_state.command_update()
+                mock.patch.object(update_state, "_repair_story", side_effect=lambda p: str(11 + names.index(p.name))), \
+                mock.patch.object(update_state, "_close_repair_story", side_effect=lambda p, n: closed.append((p.name, n))), \
+                mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
+            code = update_state.command_update()
+        return code, argvs, closed
+
+    def test_each_included_repo_gets_its_own_story_and_an_excluded_one_gets_none(self):
+        code, argvs, closed = self.run_fleet(("a", "b", "c"), ["c"], lambda argv: 0)
         repo_runs = [a[a.index("--repo"):] for a in argvs if "--repo" in a]
         self.assertEqual([["--repo", "/fleet/a", "--commit", "--story", "11"], ["--repo", "/fleet/b", "--commit", "--story", "12"]], repo_runs)
+        self.assertEqual([("a", "11"), ("b", "12")], closed)
+
+    def test_a_failed_repo_sync_does_not_stop_the_next_repo_and_its_story_stays_open(self):
+        code, argvs, closed = self.run_fleet(("a", "b"), [], lambda argv: 1 if "/fleet/a" in argv else 0)
+        self.assertEqual(1, code)
+        self.assertTrue(any("/fleet/b" in a for a in argvs))
+        self.assertEqual([("b", "12")], closed)
+
+    def test_repair_story_reuses_an_open_story_with_the_same_title_and_files_none(self):
+        with mock.patch.object(local_config, "has_backlog_config", return_value=True), \
+                mock.patch.object(update_state.board_api, "epic_of", return_value=("o/r", 5, "open")), \
+                mock.patch.object(update_state.board_api, "gh_api",
+                                  return_value=mock.Mock(returncode=0, stdout=json.dumps([{"number": 7, "title": "Sync the hooks of a"}]))), \
+                mock.patch.object(update_state.board_api, "file_story") as filed:
+            self.assertEqual("7", update_state._repair_story(Path("/fleet/a")))
+        filed.assert_not_called()
 
 
 class UpdateLeavesARow(Checkout):
