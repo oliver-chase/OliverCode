@@ -73,7 +73,7 @@ def suite_run(command: str) -> tuple[bool, bool]:
     suite = many = False
     for _, _, name, args in policy.commands_with_env(command):
         base = [os.path.basename(w) for w in args]
-        suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
+        suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and [b for b in base if not b.startswith("-")][:1] == ["validate.sh"])
                   or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
         many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
     return suite, many
