@@ -3,6 +3,7 @@ not-planned case of maintain.check_temporary that keeps a declined gap's local f
 
 import json
 import os
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -43,13 +44,13 @@ class TestCommandGap(LocalFile):
         what = f"the config at {home}/olivercode.local.json could not be read"
         with mock.patch.object(cmd_gap, "is_maintainer", return_value=False), \
                 mock.patch.object(cmd_gap.gitfiles, "origin_of", return_value="acme/OliverCode"):
-            code, out = quiet(cmd_gap.command_gap, [what, "--fix", "read it with sudo", "--undo", "chmod 644 the file"])
+            code, out = quiet(cmd_gap.command_gap, [what, "--fix", "read it with `sudo` $(id)", "--undo", "chmod 644 the file"])
         self.assertEqual(0, code)
         self.assertIn("acme/OliverCode", out)
         self.assertIn('gh issue create --repo acme/OliverCode', out)
         self.assertIn("--body-file -", out)
-        self.assertIn("read it with sudo", out)
-        self.assertIn("chmod 644 the file", out)
+        self.assertIn(f"--fix {shlex.quote('read it with `sudo` $(id)')}", out)  # the printed command quotes the fix, so pasting it runs nothing
+        self.assertIn("--undo 'chmod 644 the file'", out)
         self.assertNotIn(home, out)  # scrubbed by intake.public_text
 
     def test_a_maintainer_install_gets_a_story_body_with_no_request_to_send(self):

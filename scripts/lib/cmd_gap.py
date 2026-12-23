@@ -12,6 +12,7 @@ undoes the local fix once the issue closes as completed, or keeps it if it close
 from __future__ import annotations
 
 import re
+import shlex
 
 from lib import gitfiles, intake
 from lib.cli import take_value
@@ -57,8 +58,8 @@ def command_gap(argv: list[str]) -> int:
     slug = gitfiles.origin_of(OC_ROOT) or "the OliverCode repo"
     print(f"Drafted issue for {slug}, naming no private repo, path or person. Posting nothing itself:\n\n"
           f"Title: {title}\n\n{body}\n"
-          f"Run this to send it:\ngh issue create --repo {slug} --title \"{title}\" --body-file - <<'EOF'\n{body}EOF\n\n"
-          f"Once it is posted, run `olivercode gap {what!r} --fix {fix!r} --undo {undo!r} --issue {slug}#N` "
+          f"Run this to send it:\ngh issue create --repo {shlex.quote(slug)} --title {shlex.quote(title)} --body-file - <<'EOF'\n{body}EOF\n\n"
+          f"Once it is posted, run `olivercode gap {shlex.quote(what)} --fix {shlex.quote(fix)} --undo {shlex.quote(undo)} --issue {shlex.quote(slug + '#N')}` "
           "with its number, so the daily job undoes the local fix once it closes as completed, or keeps it "
           "if it closes as not planned.")
     return 0

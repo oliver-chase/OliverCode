@@ -5,6 +5,7 @@ import contextlib
 import functools
 import io
 import os
+import sys
 import time
 import types
 import unittest
@@ -15,6 +16,13 @@ from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake h
 from lib import board_api, cmd_headsdown, cmd_owner, maintain, owner_queue, settle_stopped
 from lib import health_standards, story_state
 from lib.health_standards import stale_hook_text
+
+
+class Terminal(io.StringIO):
+    """Standard input that reads like a terminal, so the owner's confirmation can be typed in a test."""
+
+    def isatty(self):
+        return True
 
 
 class TestOwnerQueue(unittest.TestCase):
@@ -149,7 +157,11 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.assertEqual(1, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])
         self.assertEqual(set(), owner_queue.skip_allowed(7, "a"))
         self.assertEqual(1, len(owner_queue.open_items()) - 1)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "0"}):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "0"}), mock.patch.object(sys, "stdin", io.StringIO("1\n")):
+            self.assertEqual(1, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])  # no terminal to confirm at
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "0"}), mock.patch.object(sys, "stdin", Terminal("2\n")):
+            self.assertEqual(1, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])  # a wrong number is refused
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "0"}), mock.patch.object(sys, "stdin", Terminal("1\n")):
             self.assertEqual(0, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])
         self.assertEqual(({"tests/test_a.py"}, set()), (owner_queue.skip_allowed(7, "a"), owner_queue.skip_allowed(8, "a") | owner_queue.skip_allowed(7, "b")))
 

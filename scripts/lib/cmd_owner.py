@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import sys
 import time
 from datetime import datetime, timedelta
 
@@ -66,6 +67,14 @@ def summary() -> str:
     return "\n".join([head, *blocks])
 
 
+def _owner_confirms(target: str, skip: str) -> bool:
+    """True when someone at a terminal types the step's number to approve the skip. A headless run and a stdin that is no terminal
+    cannot. shortcut: a program that drives a pseudo-terminal can type the number, the limit is the owner's terminal, when to upgrade: a second factor the agent cannot reach (#3456)"""
+    if failure_log.headless() or not sys.stdin.isatty():
+        return False
+    return input(f"Approve one skip in {skip} for owner step #{target}. Type the step number to confirm: ").strip() == target
+
+
 def command_owner(argv: list[str]) -> int:
     sub, rest = (argv[0], argv[1:]) if argv else ("", [])
     if sub == "add":
@@ -100,8 +109,8 @@ def command_owner(argv: list[str]) -> int:
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1
         skip = parsed[0].get("--allow-skip", "")
-        if "--allow-skip" in parsed[0] and (failure_log.headless() or not skip or not target.isdigit() or not answer):
-            print("Refused: --allow-skip takes a file, a question's number and an answer, and only the owner runs it. Nothing was written.")
+        if "--allow-skip" in parsed[0] and (not skip or not target.isdigit() or not answer or not _owner_confirms(target, skip)):
+            print("Refused: --allow-skip takes a file, a question's number and an answer, and the owner confirms it at a terminal. Nothing was written.")
             return 1
         if target.isdigit():
             found = [i for i in open_items() if i["id"] == int(target)]
