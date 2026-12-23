@@ -5,12 +5,13 @@ placement.py holds where things live, and scripts/hooks/placement_guard.py calls
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 
 from lib import policy, repo_state
-from lib.placement import LOOSE_PLACES, Config, _p, belongs_to_other_device, config, inside
+from lib.placement import LOOSE_ALLOWED, LOOSE_PLACES, Config, _p, belongs_to_other_device, config, inside
 
 # A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.
 SCRATCH_NAME = re.compile(r"(out-.*|scratch-.*|tmp-.*|.*-copy|.*-backup.*)", re.IGNORECASE)
@@ -21,7 +22,8 @@ def loose_violation(dest: Path, cfg: Config) -> str:
     """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''."""
     dest = dest.resolve()
     places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
-    if not any(inside(dest, p) for p in places) or any(inside(dest, k) for k in (cfg.root, cfg.work, cfg.worktrees, *cfg.allow)):
+    home = next((p for p in places if inside(dest, p)), None)
+    if home is None or dest.relative_to(home).parts[:1] and dest.relative_to(home).parts[0] in LOOSE_ALLOWED or any(inside(dest, k) for k in (cfg.root, cfg.work, cfg.worktrees, *cfg.allow)):
         return ""
     if any((folder / ".git").exists() for folder in (dest, *dest.parents)):
         return ""
@@ -45,6 +47,9 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
         targets += args[-1:] if Path(words[0]).name in ("cp", "mv") else args  # a cp or mv source is read, not written
     guarded = [cwd.resolve(), (Path.home() / "Documents").resolve(), cfg.worktrees.resolve()]
     for target in targets:
+        target = os.path.expandvars(target)
+        if "$" in target:  # an unexpanded variable names no known place
+            continue
         dest = (cwd / _p(target)).resolve()
         if loose := loose_violation(dest, cfg):
             return loose

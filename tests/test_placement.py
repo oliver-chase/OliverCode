@@ -393,11 +393,12 @@ class TestViolation(unittest.TestCase):
         cfg.work.mkdir()
         with mock.patch.object(Path, "home", return_value=home):
             for target, refused in ((desktop / "notes.txt", True), (desktop / "new" / "a.md", True), (repo / "a.md", False), (cfg.work / "a.md", False),
-                                    (cfg.root / "newrepo", False), (home / "Elsewhere" / "a.md", True)):
+                                    (cfg.root / "newrepo", False), (home / "Elsewhere" / "a.md", True), (home / ".claude" / "settings.local.json", False)):
                 with self.subTest(target=str(target)):
                     self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(target)}, desktop, cfg)))
             self.assertIn(str(cfg.work), placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
             self.assertTrue(placement_gate.scratch_violation(["cp", "a", str(desktop / "b")], desktop, cfg))
+            self.assertFalse(placement_gate.scratch_violation(["cp", "a", "$NOPE_UNSET/b"], desktop, cfg))
 
 
 class TestGuardScript(unittest.TestCase):
