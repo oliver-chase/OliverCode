@@ -156,6 +156,8 @@ class FakeIo:
     def landed(self, n): return self.already or (n in self.on_main)
     def policy_stop(self, n, wt): return self.stops.get(n)
     def read_report(self, i, wt, report): return self.verdict
+    def checked(self, i, wt): return getattr(self, "passes", True)
+    def file_remainder(self, n, lines): self.remainders = getattr(self, "remainders", []) + [n]
     def queue_owner(self, n, stop): self.owner.append((n, stop))
 
 

@@ -356,7 +356,8 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if policy_stopped(io, n, worktree):
             return False, tokens
         said = f"{note}\n{out.get('summary', '')}"
-        if not out["done"] and io.commits(worktree) > 0 and len(BLOCKED.findall(said)) == 1:  # the commit meets the other scenarios, so it lands through the gates and the owner gets the blocked remainder
+        if (not out["done"] and not (out.get("stuck") or out.get("capped") or out.get("timed_out") or out.get("max_turns")) and io.commits(worktree) > 0
+                and len(BLOCKED.findall(said)) == 1 and io.checked(issue, worktree)):  # validated, its named checks and a fresh reader passed: it lands through the gates and the owner gets the blocked remainder
             io.file_remainder(n, said[said.index("Blocked: "):][:2000])
             queue(issue, worktree)
             return None, tokens

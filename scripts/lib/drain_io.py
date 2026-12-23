@@ -781,11 +781,18 @@ class Io:
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
         return out
 
-    def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
-        """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario."""
+    def _review(self, issue: dict, worktree: Path, report: str, **kw) -> dict:
         n = issue["number"]
         task = f"Story #{n}: {issue['title']}\n\n{issue.get('body') or ''}"
-        return agent_loop.review(task, worktree, f"story-{n}", report, model_name=intake.models(issue, f"story-{n}")[1], brief=REPORT_BRIEF)
+        return agent_loop.review(task, worktree, f"story-{n}", report, model_name=intake.models(issue, f"story-{n}")[1], **kw)
+
+    def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
+        """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario."""
+        return self._review(issue, worktree, report, brief=REPORT_BRIEF)
+
+    def checked(self, issue: dict, worktree: Path) -> bool:
+        """True when the worktree's tree has a recorded validation pass, the story's named checks pass and a fresh reader passes the commit."""
+        return validated.recorded_pass(validated.working_tree(worktree)) and self._review(issue, worktree, "")["verdict"] == "pass"
 
     def onto_base(self, worktree: Path, n: int) -> list[str]:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.

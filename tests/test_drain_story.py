@@ -60,6 +60,16 @@ class DrainCase(Patched):
         self.assertEqual((None, 20), drain_story.work_story(io, issue(2), state(), queued))
         queued.assert_called_once()
 
+    def test_a_blocked_line_lands_the_commit_only_when_it_is_checked_and_the_build_was_not_stuck_capped_or_out_of_turns(self):
+        blocked = {"done": False, "reason": "stopped", "summary": "Blocked: one file"}
+        for extra, passes, queues in (({}, True, 1), ({}, False, 0), ({"stuck": True}, True, 0), ({"capped": True}, True, 0), ({"timed_out": True}, True, 0), ({"max_turns": True}, True, 0)):
+            io = FakeIo([issue(1)], builds={1: [{**blocked, **extra}, {**blocked, **extra}]})
+            io.passes = passes
+            queued = mock.Mock()
+            drain_story.work_story(io, issue(1), state(), queued)
+            self.assertEqual(queues, queued.call_count, (extra, passes))
+            self.assertEqual([1] * queues, getattr(io, "remainders", []))
+
 
 class EndTime(DrainStubs):
     def setUp(self):
