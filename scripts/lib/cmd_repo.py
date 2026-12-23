@@ -346,6 +346,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print("\nRe-run without --dry-run to apply.")
     else:
         print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
+        print(f"List this repo's test commands under tests.commands in {policy.POLICY_FILE}, or validate.sh exits 1 when it finds no test runner.")
         run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
         if claude.is_file() and run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):  # as health reads it
             print(f"Add this line to {claude}: Run `{run}` before every commit.")

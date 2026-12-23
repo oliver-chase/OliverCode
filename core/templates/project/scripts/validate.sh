@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # validate.sh: this repo's canonical validation. Run `bash scripts/validate.sh` before every commit.
-# It runs the checks the repo has and skips the rest, so a new repo passes until you add your own.
+# It runs the checks the repo has and skips the rest. With no test runner found it exits 1 until you list your test commands under tests.commands in .olivercode/policy.json (or set kind to "skills" or "files").
 # Add your tests, linters and type checks where marked below.
 # A bootstrapped repo keeps its own copy of this file (the manifest ships it as a presence file), so a repo bootstrapped before this version
 # does not get these checks until its copy is repaired by hand or by the story that files the repair.
