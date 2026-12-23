@@ -1043,7 +1043,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block or low memory; a check only run asks nothing about a kept worktree
+        elif p.step in REPORT_ONLY or p.unread or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block, low memory or a read that did not happen; a check only run asks nothing about a kept worktree
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"

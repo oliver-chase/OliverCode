@@ -78,8 +78,7 @@ class TestOwnerLines(Base):
             with patch:
                 self.daily(real=(check,))
             self.assertIn(f"maintain {step}: an earlier line", self.lines())
-            if step == "gaps":  # a failed read of gaps still queues
-                self.assertIn("maintain gaps: the failing checks could not be read: disk full", self.lines())
+            self.assertEqual(1, len([x for x in self.lines() if x.startswith(f"maintain {step}:")]))  # a failed read queues no new line
         for text in ("the outside check did not run for o/r: GitHub is held or a read failed",
                      "the comment limit of o/r was not checked: GitHub is held or the read failed"):
             with mock.patch("lib.local_config.backlog_config", return_value={}), \
