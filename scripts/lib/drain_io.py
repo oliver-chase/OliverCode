@@ -224,7 +224,7 @@ class Io:
         if not held:
             gh_budget.record_write("drain")
         done = self.gh(args)
-        if done.returncode and not held and gh_budget.is_limit(done.stderr):
+        if done.returncode and not held and "POST" not in args and gh_budget.is_limit(done.stderr):  # a POST's response is needed, so it is no queued success
             gh_budget.enqueue(["gh", *args], cwd=str(self.repo), lane="drain")
             return subprocess.CompletedProcess(args, 0, done.stdout, done.stderr)
         return done

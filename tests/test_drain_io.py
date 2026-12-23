@@ -441,6 +441,13 @@ class RunnerWrites(unittest.TestCase):
         cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"]], sent)
         self.assertEqual([int], [type(t) for t in recorded_writes(self.home)])
+        limited = subprocess.CompletedProcess([], 1, "", "API rate limit exceeded")  # a POST's response is needed, so the limit is no queued success
+        with mock.patch.object(self.io, "gh", return_value=limited), mock.patch.object(drain_io.gh_budget, "is_limit", return_value=True), \
+                mock.patch.object(drain_io.gh_budget, "enqueue") as queue:
+            self.assertEqual(1, self.io.write(["api", "-X", "POST", "repos/o/r/issues", "-f", "title=t"]).returncode)
+            queue.assert_not_called()
+            self.assertEqual(0, self.io.write(["api", "-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"]).returncode)
+            queue.assert_called_once()
 
 class CurrentBase(unittest.TestCase):
     """#1689: the runner validates a story on the landing branch as it is now, so the landing reuses the pass."""

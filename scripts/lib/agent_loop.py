@@ -690,6 +690,10 @@ def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
             return f"`{command}` fails:\n{(output or f'exited {code}')[:2000]}", ""
         stated = wanted_output.get(command)
         last = (output or "").strip().splitlines()[-1] if output else ""
+        if command.startswith("wc ") and last:
+            last = last.split()[0]  # wc prints the count first, then the file name
+        elif " -c " in command:
+            last = last.rsplit(":", 1)[-1]  # git grep -c prints file:count
         if stated is not None and last != stated:
             return f"`{command}` fails:\nprints {last or 'nothing'}, the story says {stated}", ""
     return "", "\n\nThe story's named checks:\n" + "\n".join(
@@ -937,9 +941,9 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     """What follows a passed validation: no reader for a routine story, unless a risky path calls
     for one, else a fresh reader of the commits. Returns the loop's result, with 'done', or
     {'finding'} when a fix session is due."""
+    if finding := story_checks(task, cwd)[0]:  # the story's own checks hold any story, with no model call and before a reader
+        return {"finding": finding, "check": True}
     if review_mode == "none" and not changes_risky(cwd):
-        if finding := story_checks(task, cwd)[0]:  # the story's own checks hold a small story too, with no model call
-            return {"finding": finding, "check": True}
         return {"done": True, "reason": "The repo's validation passes; routine story review is "
                                         "covered by validation and commit gates.", **so_far}
     # the commit count, not an empty branch_diff: commits that cancel out would still land,
@@ -1123,7 +1127,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             tell(f"Round {n}: " + ("a named check failed. A fix session, then validation runs again." if outcome.get("check")
                                    else "the reader found a problem. A fix session, then the reader reads again."))
             first_finding, last = outcome["finding"], None  # validation passed in between
-            finding_returns += 1
+            finding_returns += not outcome.get("check")
             held_at = gitfiles.out(cwd, "rev-parse", "HEAD").strip()
             review_mode = review_mode if outcome.get("check") else "full"  # a fix round that undoes the risky change is still read again
             prompt, claude_session = review_brief(task, cwd, first_finding), ""

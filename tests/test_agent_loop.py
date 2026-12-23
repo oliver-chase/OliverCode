@@ -536,6 +536,8 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("`grep -c match data.txt` fails:\nprints 32, the story says 29", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
         (self.repo / "data.txt").write_text("match\n" * 29)
         self.assertEqual("", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
+        for command in ("wc -l data.txt", "git grep --no-index -c match data.txt"):  # these print the file name beside the count
+            self.assertEqual("", agent_loop.story_checks(f"Scenario: x\n  Then `{command}` prints 29\n", self.repo)[0], command)
 
     def test_a_diff_adding_test_functions_lists_them_beside_the_storys_tests_line_and_adding_none_adds_no_list(self):  # #3356
         added = "+    def test_one(self):\n+        pass\n+\n+    def test_two(self):\n+        pass\n"
