@@ -74,6 +74,21 @@ class TestWarning(Repo):
         self.assertIn("Test files hold 350 lines", out)
         self.assertNotIn("warning", out)
 
+    def test_a_work_folder_prints_only_the_ceilings_the_file_sets(self):
+        work = temp_dir(self) / "Work"
+        work.mkdir()
+        for name in ("a.txt", "b.txt"):
+            (work / name).write_text("x" * 100, encoding="utf-8")
+        with unittest.mock.patch.object(limits.repo_state, "config", return_value=unittest.mock.Mock(work=work)):
+            for data, want, over in (({}, "holds 2 entries and 0.0 MB.", False),
+                                     ({"workEntries": 1}, "against 1 entries.", True),
+                                     ({"workBytes": 2**20}, "against 1 MB.", False)):
+                with self.subTest(data=data), unittest.mock.patch.object(limits, "read_limits", return_value=data):
+                    line = limits.work_line(self.root)
+                    self.assertIn(want, line)
+                    self.assertNotIn("None", line)
+                    self.assertEqual(over, "It is over" in line)
+
     def test_all_four_kinds_and_an_unnamed_type(self):
         write(self.root, "scripts/lib/code.py", 50)
         write(self.root, "config.toml", 15)

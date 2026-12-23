@@ -795,11 +795,12 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
     old_files = [f for f in files if f not in new]
     if plan:
         pri = min(f["priority"] for f in fs)
+        reason = f" because {_clean(plan['priority_reason'])}" if plan["priority"] == pri else ""  # the reason is the group's, so it is printed only for its own priority
         discovery = (
             f"Discovery: the plan step's read-roles agent read the ledger's confirmed "
             f"findings and the repo's own goal for this root cause: {_clean(plan['title'])}.\n\n"
             f"Options considered: {_clean(plan['options'])} Recommended: {_clean(plan['recommendation'])}, "
-            f"priority {pri} because {_clean(plan['priority_reason'])}.\n\n"
+            f"priority {pri}{reason}.\n\n"
             f"Existing candidates: {_clean(plan['candidates'])}.\n\n"
             f"Measure: {_clean(plan['measure'])}.\n\n"
         )

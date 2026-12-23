@@ -448,6 +448,11 @@ class Pipeline(Base):
         self.assertIn("Open question: should the shared counter move to one file? Searched the ledger and "
                       "docs/PRODUCT.md; recommend yes, move it to scripts/lib/counter.py.", plan_text())
         valid(plan_text())
+        self.assertIn("priority P1 because it returns in every audit", plan_text())
+        grp["priority"] = "P0"  # the group is not the priority of its highest finding, so the reason is not its
+        self.assertIn("priority P1.", plan_text())
+        self.assertNotIn("because it returns in every audit", plan_text())
+        valid(plan_text())
 
     def test_a_finding_the_story_does_not_carry_is_refused_by_name(self):
         f = fnd("F7", "skills/a.md:1")
