@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
+from _support import REPO_ROOT, clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
@@ -320,6 +320,16 @@ class ManagedHooksOnly(HealthBase):
 
     def check(self, path):
         return looked(health_standards._check_managed_hooks_only, path)
+
+
+class SourceRepoTemplates(HealthBase):
+    def test_the_repo_holding_the_manifest_is_not_asked_for_its_templates_and_an_adopted_repo_still_is(self):
+        manifest = (REPO_ROOT / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8")
+        source = scratch_repo(self.root / "OliverCode", files={"shared/project-bootstrap-manifest.json": manifest})
+        gaps = [g for g in health_standards.file_gaps(source, REPO_ROOT) if g.requirement == "managed-files"]
+        adopted = [g for g in health_standards.file_gaps(scratch_repo(self.root / "adopted"), REPO_ROOT) if g.requirement == "managed-files"]
+        self.assertEqual([], gaps)
+        self.assertIn("QUALITY_BASELINE.md", adopted[0].why)
 
 
 class MemoryPressure(unittest.TestCase):

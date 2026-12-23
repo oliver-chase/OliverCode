@@ -300,7 +300,9 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
             gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
     changed, lagging = [], []
-    for entry in manifest["templatedFiles"]:
+    # The repo holding the manifest is OliverCode, which keeps these templates under core/templates/ and has no root copies to check
+    entries = [] if (repo / "shared" / "project-bootstrap-manifest.json").is_file() else manifest["templatedFiles"]
+    for entry in entries:
         if not (entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
                 and repo_state.wanted(repo, entry)):  # a file the repo cannot use is not asked for
             continue
