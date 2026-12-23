@@ -159,15 +159,15 @@ def _stop_signal(mute: bool = False):
 
 
 def log_queue(io, state: dict, stories: list[dict]) -> None:
-    """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
+    """Log a queue row when the stories this run can still start have changed, in the order it takes them, with the full number waiting beyond the OPEN_SHOWN listed. `status` and `watch` name the next Ready story
     from the latest row, so they never read the board themselves."""
     io.ready = [i["number"] for i in stories]  # the ones a drought names
     # each story as the next Ready line shows it: its priority, number and title cut to 90 characters
     ready = [[i["number"], f"{priority(i) + ' ' if priority(i) else ''}#{i.get('number')} {textwrap.shorten(str(i.get('title') or ''), 90, placeholder='...')}"]
              for i in stories[:OPEN_SHOWN]]
-    if ready != state.get("ready"):
-        state["ready"] = ready
-        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready)
+    if (ready, len(stories)) != (state.get("ready"), state.get("left")):
+        state["ready"], state["left"] = ready, len(stories)
+        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready, waiting=len(stories))
 
 
 def releasing(run):

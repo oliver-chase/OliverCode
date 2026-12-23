@@ -145,9 +145,9 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
         mine_rows = [r for r in own_rows(log, slug, n) if r.get("story") == f"story-{n}"]
         title = next((r["title"] for r in reversed(mine_rows) if r.get("title")), "a story")
         building.append((title, float(mine.get("at", 0)), max([float(mine.get("at", 0)), *(figures.epoch(r.get("at")) for r in mine_rows)])))
-    ready = next((r["ready"] for r in reversed(rows) if r.get("stage") == "queue"), [])
+    queued = next((r for r in reversed(rows) if r.get("stage") == "queue"), {})
     count = lambda stage: sum(r.get("stage") == stage for r in rows)
-    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, len(ready) - len(held))), building)
+    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, queued.get("waiting", len(queued.get("ready", []))) - len(held))), building)
 
 
 def landings(log: list[dict]) -> list[dict]:
@@ -363,7 +363,8 @@ def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[
         idle = max([since, *(figures.epoch(r.get("at")) for r in rows)])
         queued = next((r for r in reversed(own_rows(log, slug)) if r.get("stage") == "queue"), {})
         done = {r.get("story") for r in own_rows(log, slug) if r.get("stage") in ("landed", "closed") and r.get("at", "") > queued.get("at", "")}
-        left = sum(f"story-{n}" not in done for n, _ in queued.get("ready", []))
+        listed = queued.get("ready", [])
+        left = queued.get("waiting", len(listed)) - sum(f"story-{n}" in done for n, _ in listed)
         state, detail = "building", ""
         if why:
             state, detail = "died", f"at {clock(float(rec.get('beat', since)), stamp)}"

@@ -170,6 +170,10 @@ class TestWhere(unittest.TestCase):
         self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"}, set(json.loads(raw)))
         self.assertEqual((0, 0, None, []), tuple(json.loads(raw)[k] for k in ("building", "landed", "updated", "runs")))
         self.assertEqual([{"repo": "", "line": "Pick a name. Your choice.", "full": "#4 Pick a name"}], json.loads(raw)["needs"])
+        since = datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc).timestamp()
+        row = {**queue([[n, f"#{n}"] for n in range(10)]), "waiting": 24}
+        self.assertIn("24 left", cmd_status.where_banner(since + 60, {}, [row], "o/r", since))
+        self.assertIn("10 left", cmd_status.where_banner(since + 60, {}, [queue([[n, f"#{n}"] for n in range(10)])], "o/r", since))
 
     def test_needs_lines_carry_no_path_or_output_and_a_story_is_one_line(self):  # #3241
         tool = {"id": 7, "repo": "ThirdRepo", "recommend": "Save or discard by hand",
