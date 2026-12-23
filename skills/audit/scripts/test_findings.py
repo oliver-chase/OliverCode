@@ -736,12 +736,22 @@ class Pipeline(Base):
     def test_plan_record_validates_each_group_and_only_it_can_record_the_step(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         fs = self.led["findings"]
+        before_cut = ["map", "outcome", "read"]
+        self.set_steps(*before_cut)
+        self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[0]["id"]])])  # cut pass unrecorded
+        self.assertNotIn("plan", self.led)
         self.set_steps("map", "outcome", "read", "cut")
         for bad in ([{"ids": [fs[0]["id"]]}], [plan_group(["F9"])], [plan_group([fs[0]["id"]], priority="P9")]):
             self.assertRefused(findings.plan_record, self.led, "lead", bad)
         self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[0]["id"]])]), 1)
         self.assertEqual(self.led["plan"]["groups"][0]["ids"], [fs[0]["id"]])
         self.assertIn("plan", self.led["steps"])
+        steps = list(self.led["steps"])
+        self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[1]["id"]]), plan_group([fs[0]["id"]])])
+        self.assertEqual([g["ids"] for g in self.led["plan"]["groups"]], [[fs[0]["id"]]])  # a refused call changes no group
+        self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[1]["id"]])]), 1)  # a later pass adds its group
+        self.assertEqual([g["ids"] for g in self.led["plan"]["groups"]], [[fs[0]["id"]], [fs[1]["id"]]])
+        self.assertEqual(self.led["steps"], steps)  # the step is recorded once
         findings.save(self.path, self.led)
         code, out = self.run_cli("step", "--session", "lead", "--step", "plan")
         self.assertEqual(code, 1)

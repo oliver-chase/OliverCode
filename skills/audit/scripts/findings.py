@@ -8,7 +8,8 @@ Usage:
     findings.py LEDGER done --chunk C
     findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
     findings.py LEDGER plan --session S --from FILE.json   # record the roles' filing plan: a list of groups, each
-        # {ids: [F1, F2], title, candidates, options, recommendation, priority, priority_reason, measure[, question, answer]}
+        # {ids: [F1, F2], title, candidates, options, recommendation, priority, priority_reason, measure[, question, answer]};
+        # a later pass over the same ledger calls plan again with its new findings' groups, which are added
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
@@ -207,9 +208,11 @@ PLAN_KEYS = ("ids", "title", "candidates", "options", "recommendation", "priorit
 def plan_record(led, session, groups):
     """Stores the read-roles agent's filing plan and records the plan step: each of
     GROUPS holds one root cause's finding ids and the fields in PLAN_KEYS. `group` files by these groups, falling
-    back to one story per job for a finding no group names."""
+    back to one story per job for a finding no group names. A later pass over the same ledger adds its groups to the
+    recorded plan, refusing a finding an earlier group names, and does not record the step twice."""
     _owner(led, session)
     known = {f["id"] for f in led["findings"]}
+    held = {fid for g in (led.get("plan") or {}).get("groups", []) for fid in g["ids"]}
     for i, g in enumerate(groups):
         if lack := [k for k in PLAN_KEYS if not g.get(k)]:
             raise Refused(f"plan group {i} lacks {', '.join(lack)}. Fix: give each group {', '.join(PLAN_KEYS)}")
@@ -218,8 +221,15 @@ def plan_record(led, session, groups):
         unknown = [fid for fid in g["ids"] if fid not in known]
         if unknown:
             raise Refused(f"plan group {i} names {', '.join(unknown)}, no finding by that id. Fix: use ids from the ledger")
-    led["plan"] = {"groups": groups}
-    _record_step(led, session, "plan")
+        again = [fid for fid in g["ids"] if fid in held]
+        if again:
+            raise Refused(f"plan group {i} names {', '.join(again)}, which a recorded group already names. Fix: name each finding in one group only")
+        held.update(g["ids"])
+    if "plan" in led.get("steps", []):
+        led["plan"]["groups"].extend(groups)
+    else:
+        _record_step(led, session, "plan")  # refused, with the plan unchanged, while the cut pass is unrecorded
+        led["plan"] = {"groups": groups}
     return len(groups)
 
 
