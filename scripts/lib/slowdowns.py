@@ -1,4 +1,4 @@
-"""What cmd_land and cmd_drain read of validation time: the validation limit, the counted drain validations and the drain's pace."""
+"""What cmd_land and cmd_drain read of validation time: the validation limit and the drain's pace."""
 
 from __future__ import annotations
 
@@ -9,34 +9,6 @@ import time
 from lib import agent_loop
 
 VALIDATION_BUDGET = 300  # seconds, the longest cmd_land lets one validation take
-
-
-def counted_validations(rows: list[dict], name: str, slug: str, timed: bool = False) -> list:
-    """The seconds of each drain validation the run log counts for repo NAME (slug owner/name), oldest first. A story's validating row runs to its
-    queued row, or its landing row where none was logged, whose `seconds` is that validation. A
-    reader
-    of the story, or a landing of another story of the repo, between the two leaves it out.
-    A chat build's rows carry a runner and are never counted. With `timed`, each is (seconds, the landing row's time, the story)."""
-    waiting: dict[str, bool] = {}  # story -> True once a reader or another landing sits between its validating row and now
-    counted = []
-    for row in rows:
-        if "runner" in row:
-            continue
-        story = str(row.get("story") or "")
-        if row.get("repo") == name:
-            if row.get("stage") == "validating":
-                waiting[story] = False
-            elif row.get("stage") in ("queued", "landing"):
-                if story in waiting and not waiting.pop(story):
-                    seconds = int(row.get("seconds") or 0)
-                    counted.append((seconds, row.get("at"), story) if timed else seconds)
-                for other in waiting if row.get("stage") == "landing" else ():
-                    waiting[other] = True
-        elif story.endswith("-review") or "review" in row:  # a reader's cost row or its verdict, matched by story and slug
-            base = story.removesuffix("-review")
-            if base in waiting and row.get("slug", slug) == slug:
-                waiting[base] = True
-    return counted
 
 
 def _since(seconds: float) -> str:

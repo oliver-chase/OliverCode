@@ -14,7 +14,7 @@ from unittest import mock
 
 from _support import access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files  # noqa: E402
 
-from lib import backlog_setup, board_api, bug_intake, failure_log, intake, owner_queue, slowdowns  # noqa: E402
+from lib import backlog_setup, board_api, bug_intake, failure_log, intake, owner_queue  # noqa: E402
 import batch_project  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
@@ -615,30 +615,6 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": "drain"}):
             board_api.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"])
         self.assertEqual((1, [int] * 151), (self.sent.call_count, [type(t) for t in recorded_writes(self.home)]))
-
-
-class TestCountedValidations(unittest.TestCase):
-    """Which drain validations the run log counts."""
-
-    @staticmethod
-    def drain(n, seconds, repo="r", **extra):
-        """A drain build's validating row and its landing row, whose seconds are the validation's."""
-        return [{"story": f"story-{n}", "repo": repo, "stage": "validating", **extra}, {"story": f"story-{n}", "repo": repo, "stage": "landing", "seconds": seconds, **extra}]
-
-    def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count, #1691
-        reader = lambda n, slug="o/r": {"story": f"story-{n}-review", "slug": slug, "round": 1}
-        first, last = self.drain(1, 400)
-        for name, rows, want in (
-                ("the landing's seconds", self.drain(1, 400), [400]),
-                ("a reader between", [first, reader(1), last], []),
-                ("a reader of another repo is not this one's", [first, reader(1, "o/other"), last], [400]),
-                ("story 2 landed between story 1's rows", [first, *self.drain(2, 401), last], [401]),
-                ("a chat build is not measured", self.drain(3, 900, runner="thread"), []),
-                ("another repo's rows", self.drain(1, 400, repo="other"), [])):
-            with self.subTest(name):
-                self.assertEqual(want, slowdowns.counted_validations(rows, "r", "o/r"))
-        rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
-        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], slowdowns.counted_validations(rows, "r", "o/r", timed=True))
 
 
 class TestOwnRepoOnly(unittest.TestCase):

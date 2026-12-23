@@ -228,6 +228,11 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual((1, "Nothing is running.\n"), quiet(cmd_headsdown.stop, io))
         with mock.patch.object(run_lock, "finishers", return_value=[("o/a", {"pid": 7})]):  # a run only finishing is still running
             self.assertEqual(0, quiet(cmd_headsdown.stop, io)[0])
+        failure_log.write_private(run_lock.path("o/a"), json.dumps({"pid": 5555, "beat": io.now(), "who": "drain a"}))
+        with mock.patch.object(run_lock, "pid_alive", return_value=True), mock.patch.object(run_lock, "finishers", return_value=[("o/b", {"pid": 7})]), \
+                mock.patch.object(cmd_headsdown.os, "kill") as kill:
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io, True)[0])  # --now
+        kill.assert_called_once_with(5555, cmd_headsdown.signal.SIGTERM)  # a run only finishing is told to stop, not killed
 
 
 class TestHeadsDownReport(HeadsDownCase):

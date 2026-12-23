@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
-from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, health_machine, limits, model, settle_stopped, slowdowns  # noqa: E402
+from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, health_machine, limits, model, settle_stopped  # noqa: E402
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
     answer = {"structured": {"verdict": "pass"}} if text == "PASS" else {}  # a reader's pass is a field of its reply, not its text
@@ -85,8 +85,7 @@ class TestValidationRow(unittest.TestCase):
         agent_loop.log_stage("story-17", "widgets", "landing")
 
         def read():
-            return (cmd_status.run_log(), cmd_status.kept_rows(), slowdowns.counted_validations(agent_loop.run_log_rows(), "widgets", "owner/widgets"),
-                    agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
+            return (cmd_status.run_log(), cmd_status.kept_rows(), agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
 
         before = read()
         self.validate(code=1)
@@ -512,6 +511,7 @@ class TestLoop(unittest.TestCase):
         with mock.patch.object(agent_loop, "branch_diff", return_value=full):
             agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, rewrite=True)
         self.assertIn(full, seen["prompt"])
+        self.assertEqual("Read,Grep,Glob", seen["allowed_tools"])  # the reader never edits
 
     def test_the_reader_is_never_weaker_than_the_builder_and_the_run_log_names_its_model(self):
         self.assertEqual(["sonnet", "sonnet", "opus"], [agent_loop.reader_for(m) for m in ("haiku", "sonnet", "opus")])

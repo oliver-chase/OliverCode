@@ -699,4 +699,13 @@ class PlacementDrift(ScratchHome):
     def link(self, name, target=None):
         self.skills.mkdir(parents=True, exist_ok=True)
         (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-
+    def test_every_skill_linked_here_is_clean_and_a_missing_one_fails_naming_it(self):
+        self.link("alpha")
+        self.link("beta")
+        counts, out = self.drift()
+        self.assertEqual((1, 0, 0, 0), counts)
+        self.assertIn("all 2 OliverCode skills correctly symlinked", out)
+        (self.skills / "beta").unlink()
+        counts, out = self.drift()
+        self.assertEqual((0, 1, 0, 0), counts)
+        self.assertIn("not symlinked at ~/.claude/skills/: beta", out)

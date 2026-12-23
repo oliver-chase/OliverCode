@@ -120,6 +120,8 @@ class ClaimAuthors(StateCase):
             with self.subTest(who=who):
                 for holder in self.holders([self.claim(who)]):
                     self.assertTrue(holder.startswith("claimed by b1 at "), holder)
+        for holder in self.holders([self.claim(name="b1"), self.claim(name="b2")]):  # the earliest of two live own claims holds
+            self.assertTrue(holder.startswith("claimed by b1 at "), holder)
 
     def test_an_outside_claim_leaves_the_story_free(self):
         for who in ("NONE", "CONTRIBUTOR", None):

@@ -417,6 +417,9 @@ class TestEveryWriteIsCounted(Isolated):
                 self.assertEqual(0, count)
         out = self.hook(GUARD, {"tool_input": {"command": "git status && cat list | xargs gh issue close"}})
         self.assertEqual("deny", out["permissionDecision"])
+        why, count = self.ran("gh project item-edit --id x --field-id y --text z")  # a per-field card edit is refused too
+        self.assertIn("per-field `gh project item-edit`", why)
+        self.assertEqual(0, count)
 
     def test_an_untracked_shell_script_that_writes_is_refused_and_a_tracked_one_runs(self):
         repo = temp_dir(self)
@@ -464,6 +467,9 @@ class TestReplay(Isolated):
         return [json.loads(line) for line in path.read_text().splitlines() if line.startswith("{")] if path.exists() else []
 
     def test_a_sent_write_is_never_sent_again_and_a_failed_one_is_retried(self):
+        with self.assertRaises(ValueError):  # only a gh command is queued
+            gh_budget.enqueue(["rm", "-rf", str(self.home)], cwd=str(self.home))
+        self.assertEqual([], self.rows())
         self.queue(1, 2, 3)
         with (self.home / gh_budget.QUEUE).open("a", encoding="utf-8") as fh:
             fh.write("not json\n")  # a line no reader takes stays through every rewrite

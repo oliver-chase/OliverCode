@@ -798,6 +798,7 @@ class LandingDrought(DrainStubs):
         self.assertRegex(body, r"(?m)^Priority: P0\. Size: S\.")
         picked = {**issue(9, body), "status": "Ready", "size": "S", "author_association": "OWNER"}  # a drain's pick check reads it as buildable
         self.assertEqual(("", ""), drain_io.skip_reason(picked))
+        self.assertEqual(("other", claims.OUTSIDER), drain_io.skip_reason({**picked, "author_association": "NONE"}))  # an outsider's story is never started
 
     def test_the_beat_closes_a_landed_open_story_once_and_leaves_a_claimed_reopened_owner_gated_refused_or_failing_one_open(self):
         io = self.io()

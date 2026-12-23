@@ -521,6 +521,12 @@ class SettleStopped(SettleStoppedCase):
                 self.assertEqual([], self.settle(io))
                 self.assertUntouched(io)
                 self.assertEqual({"outcome": "no verdict", "posted": False}, self.repo["judgements"][str(number)])
+        io = SettleIo([{**issue(9), "author_association": "NONE"}])  # an outsider's story gets no reviewer and no write
+        self.stop(9)
+        asked = len(self.asked)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual(asked, len(self.asked))
+        self.assertUntouched(io)
 
     def test_after_a_usage_limit_no_further_reviewer_starts(self):
         io = SettleIo([issue(1), issue(2)])

@@ -241,6 +241,10 @@ class TestBranches(Base):
         (repo / "a.txt").write_text("changed")
         git(repo, "commit", "-q", "-am", "same change")
         git(repo, "push", "-q", "origin", "main")
+        with mock.patch.object(maintain, "_save_bundle", return_value=None):  # a failed bundle keeps the stash
+            found = maintain.check_stashes(self.cfg, True)
+        self.assertEqual([False], [p.fixed for p in found])
+        self.assertEqual(1, len(git(repo, "stash", "list").stdout.splitlines()))
         home = temp_dir(self)
         with mock.patch.object(failure_log, "home", return_value=home):
             found = maintain.check_stashes(self.cfg, True)
@@ -550,6 +554,15 @@ class TestRepoRepair(RepoRepairCase):
         self.file.assert_not_called()
         self.assertIn("cannot push to owner/mine", problems[0].text)
         self.assertNotIn("errorEpic", problems[0].text)
+        held = [maintain.Problem("x", "a thing (run with --fix)")]
+        for on in (False, True):  # with dailyRepoChanges off the repair runs without fix and the line names the setting
+            with self.subTest(on=on), mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=on), \
+                    mock.patch.object(maintain.repo_repair, "check", return_value=held) as check:
+                found = maintain.check_repos(mock.sentinel.cfg, True)
+            check.assert_called_once_with(mock.sentinel.cfg, on)
+            if not on:
+                self.assertEqual([maintain.HELD_STEP], [p.step for p in found])
+                self.assertIn(maintain.TURN_ON, found[0].text)
 
 
 class TestSetupRepair(RepoRepairCase):
@@ -887,6 +900,19 @@ class TestTempSweep(Base):
                     self.assertIn("kept", problems[-1].text)
                     self.assertEqual("", quiet(maintain.report, problems, False)[1])
                     self.assertIn("failed: lsof exited 1", (failure_log.home() / "maintenance.log").read_text())
+        self.held.side_effect = None
+        old, recent, held =(self.tmp / f"olivercode-test-{c * 8}" for c in "abc")
+        for path in (old, recent, held):
+            path.write_text("x")
+        (self.tmp / "olivercode-test-dddddddd").symlink_to(old)
+        self.young(recent)
+        self.held.side_effect = lambda paths: {p for p in paths if p == held}
+        everything = self.names()
+        with mock.patch.object(maintain_state.os, "getuid", return_value=os.getuid() + 1):
+            maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual(everything, self.names())  # another user's entries all stay
+        maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual([n for n in everything if n != old.name], self.names())  # only the old, own, plain entry goes
 
 class TestQueues(Base):
     def test_the_queue_check_closes_resolved_denials_on_fix_only_files_nothing_and_names_a_failure(self):
