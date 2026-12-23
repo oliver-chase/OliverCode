@@ -15,6 +15,7 @@ what `placement_guard.py` refuses, and `clean` removes what is reclaimable.
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import subprocess
 import time
@@ -194,22 +195,31 @@ def _status(path: Path) -> list[str] | None:
     return None if status.returncode else [line for line in status.stdout.splitlines() if line.strip()]
 
 
-def _local_only(lines: list[str]) -> bool:
-    """True when a line names an ignored env, secrets or local-settings file: no patch carries those, so removing a worktree would lose them."""
-    return any(line.startswith("!!") and LOCAL_ONLY.search(line[3:]) for line in lines)
+def _local_only(path: Path, lines: list[str]) -> bool:
+    """True when a line names an ignored env, secrets or local-settings file, or an ignored folder holds one: no patch carries those, so removing
+    a worktree would lose them. git reports a matching ignored folder as the folder alone, so each is walked."""
+    for line in lines:
+        if not line.startswith("!!"):
+            continue
+        if LOCAL_ONLY.search(line[3:]):
+            return True
+        if line.endswith("/") and any(LOCAL_ONLY.search(f"{line[3:]}{(Path(root) / f).relative_to(path / line[3:]).as_posix()}")
+                                      for root, _, files in os.walk(path / line[3:]) for f in files):
+            return True
+    return False
 
 
 def uncommitted(path: Path) -> bool | None:
     """True when the checkout holds a change, an untracked file or an ignored file with local secrets or settings, which removing a worktree would
     delete. None when git cannot say."""
     lines = _status(path)
-    return None if lines is None else any(not line.startswith("!!") for line in lines) or _local_only(lines)
+    return None if lines is None else any(not line.startswith("!!") for line in lines) or _local_only(path, lines)
 
 
 def _holds_local_files(path: Path) -> bool:
     """True when an ignored env, secrets or local-settings file is in `path`, or git cannot say."""
     lines = _status(path)
-    return lines is None or _local_only(lines)
+    return lines is None or _local_only(path, lines)
 
 
 def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:

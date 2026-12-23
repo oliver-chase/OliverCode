@@ -114,7 +114,7 @@ def unused(path: Path, sep: str) -> Path:
 
 def trash(path: Path, folder: Path) -> Path:
     """Move path into the Trash `folder` under its own name, numbered when that name is taken, and return where it landed."""
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     dest = unused(folder / path.name, " ")
     shutil.move(str(path), dest)
     return dest

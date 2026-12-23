@@ -249,6 +249,11 @@ class TestClean(unittest.TestCase):
         self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
         with mock.patch.object(placement.gitfiles, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
             self.assertTrue(placement._holds_local_files(path))
+        hidden = self.add("hidden", branch="story/78")  # an ignored folder is one status line, so its .env is found by a walk
+        self.ignore(hidden, "cache/")
+        (hidden / "cache").mkdir()
+        (hidden / "cache" / ".env").write_text("TOKEN=local\n")
+        self.assertIn("KEEP", placement.remove_checkout(hidden))
 
     def test_an_ignored_file_inside_a_folder_with_no_tracked_file_is_kept_too(self):  # #3127
         path = self.add("untracked-local", branch="story/81")

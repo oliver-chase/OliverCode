@@ -186,7 +186,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale[name] = int(stamp)
         open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.search(n) for n in stale) else None  # None: not read, so nothing is judged closed
-        proven = sorted(n for n in stale if placement.held_by_default(repo, n, base) or _story_landed(repo, base, n, open_now))
+        proven = sorted(n for n in stale if not theirs(n) and (placement.held_by_default(repo, n, base) or _story_landed(repo, base, n, open_now)))
         if proven:
             problem = Problem("branches", f"{repo.name}: {len(proven)} landed local branch(es) ({', '.join(proven[:4])})", fixable=True)
             if fix:

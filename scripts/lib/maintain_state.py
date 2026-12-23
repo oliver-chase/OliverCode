@@ -229,12 +229,20 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     return sweep(fix, folders, "old test leftover(s)", lambda path: _is_old(path, LEFTOVER_NAME, False), remove_temp, TEMP_SWEEP_STEP)
 
 
+def _newest(path: Path) -> float:
+    """The latest mtime of `path` and every file under it."""
+    latest = _size_mtime(path)[1]
+    for root, _, files in os.walk(path):
+        latest = max([latest, *(_size_mtime(Path(root, f))[1] for f in files)])
+    return latest
+
+
 def _over_cap(work: Path, expired) -> set[Path]:
     """The oldest entries of the work folder, bar those `expired` removes, to remove until what stays holds no more entries or bytes than
-    workEntries and workBytes in docs/LIMITS.json. A cap the file lacks is off. shortcut: an entry's age is its own mtime, upgrade to the newest file under it."""
+    workEntries and workBytes in docs/LIMITS.json. A cap the file lacks is off. An entry's age is the newest file under it."""
     from lib.limits import read_limits
     cap = read_limits(OC_ROOT)
-    kept = sorted((p for p in work.iterdir() if not expired(p)), key=lambda p: _size_mtime(p)[1]) if work.is_dir() else []
+    kept = sorted((p for p in work.iterdir() if not expired(p)), key=_newest) if work.is_dir() else []
     sizes = {p: storage.measure(p) or 0 for p in kept}
     entries, total, cut = len(kept), sum(sizes.values()), set()
     for path in kept:
@@ -248,7 +256,7 @@ def _over_cap(work: Path, expired) -> set[Path]:
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
     """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
     folder (workRoot) that nothing changed for 14 days, then the oldest of the rest while it holds more than the workEntries or workBytes cap.
-    With --fix each is removed and named, a work entry to the Trash."""
+    With --fix each is removed and named, a work entry to the Trash (~/.local/share/Trash/files off macOS)."""
     work = Path(os.path.realpath(placement.work_dir()))
 
     def expired(path: Path) -> bool:
@@ -263,8 +271,8 @@ def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
     def remove(path: Path) -> None:
         if (path / ".git").exists():
             placement.remove_checkout(path)  # saves its changes first and keeps it when it cannot
-        elif path.parent == work and sys.platform == "darwin":
-            storage.trash(path, Path.home() / ".Trash")
+        elif path.parent == work:
+            storage.trash(path, Path.home() / (".Trash" if sys.platform == "darwin" else ".local/share/Trash/files"))
         else:
             remove_temp(path)
     return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
