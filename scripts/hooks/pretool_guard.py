@@ -47,7 +47,7 @@ NARROWED = re.compile(r"test=|--tests|--filter|--grep|--testNamePattern")
 
 def runs_whole_suite(words: list[str]) -> bool:
     """Whether the words are a test tool's run with no file, name or filter to narrow it."""
-    for start in range(min(3, len(words))):
+    for start in range(len(words)):
         if not set(words[:start]) <= WRAPPERS:
             break
         for suite in SUITES:
@@ -72,7 +72,7 @@ def suite_run(command: str) -> tuple[bool, bool]:
     repo's validate.sh, a unittest discover, or a test tool with nothing to narrow it. Read by suite_reason and the story filing check."""
     suite = many = False
     for _, _, name, args in policy.commands_with_env(command):
-        base = [os.path.basename(w) for w in args]
+        base = [os.path.basename(w.rstrip("/")) for w in args]
         suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and [b for b in base if not b.startswith("-")][:1] == ["validate.sh"])
                   or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
         many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX

@@ -62,6 +62,7 @@ class TestDispatch(unittest.TestCase):
             ({"policy_guard__decide": (ask, "repo")}, BASH, "ask", "A push needs the owner."),
             ({"reset_guard__reason": "Refused: reset."}, {**BASH, "tool_input": {"command": "git reset --hard"}}, "deny", "Refused: reset."),
         )
+        self.enterContext(mock.patch.dict(os.environ, {failure_log.HEADLESS_ENV: ""}))  # a headless builder sets it, and the suite refusal would answer first
         for i, (opinions, payload, decision, reason) in enumerate(rows):
             with self.subTest(row=i), quiet_guards(**opinions), mock.patch.object(pretool.policy, "log_block"):
                 out = run_main(payload)
@@ -174,7 +175,9 @@ class TestAgentDefaultModel(unittest.TestCase):
                  ("npm test", True), ("pytest", True), ("python -m pytest tests/test_a.py", False), ("go test ./...", True),
                  ("go test ./pkg", False), ("cargo test", True), ("mvn test", True), ("mvn test -Dtest=A", False),
                  ("./gradlew test", True), ("dotnet test", True), ("bundle exec rspec", True), ("phpunit", True),
-                 ("swift test", True), ("swift test --filter A", False), ("grep -n pytest f", False)]
+                 ("swift test", True), ("swift test --filter A", False), ("grep -n pytest f", False),
+                 ("pytest tests/", True), ("coverage run -m pytest", True), ("uv run python -m pytest", True),
+                 ("uv run python -m pytest tests/test_a.py", False)]
         headless = {failure_log.HEADLESS_ENV: "1"}
         for command, refused in cases:
             with self.subTest(command=command[:40]), mock.patch.dict(os.environ, headless):
