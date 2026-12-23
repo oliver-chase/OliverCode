@@ -13,6 +13,7 @@ from pathlib import Path
 
 from lib import agent_loop, failure_log, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
+from lib.claude_settings import MEMORY_DIR
 from lib.local_config import OC_ROOT
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
@@ -59,7 +60,7 @@ def _free_lock(path: Path, remove: bool) -> bool:
 def cap_work_state(fix: bool, root: Path) -> list[Problem]:
     """state/current_state.md over STATE_FILE_CHARS characters moves its oldest `## ` sections, which are the first ones, whole to
     state/archive/current_state-<date>.md until it fits. The newest section stays however large. Nothing is dropped, and the problem says what moved and where."""
-    path = root / "state" / "current_state.md"
+    path = root / MEMORY_DIR / "state" / "current_state.md"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:

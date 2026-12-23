@@ -783,8 +783,8 @@ class TestStateFolder(Base):
         self.assertIn("2026-01-05", json.loads((self.home / "report-days.json").read_text()))
 
     def test_the_daily_run_caps_the_work_state_file_in_the_olivercode_checkout(self):
-        path = self.home / "state" / "current_state.md"
-        path.parent.mkdir()
+        path = self.home / maintain_state.MEMORY_DIR / "state" / "current_state.md"
+        path.parent.mkdir(parents=True)
         path.write_text("".join(f"## Day {n}\n" + "x" * 900 + "\n" for n in range(12)))
         with mock.patch.object(maintain_state, "OC_ROOT", self.home), mock.patch.object(maintain_state, "sweep_test_leftovers", return_value=[]), \
                 mock.patch.object(maintain_state.placement, "config"), mock.patch.object(maintain_state.owner_queue, "compact", return_value=0), \
