@@ -69,7 +69,7 @@ export const register: Register = on => {
     const named = repos.length > 3 ? `${repos.slice(0, 3).join(', ')} and ${repos.length - 3} more` : repos.join(', ')
     const updated = where.updated ? ` · last updated ${where.updated}` : ''
     const line = runs.length
-      ? `${noun(runs.length, 'run')}: ${named} · ${where.building} building · ${where.landed} landed today in every repo · drain spend today in every repo ${where.spend} · ${waiting}${updated}`
+      ? `${noun(runs.length, 'run')}: ${named} · ${where.building} building · ${where.landed} landed today in every repo · drain spend today ${where.spend} · ${waiting}${updated}`
       : `No run · ${where.landed} landed today in every repo · ${waiting}${updated}`
     const stopLabel = (target: string) => (now.confirmStop === target ? ASK : 'Stop')
 
