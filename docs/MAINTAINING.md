@@ -4,18 +4,18 @@ Steps and settings for the install that develops OliverCode itself. Its settings
 
 ## Setup
 
-- `bash scripts/validate.sh` checks the OliverCode checkout itself.
-- On a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts.
+- `bash scripts/validate.sh` checks the OliverCode checkout itself
+- On a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts
 
 ## Settings
 
-- `engineBranch`: the branch of OliverCode this install's stories start from and land on. Unset, the install runs no OliverCode test and files no OliverCode fault.
+- `engineBranch`: the branch of OliverCode this install's stories start from and land on. Unset, the install runs no OliverCode test and files no OliverCode fault
 
 ## Daily run
 
 With `engineBranch` set, `maintain --fix` also:
 - adds the tested commit and the suite's exit code and test count to its run-log row, from the clean-clone suite it runs;
-- reads and files in the OliverCode checkout: hook crashes, worker crashes, landing queue crashes and bugs whose root cause is in OliverCode's code.
+- reads and files in the OliverCode checkout: hook crashes, worker crashes, landing queue crashes and bugs whose root cause is in OliverCode's code
 
 ## Before a release
 

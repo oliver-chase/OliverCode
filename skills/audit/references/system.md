@@ -96,7 +96,7 @@ Every redesign story waits in Backlog until the owner moves it. A repo with no e
 A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
 the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
 owner moves it off Backlog. A finding on a file the design marks delete or merge is held by that rewrite
-story instead of filed on its own, except a P0 there, which gets one minimal, explicitly temporary patch
+story, and only a P0 there is filed on its own and gets one minimal, explicitly temporary patch
 story naming the rewrite that will remove it.
 
 ## The system map

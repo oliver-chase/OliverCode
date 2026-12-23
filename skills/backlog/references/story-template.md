@@ -108,8 +108,8 @@ When the job counts N things, state the command that counts them in the story, a
 
 A new story lands in one build when it has this shape:
 
-- A long analysis, such as `overlap.py` or `cut_measure.py --map`, runs in the session before filing, and the story names its result. A Change, When or Then line never asks the builder to run it.
-- No step or Change line asks for `bash scripts/validate.sh` or the full test suite, which the landing runs once; the builder runs the tests that cover its change with `python3 scripts/lib/smoke_runner.py . FILE...`.
-- The story names each item to change, one `Change:` line each.
-- Each named check states the fixed answer it must print, such as "prints 29" or "finds no match", never "lower than 98 by the number removed". A named check must run in the repo: `check_story_format.py --new` refuses one that errors.
-- The builder deletes any file, test or section its change leaves empty.
+- A long analysis, such as `overlap.py` or `cut_measure.py --map`, runs in the session before filing, and the story names its result. A Change, When or Then line never asks the builder to run it
+- No step or Change line asks for `bash scripts/validate.sh` or the full test suite, which the landing runs once; the builder runs the tests that cover its change with `python3 scripts/lib/smoke_runner.py . FILE...`
+- The story names each item to change, one `Change:` line each
+- Each named check states the fixed answer it must print, such as "prints 29" or "finds no match", never "lower than 98 by the number removed". A named check must run in the repo: `check_story_format.py --new` refuses one that errors
+- The builder deletes any file, test or section its change leaves empty

@@ -60,9 +60,9 @@ Judge the cause at the size of its fix:
 **If the cause is one defect** (one wrong line, value, or missing check), file and fix the patch. Offer no review.
 
 **If the cause is a design problem**, give the evidence and recommend either a patch or a whole-function review:
-- **Rules in more than one file:** Use `git log --stat -- <function's files>` to show if the function's constraints and checks are scattered or repeated across files. If yes, recommend a whole-function review to gather them in one place.
-- **Rules held in prose:** Look for behavioral rules documented only in comments, PRs, or commit messages, not enforced by code. If yes, recommend a whole-function review to make them explicit.
-- **Patched before:** Use `git log --oneline -- <function's files>` to show if the function has been patched for related issues. If yes, recommend a whole-function review to fix it once.
+- **Rules in more than one file:** Use `git log --stat -- <function's files>` to show if the function's constraints and checks are scattered or repeated across files. If yes, recommend a whole-function review to gather them in one place
+- **Rules held in prose:** Look for behavioral rules documented only in comments, PRs, or commit messages, not enforced by code. If yes, recommend a whole-function review to make them explicit
+- **Patched before:** Use `git log --oneline -- <function's files>` to show if the function has been patched for related issues. If yes, recommend a whole-function review to fix it once
 
 For a whole-function review recommendation: explain what each path costs the owner (patch: quick fix, review: slower but prevents the problem recurring), and file one rewrite story for the whole function through the audit skill's rewrite rule if the owner agrees.
 

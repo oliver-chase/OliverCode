@@ -126,7 +126,7 @@ Confirm moved files exist, tell the user what could not be classified, and remov
 
 ## Staying current
 
-To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/tags/stable` in the OliverCode checkout. From then on `olivercode update` moves the checkout to the tag and not by a pull. On a branch, it fast-forwards. Either way it re-runs install and re-syncs hooks.
+To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/tags/stable` in the OliverCode checkout. From then on `olivercode update` moves the checkout to the tag by checking it out. On a branch, it fast-forwards. Either way it re-runs install and re-syncs hooks.
 
 ## Keep the machine awake
 
