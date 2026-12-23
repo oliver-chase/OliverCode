@@ -15,7 +15,7 @@ from lib.health_report import Section, print_report, row
 from lib.repo_state import Problem
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
-    _check_branch_rules, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
+    _check_branch_rules, _check_claude_auth, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
     _check_path_checkout, _check_python, _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -80,6 +80,7 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("One active checkout", _check_path_checkout(_claude_dir() / "CLAUDE.md")),
         ("GitHub CLI version", _check_gh_version()),
         ("GitHub CLI", _check_gh_auth()),
+        ("Claude login", _check_claude_auth()),
         ("Sleep settings", _check_sleep()),
         ("Claude Code hooks", _check_claude_hooks(_claude_dir())),
         ("Managed hooks lock", _check_managed_hooks_only()),

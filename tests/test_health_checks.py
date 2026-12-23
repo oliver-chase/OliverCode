@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -75,6 +75,35 @@ class RemotesResolve(HealthBase):
 
         with mock.patch.object(subprocess, "run", fake_run):
             return looked(health_topology._check_remotes_resolve, repos)[0]
+
+
+class ClaudeAuth(unittest.TestCase):
+    def check(self, status=None, missing=False):
+        """(counts, text) of the Claude login check, with `claude auth status --json` faked to print `status`, or to be missing."""
+        def runner():
+            if missing:
+                raise FileNotFoundError("claude")
+            return subprocess.CompletedProcess(["claude"], 0, stdout=json.dumps(status), stderr="")
+        return looked(health_topology._check_claude_auth, runner)
+
+    def test_a_login_that_expires_within_seven_days_warns_with_the_date_and_no_account_detail(self):
+        expiry = datetime.now(timezone.utc) + timedelta(days=3)
+        counts, text = self.check({"loggedIn": True, "loginExpiresAt": expiry.isoformat(), "email": "owner@example.com"})
+        self.assertEqual(counts, (0, 0, 0, 1))
+        self.assertIn(expiry.date().isoformat(), text)
+        self.assertIn("claude auth login", text)
+        self.assertNotIn("owner@example.com", text)
+
+    def test_a_signed_out_login_warns_and_names_the_login_command(self):
+        counts, text = self.check({"loggedIn": False, "loginExpiresAt": None})
+        self.assertEqual(counts, (0, 0, 0, 1))
+        self.assertIn("claude auth login", text)
+
+    def test_a_later_date_no_date_or_a_missing_command_neither_warns_nor_fails(self):
+        later = datetime.now(timezone.utc) + timedelta(days=60)
+        self.assertEqual(self.check({"loggedIn": True, "loginExpiresAt": later.isoformat()})[0], (1, 0, 0, 0))
+        self.assertEqual(self.check({"loggedIn": True, "loginExpiresAt": None})[0], (1, 0, 0, 0))
+        self.assertEqual(self.check(missing=True)[0], (0, 0, 1, 0))
 
 
 class BranchRules(HealthBase):

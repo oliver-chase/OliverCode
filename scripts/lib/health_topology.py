@@ -7,9 +7,11 @@ when that context is absent and a standalone clone stays HEALTHY.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from lib import gh_budget, gitfiles
@@ -165,6 +167,52 @@ def _check_gh_auth(runner=None) -> list[Problem]:
     """
     state, line = _gh_verdict(runner)
     return [row({"ok": "OK", "short": "FAIL"}.get(state, "WARN"), line)]
+
+
+CLAUDE_LOGIN_WARN_DAYS = 7
+
+
+def _claude_auth_status() -> subprocess.CompletedProcess:
+    return subprocess.run(["claude", "auth", "status", "--json"], capture_output=True, text=True, timeout=30)
+
+
+def _check_claude_auth(runner=None) -> list[Problem]:
+    """The `claude` login must hold through an unattended run, so health warns when it is signed out or expires within seven days.
+
+    Only `loggedIn` and `loginExpiresAt` are read, so no account detail is printed. A missing claude, a later date or no date is
+    silent. `runner` stands in for `claude auth status --json` in tests.
+    """
+    try:
+        result = (runner or _claude_auth_status)()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return [row("SKIP", "claude is not installed, so its login is not checked")]
+    try:
+        status = json.loads(result.stdout or "{}")
+    except ValueError:
+        return [row("WARN", "claude auth status printed no readable status. Run: claude auth status")]
+    if not status.get("loggedIn"):
+        return [row("WARN", "claude is signed out, so unattended runs will stop. Run: claude auth login")]
+    raw = status.get("loginExpiresAt")
+    if raw is None:
+        return [row("OK", "claude is signed in and reports no login expiry date")]
+    expires = _login_expiry(raw)
+    if expires is None:
+        return [row("WARN", f"claude reported a login expiry that health cannot read ({raw}). Run: claude auth login")]
+    if expires - datetime.now(timezone.utc) <= timedelta(days=CLAUDE_LOGIN_WARN_DAYS):
+        return [row("WARN", f"claude login expires {expires:%Y-%m-%d}, within {CLAUDE_LOGIN_WARN_DAYS} days, and unattended runs stop "
+                            "when it lapses. Run: claude auth login")]
+    return [row("OK", f"claude login runs until {expires:%Y-%m-%d}")]
+
+
+def _login_expiry(value) -> datetime | None:
+    """`loginExpiresAt` as an aware datetime: an ISO-8601 string, or a number of epoch seconds or milliseconds."""
+    try:
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value / 1000 if value > 1e11 else value, timezone.utc)
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _gh_verdict(runner=None) -> tuple[str, str]:
