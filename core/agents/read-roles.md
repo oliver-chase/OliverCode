@@ -16,7 +16,7 @@ The goal, the evidence from the data, and whether the ask serves the goal.
 
 ## Open questions
 
-Questions only the owner can answer (goal, target, trade-off, constraint, decision right), each with why it matters, the evidence read and a recommended answer. Never ask what the repo or data already answers. When a question remains, adopt the recommended answer, record it as an owner decision the owner can overturn, and return. Ask nothing.
+Questions only the owner can answer (goal, target, trade-off, constraint, decision right), each with why it matters, the evidence read and a recommended answer. Never ask what the repo or data already answers. Return every open question with its recommended answer and ask nothing yourself: the caller asks the owner each one, or applies the recommended answer and records it as an owner decision.
 
 ## Options
 

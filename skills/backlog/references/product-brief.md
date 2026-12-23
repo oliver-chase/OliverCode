@@ -67,7 +67,7 @@ psql -h db.prod -c "SELECT ROUND(100.0 * COUNT(*) FILTER(WHERE status = 'success
 
 ## How the roles use this
 
-1. **Product owner role**: Drafts this brief from the repo code, its data, and the ask. Asks the repo owner one yes or no question to confirm each section the owner must decide (goal, metric target, decision rights).
+1. **Product owner role**: The session drafts this brief from the repo code, its data, and the ask, and writes docs/PRODUCT.md. The owner decides each section the repo cannot answer (goal, metric target, decision rights), asked as "When a field is unknown" below says.
 
 2. **Any role reading a brief**: Judges the ask against the goal. If the ask helps the team reach the goal by the target date, it fits the product. If not, the brief is the reason to defer or decline.
 
@@ -75,8 +75,8 @@ psql -h db.prod -c "SELECT ROUND(100.0 * COUNT(*) FILTER(WHERE status = 'success
 
 ## When a field is unknown
 
-If the goal, metric target, or decision rights cannot be read from the repo or its data, the product owner asks the owner for them in one round with a recommended answer each. For example:
+If the goal, metric target, or decision rights cannot be read from the repo or its data, the session asks the owner for them in one round, each question with its recommended answer, so a yes accepts it. The read-roles agent returns those questions and writes no file; the session writes the answers into docs/PRODUCT.md. For example:
 
-> I found [current metric]. What is your target for end of Q2: 25, 50, or 100 teams?
+> I found [current metric]. The recommended target for end of Q2 is [target]. Reply yes to accept it, or give another number.
 
 The owner's answer fills the brief. The brief is then confirmed once—the owner does not need to re-confirm each time a role reads it.

@@ -17,7 +17,7 @@ A story body has these parts, in this order:
 9. A `Deletes:` line that names a story number has a `Reverses #N:` line giving the figure #N protected and how this story keeps it or why it no longer holds
 10. A new story is laid out from the code: one `Change: edit|repair|new FILE::FUNCTION, what changes` line for each change, and one `Tests: none|add|change|new ...` line with why or which case, by the test rule in `$OC/scripts/lib/standard.py`. Read the code before writing them. A `repair` change also needs a `Reproduced: `COMMAND` and what it printed` line, so the story holds a tested problem, and a `Repairs: #<number>` line naming the story that introduced the fault, or `Repairs: none found, because ...`; the report counts a later story's Repairs lines as repairs of the story it names. A function repaired twice in the last 30 days takes no third repair: file a `Rewrite:` line for its whole job, or for a P0 a `Temporary:` line naming the rewrite story. Editing or repairing what exists comes first
 
-An ask that earns the role read (`SKILL.md`, "File a story or epic", step 2 and step 3) also has a `Discovery:` line naming the decision brief comment the role read posted on this story, once filed. A `Creates:` line, a size of M or more, an epic work type, or a repair of a function repaired in the last 30 days needs the same `Discovery:` line, with its `Measure:`, `Options considered:` and, for a new file, `Existing candidates:` lines.
+A `Discovery:` line is an inline brief: what was searched, the options considered and the recommendation. A `Creates:` line, a size of M or more, an epic work type, or a repair of a function repaired in the last 30 days needs one, with its `Measure:`, `Options considered:` and, for a new file, `Existing candidates:` lines. An ask that earns the role read (`SKILL.md`, "File a story or epic", step 2 and step 3) also names on that line the decision brief comment the role read posted, once the story is filed; a story with no role read names no comment.
 
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 
@@ -48,7 +48,7 @@ Epic: #50
 Blocked by: none.
 Priority: P1. Size: S. Work type: Story.
 
-Discovery: the role read, posted as the decision brief comment on this story.
+Discovery: a search of scripts/ and the schedule files found no job that reads an exit status, so one shared script is the one place for the alert.
 
 Existing candidates: no script in the repo reads a job's exit status or sends an alert, so none fits the job.
 
