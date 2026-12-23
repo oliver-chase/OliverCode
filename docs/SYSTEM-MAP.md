@@ -80,66 +80,10 @@ flowchart LR
 
 The module `saved_state.py` in the basics layer holds the registry of saved files (`FILES`), and the calls `read`, `write` and `append`, built on the lock and the temp-file write in `failure_log`. A name not in `FILES` is refused.
 
+This table is partial: it names three saved files. `saved_state.FILES` in `scripts/lib/saved_state.py` is the full list, with each file's form, writer, version, limit and whether it loses work.
+
 | File | Form | Writers | Readers | Limit | Loses work |
 |---|---|---|---|---|---|
 | `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes |
 | `used.json` | object | `saved_state.mark_used` (from the launcher, the tool guard and the prompt hook) | `report_days.used_lines` (`olivercode report`) | one entry per command and skill, names, dates and counts only | No |
 | `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |
-
-## The product and architecture read
-
-Stage 0 of epic #3363. Each row is a file, function or test that a later stage (#3365 to #3371) changes, read from the code on 2026-12-16. The sorter is a script rule with no model, so it adds code and loads nothing at start. A stage story that finds a row wrong is rewritten before it moves to Ready.
-
-| Part | File::function or test | Today | Change |
-|---|---|---|---|
-| Sorter | scripts/lib/intake.py::size_of, priority_of | Size from the fields line, else body length; priority from the line, label or words | Add one script rule beside them that sorts an ask by its size and kind and names the read it earns. No model call |
-| Sorter | scripts/lib/agent_loop.py::route, review_mode, reader_for | Model and review lane by size, label, risky path and rewrite | Read the sorter's answer for the size of read; model choice stays here |
-| Sorter | scripts/lib/intake.py::models | Names builder, reader and the rule | Name the read the sorter chose in the same tuple, so brief and status print one reason |
-| Facts gather | scripts/lib/brief.py::file_excerpts, map_rows, modules, _callers, _referencing_tests | Excerpts, callers, tests, the source of each named Python test and map rows for the Files area, at most EXCERPT_CHARS and MAP_ROWS | Reuse as the one gather, and add the job rows and open stories that touch the ask. Extend, no second gatherer |
-| Facts gather | scripts/lib/intake.py::fit, related_to, missing | Related line, missing paths, map rows and modules at filing | Hand its output to the same gather, so filing and the brief read one set of facts |
-| Facts gather | docs/SYSTEM-MAP.md | Job rows, features, saved state | This section holds the read's own rows. No other file holds them |
-| Charters | core/agents/audit-reader.md | The one read-only agent: Read, Grep, Glob | Add one charter file beside it for each role, same shape and tools. Loads only when spawned |
-| Charters | scripts/lib/agent_loop.py::READER_SYSTEM, READER_TOOLS | The fresh reader's system text and tools | Take the product and architecture roles' text from the charter files. One home each |
-| Brief | scripts/lib/brief.py::headless_brief | Story, extras, rules, model line | Open with the read's answer, between the story and the rules, and state the cap |
-| Brief | scripts/lib/brief.py::stops_block, check_rule | Earlier stops; test rule | None |
-| Brief | tests/test_brief.py | Brief text and rows | Edit the brief test to assert the read's answer is in it |
-| Check | skills/backlog/scripts/check_story_format.py::check_body, plan_problems, home_problems | Layout, Change lines, Tests, Home. Reads no measure and no goal | Add one problem when a story names no measure of its outcome. Same `(part, fix)` form |
-| Check | skills/backlog/scripts/complete_story.py::story_refusal | Refuses on commits, live check, sub-issues | Refuse a close whose measure was not run. Reuse the check's reader of the measure |
-| Check | skills/backlog/references/story-template.md | `so that` outcome, no measure field | Add the measure line to the format and both worked examples |
-| Check | skills/backlog/scripts/test_story_format.py, test_complete_story.py | Format and close refusals | Edit: one row for each new refusal. These two refusals stop a story filed or closed with no measure |
-| Readback | scripts/lib/agent_loop.py::review, REVIEW_BRIEF, PLAN_BRIEF, REREAD_BRIEF | A fresh reader checks diff and test output, and a large story's plan | Add the read's answer to the reader's brief, so the reader checks the diff against it |
-| Readback | scripts/lib/standard.py::text('read'), rules_section | The reader's standard | Add one line: the diff meets the read's answer |
-| Readback | tests/test_agent_loop.py | Reader briefs and verdicts | Edit one case for the added line |
-| Audit outcome | skills/audit/scripts/findings.py::report_full, _stories, _ready | The report from the ledger: stories, dropped, removed, unread | Add the outcome each story reached against its measure, in the Stories table |
-| Audit outcome | skills/audit/SKILL.md, "The report" | Seven numbered parts | Name the added column; keep the parts |
-| Audit outcome | skills/audit/scripts/test_findings.py | Report text and refusals | Edit one case for the column |
-| Audit plan steps | skills/audit/references/plan.md | Six steps that pressure-test a plan file | Add a step that checks each plan step against the read's answer |
-| Audit plan steps | skills/audit/SKILL.md, "The procedure" | Four steps, five on the whole-target route | None; the plan route's step list is `references/plan.md` |
-| Plan skill | skills/plan/SKILL.md | What exists today, Options, Goal, Steps, Risks, Definition of done, Measure | Add the read's answer and the measure to the plan header; point "After approval" at the filing check |
-| Plan skill | tests/test_skills_catalog.py | Skill catalog | None, unless the description changes |
-| Map | docs/SYSTEM-MAP.md job rows "Story intake and reading", "Builder brief", "Fresh reader", "Story format and filing", "Audit" | Places and tests | Add each file a stage adds, in the stage's own change |
-
-Always-loaded tokens do not change: the sorter has no model, charters load when spawned, and CLAUDE.md is untouched.
-
-### One trial read
-
-The ask was this stage's own story. The read took the files above whole, which is the widest read: intake, brief, agent_loop, check_story_format, complete_story, findings, the story template, the backlog, plan and audit skills, `references/plan.md`, the charter and this map.
-
-| Measure | Result |
-|---|---|
-| Files read | 13 |
-| Characters | 277123 |
-| Tokens | about 69300, estimated as characters over 4, not read from a billing record |
-| Of which agent_loop.py and findings.py | about 32600, nearly half |
-| Minutes | about 3 across 9 tool calls, estimated; the sandbox clock gave no usable start time |
-
-A read of only the named functions and map rows (the brief's own excerpt budget is `EXCERPT_CHARS` 9000 plus 12 map rows) is about 2000 tokens before the story, so the whole-file read is the ceiling and the gather is the cost to cut.
-
-Proposed cap per size of ask, with the sizes `intake.SIZES` already names. These are proposals from one trial and stage 1 sets them from more:
-
-| Size | Tokens | Minutes |
-|---|---|---|
-| XS, S | 8000 | 2 |
-| M | 20000 | 5 |
-| L | 40000 | 10 |
-| XL | 70000 | 15 |
