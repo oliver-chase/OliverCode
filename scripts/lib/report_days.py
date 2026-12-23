@@ -159,7 +159,7 @@ def command_report(argv: list[str]) -> int:
         day_end = day_start + 86400
         should_recompute = (day not in saved or
                            any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")) or
-                           (now < day_end and saved[day].get("saved_at", 0) < day_end))
+                           saved[day].get("saved_at", 0) < day_end)
         if should_recompute:
             with contextlib.suppress(Exception):  # unread stays unknown; the rest still prints
                 saved[day] = save_day(day)

@@ -39,9 +39,9 @@ def lines(problems: list[Problem]) -> list[tuple[str, str]]:
 
 
 def included(problems: list[Problem]) -> list[Problem]:
-    """The rows of a repo the owner included, and the rows that name no repo. A repo that is excluded or unlisted drops out of every output and exit status."""
+    """The rows of a repo the owner included, the engine's own rows, and the rows that name no repo. A repo that is excluded or unlisted drops out of every output and exit status."""
     names = local_config.included_repos()
-    return [p for p in problems if not p.repo or p.repo in names]
+    return [p for p in problems if not p.repo or p.repo in names or p.repo == local_config.OC_ROOT.name]
 
 
 def decisions(problems: list[Problem]) -> list[str]:

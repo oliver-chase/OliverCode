@@ -22,7 +22,7 @@ from _support import clean_compact_env, git, load_script, looked, scratch_repo, 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
-from lib import cli, cmd_guide, limits, repo_state  # noqa: E402
+from lib import cli, cmd_guide, limits, local_config, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import print_report, row  # noqa: E402
 from lib.repo_state import Problem  # noqa: E402
@@ -671,6 +671,9 @@ class SilenceUnlessTheOwnerDecides(unittest.TestCase):
 
     def test_a_healthy_run_prints_nothing_and_exits_0(self):
         self.assertEqual((0, ""), self.report(row("OK", "all good"), row("WARN", "mind this"), Problem("", "ok", level="OK", repo="mine")))
+        code, out = self.report(Problem(local_config.OC_ROOT.name, "broken", level="FAIL"))  # the engine's own row shows though "mine" is the only included repo
+        self.assertEqual(1, code)
+        self.assertIn("broken", out)
 
 
 class PlacementDrift(ScratchHome):

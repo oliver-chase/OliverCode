@@ -509,7 +509,7 @@ class TestReportDays(HomeCase):
         now = 1_765_000_000.0
         days = [figures.day(now - 86400 * n) for n in (1, 2, 3)]
         known = {"completed": 9, "added": 1, "not_planned": 0}
-        report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: known, days[2]: {**known, "added": None}}))
+        report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: {**known, "saved_at": now}, days[1]: {**known, "saved_at": now - 86400 * 2}, days[2]: {**known, "added": None, "saved_at": now}}))
         at = datetime.fromtimestamp(now - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # a round of today, a dollar cost of 2.00
         (report_days.failure_log.home() / "run-log.jsonl").write_text(json.dumps({"story": "story-1", "round": 1, "cost_usd": 2.0, "at": at}) + "\n")
         out = io.StringIO()
@@ -519,7 +519,7 @@ class TestReportDays(HomeCase):
                 contextlib.redirect_stdout(out):
             self.assertEqual(0, report_days.command_report(["--days", "3"]))
         self.assertEqual("Today: drain $2.00, chats $0.50, total $2.50 (API-price dollars).", out.getvalue().splitlines()[2])
-        self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the unsaved day and the one saved while GitHub was unreadable
+        self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the day saved before it ended and the one saved while GitHub was unreadable
 
 
 if __name__ == "__main__":
