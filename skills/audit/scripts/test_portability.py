@@ -100,6 +100,19 @@ class PortabilityTest(unittest.TestCase):
                 root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n", name: "{}\n"}, email=NOREPLY)
                 self.assertEqual(secret, "secret-file" in kinds(root))
 
+    def test_the_choice_prints_first_and_a_personal_choice_counts_only_secrets(self):
+        cases = (("Sharing: personal - my own tool\n", "sharing: Sharing: personal - my own tool", 0),
+                 ("Sharing: portable\n", "sharing: Sharing: portable", 1),
+                 ("", "sharing: none recorded; add", 1))
+        for line, first, blockers in cases:
+            with self.subTest(line):
+                root = repo({"README.md": "# T\n" + line, "LICENSE": "x\n", ".gitignore": ".env\n", "a.sh": "cd /" + "Users/realperson/w\n"}, email=NOREPLY)
+                code, out = run_main(root)
+                lines = out.splitlines()
+                self.assertTrue(lines[0].startswith(first), lines[0])
+                self.assertLess(out.index("home-path"), out.index("history-search: running"))
+                self.assertIn(f"portability: {blockers} blocker(s)", out)
+
     def test_a_path_with_a_space_prints_quoted_and_a_public_key_is_not_a_secret(self):
         root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n", "id_rsa.pub": "ssh-rsa A\n",
                      "my dir/notes.md": "cd /" + "Users/realperson/work\n"}, email=NOREPLY)

@@ -35,7 +35,7 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
 drops a skill row.
 `--staged` is the commit hook's run. It reads accepted rows from HEAD, and its opt-out counts when HEAD holds the line too, when HEAD does
 not hold the skill, or when the commit's only change to the skill adds the line.
-A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
+The first line is `sharing:` with the recorded choice, or the line to add; under `Sharing: personal - reason` only a secret-file or history-secret row counts. The current-file rows print before the history search, which `history-search: running` announces and the history-secret row follows. A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
 
@@ -57,6 +57,9 @@ from lib.owner_queue import raw_secret_shapes  # noqa: E402 -- the one home for 
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
+# "personal" counts only with its reason after a dash or colon.
+VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S)).*", re.I | re.M)
+PERSONAL_BLOCKERS = {"secret-file", "history-secret"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost", re.I)
 IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
@@ -91,6 +94,17 @@ CONFIG_SUFFIX = r"\.(?:json|ya?ml|toml|ini|cfg|conf|env|plist|properties)"
 EXAMPLE_CONFIG = re.compile(rf"(?:^\..*|{CONFIG_SUFFIX}|config|settings|^env){EXAMPLE}$|{EXAMPLE}{CONFIG_SUFFIX}$", re.I)
 OPTED_OUT = re.compile(r"^metadata:[ \t]*\n(?:[ \t]+.*\n|\n)*?[ \t]+portable:[ \t]*([\"'])false\1", re.M)
 OPT_LINE = re.compile(r"metadata:|[ \t]+portable:[ \t]*([\"']?)(?:true|false)\1")   # the lines an opt-out edit may touch
+
+
+def verdict(repo):
+    """(`portable` or `personal`, the recorded line) from docs/SHARING.md or README.md, or None."""
+    for name in ("docs/SHARING.md", "README.md"):
+        f = Path(repo) / name
+        if f.exists():
+            m = VERDICT.search(f.read_text(encoding="utf-8"))
+            if m:
+                return m.group(1).lower(), m.group(0).strip()
+    return None
 
 
 def secret_pattern():
@@ -135,7 +149,8 @@ def identifiers(repo):
     return sorted(ok), len(found - ok)
 
 
-def scan(repo):
+def scan(repo, early=None):
+    """(rows, signals). `early` gets the current-file rows before the slow history search starts."""
     files = tracked(repo)
     rows, texts = [], {f: read(repo, f) for f in files}
     for f in files:
@@ -158,12 +173,6 @@ def scan(repo):
         hits = sum(1 for needle in needles if needle in lowered)
         if hits:
             rows.append(("owner-identity", f, f"holds {hits} owner identifier"))
-    shas = git(repo, "log", "--all", "-E", "-i", "-G", secret_pattern(), "--format=%h").split()
-    if shas:
-        where = f"{len(shas)}-commits"
-        kept = ("history-secret", where) in accepted(repo)
-        detail = f"accepted in {ACCEPTED_FILE}" if kept else "a diff changes a secret-shaped value; revoke it first, then decide on a history rewrite"
-        rows.append(("history-secret", where, detail))
     names = {Path(f).name for f in files}
     if not any(n.startswith(("LICENSE", "COPYING")) for n in names):
         rows.append(("missing", "LICENSE", "no license"))
@@ -172,6 +181,14 @@ def scan(repo):
     if not re.search(r"^/?\.env\*?/?\s*$", texts.get(".gitignore", ""), re.M):
         rows.append(("missing", ".gitignore", "does not ignore .env"))
     signals = collections.Counter(m.group(0).lower() for f, t in texts.items() if f.endswith(".md") for m in PERSONAL.finditer(t))
+    if early:
+        early(rows)
+    shas = git(repo, "log", "--all", "-E", "-i", "-G", secret_pattern(), "--format=%h").split()
+    if shas:
+        where = f"{len(shas)}-commits"
+        kept = ("history-secret", where) in accepted(repo)
+        detail = f"accepted in {ACCEPTED_FILE}" if kept else "a diff changes a secret-shaped value; revoke it first, then decide on a history rewrite"
+        rows.append(("history-secret", where, detail))
     return rows, signals
 
 
@@ -414,7 +431,23 @@ def main(argv):
         return 0
     target, staged = scan_root(argv[1:], Path(".")), "--staged" in argv
     skills_only = staged or "--skills" in argv
-    rows, signals = ([], {}) if skills_only else scan(target)
+    choice = None if skills_only else verdict(target)
+    if not skills_only:
+        print("sharing: " + (choice[1] if choice else 'none recorded; add "Sharing: portable" or "Sharing: personal - reason" to README.md or docs/SHARING.md'))
+    shown = 0
+
+    def show(batch):
+        for kind, where, detail in batch:
+            print(f"{kind:15} {quoted(where)}  {detail}")
+        sys.stdout.flush()
+
+    def early(current):
+        nonlocal shown
+        show(current)
+        shown = len(current)
+        print("history-search: running", flush=True)
+
+    rows, signals = ([], {}) if skills_only else scan(target, early)
     if staged:
         skill_rows, opted = staged_scan(repo_root(target) or target.resolve(), sys.stdin.read().splitlines())
     else:
@@ -422,15 +455,15 @@ def main(argv):
         if skills_only and not found:
             print(f"portability: no SKILL.md at or below {target}", file=sys.stderr)
             return 2
+    show(rows[shown:])
     rows += skill_rows
-    for kind, where, detail in rows:
-        print(f"{kind:15} {quoted(where)}  {detail}")
+    show(skill_rows)
     for path in opted:
         print(f"opted-out: {quoted(path)}")
     if not skills_only:
         print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
     kept = set() if skills_only else accepted(target)  # skill rows come filtered, and --staged reads HEAD's list
-    blockers = [r for r in rows if r[0] != "note" and r[:2] not in kept]
+    blockers = [r for r in rows if r[0] != "note" and r[:2] not in kept and (not choice or choice[0] != "personal" or r[0] in PERSONAL_BLOCKERS)]
     print(f"portability: {len(blockers)} blocker(s)")
     return 1 if blockers else 0
 

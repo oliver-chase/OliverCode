@@ -19,14 +19,12 @@ import sys
 from pathlib import Path
 
 from _fleet import BACKLOG_SKILL, LISTED, accepted
+from portability import PERSONAL_BLOCKERS, verdict
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "scripts"))  # OliverCode's lib, for the one validation rule
 from lib import agent_loop, gh_budget  # noqa: E402
-# "personal" counts only with its reason after a dash or colon.
-VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S))", re.I | re.M)
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
-PERSONAL_BLOCKERS = {"secret-file", "history-secret"}
 HYGIENE = BACKLOG_SKILL / "scripts" / "check_board_hygiene.py"
 OWNER_ACTION = "owner-action"  # an open issue only the owner can do, with its steps in the body
 PROGRAM = "program"  # an open issue of a fleet program tracked on its own epic, outside this repo's audit
@@ -53,16 +51,6 @@ def rows(output):
         if m:
             out.append((m.group(1), m.group(2).strip('"')))
     return out
-
-
-def verdict(repo):
-    for name in ("docs/SHARING.md", "README.md"):
-        f = Path(repo) / name
-        if f.exists():
-            m = VERDICT.search(f.read_text(encoding="utf-8"))
-            if m:
-                return m.group(1).lower()
-    return None
 
 
 def crashed(text, rc=0):
@@ -92,6 +80,7 @@ def checks(repo, epics=(), run=sh):
     left = [(k, w) for k, w in rows(text) if k not in LISTED and (k, re.sub(r":\d+$", "", w)) not in kept]
     out.append(("sweep", not left and not crashed(text, rc), "; ".join(crashed(text, rc)) or (f"{len(left)} row(s), first {left[0][0]} {left[0][1]}" if left else "")))
     v = verdict(repo)
+    v = v and v[0]
     out.append(("sharing verdict recorded", v is not None, "" if v else 'add "Sharing: portable" or "Sharing: personal - reason" to README.md or docs/SHARING.md'))
     rc, text = run([sys.executable, str(HERE / "portability.py"), str(repo)], repo)
     blockers = [(k, w) for k, w in rows(text) if k != "note" and (k, w) not in skip and (v != "personal" or k in PERSONAL_BLOCKERS)]
