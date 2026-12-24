@@ -37,27 +37,6 @@ HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
 
 
-WRAPPERS = {"uv", "run", "python", "python3", "-m", "poetry", "bundle", "exec", "npx", "coverage"}
-SUITES = [("npm", "test"), ("npm", "run", "test"), ("npm", "t"), ("yarn", "test"), ("pnpm", "test"), ("pytest",), ("py.test",),
-          ("go", "test"), ("cargo", "test"), ("mvn", "test"), ("mvn", "verify"), ("mvnw", "test"), ("gradle", "test"), ("gradlew", "test"),
-          ("dotnet", "test"), ("rspec",), ("phpunit",), ("swift", "test")]
-WHOLE_TREE = {".", "./...", "...", "tests", "test", "--"}
-NARROWED = re.compile(r"test=|--tests|--filter|--grep|--testNamePattern")
-
-
-def runs_whole_suite(words: list[str]) -> bool:
-    """Whether the words are a test tool's run with no file, name or filter to narrow it."""
-    for start in range(len(words)):
-        if not set(words[:start]) <= WRAPPERS:
-            break
-        for suite in SUITES:
-            if tuple(words[start:start + len(suite)]) == suite:
-                rest = words[start + len(suite):]
-                # shortcut: a flag's value (pytest -n 4) reads as a target, so that run passes; tighten if a builder uses it to run everything
-                return not any(NARROWED.search(w) or (not w.startswith("-") and w not in WHOLE_TREE) for w in rest)
-    return False
-
-
 def suite_reason(command: str) -> str:
     """Why a headless builder may not run the full suite, which the landing runs once."""
     if not failure_log.headless():
@@ -68,13 +47,14 @@ def suite_reason(command: str) -> str:
 
 
 def suite_run(command: str) -> tuple[bool, bool]:
-    """(whether a command line runs the whole suite, whether it runs more test files than a build may): the whole suite is the
-    repo's validate.sh, a unittest discover, or a test tool with nothing to narrow it. Read by suite_reason and the story filing check."""
+    """(whether a command line runs the repo's whole validation, whether it runs more test files than a build may). Every other way to start
+    the suite is refused by the entry point itself. Read by suite_reason and the story filing check."""
     suite = many = False
+    own = policy.validation_command(Path.cwd())
     for _, _, name, args in policy.commands_with_env(command):
         base = [os.path.basename(w.rstrip("/")) for w in args]
         suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and [b for b in base if not b.startswith("-")][:1] == ["validate.sh"])
-                  or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
+                  or (own is not None and [name, *args][:len(own)] == own))
         many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
     return suite, many
 

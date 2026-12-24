@@ -14,6 +14,8 @@
 # The run starts at once and writes nothing in this machine's ~/.olivercode, so a record or log there cannot change a verdict.
 set -u
 
+[[ "${OLIVERCODE_HEADLESS:-}" != 1 ]] || { python3 "$(dirname "$0")/lib/smoke_runner.py"; exit 1; }  # a headless build runs only the tests that cover its change
+
 repo="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 sha="$(git -C "$repo" rev-parse HEAD 2>/dev/null)" || { echo "run-tests: $repo is not a git repo with a commit" >&2; exit 2; }
 

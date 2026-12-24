@@ -165,23 +165,25 @@ class TestAgentDefaultModel(unittest.TestCase):
         smoke = "python3 scripts/lib/smoke_runner.py . "
         many = smoke + " ".join(f"tests/test_{n}.py" for n in range(13))
         few = smoke + "tests/test_drain.py tests/test_land.py"
-        cases = [("python3 -m unittest discover -s tests", True),
-                 ("uv run python -m unittest discover", True), ("coverage run -m unittest discover", True),
-                 ("bash scripts/validate.sh", True), ("bash -x scripts/validate.sh", True),("./scripts/validate.sh", True),
+        cases = [("bash scripts/validate.sh", True), ("bash -x scripts/validate.sh", True), ("./scripts/validate.sh", True),
                  ("cd x && scripts/validate.sh", True), ("A=1 scripts/validate.sh", True),
                  ("if true; then scripts/validate.sh; fi", True), ("function f { ./scripts/validate.sh; }", True),
                  ("git add scripts/validate.sh", False), ("grep -n q scripts/validate.sh", False),
-                 (many, True), (few, False), ("git status", False),
-                 ("npm test", True), ("pytest", True), ("python -m pytest tests/test_a.py", False), ("go test ./...", True),
-                 ("go test ./pkg", False), ("cargo test", True), ("mvn test", True), ("mvn test -Dtest=A", False),
-                 ("./gradlew test", True), ("dotnet test", True), ("bundle exec rspec", True), ("phpunit", True),
-                 ("swift test", True), ("swift test --filter A", False), ("grep -n pytest f", False),
-                 ("pytest tests/", True), ("coverage run -m pytest", True), ("uv run python -m pytest", True),
-                 ("uv run python -m pytest tests/test_a.py", False)]
+                 (many, True), (few, False), ("git status", False), ("pytest", False)]
         headless = {failure_log.HEADLESS_ENV: "1"}
         for command, refused in cases:
             with self.subTest(command=command[:40]), mock.patch.dict(os.environ, headless):
                 self.assertEqual(refused, bool(pretool.suite_reason(command)))
+        # another repo's own validation command is refused by its words, and its other test commands are left to their tool
+        with mock.patch.dict(os.environ, headless), mock.patch.object(pretool.policy, "validation_command", return_value=["npm", "run", "check"]):
+            self.assertTrue(pretool.suite_reason("npm run check"))
+            self.assertFalse(pretool.suite_reason("npm run lint"))
+        # each entry point refuses itself, whatever starts it, and starts no test
+        for script in (["bash", "scripts/validate.sh"], ["bash", "scripts/run-tests.sh"], [sys.executable, "scripts/lib/smoke_runner.py", "."]):
+            with self.subTest(script=script[-1]):
+                done = subprocess.run(script, cwd=REPO_ROOT, env={**os.environ, **headless}, capture_output=True, text=True)
+                self.assertEqual(1, done.returncode)
+                self.assertIn("The landing runs the full suite once.", done.stdout + done.stderr)
         # the owner's own session runs anything
         with mock.patch.dict(os.environ, {failure_log.HEADLESS_ENV: ""}):
             self.assertEqual("", pretool.suite_reason("bash scripts/validate.sh"))

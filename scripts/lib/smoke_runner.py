@@ -57,6 +57,8 @@ MAX_CHUNKS = 6
 PROCESS_GB = 0.5  # measured peak of one test process with its children: 0.10 GB on 29 Nov 2026, floored at 0.5 GB (docs/GATES.md)
 HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
 HERE = Path(__file__).resolve().parent
+SMOKE_MAX = 12  # test files a builder's smoke_runner call may name; more is the suite by another name
+ADVICE = f"Run only the tests that cover your change, with `python3 scripts/lib/smoke_runner.py . FILE...` on at most {SMOKE_MAX} test files per call. The landing runs the full suite once."
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
 LISTER = ("import sys, unittest\n"
           "def walk(s):\n"
@@ -351,6 +353,7 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
             with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
                 # No module sees this machine's global git settings, such as a global core.hooksPath (#1283).
                 env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
+                env.pop("OLIVERCODE_HEADLESS", None)  # a test starts validate.sh as the landing does
                 env.setdefault("OLIVERCODE_HOME", tempfile.mkdtemp(prefix="oc-home-", dir=scratch))
                 code = subprocess.run([sys.executable, "-m", "unittest", "-b", *(ids or [module])], cwd=folder, stdout=log,
                                       stderr=subprocess.STDOUT, env=env).returncode
@@ -408,6 +411,9 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
 def main(argv: list[str]) -> int:
     root = Path(argv[0]) if argv else ROOT
     named = [root / a for a in argv[1:]]
+    if os.environ.get("OLIVERCODE_HEADLESS") == "1" and not named:  # a headless build runs the tests that cover its change; the landing runs the suite
+        print(ADVICE, file=sys.stderr)
+        return 1
     if any(p.is_file() for p in named):  # as `python3 -m unittest FILE` at the root, so a test imports the repo's code
         os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root.resolve()), os.environ.get("PYTHONPATH")]))
     before = load_timings(root)

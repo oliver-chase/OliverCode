@@ -104,8 +104,6 @@ class CheckBody(unittest.TestCase):
                                              ['Whole-suite run in "Then `bash scripts/validate.sh` passes"']),
             "a Then line asks for the full suite": (FULL.replace("Then no message is sent", "Then the full test suite passes"), {"new": True},
                                                     ['Whole-suite run in "Then the full test suite passes"']),
-            "a Given line runs npm test": (FULL.replace("Given the nightly backup job ran and exited cleanly", "Given `npm test` runs clean on main"),
-                                           {"new": True}, ['Whole-suite run in "Given `npm test` runs clean on main"']),
             "a Then line runs a narrowed smoke test": (FULL.replace("Then no message is sent", "Then `python3 scripts/lib/smoke_runner.py . test_story_format.py` passes"),
                                                        {"new": True}, []),
             "a Change line edits validate.sh": (FULL + "Change: edit `scripts/validate.sh`, so it runs the new check\n", {"new": True}, []),

@@ -8,7 +8,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from lib import agent_loop, intake, standard
+from lib import agent_loop, intake, smoke_runner, standard
+from lib.smoke_runner import SMOKE_MAX
 from lib.claims import CHECK_SECTION
 from lib.local_config import OC_ROOT
 
@@ -21,13 +22,12 @@ WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
 
 
-SMOKE_MAX = 12  # test files a builder's smoke_runner call may name; more is the suite by another name
 
 
 def test_advice(repo=None) -> str:
     """What a headless builder may run: the repo's parallel runner when it has one, else only the covering test files with the repo's own tool; never the suite the landing runs once."""
     if repo and (Path(repo) / "scripts" / "lib" / "smoke_runner.py").is_file():
-        return f"Run only the tests that cover your change, with `python3 scripts/lib/smoke_runner.py . FILE...` on at most {SMOKE_MAX} test files per call. The landing runs the full suite once."
+        return smoke_runner.ADVICE
     return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool."
 
 
