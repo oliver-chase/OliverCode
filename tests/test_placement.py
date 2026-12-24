@@ -426,6 +426,12 @@ class TestGuardScript(unittest.TestCase):
                         "for x in 1; do touch tmp-x; done","{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
             self.assertIn("deny", self.run_guard(command, folder)[1], command)
 
+    def test_a_fault_inside_the_guard_leaves_it_for_pretool_guard_to_log(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
+        import placement_guard
+        with mock.patch.object(placement_gate, "violation", side_effect=ValueError("bad")), self.assertRaises(ValueError):
+            placement_guard.reason("git clone https://example.com/x.git", Path.home())
+
 
 class TestOtherDevice(unittest.TestCase):
     """A repo that belongs to another device stays out of every fleet walk and is refused here (#637)."""
