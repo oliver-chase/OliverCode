@@ -401,19 +401,20 @@ def short_line(step: str) -> str:
 
 
 def needs_list(items: list[dict]) -> list[dict]:
-    """The owner's open items as decisions, grouped by repo: the items about one story in one repo are one line. `line` is the question in
-    plain words and the recommendation or `Your choice.`; `full` is each item's whole text, which Details opens."""
-    groups: dict[tuple[str, str], list[dict]] = {}
-    for i in items:
-        key = (str(i.get("repo") or ""), str(i["story"]) if i.get("story") else f"#{i['id']}")
-        groups.setdefault(key, []).append(i)
+    """The owner's open items as decisions (cmd_owner.decision_groups): one decision is one line, with its count, repos and story numbers when it
+    holds several. `line` is the question in plain words and the recommendation or `Your choice.`; `full` is each item's whole text, which Details opens."""
     out = []
-    for (repo, _), group in sorted(groups.items(), key=lambda kv: (not kv[0][0], kv[0][0])):
+    for group in cmd_owner.decision_groups(items):
+        repos = sorted({str(i.get("repo") or "") for i in group} - {""})
         rec = next((i["recommend"] for i in group if i.get("recommend")), "")
         choice = f"Recommended: {_sentence(short_line(rec))}" if rec else "Your choice."
-        out.append({"repo": repo, "line": f"{_sentence(short_line(group[0]['step']))} {choice}",
+        question = _sentence(short_line(group[0]["step"]))
+        if len(group) > 1:
+            refs = ", ".join(dict.fromkeys(f"#{i['story']}" if i.get("story") else f"#{i['id']}" for i in group))
+            question = f"{len(group)} items{' in ' + ', '.join(repos) if repos else ''} ({refs}): {question}"
+        out.append({"repo": repos[0] if len(repos) == 1 else "", "line": f"{question} {choice}",
                     "full": "\n".join(f"#{i['id']} {i['step']}" for i in group)})
-    return out
+    return sorted(out, key=lambda o: (not o["repo"], o["repo"]))
 
 
 def run_line(record: dict, now: float) -> str:

@@ -41,6 +41,17 @@ def kind(item: dict) -> str:
     return re.sub(r"#\d+", "#N", str(item.get("step", "")).split(":")[0].replace(" ", "-"))
 
 
+def decision_groups(items: list[dict]) -> list[list[dict]]:
+    """The items grouped by the one answer each needs: the same kind with the same recommendation is one decision, so the owner answers it
+    once. With no recommendation, the item's repo and story (or its own number) is the key (#3487)."""
+    groups: dict[tuple, list[dict]] = {}
+    for i in items:
+        key = ("answer", kind(i), str(i["recommend"])) if i.get("recommend") else \
+            ("item", str(i.get("repo") or ""), str(i["story"]) if i.get("story") else f"#{i['id']}")
+        groups.setdefault(key, []).append(i)
+    return list(groups.values())
+
+
 def _show(item: dict) -> str:
     advice = f" Recommendation: {item['recommend']}" if item.get("recommend") else ""  # the question leads, then the recommendation, then the detail (#2358)
     if item.get("tab"):
@@ -100,8 +111,10 @@ def command_owner(argv: list[str]) -> int:
         print(f"Queued owner step #{item['id']} in {path()}")
         return 0
     if sub == "list" and not rest:
-        waiting = open_items()
-        print("\n".join(_show(i) for i in waiting) if waiting else "Nothing waits on the owner.")
+        from lib import cmd_status  # the one line a group of decisions shows is the Needs me line's (#3487)
+        blocks = ["\n".join(_show(i) for i in g) if len(g) == 1 else cmd_status.needs_list(g)[0]["line"] + "\n" + "\n".join(_show(i) for i in g)
+                  for g in decision_groups(open_items())]
+        print("\n".join(blocks) if blocks else "Nothing waits on the owner.")
         return 0
     if sub == "done" and (parsed := _flags(rest, {"--answer", "--allow-skip"})) and len(parsed[1]) == 1:
         target, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())

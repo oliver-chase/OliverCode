@@ -183,6 +183,19 @@ class TestWhere(unittest.TestCase):
         self.assertIn("scripts/lib/x.py:12", line["full"])  # Details still shows the whole text
         [one] = cmd_status.needs_list([{"id": i, "repo": "SecondRepo", "story": 199, "step": f"Story 199 step {i}. More detail"} for i in (1, 2, 3)])
         self.assertEqual(3, one["full"].count("\n") + 1)
+        branches = [{"id": i, "repo": f"Repo{i % 3}", "step": f"Unlanded work: branch {i} has commits not on main.", "recommend": "Merge it if its checks pass."}
+                    for i in range(1, 8)]
+        [many] = cmd_status.needs_list(branches)  # seven items, one decision, in three repos
+        self.assertEqual(("", "7 items in Repo0, Repo1, Repo2 (#1, #2, #3, #4, #5, #6, #7): Unlanded work: branch 1 has commits not on main. "
+                              "Recommended: Merge it if its checks pass."), (many["repo"], many["line"]))
+        self.assertEqual(7, many["full"].count("\n") + 1)
+        stops = [{"id": 10 + n, "repo": "SecondRepo", "story": 300 + n, "recommend": "Change the story as recommended.",
+                  "step": f"Story #{300 + n} waits on your answer (review): the reader returned findings twice."} for n in range(5)]
+        [stopped] = cmd_status.needs_list(stops)  # five stories stopped the same way
+        self.assertIn("5 items in SecondRepo (#300, #301, #302, #303, #304): Story #300 waits on your answer (review)", stopped["line"])
+        self.assertTrue(stopped["line"].endswith("Recommended: Change the story as recommended."))
+        groom = {"id": 20, "repo": "SecondRepo", "story": 305, "recommend": "Approve the caption.", "step": "Story #305 needs your decision: caption."}
+        self.assertEqual(2, len(cmd_status.needs_list([groom, *stops[:1]])))  # different questions stay two lines
 
     def test_a_waiting_run_and_a_died_run_are_listed_with_their_landed_and_left_counts(self):  # #3240
         now = datetime(2026, 11, 22, 11, 0, tzinfo=timezone.utc).timestamp()
