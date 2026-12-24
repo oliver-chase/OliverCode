@@ -21,8 +21,7 @@ git log --follow -- <file>            # a function patched three or more times, 
 
    Record what each area is now, the areas that grew fastest, each function patched three or more
    times, and each path a later feature took over and left in place
-3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --session S --step outcome` right after
-   `map`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
+3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --session S --step outcome`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
    exist, the step tests the purpose the map states (step 1) in place of the goal, and adds one P2
    finding, `findings.py LEDGER add --lens "documentation coverage" --priority P2 --where docs/PRODUCT.md`,
    whose defect names the missing goal. Run what the metric names, or with no docs/PRODUCT.md what the

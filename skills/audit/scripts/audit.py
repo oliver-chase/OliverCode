@@ -4,9 +4,9 @@
 No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `due`, `missing` and
 `close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the session driver's
 order, which the hooks nag from: map, read, file, report. `map` is the purpose, journeys, history and measures
-`references/system.md` describes, and `read` includes verification. LEDGER_STEPS adds the outcome step, right
-after `map`, the cut pass, and the plan step, right after the cut pass: the whole-target route alone runs all
-three (`route_steps`). The plan step records itself only through `findings.py`'s `plan_record`, never the bare
+`references/system.md` describes, and `read` includes verification. LEDGER_STEPS is the one statement of the full
+order: map, outcome, read, cut, plan, file, report. The whole-target route alone runs outcome, cut and plan
+(`route_steps`). The plan step records itself only through `findings.py`'s `plan_record`, never the bare
 `step` command, so it is never marked done with no plan behind it. The ledger holds the
 steps that were recorded, and `require` checks them
 before any filing or report, so a resumed chat with no open audit is gated too. `steps_line` is the line the full
