@@ -22,6 +22,7 @@ from lib.usage_sessions import TOKENS
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
 AUTO_COMPACT_WINDOW = 250_000  # the baseline in local_config.DEFAULTS, summarized near 217,000; a chat restarts at about 100,000 to 118,000 tokens, so less leaves no room (#3507)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
+COMPACT_BUFFER = 33_000  # tokens Claude Code keeps free: a chat is summarized near the window minus this
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
 START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
 START_SHARE = 0.4  # a median first call past this share of the compact point means a chat starts heavy (#1756)
@@ -90,7 +91,7 @@ def low_window_note(window: int) -> str:
 
 
 def _chat_calls(projects: Path, since: float, cap: int | None = None):
-    """(path, cwd, kind, size, trigger) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
+    """(path, cwd, kind, size, trigger, at) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
     with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
     compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts.
     `cap` stops each chat's read after that many calls (#1886)."""
@@ -124,7 +125,7 @@ def _chat_calls(projects: Path, since: float, cap: int | None = None):
                         continue
                     if key:
                         seen.add(key)
-                    yield path, cwd or None, kind, size, trigger
+                    yield path, cwd or None, kind, size, trigger, at
                     if kind == "call":
                         calls += 1
                         if cap and calls >= cap:
@@ -133,19 +134,24 @@ def _chat_calls(projects: Path, since: float, cap: int | None = None):
             continue
 
 
-def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
-    """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized) in lines written after `since`."""
-    early, over, summarized = set(), set(), set()  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
-    for path, _, kind, size, trigger in _chat_calls(projects, since):
+def _chat_summaries(projects: Path, since: float, window: int) -> tuple[int, int, int, int]:
+    """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized, chats summarized in the last day under three quarters
+    of the compact point, the smallest such size) in lines written after `since`."""
+    early, over, summarized, old = set(), set(), set(), {}  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
+    recent, floor = time.time() - 86400, 0.75 * (window - COMPACT_BUFFER)
+    for path, _, kind, size, trigger, at in _chat_calls(projects, since):
         if kind == "call" and size > LARGE_CONTEXT:
             over.add(path)
         if kind == "summary":
             summarized.add(path)
         # a summary the user asked for proves nothing about the window
-        if kind == "summary" and trigger == "auto" and size <= LARGE_CONTEXT:
-            early.add(path)
+        if kind == "summary" and trigger == "auto":
+            if size <= LARGE_CONTEXT:
+                early.add(path)
+            if at >= recent and size < floor:
+                old[path] = min(size, old.get(path, size))
     over -= summarized  # a chat that was summarized has no missing summary (#1886)
-    return len(early), len(over)
+    return len(early - old.keys()), len(over), len(old), min(old.values(), default=0)
 
 
 def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | None]], int]:
@@ -153,7 +159,7 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
     first: dict[Path, tuple[int, str | None]] = {}
     calls: dict[Path, int] = {}
     early = set()
-    for path, cwd, kind, size, trigger in _chat_calls(projects, since, EARLY_CALLS + 1):  # a later call or summary changes nothing here (#1886)
+    for path, cwd, kind, size, trigger, _ in _chat_calls(projects, since, EARLY_CALLS + 1):  # a later call or summary changes nothing here (#1886)
         if kind == "call":
             calls[path] = calls.get(path, 0) + 1
             first.setdefault(path, (size, cwd))
@@ -216,14 +222,19 @@ def _check_auto_compact(claude_dir: Path) -> list[Problem]:
         return [row("WARN", "~/.claude/settings.json cannot be read, so chat summaries were not checked")]
     if choices != [mine]:  # shortcut: one model's own window stops the check for every model; count by model when users set them
         return [row("INFO", f"install set {mine}, and what is set now is {', '.join(choices) or 'no window'}, so chat summaries are not checked")]
-    summarized, over = _chat_summaries(claude_dir / "projects", record["at"])
+    summarized, over, old, smallest = _chat_summaries(claude_dir / "projects", record["at"], record["window"])
     since = f"since install set {mine} on {date.fromtimestamp(record['at'])}"
     if summarized:
         found = [row("OK", f"{summarized} chat(s) summarized automatically {since}")]
+    elif old:
+        found = []
     elif over:
         found = [row("INFO", f"no chat has been summarized early {since}")]
     else:
         found = [row("INFO", f"no chat has grown long enough to be summarized yet {since}")]
+    if old:
+        found.append(row("WARN", f"{old} chat(s) were summarized automatically in the last day, the smallest at {smallest:,} tokens, below the "
+                         f"{record['window'] - COMPACT_BUFFER:,} that {mine} sets, so they still hold an older limit. Quit and reopen Claude: /clear keeps the old limit"))
     if over:
         found.append(row("WARN", f"{over} chat(s) passed {LARGE_CONTEXT:,} tokens {since} with no summary. A chat that was already running may need a restart"))
     return found

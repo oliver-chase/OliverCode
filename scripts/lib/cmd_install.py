@@ -23,7 +23,7 @@ from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
-from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
+from lib.health_chat import (COMPACT_BUFFER, AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
 from lib.health_checks import _check_install_settings, main_checkout_exists, role_line
 from lib import launcher as _launcher
@@ -409,8 +409,8 @@ def _set_auto_compact(settings_path: Path) -> None:
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: window})
     saved_state.write(saved_state.path(AUTO_COMPACT_RECORD), {"window": window, "at": time.time()})
     earlier = f", replacing {recorded} that install set earlier" if choices and recorded != window else ""
-    print(f"  [SET] {AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json{earlier}: a long chat is summarized near {window - 33_000:,} tokens. "
-          "To change it, set autoCompactWindow in olivercode.local.json, 100000 or more, and run olivercode install. A chat already running may need a restart.")
+    print(f"  [SET] {AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json{earlier}: a long chat is summarized near {window - COMPACT_BUFFER:,} tokens. "
+          "To change it, set autoCompactWindow in olivercode.local.json, 100000 or more, and run olivercode install. A chat already running keeps the old limit, even after /clear, until Claude is quit and reopened.")
 
 
 def _remove_auto_compact(settings_path: Path) -> None:

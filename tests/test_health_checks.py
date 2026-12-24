@@ -556,6 +556,11 @@ class AutoCompact(Transcripts):
         return looked(health_chat._check_auto_compact, self.claude)
 
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        stale = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat().replace("+00:00", "Z")
+        self.chat("old", self.summary(117_000, uuid="o", timestamp=now))  # a running chat at the old limit
+        self.chat("near", self.summary(167_000, uuid="n", timestamp=now))
+        self.chat("day", self.summary(117_000, uuid="d2", timestamp=stale))  # older than a day
         self.chat("a", self.reply(260_000, "a"), self.reply(310_000, "a2"))
         self.chat("b", self.summary(960_000, uuid="b"))  # summarized far past the window, so it has a summary
         self.chat("c", self.summary(310_000, uuid="d"))  # a marker alone is no call past the window
@@ -564,8 +569,11 @@ class AutoCompact(Transcripts):
         self.chat("headless", self.reply(400_000, "h", entrypoint="sdk-cli"))
         self.chat("repo/subagents/agent", self.reply(400_000, "g"))
         result, out = self.check()
-        self.assertEqual((0, 0, 0, 1), result)
+        self.assertEqual((1, 0, 0, 2), result)
         self.assertIn("[WARN] 1 chat(s) passed 300,000 tokens", out)
+        self.assertIn("[WARN] 1 chat(s) were summarized automatically in the last day, the smallest at 117,000 tokens", out)
+        self.assertIn("Quit and reopen Claude: /clear keeps the old limit", out)
+        self.assertIn("[OK] 2 chat(s) summarized automatically", out)
 
 
 class ChatStart(Transcripts):
