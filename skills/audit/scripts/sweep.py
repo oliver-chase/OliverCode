@@ -30,6 +30,8 @@ Kinds:
     upward-import  a module in a lib, core or shared folder that imports a module outside those folders
     tool-spread  an outside program (git, gh, any list-form subprocess call) run from MANY_FILES non-test files or more
     long-function  a non-test function over MAX_FUNC lines
+    fail-open    a line in a hook, gate or guard file that allows on an error: a return of True, 0 or an allow string inside an except handler, or `|| true`
+    dependency   a requirements entry with no pinned version, or a curl or wget piped into a shell
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code
 The debt, edge and untested-refusal rows print last, each kind under its own heading, and are never candidates. Every other row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -51,7 +53,7 @@ from change_check import CODE as LANGUAGES
 from cut_measure import alike, functions
 
 CODE = {".py", ".sh", ".js", ".ts"}  # the languages the sweep reads; any other LANGUAGES file is named as not parsed
-TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
+TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ".txt", ""}
 WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 # main is called by the runtime. Dunders are skipped by name.
@@ -220,6 +222,41 @@ def guard_rows(text, files, trees):
             guarded = re.search(r"(?<![\w.])%s(?![\w.])" % re.escape(str(value)), names) or any(re.search(r"\b%s\b" % k, names) for k in named)
             if not guarded:
                 rows.append(("edge", f"{rel}:{line}", str(value)))
+    return rows
+
+
+GUARD_FILE = re.compile(r"hook|gate|guard", re.I)
+
+
+def _allows(node):
+    return isinstance(node, ast.Constant) and (node.value is True or type(node.value) is int and node.value == 0 or isinstance(node.value, str) and "allow" in node.value.lower())
+
+
+def fail_open_rows(text, files, trees):
+    """a guard file that allows on an error: a handler returning an allow value, or a shell line ending `|| true`."""
+    rows = []
+    for rel in (r for r in files if GUARD_FILE.search(r) and not is_test(r)):
+        if rel in trees:
+            rows.extend(("fail-open", f"{rel}:{r.lineno}", "except handler returns allow") for h in ast.walk(trees[rel])
+                        if isinstance(h, ast.ExceptHandler) for r in ast.walk(h) if isinstance(r, ast.Return) and _allows(r.value))
+        elif rel.endswith(".sh") or "#!" in text[rel][:2]:
+            rows.extend(("fail-open", f"{rel}:{n}", line.strip()) for n, line in enumerate(text[rel].splitlines(), 1)
+                        if re.search(r"\|\|[ \t]*true[ \t]*$", line) and not line.lstrip().startswith("#"))
+    return rows
+
+
+PIPED = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|[ \t]*(?:sudo[ \t]+)?(?:ba|z)?sh\b")
+
+
+def dependency_rows(text, files):
+    """a requirements entry with no pinned version, and a download piped into a shell."""
+    rows = []
+    for rel in (r for r in files if not is_test(r)):
+        if re.fullmatch(r"requirements[\w.-]*\.txt", Path(rel).name):
+            rows.extend(("dependency", f"{rel}:{n}", f"{line.strip()} has no pinned version") for n, line in enumerate(text[rel].splitlines(), 1)
+                        if line.strip() and not line.lstrip().startswith(("#", "-")) and not re.search(r"==|===|@", line))
+        if Path(rel).suffix in {".sh", ".md", ""}:
+            rows.extend(("dependency", f"{rel}:{_line(text[rel], m.start())}", "pipes a download into a shell") for m in PIPED.finditer(text[rel]))
     return rows
 
 
@@ -547,7 +584,7 @@ def sweep(repo):
     return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
             stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
             call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text) +
-            architecture_rows(trees))
+            architecture_rows(trees) + fail_open_rows(text, files, trees) + dependency_rows(text, files))
 
 
 def show(kind, where, detail):

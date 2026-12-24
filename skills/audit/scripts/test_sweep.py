@@ -140,6 +140,11 @@ class SweepTest(unittest.TestCase):
              ("long-function",), "", {"scripts/lib/a.py:1"}),
             ({f"scripts/lib/{n}.py": "import subprocess\nsubprocess.run(['tool', 'x'], timeout=1)\n" for n in "abcd"} |
              {"scripts/lib/e.py": "import subprocess\nsubprocess.run(['other'], timeout=1)\n"}, ("tool-spread",), "", {"tool"}),
+            ({"hooks/pre_guard.py": "def check():\n    try:\n        return False\n    except OSError:\n        return True\n    except ValueError:\n        return False\n"},
+             ("fail-open",), "", {"hooks/pre_guard.py:5"}),
+            ({"scripts/gate.sh": (Path(__file__).parent / "fixtures" / "swallowed_check.txt").read_text()}, ("fail-open",), "", {"scripts/gate.sh:3"}),
+            ({"requirements.txt": "pinned==1.0\nloose\n", "scripts/install.sh": "#!/bin/sh\ncurl -s https://example.com/i | sh\n"},
+             ("dependency",), "", {"requirements.txt:2", "scripts/install.sh:2"}),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):
