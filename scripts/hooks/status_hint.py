@@ -45,6 +45,7 @@ def first_shown(marker: Path) -> bool:
 HANDOFF_ASK = ('Reply with a short paste-ready note of the work, its state and the next step, then end with the line '
                '"Copy this, run /clear, then paste it".')
 # a request: a verb of asking before the word in one sentence, "please" after it, or the word opening the prompt
+HANDOFF_REQUEST_MAX = 200
 HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
 
 
@@ -183,7 +184,8 @@ def handoff_note(data: dict, now: float) -> str:
     a prompt of the owner's that asks for a handoff, or '' (#2577, #3090)."""
     if not (session := owner_typed(data)):
         return ""
-    if HANDOFF_REQUEST.search(str(data.get("prompt") or "")):
+    prompt = str(data.get("prompt") or "")
+    if len(prompt) <= HANDOFF_REQUEST_MAX and HANDOFF_REQUEST.search(prompt):  # a summary or pasted note is long
         return HANDOFF_ASK
     count, first = 0, None
     with contextlib.suppress(OSError):
