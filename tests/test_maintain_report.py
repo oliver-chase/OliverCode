@@ -122,6 +122,16 @@ class TestOwnerLines(Base):
         self.daily(placement=[OUT])
         self.assertEqual([LINE], self.lines())
         self.assertEqual(["Leave it."], [i["answer"] for i in owner_queue.items() if i.get("answer")])
+        loose = [maintain.Problem("placement", f"loose out of place: /f{n}. Recommended: move it") for n in range(3)]
+        self.daily(placement=loose)
+        self.assertEqual([maintain.LOOSE_STEP], self.lines())
+        owner_queue.close(max(i["id"] for i in owner_queue.items()), answer="Later.")
+        self.daily(placement=[*loose, maintain.Problem("placement", "loose out of place: /f9. move it")])
+        self.assertEqual([], self.lines())
+        self.assertTrue(all(f"/f{n}." in (self.home / "maintenance.log").read_text() for n in range(3)))
+        owner_queue.add("maintain", "maintain placement: loose out of place: /old. move it")
+        self.daily()
+        self.assertEqual([], self.lines())
 
     def test_a_list_is_named_on_one_line_and_a_secret_one_by_its_first_line(self):
         listed = maintain.Problem("tidy", "2 worktree(s) stay:\n    /a (dirty)\n    /b (dirty)")

@@ -941,6 +941,18 @@ def _hooks_step(problems: list[Problem]) -> str:
             "then run `olivercode worktree fix \"<path>\"` on each")
 
 
+def _folded_step(problems: list[Problem]) -> list[str]:
+    """The owner lines that fold many findings into one text that stays the same as the set changes: the hooks line, and one line for every loose
+    file, which only `olivercode place` lists and the owner moves."""
+    loose = any(_is_loose(p) for p in problems)
+    return [line for line in (_hooks_step(problems), LOOSE_STEP if loose else "") if line]
+
+
+def _is_loose(p: Problem) -> bool:
+    return p.step == "placement" and p.text.startswith("loose out of place:")
+
+
+LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
 OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
@@ -1019,9 +1031,8 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks"}
-    if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does
-        carried.add(_same(hooks))
+    carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks" and not _is_loose(p)}
+    carried.update(_same(line) for line in _folded_step(problems))  # each folded line stays while any finding it holds does
     for item in owner_queue.items():
         step = str(item.get("step", ""))
         if item.get("session") != "maintain" or not step.startswith(read) or _same(step) in carried:
@@ -1048,15 +1059,15 @@ def report(problems: list[Problem], fix: bool) -> int:
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below
+        if state == "NEEDS A DECISION" and p.step != "hooks" and not _is_loose(p):  # the hooks and loose-file steps ask once for all, below
             asked.append(_owner_step(p))
             _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
-    if hooks := _hooks_step(problems):
-        asked.append(hooks)
-        _queue_decision(hooks)
+    for line in _folded_step(problems):
+        asked.append(line)
+        _queue_decision(line)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)
