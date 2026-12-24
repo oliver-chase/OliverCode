@@ -23,10 +23,12 @@ git log --follow -- <file>            # a function patched three or more times, 
    times, and each path a later feature took over and left in place
 3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --session S --step outcome` right after
    `map`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
-   exist, record the step with a note that the target names no goal and skip the rest of this step. Run
-   what the metric names against the target (a command, a count, a report already in the target) for the
-   live figure, never a guess, and compare it with the goal. When the target misses the goal, file one
-   finding with `findings.py LEDGER add --kind strategic`, citing the live figure and the gap to the goal
+   exist, the step tests the purpose the map states (step 1) in place of the goal, and adds one P2
+   finding, `findings.py LEDGER add --lens "documentation coverage" --priority P2 --where docs/PRODUCT.md`,
+   whose defect names the missing goal. Run what the metric names, or with no docs/PRODUCT.md what the
+   stated purpose's output is (a command, a count, a report already in the target), against the target
+   for the live figure, never a guess, and compare it with the goal or the purpose. When the target misses
+   it, file one finding with `findings.py LEDGER add --kind strategic`, citing the live figure and the gap
    as its evidence; `add` refuses a strategic finding with no figure in its evidence
 4. Count the files and lines per folder:
 
