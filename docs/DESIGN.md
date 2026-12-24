@@ -126,6 +126,4 @@ Every tell sits in one of two tiers. A Floor tell is never allowed, and no waive
 
 ## How it is applied
 
-- Read this file and the repo's own `docs/DESIGN.md` before any visual work, and read the finished result against the tells list before it ships
-- The `audit` skill checks visual output against it (lens 7b). A Floor hit is a hard failure, and a Reflex hit is a finding unless its waiver is written in the design note
-- A suite that ships visuals carries a byte-identical copy of this file in its own `docs/DESIGN.md` and may add its own sections after it
+- This standard applies to new visuals and to changes the owner asks for, never to a project's existing look. Read this file and the repo's own `docs/DESIGN.md` before that work, and read the finished result against the tells list before it ships

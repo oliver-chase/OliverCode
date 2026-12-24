@@ -18,7 +18,7 @@ from pathlib import Path
 from lib import failure_log, gh_budget, gitfiles, launchd, placement, run_scope, saved_state
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
-from lib.local_config import OC_ROOT, design_file, is_maintainer, setting, temporary
+from lib.local_config import OC_ROOT, is_maintainer, setting, temporary
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
@@ -85,7 +85,7 @@ def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> Problem
 
 
 def _check_voice_copies(oc_root: Path, skills_dir: Path) -> list[Problem]:
-    """A self-contained suite's docs/VOICE.md and docs/DESIGN.md must start with this repo's shared text.
+    """A self-contained suite's docs/VOICE.md must start with this repo's shared text.
 
     A suite may add its own sections after it. Any edit to the shared text fails, and a copy of an earlier release warns, since
     every change here leaves each copy behind. A suite is found from its skills linked into ~/.claude/skills
@@ -109,14 +109,6 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> list[Problem]:
             found.append(row("OK", f"{root.name}/docs/VOICE.md keeps the shared text"))
         else:
             found.append(_copy_differs(oc_root, root, "VOICE.md", canonical))
-    # A repo may follow the shipped DESIGN.md or the owner's own designFile (#995), so either one passes and a repo matching neither fails.
-    sources = [c for c in (oc_root / "docs" / "DESIGN.md", design_file(oc_root)) if c.is_file()]
-    for root in sorted(r for r in roots if sources and (r / "docs" / "DESIGN.md").is_file()):
-        text = (root / "docs" / "DESIGN.md").read_bytes()
-        if any(text.startswith(source.read_bytes()) for source in sources):
-            found.append(row("OK", f"{root.name}/docs/DESIGN.md keeps the shared text"))
-        else:
-            found.append(_copy_differs(oc_root, root, "DESIGN.md", design_file(oc_root)))
     return found
 
 

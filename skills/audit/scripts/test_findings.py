@@ -853,7 +853,7 @@ class Pipeline(Base):
         findings.save(self.path, self.led)
         code, out = self.run_cli("report", "--full", "--session", "lead")
         self.assertEqual(code, 0, out)
-        self.assertIn("Checked, nothing found across the 14 lenses", out)
+        self.assertIn("Checked, nothing found across the 13 lenses", out)
         self.assertIn("skills, scripts", out)
 
 

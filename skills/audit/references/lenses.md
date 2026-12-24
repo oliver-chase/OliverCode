@@ -82,14 +82,6 @@ Every claim is checked against the code, and the code wins.
 - Count violations by kind: contrast framing, fragments, filler openings, process history in reader text, curly quotes, Title Case headings, trailing periods on bullets
 - Name every file that sets writing rules of its own. A self-contained suite's byte-identical copy of `VOICE.md` is the same standard
 
-## 7b. Design
-
-OliverCode's `docs/DESIGN.md` is the only design standard. Read it and the target's own `docs/DESIGN.md`, then check every page, slide, image and interface the target makes.
-
-- Count hits on the tells list by kind, and name the file and line for each
-- Check color tokens, type weights, the 4-pixel grid, contrast, phone width and dark theme against the rules
-- A suite that ships visuals carries a byte-identical copy of OliverCode's `docs/DESIGN.md` at its own `docs/DESIGN.md`. A target with visual output and no brand design note is a finding
-
 ## 8. Documentation coverage
 
 The target has a documentation repository, and what it says is true today.
