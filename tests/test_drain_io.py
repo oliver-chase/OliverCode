@@ -123,6 +123,7 @@ class TestRealIo(unittest.TestCase):
 
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
         for tests, code, refused, *body in (
+            (TWO_TESTS, "docs/spec/x.md", "unplanned-file\n\nRefused: this commit adds docs/spec/x.md, which no Creates line names, so nothing landed. Put the code in an existing file, or add a Creates line with its Fit reason."),
             (TWO_TESTS, "scripts/b.py", "unplanned-file\n\nRefused: this commit adds scripts/b.py, which no Creates line names, so nothing landed. Put the code in an existing file, or add a Creates line with its Fit reason."),  # #2447
             (TWO_TESTS, "scripts/a.py", "grew\n\nRefused: this story is meant to shrink the code, and its commits add 3 code and test lines and remove 0, so nothing landed. The build is 3 lines over: remove that many more than you add.", "Rewrite: a"),  # #2916
         ):

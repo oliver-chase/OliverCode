@@ -5,8 +5,7 @@ checkout when that is clean and prints how far behind an edited or diverged one 
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
 squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
 `RESULT no-validate` (no validation command), `RESULT grew` (a shrink story whose commits left the code and test lines the same or higher), `RESULT unplanned-file` (an added file no
-Creates line names, other than
-the test file of a created module; a renamed file is not added), `RESULT push-failed` (the push failed while
+Creates line names; a test file, a file under test, tests or __tests__ and a renamed file need none), `RESULT push-failed` (the push failed while
 main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
 minutes while main moves and each rebase is clean). A second land for a story that is already
 running refuses.

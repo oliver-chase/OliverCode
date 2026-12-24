@@ -214,11 +214,10 @@ def story_body(wt: Path, story: str) -> str | None:
 
 
 def unplanned(wt: Path, since: str, body: str) -> str:
-    """The refusal of a commit that adds a file no Creates line names, or "". A test file named for a created module belongs to it (#2444)."""
+    """The refusal of a commit that adds a file no Creates line names, or "". A test file, or any file under test, tests or __tests__, needs no Creates line."""
     planned = intake.creates(body)
-    stems = {Path(p).stem for p in planned if not TEST_FILE.search(p)}
     added = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=A", since, "HEAD").stdout.split("\0") if p]  # -z: git quotes an accented name otherwise, and it would never match its Creates line
-    extra = [p for p in added if p not in planned and not (TEST_FILE.search(p) and re.sub(r"(?:[._](?i:tests?|spec|it)|(?<=[a-z])(?:Tests?|Spec|IT))$", "", Path(p).stem.removeprefix("test_")) in stems)]
+    extra = [p for p in added if p not in planned and not (TEST_FILE.search(Path(p).name) or {"test", "tests", "__tests__"} & set(Path(p).parts[:-1]))]  # the name only: a bare spec folder also holds product documents
     return (f"Refused: this commit adds {', '.join(extra)}, {standard.UNPLANNED}, so nothing landed. "
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 
