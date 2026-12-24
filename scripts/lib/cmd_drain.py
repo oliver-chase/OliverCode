@@ -533,17 +533,25 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 io.last_start = time.monotonic()
                 busy.append(areas)
                 started = True
+            if started:
+                waits = 0
             log_queue(io, state, [i for i in todo if i["number"] not in taken | {r["number"] for r in running.values()}])
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
                 if todo and not started and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
-                    if not waits:  # said once, since `waits` never resets
-                        why = "for a builder held by another repo's run, checking again after a longer wait each time, up to an hour" + (" (the base-fix story starts first)" if base_red else "")
+                    if not waits:  # said again after a story started
+                        why = "for a builder held by another repo's run, checking for a free one each minute" + (" (the base-fix story starts first)" if base_red else "")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
                         say(f"Waiting {why}.")
                     past_end(io, state, say)  # reads the end time into `state`
-                    sleep(wait_seconds(waits, io.now(), state.get("end", 0)))
+                    left = wait_seconds(waits, io.now(), state.get("end", 0))
+                    while left > 0:  # local files only: a freed builder ends the wait within a minute, with no board read
+                        nap = min(WAIT_FIRST, left)
+                        sleep(nap)
+                        left -= nap
+                        if io.capacity(0) > 0:
+                            break
                     waits += 1
                     pulse("waiting for a builder held by another repo's run")
                     continue

@@ -245,6 +245,14 @@ class DrainCase(Patched):
                 self.assertEqual(allowed, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
             self.assertEqual([0, 0], [drain_io.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
+        with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=0), mock.patch.object(cmd_drain.run_lock, "waiting_elsewhere", return_value=True), \
+                mock.patch.object(cmd_drain.run_lock, "wait") as wait:  # a free builder goes to the run already waiting, and one that was not waits its turn
+            io = drain_io.Io(Path("/nonexistent"), "o/r")
+            with mock.patch.object(drain_io.saved_state, "read", return_value={}):
+                self.assertEqual(0, io.capacity(0))
+            wait.assert_called_with(io.slug, os.getpid(), True)
+            with mock.patch.object(drain_io.saved_state, "read", return_value={"waiting": True}):
+                self.assertEqual(1, io.capacity(0))
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
@@ -262,9 +270,15 @@ class DrainCase(Patched):
         with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
             _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
         self.assertEqual([1], io.started)
-        self.assertEqual([60, 120, 240, 480, 960, 1920, 3600, 3600], naps[:8])
-        self.assertEqual(3600, max(naps))
+        self.assertEqual(60, max(naps))
         self.assertIn("the base-fix story starts first", out)
+        io = FakeIo([issue(1), issue(2)])  # a builder frees after each nap and a start takes it, so the wait starts from a minute again
+        free, naps = [False], []
+        io.capacity = lambda held: 1 if held or free[0] else 0
+        io.claim = lambda n, size="": (io.claimed_at.__setitem__(n, 1.0), free.__setitem__(0, False))
+        with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
+            _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=lambda s: (naps.append(s), free.__setitem__(0, True)))
+        self.assertEqual(([1, 2], [60, 60], 2), (io.started, naps, out.count("Waiting for a builder")))
 
     def test_a_wait_grows_to_an_hour_and_never_runs_past_the_end_time(self):
         self.assertEqual([60, 120, 3600, 3600], [cmd_drain.wait_seconds(n, 0) for n in (0, 1, 6, 40)])

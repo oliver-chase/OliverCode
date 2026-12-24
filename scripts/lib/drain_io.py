@@ -508,7 +508,7 @@ class Io:
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N,
         else the machine limit less what other repos' runs are building. With none held it allows
-        one, however busy the computer is, and a run waiting for one in another repo keeps this run from growing. Each call tunes the machine limit the same way a
+        one, however busy the computer is, unless a run in another repo waits for one and this run was not waiting: then it queues and gets 0. A waiting run keeps this run from growing. Each call tunes the machine limit the same way a
         validation's wait does, so it rises while the computer has room, and a drain waiting
         for a builder starts one. Otherwise it allows
         one more only when START_GAP seconds have passed since this run last started one, the
@@ -518,10 +518,12 @@ class Io:
         self.calm = agent_loop._tune(self.calm)
         elsewhere += len(run_lock.finisher(self.slug).get("building") or [])  # a handing run
         free = self.parallel or max(0, agent_loop.builders() - elsewhere)
-        run_lock.wait(self.slug, os.getpid(), not held and free < 1)
+        queued = bool(saved_state.read(run_lock.path(self.slug)).get("waiting"))
+        yielded = not held and free >= 1 and not queued and run_lock.waiting_elsewhere(self.slug)  # a freed builder goes to the run already waiting; this one queues
+        run_lock.wait(self.slug, os.getpid(), not held and (free < 1 or yielded))
         if not held:
-            self.note_slot_hold(free < 1)
-            return min(free, 1)
+            self.note_slot_hold(free < 1 or yielded)
+            return 0 if yielded else min(free, 1)
         if run_lock.waiting_elsewhere(self.slug):  # a free builder goes to the run that holds none
             return min(free, held)
         from lib.health_machine import LOW, memory_pressure
