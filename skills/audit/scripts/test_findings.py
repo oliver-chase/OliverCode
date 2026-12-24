@@ -168,6 +168,20 @@ class OneLedger(Base):
             self.assertRefused(findings.save, path, {"target": "x"})
             self.assertIn('"v": 99', path.read_text())
 
+    def test_a_whole_target_past_the_file_limit_is_refused_one_chunk_and_starts_in_three(self):
+        with tempfile.TemporaryDirectory() as target:  # not a git repo, so tracked() counts every file under it
+            for i in range(findings.CHUNK_FILE_LIMIT + 1):
+                (Path(target) / f"f{i}.txt").write_text("x\n")
+            one = Path(self.tmp.name) / "one" / "AUDIT-FINDINGS.json"
+            with self.assertRaises(findings.Refused) as ctx:
+                findings.start(one, target, "lead", ["all"])
+            self.assertIn(f"{findings.CHUNK_FILE_LIMIT + 1} tracked files", str(ctx.exception))
+            self.assertIn("limit for one chunk", str(ctx.exception))
+            self.assertFalse(one.exists())
+            three = Path(self.tmp.name) / "three" / "AUDIT-FINDINGS.json"
+            findings.start(three, target, "lead", ["a", "b", "c"])
+            self.assertEqual(sorted(findings.load(three)["chunks"]), ["a", "b", "c"])
+
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
         for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),

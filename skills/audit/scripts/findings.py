@@ -3,6 +3,7 @@
 
 Usage:
     findings.py LEDGER start --target T --coordinator S --chunks a,b,c [--route whole]   # route: whole, skills, docs, ...
+        # a whole-target start over more than CHUNK_FILE_LIMIT tracked files is refused with one chunk
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
@@ -66,6 +67,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))  # lib loads by path: findings.py is shared, so no caller has it on the path
 SCALE = ("P0", "P1", "P2")
 SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
+CHUNK_FILE_LIMIT = 300  # a whole-target audit over more tracked files than this starts in chunks, so one chat does not hold them all
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
 LENSES = {
@@ -135,6 +137,10 @@ def start(path, target, coordinator, chunks, route="whole"):
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
     if route not in audit.ROUTES:
         raise Refused(f"route {route!r} is not one of {', '.join(audit.ROUTES)}. Fix: pass --route with one of them")
+    files = len(tracked(target))
+    if route == "whole" and len(chunks) == 1 and files > CHUNK_FILE_LIMIT:
+        raise Refused(f"{target} has {files} tracked files, over the {CHUNK_FILE_LIMIT} limit for one chunk. "
+                      "Fix: split the whole-target audit, pass --chunks a,b,c")
     led = {"target": target, "coordinator": coordinator, "route": route, "steps": [], "next": 1,
            "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}}
     save(path, led)
