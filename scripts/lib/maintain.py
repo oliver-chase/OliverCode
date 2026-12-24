@@ -50,6 +50,7 @@ MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull 
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
                      r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more"
                      r"|(?<=oldest )\d+(?= hours old)|(?<=\. )(?:\d+|under 1) MB(?=\. Recommended)")
+KEEP_ONLY = {"tidy", "branches", "stashes"}  # steps whose one answer is keep: the log holds them and the owner queue none
 GONE_REASON = "the daily job no longer reports it"
 
 
@@ -1031,7 +1032,7 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks" and not _is_loose(p)}
+    carried = {_same(_owner_step(p)) for p in problems if p.step not in KEEP_ONLY | {"hooks"} and not _is_loose(p)}
     carried.update(_same(line) for line in _folded_step(problems))  # each folded line stays while any finding it holds does
     for item in owner_queue.items():
         step = str(item.get("step", ""))
@@ -1054,7 +1055,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or p.unread or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block, low memory or a read that did not happen; a check only run asks nothing about a kept worktree
+        elif p.step in REPORT_ONLY or p.unread or p.step in KEEP_ONLY:  # no owner decision settles a repeat gate block, low memory, a read that did not happen, or a leftover that is only kept
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"

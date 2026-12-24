@@ -19,6 +19,13 @@ class TestReport(Base):
         kept = maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")
         self.assertEqual("", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
         self.assertEqual([], owner_queue.open_items())
+        for step in ("tidy", "branches", "stashes"):
+            owner_queue.add("maintain", f"maintain {step}: old line")
+        self.daily(**{s: [maintain.Problem(s, "unproven")] for s in ("tidy", "branches", "stashes")})
+        self.assertEqual([], owner_queue.open_items())  # a keep-only leftover is logged, and its old line closes
+        self.assertEqual(3, (self.home / "maintenance.log").read_text().count(": unproven"))
+        maintain._sync_unlanded({"unlanded:app:story/1": "app: story/1"}, {"unlanded:app:story/1"})
+        self.assertEqual(["unlanded work: app: story/1"], [i["step"] for i in owner_queue.open_items()])
         self.assertEqual(quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it")], True)[0], 1)
         notes = failure_log.log_path().with_name("health-notes.log").read_text()
         self.assertIn("\tmaintain\tplacement: repo out of place", notes)
@@ -40,7 +47,7 @@ class TestOwnerLines(Base):
     """The daily job's owner lines stay while it reports them and close once it stops (#1723)."""
 
     def test_a_line_stays_while_its_problem_is_reported_and_closes_once_when_it_is_gone(self):
-        for step in ("health", "tidy", "branches"):
+        for step in ("health", "docs"):
             self.daily(**{step: [maintain.Problem(step, "still there")]})
             self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in owner_queue.open_items()])
             self.daily()
@@ -134,12 +141,13 @@ class TestOwnerLines(Base):
         self.assertEqual([], self.lines())
 
     def test_a_list_is_named_on_one_line_and_a_secret_one_by_its_first_line(self):
-        listed = maintain.Problem("tidy", "2 worktree(s) stay:\n    /a (dirty)\n    /b (dirty)")
-        secret = maintain.Problem("tidy", "1 process(es):\n    token=abc123")
-        both = maintain.Problem("docs", "password: hunter2")
+        listed = maintain.Problem("docs", "2 file(s) stale:\n    /a (dirty)\n    /b (dirty)")
+        secret = maintain.Problem("dead weight", "1 process(es):\n    token=abc123")
+        both = maintain.Problem("setup", "password: hunter2")
         for _ in range(2):
-            self.daily(tidy=[listed, secret], docs=[both])
-        self.assertEqual(["maintain tidy: 2 worktree(s) stay: /a (dirty); /b (dirty)", "maintain tidy: 1 process(es):"], self.lines())
+            quiet(maintain.report, [listed, secret, both], True)
+            maintain._close_gone(self.cfg, {"docs", "dead weight", "setup"}, [listed, secret, both])
+        self.assertEqual(["maintain docs: 2 file(s) stale: /a (dirty); /b (dirty)", "maintain dead weight: 1 process(es):"], self.lines())
         self.assertEqual([], self.lines("done"))
 
     def test_a_day_alone_makes_no_new_line(self):
@@ -162,9 +170,9 @@ class TestOwnerLines(Base):
         owner_queue.close(1, answer="Keep it.")
         queued = self.lines()
         day("1 year, 1 month ago", 4)
-        self.assertEqual(2, len(queued))
+        self.assertEqual([], queued)
         self.assertEqual(queued, self.lines())
-        self.assertEqual(3, len(owner_queue.items()))
+        self.assertEqual(1, len(owner_queue.items()))
         def loose(size):
             found = [placement.Finding("loose", self.root / "c", f"{size}. Recommended: move it")]
             with mock.patch.object(placement, "findings", return_value=found):
@@ -310,12 +318,10 @@ class TestTidy(Base):
             for _ in range(2):
                 quiet(maintain.report, maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none"), True)
         open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
-        self.assertEqual(1, len(open_steps))
-        self.assertTrue(open_steps[0].startswith("maintain tidy: dirty: 1 unproven worktree(s)"))
-        self.assertIn(str(c), open_steps[0])
-        self.assertNotIn(str(a), open_steps[0])
-        self.assertNotIn(str(b), open_steps[0])
+        self.assertEqual([], open_steps)
         log = (self.home / "maintenance.log").read_text()
+        self.assertIn(f"[REPORTED] tidy: dirty: 1 unproven worktree(s)", log)
+        self.assertIn(str(c), log)
         self.assertIn("[REPORTED] in use: 1 worktree(s) stay while in use:", log)
         self.assertIn(f"{a} (used in the last 2 hours", log)
 
