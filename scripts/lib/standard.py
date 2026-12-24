@@ -11,6 +11,10 @@ MAP_FILE = "docs/SYSTEM-MAP.md"
 MAP_PARTS = (("a diagram", "```mermaid"), ("a feature list", "## Features"))
 MAP_RULE = (f"{MAP_FILE} of a repo with code a person runs holds a mermaid diagram of how it connects and a `## Features` table of what each feature does and how to use it. "
             "A repo of only content or settings needs neither")
+CONFIG_RULE = ("the code does the task, and a value that another user, company, account, provider or brand would really change goes in one config the project already uses, "
+               "or one small file with an example when it has none. Such an entry counts as asked for by the story. Secrets come only from the environment or a secret store, "
+               "and a missing setting stops with a message that names it. Everything else stays a plain constant, with no option nobody asked to change. "
+               "In a project its owner records as `Sharing: personal - reason` in its README or docs/SHARING.md, a hardcoded value is no finding, but a secret still is")
 OC_ROOT = Path(__file__).resolve().parents[2]
 
 RULES = """The standard, for every stage:
@@ -55,6 +59,7 @@ READ = f"""Your stage is the read. Check that the diff does what the story's sce
 - A line added to docs/AUDIT-ACCEPTED.md accepts only a row already accepted in the function's old file, or a reason that holds against the code
 - A finding too: a change to a feature of a repo where it applies that leaves out the diagram or feature list. {MAP_RULE}
 - Never report style, ask to cut a safety check or ask for a document, link or docstring the code does not need
+- A finding too, in the diff: {CONFIG_RULE}
 - Open the file when the diff cannot settle a point, or was cut: a doubt you did not check is no finding"""
 
 AUDIT = f"""Your stage is the audit.
@@ -63,6 +68,7 @@ AUDIT = f"""Your stage is the audit.
 - A missing document and a feature the goal only implies are notes, but a missing or stale diagram or feature list is a finding, and the audit writes both in the system map. {MAP_RULE}
 - A new file needs a written reason
 - A document or diagram that no longer matches the code is a finding
+- A finding too, in existing code, with the project's config as the fix: {CONFIG_RULE}. Values or blocks repeated across files are one finding with one shared place as the fix, personal or not
 - Tests: {TESTS}"""
 
 STAGES = {"read": READ, "audit": AUDIT}
@@ -77,7 +83,7 @@ def rules_section(heading: str, repo=None) -> str:
 
 def build_stage(repo=None) -> str:
     """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
-    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Tests: {TESTS}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
 
 
 def text(stage: str, repo=None) -> str:
