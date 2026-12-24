@@ -577,8 +577,8 @@ class Pipeline(Base):
             confirm(self.led, f["id"], "P0" if "leaks" in f["defect"] else "P1")
         findings.save(self.path, self.led)
         design_file = write_design(self.tmp.name, [design_row()])
-        posted, batches = [], []
-        base = fake_run([], answer=collect_bodies(posted))
+        posted, batches, calls = [], [], []
+        base = fake_run(calls, answer=collect_bodies(posted))
 
         def run(args, cwd=None, input=None):
             if "batch_project.py" in " ".join(args) and input:
@@ -590,6 +590,9 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         led = findings.load(self.path)
         rewrite = led["rewrites"]["0"]
+        held = [args for args in calls if "labels[]=held-in-backlog" in args]
+        self.assertEqual(1, len(held))  # the deletion story alone is held; the P0 patch is not
+        self.assertIn("POST", held[0])
         removed = next(b for b in posted if b.startswith("**Removed**"))
         self.assertIn("Files area: skills/old.md", removed)
         f1 = next(f for f in led["findings"] if f["defect"] == "stale guidance")

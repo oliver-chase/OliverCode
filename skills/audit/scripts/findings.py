@@ -63,6 +63,7 @@ import saved_state
 from _fleet import BACKLOG_SKILL, tracked
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))  # lib loads by path: findings.py is shared, so no caller has it on the path
 SCALE = ("P0", "P1", "P2")
 SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 VERDICTS = ("confirmed", "unproven", "rejected")
@@ -428,7 +429,6 @@ def _slug(target):
 
 
 def _gh(failure, *args, fix="check gh auth, then run again"):
-    sys.path.insert(0, str(ROOT / "scripts"))
     from lib import gh_budget  # noqa: PLC0415  findings.py is shared, so the module loads by path
     r = gh_budget.run(list(args))
     if r.returncode != 0:
@@ -799,7 +799,6 @@ def body(epic, fs, files, near=(), new=(), rewrite=None, row=None, stage=None, t
     if row:
         what = row["what"].rstrip(".")
         if stage == "zero":
-            sys.path.insert(0, str(ROOT / "scripts"))
             from lib.settle_groom import stage0_body  # loads the drain, so only a stage 0 filing pays for it
             return stage0_body(epic, what, what, row["files"], "P1", f"the target design marks {what} to {row['label']}",
                                f"Existing coverage checked: {DESIGN_COVERAGE}.\n\n", home)
@@ -904,11 +903,11 @@ def _format_gate(text, title, target):
           f"{title}: story format", target)
 
 
-def _file_design_story(text, title, body_text, target, repo, parent):
-    """Writes `body_text` to `text`, gates it, files it under `parent`, and returns its issue number."""
+def _file_design_story(text, title, body_text, target, repo, parent, labels=()):
+    """Writes `body_text` to `text`, gates it, files it under `parent` with `labels`, and returns its issue number."""
     text.write_text(body_text, encoding="utf-8")
     _format_gate(text, title, target)
-    return _file(repo, parent, title, text)
+    return _file(repo, parent, title, text, labels)
 
 
 def _check(led, config, repo, text, fs, files, title, epic, rewrite=None, plan=None):
@@ -969,10 +968,11 @@ def _epic_for(led, path, repo, epic, pri, opened):
         cur = str(nxt)
 
 
-def _file(repo, epic, title, text):
-    """Files the story text as an issue, links it under the epic, and returns its number."""
+def _file(repo, epic, title, text, labels=()):
+    """Files the story text as an issue with `labels`, links it under the epic, and returns its number."""
+    tags = [part for label in labels for part in ("-f", f"labels[]={label}")]
     number, ident = _gh(f"gh could not file {title!r}", "api", "-X", "POST", f"repos/{repo}/issues",
-                        "-f", f"title={title}", "-F", f"body=@{text}", "--jq", '"\\(.number) \\(.id)"').split()
+                        "-f", f"title={title}", "-F", f"body=@{text}", *tags, "--jq", '"\\(.number) \\(.id)"').split()
     _gh(f"#{number} is filed but not linked to #{epic}", "api", "-X", "POST",
         f"repos/{repo}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={ident}",
         fix="link it by hand, then run again")
@@ -1021,6 +1021,7 @@ def stories(path, led, session, epic, design=None, dry_run=False):
         need = ("label",) if row.get("label") == "keep" else DESIGN_KEYS
         if lack := [k for k in need if not row.get(k)]:
             raise Refused(f"design row {i} lacks {', '.join(lack)}. Fix: give each row {', '.join(DESIGN_KEYS)}")
+    from lib.open_issues import HELD_LABEL  # noqa: PLC0415
     rewrites = led.setdefault("rewrites", {})
     stage_epics = led.setdefault("stage_epics", {})
     recorded_plan = led.get("plan")
@@ -1052,7 +1053,8 @@ def stories(path, led, session, epic, design=None, dry_run=False):
                     print(f"filed #{stage_epic} as a stage epic ({size}) and #{number} as its stage 0 "
                           f"(design row {i}, Ready)")
                     continue
-                number = _file_design_story(text, title, body(target, None, row["files"], row=row, target=led["target"]), led["target"], repo, target)
+                number = _file_design_story(text, title, body(target, None, row["files"], row=row, target=led["target"]), led["target"], repo, target,
+                                            labels=(HELD_LABEL,))  # the owner moves it to Ready; a heads down pass leaves it in Backlog
                 rewrites[key] = number
                 save(path, led)
                 deletions.append((number, "P1", "M"))

@@ -54,6 +54,7 @@ from lib import (agent_loop, cmd_dispatch, cmd_drain, cmd_status, drain_io,
 from lib import cmd_repo  # noqa: E402
 from lib.drain_story import STOP_LIMIT, STOPS_REACHED  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
+from lib.open_issues import held_in_backlog  # noqa: E402
 from lib.spend_record import CAP_REACHED, read, read_spend, record_path  # noqa: E402
 
 # a settle question names its owner category in brackets
@@ -242,7 +243,7 @@ class Io:
             return []
         numbers = [s["number"] for s in stories
                    if s.get("status") == "Backlog" and not intake.is_epic(s)
-                   and not cmd_drain.owner_gated(s) and not s.get("blocked_by")]
+                   and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
         if not numbers:
             return []
         _to_ready(repo, numbers)

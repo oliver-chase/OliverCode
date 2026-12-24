@@ -40,6 +40,14 @@ def owner_gated(issue: dict) -> bool:
     return any("owner" in n.lower() for n in names)  # a label marks owner work; prose that describes an owner step never gates a story (#1075)
 
 
+HELD_LABEL = "held-in-backlog"  # the audit's deletion or merge story, which stays in Backlog until the owner moves it to Ready
+
+
+def held_in_backlog(issue: dict) -> bool:
+    """True when the audit filed the story to delete or merge code, and a heads down pass must leave it in Backlog."""
+    return any((l.get("name", "") if isinstance(l, dict) else l) == HELD_LABEL for l in issue.get("labels") or [])
+
+
 def fetch(slug: str) -> list[dict] | None:
     """Open issues (pull requests left out) through the REST list API, or None on a hold or a failed read."""
     rows = outsiders.rest_rows(f"repos/{slug}/issues?state=open&per_page=100")

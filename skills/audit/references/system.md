@@ -95,9 +95,9 @@ Redesign the repo, not only its modules. Three more parts go in the same `## Arc
 
 Every redesign story waits in Backlog until the owner moves it. A repo with no earlier audit, plan or map gets the same redesign in the same report as its findings.
 
-A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
-the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
-owner moves it off Backlog. A finding on a file the design marks delete or merge is held by that rewrite
+A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", labelled
+`held-in-backlog` so a heads-down pass never promotes it, with the Removed entry as its first lines
+(`findings.py`'s `stories --design`); nothing is deleted until the owner moves it to Ready. A finding on a file the design marks delete or merge is held by that rewrite
 story, and only a P0 there is filed on its own and gets one minimal, explicitly temporary patch
 story naming the rewrite that will remove it.
 

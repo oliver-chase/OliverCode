@@ -507,7 +507,8 @@ class TestHeadsDownHeld(HeadsDownCase):
                 {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
                 {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
                 {"number": 7, "status": "Ready", "labels": [], "body": ""},
-                {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]}]
+                {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]},
+                {"number": 9, "status": "Backlog", "labels": [{"name": "held-in-backlog"}], "body": ""}]  # the audit's deletion waits for the owner
         for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
             with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
                 board = cmd_headsdown.Io()
