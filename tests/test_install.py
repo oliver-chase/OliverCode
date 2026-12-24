@@ -262,10 +262,10 @@ class AutoCompactWindow(unittest.TestCase):
 
     def test_install_sets_the_window_once_and_moves_the_one_it_set_earlier(self):
         out = self.install()
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
-        self.assertIn("[SET] autoCompactWindow 150000", out)
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
+        self.assertIn("[SET] autoCompactWindow 250000", out)
         record = health_chat.auto_compact_record()
-        self.assertEqual(150000, record["window"])
+        self.assertEqual(250000, record["window"])
         out = self.install()  # a repeat with the window install already set writes and prints nothing more
         self.assertNotIn("[SET] autoCompactWindow", out)
         self.assertEqual(record, health_chat.auto_compact_record())
@@ -275,12 +275,17 @@ class AutoCompactWindow(unittest.TestCase):
         home.mkdir(parents=True, exist_ok=True)
         (home / health_chat.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 283000, "at": 1_700_000_000}))
         out = self.install()
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertEqual("opus", self.settings_now()["model"])
         self.assertIn("replacing 283000", out)
         record = health_chat.auto_compact_record()
-        self.assertEqual(150000, record["window"])
+        self.assertEqual(250000, record["window"])
         self.assertGreater(record["at"], 1_700_000_000)
+
+    def test_install_writes_the_window_the_user_chose(self):
+        with mock.patch.object(health_chat.local_config, "setting", return_value=300000):
+            self.assertIn("[SET] autoCompactWindow 300000", self.install())
+        self.assertEqual(300000, self.settings_now()["autoCompactWindow"])
 
     def test_a_window_changed_since_install_set_it_stays_and_the_record_does_not_move(self):
         self.install()
@@ -303,7 +308,7 @@ class AutoCompactWindow(unittest.TestCase):
         self.settings.unlink()  # a window install itself sets, removed by the full uninstall command
         self.install()
         _, out = run_uninstall(self.claude, self.claude.parent / "Trash")
-        self.assertIn("[REMOVED] autoCompactWindow 150000", out)
+        self.assertIn("[REMOVED] autoCompactWindow 250000", out)
         self.assertFalse(self.settings.exists())
 
     def test_uninstall_leaves_the_window_and_says_so_when_its_record_was_set_aside(self):
@@ -311,7 +316,7 @@ class AutoCompactWindow(unittest.TestCase):
         home = Path(os.environ["OLIVERCODE_HOME"])
         (home / health_chat.AUTO_COMPACT_RECORD).write_text("{not json")
         out = quiet(cmd_install._remove_auto_compact, self.settings)[1]
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertIn(f"[KEPT] {health_chat.AUTO_COMPACT_RECORD} could not be read and is set aside", out)
         self.assertEqual(1, len(list((home / "backups").glob(health_chat.AUTO_COMPACT_RECORD + ".bad-*"))))
 

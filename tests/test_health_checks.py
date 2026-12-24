@@ -519,11 +519,11 @@ class Transcripts(HealthBase):
         super().setUp()
         self.claude = self.root / ".claude"
         self.claude.mkdir()
-        self.set_window(150000)
+        self.set_window(250000)
         home = self.root / "oc-home"
         home.mkdir()
         self.record = home / health_chat.AUTO_COMPACT_RECORD
-        self.record.write_text(json.dumps({"window": 150000, "at": self.SET_AT}))
+        self.record.write_text(json.dumps({"window": 250000, "at": self.SET_AT}))
         for patch in (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(home)}, clear=True),
                       mock.patch.object(health_chat, "MANAGED_SETTINGS", self.root / "managed.json")):
             patch.start()

@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings
-from lib import failure_log, saved_state
+from lib import failure_log, local_config, saved_state
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.health_standards import MANAGED_SETTINGS
@@ -20,7 +20,7 @@ from lib.usage_sessions import TOKENS
 
 
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
-AUTO_COMPACT_WINDOW = 150_000  # Claude Code summarizes about 33,000 tokens under the window, so near 117,000 (#1749, #1758)
+AUTO_COMPACT_WINDOW = 250_000  # the baseline in local_config.DEFAULTS, summarized near 217,000; a chat restarts at about 100,000 to 118,000 tokens, so less leaves no room (#3507)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
 START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
@@ -63,8 +63,14 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     return found
 
 
+def wanted_window() -> int:
+    """The autoCompactWindow the user saved in olivercode.local.json, else the baseline (#3507)."""
+    saved = local_config.setting("autoCompactWindow")
+    return saved if isinstance(saved, int) and saved >= 100_000 else AUTO_COMPACT_WINDOW
+
+
 def low_window(claude_dir: Path) -> int | None:
-    """The window the user's settings set when it is under AUTO_COMPACT_WINDOW and nothing else sets a window or turns auto-compaction
+    """The window the user's settings set when it is under the wanted one and nothing else sets a window or turns auto-compaction
     off, else None. Health and install both use it (#1816)."""
     try:
         user = _claude_settings._read(claude_dir / "settings.json")
@@ -72,14 +78,14 @@ def low_window(claude_dir: Path) -> int | None:
     except (OSError, ValueError):
         return None
     value = user.get(AUTO_COMPACT_KEY)
-    if isinstance(value, int) and 0 < value < AUTO_COMPACT_WINDOW and choices == [f"{AUTO_COMPACT_KEY} {value}"]:
+    if isinstance(value, int) and 0 < value < wanted_window() and choices == [f"{AUTO_COMPACT_KEY} {value}"]:
         return value
     return None
 
 
 def low_window_note(window: int) -> str:
     """The note health warns with and install keeps a lower window under: both numbers, and the fix (#1816)."""
-    return (f"{AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json is below the {AUTO_COMPACT_WINDOW} that install sets, so long chats "
+    return (f"{AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json is below the {wanted_window()} that install sets, so long chats "
             f"are summarized more often. To fix it, delete the {AUTO_COMPACT_KEY} line from ~/.claude/settings.json, then run olivercode install")
 
 

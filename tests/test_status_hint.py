@@ -136,16 +136,14 @@ class LongChat(unittest.TestCase):
         data = {"prompt": "fix the parser", "session_id": session, "transcript_path": str(self.transcript)}
         return hint.handoff_note(data, self.now + hours_later * 3600)
 
-    def test_handoff_note_names_count_and_age_and_returns_after_a_new_summary_and_every_six_hours(self):
-        self.write(1, 2)
-        self.assertEqual("", self.handoff())  # one summary and young
-        self.write(2, 2)
-        self.assertIn("2 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
-        self.assertEqual("", self.handoff(1))
-        self.write(3, 2)
-        self.assertIn("3 time(s)", self.handoff(1))
-        self.assertEqual("", self.handoff(6))
-        self.assertIn("3 time(s)", self.handoff(7))
+    def test_handoff_note_waits_for_five_summaries_and_repeats_only_every_six_hours(self):
+        self.write(4, 2)
+        self.assertEqual("", self.handoff())  # a few summaries and young
+        self.write(5, 2)
+        self.assertIn("5 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
+        self.write(6, 2)
+        self.assertEqual("", self.handoff(1))  # a new summary alone asks nothing
+        self.assertIn("6 time(s)", self.handoff(7))
         self.write(0, 25)
         note = self.handoff(0, session="s2")  # a day old with no summary
         self.assertIn("25 hours old", note)

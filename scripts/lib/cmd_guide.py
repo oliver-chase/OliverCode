@@ -62,6 +62,7 @@ COMMAND_SETS = (
 SETTING_LINES = {
     "addAllowRules": "False keeps install from adding the session tools to permissions.allow; rules an earlier install added stay",
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
+    "autoCompactWindow": "The context size Claude Code summarizes a chat against, which install writes to ~/.claude/settings.json; 250000 by default",
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
@@ -69,6 +70,7 @@ SETTING_LINES = {
     "engineBranch": "The branch of OliverCode whose stories start from and land on this install",
     "excludedRepos": "Repos under repoRoot `olivercode repos` excludes; update and maintain leave them unmentioned",
     "fixedLimits": "Pinned limits (maxBuilders, validationTurns) a run may not adjust",
+    "handoffSummaries": "Auto compactions before a chat younger than a day is asked for a handoff; 5 by default",
     "includedRepos": "Repos under repoRoot `olivercode repos` includes",
     "maxBuilders": "How many builders run at once on this machine; unset, it sizes itself",
     "maxHelpers": "How many helpers one chat runs at once",

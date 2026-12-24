@@ -38,9 +38,9 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
+    "addAllowRules": True, "allowOutside": [], "autoCompactWindow": 250_000, "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
-    "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "includedRepos": [],
+    "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "handoffSummaries": 5, "includedRepos": [],
     "maxBuilders": None,
     "maxHelpers": None, "neverShip": [], "notifications": True, "organizationNames": [],
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,

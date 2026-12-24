@@ -23,7 +23,7 @@ from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
-from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
+from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
 from lib.health_checks import _check_install_settings, main_checkout_exists, role_line
 from lib import launcher as _launcher
@@ -395,7 +395,7 @@ def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
 def _set_auto_compact(settings_path: Path) -> None:
     """Set the auto-compact window when nothing sets one or turns auto-compaction off, or move the window install set earlier, and record
     it so uninstall takes out only that. Any other choice stays and is named; a lower window also names its fix."""
-    recorded = auto_compact_record().get("window")
+    recorded, window = auto_compact_record().get("window"), wanted_window()
     choices = compaction_choices(settings_path.parent)
     if choices and choices != [f"{AUTO_COMPACT_KEY} {recorded}"]:
         low = low_window(settings_path.parent)
@@ -404,13 +404,13 @@ def _set_auto_compact(settings_path: Path) -> None:
         else:
             print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
         return
-    if choices and recorded == AUTO_COMPACT_WINDOW:
+    if choices and recorded == window:
         return  # the window install set is already the current one: a repeat install prints nothing and writes nothing
-    _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
-    saved_state.write(saved_state.path(AUTO_COMPACT_RECORD), {"window": AUTO_COMPACT_WINDOW, "at": time.time()})
-    earlier = f", replacing {recorded} that install set earlier" if choices and recorded != AUTO_COMPACT_WINDOW else ""
-    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json{earlier}: a long chat is summarized near 117,000 tokens. "
-          "To change it, set another number there, 100000 or more. A chat already running may need a restart.")
+    _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: window})
+    saved_state.write(saved_state.path(AUTO_COMPACT_RECORD), {"window": window, "at": time.time()})
+    earlier = f", replacing {recorded} that install set earlier" if choices and recorded != window else ""
+    print(f"  [SET] {AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json{earlier}: a long chat is summarized near {window - 33_000:,} tokens. "
+          "To change it, set autoCompactWindow in olivercode.local.json, 100000 or more, and run olivercode install. A chat already running may need a restart.")
 
 
 def _remove_auto_compact(settings_path: Path) -> None:

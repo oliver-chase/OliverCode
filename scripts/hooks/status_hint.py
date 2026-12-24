@@ -179,7 +179,7 @@ def uptime(now: float) -> float:
 
 
 def handoff_note(data: dict, now: float) -> str:
-    """Ask for a paste-ready handoff note and a /clear, for a chat auto-compacted twice or a day old (repeated every six hours) or
+    """Ask for a paste-ready handoff note and a /clear, for a chat auto-compacted handoffSummaries times or a day old (repeated every six hours) or
     a prompt of the owner's that asks for a handoff, or '' (#2577, #3090)."""
     if not (session := owner_typed(data)):
         return ""
@@ -192,13 +192,14 @@ def handoff_note(data: dict, now: float) -> str:
                 first = usage_sessions.epoch(row)
             count += (usage_sessions.compaction(row) or (None,))[0] == "auto"
     age = now - first if first else 0
-    if count < 2 and age < THREAD_AGE:
+    from lib import local_config
+    if count < local_config.setting("handoffSummaries") and age < THREAD_AGE:
         return ""
     marker = mark_path(f"thread-{session}")
     shown = saved_state.read(marker)
-    if shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT:
+    if shown and now - shown.get("at", 0) < THREAD_REPEAT:
         return ""
-    saved_state.write(marker, {"count": count, "at": now})
+    saved_state.write(marker, {"at": now})
     return (f"This chat has been summarized {count} time(s) by auto-compaction and its first entry is "
             f"{int(age // 3600)} hours old, so detail may be lost. {HANDOFF_ASK}")
 
