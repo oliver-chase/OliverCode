@@ -63,6 +63,7 @@ READS = {"docs/repo-structure-contract.md"}
 MAX_FUNC = 100  # the longest function that raises no long-function row, in lines
 MANY_FILES = 4  # the fewest files running one outside program that raise a tool-spread row
 LOW = {"lib", "core", "shared"}  # folders that hold the layer other code builds on
+MIN_PARAGRAPH = 20  # the shortest markdown paragraph a similar row compares, in words
 MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
@@ -304,21 +305,37 @@ def call_rows(trees):
     return rows
 
 
+def paragraphs(source):
+    """(first line, words) of each markdown paragraph of MIN_PARAGRAPH words or more."""
+    found, start, block = [], 0, []
+    for n, line in enumerate(source.splitlines() + [""], 1):
+        if line.strip():
+            start = start if block else n
+            block = block + line.split()
+        else:
+            if len(block) >= MIN_PARAGRAPH:
+                found.append((start, block))
+            block = []
+    return found
+
+
 def near_copies(text, files):
-    """similar rows: a function five body lines or more, 70% or more alike to a function of that size in another tracked .py file, code or
-    test."""
-    funcs = {rel: [f for f in functions(text[rel]) if len(f[1]) >= MIN_FUNC] for rel in files if rel.endswith(".py")}
+    """similar rows: a function five body lines or more, or a markdown paragraph of 20 words or more, 70% or more alike to one of that size in
+    another tracked file of the same kind, code or test."""
+    funcs = {rel: [(k, x) for k, x in functions(text[rel]) if len(x) >= MIN_FUNC] for rel in files if rel.endswith(".py")}
+    docs = {rel: [(f"paragraph:{n}", w) for n, w in paragraphs(text[rel])] for rel in files if rel.endswith(".md")}
     rows = []
-    for rel, mine in funcs.items():
-        for key, x in mine:
-            name, line = key.split(":")
-            for other, theirs in funcs.items():
-                if other == rel:
-                    continue
-                for okey, y in theirs:
-                    hit = alike(x, y)
-                    if hit:
-                        rows.append(("similar", f"{rel}:{line}", f"{name} repeats {okey.split(':')[0]} in {other}, {hit[0]}% alike"))
+    for group in (funcs, docs):
+        for rel, mine in group.items():
+            for key, x in mine:
+                name, line = key.split(":")
+                for other, theirs in group.items():
+                    if other == rel:
+                        continue
+                    for okey, y in theirs:
+                        hit = alike(x, y)
+                        if hit:
+                            rows.append(("similar", f"{rel}:{line}", f"{name} repeats {okey.split(':')[0]} in {other}, {hit[0]}% alike"))
     return rows
 
 

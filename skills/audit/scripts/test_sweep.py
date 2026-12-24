@@ -11,6 +11,10 @@ import sweep
 from lib import cmd_gap
 
 
+P1 = "The rule is that every story is filed before any code is written, and the builder reads the story, checks the gate and stops when a gate refuses the change.\n"
+P2 = P1.replace("every", "each").replace("stops", "halts")
+
+
 ROWS_FILES = {
     "scripts/lib/gitfiles.py": "import subprocess\n\ndef run(repo, *args):\n"
                                "    return subprocess.run(['git', '-C', repo, *args])\n\n"
@@ -111,6 +115,10 @@ class SweepTest(unittest.TestCase):
             ({"scripts/lib/a.py": "def sum_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n",
               "tests/test_a.py": "def check_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n"},
              ("similar",), "", {"scripts/lib/a.py:1", "tests/test_a.py:1"}),
+            ({"docs/a.md": "# Rules\n\n"+P1, "docs/b.md": "# Rules\n\n"+P2},
+             ("similar",), "", {"docs/a.md:3", "docs/b.md:3"}),
+            ({"docs/a.md": "# Heading shared by both\n\nOne thing.\n", "docs/b.md": "# Heading shared by both\n\nAnother thing.\n"},
+             ("similar",), "", set()),
             ({"scripts/lib/m.py": "def run():\n    pass\n", "tests/test_m.py": "import unittest\nimport m\n\n\nclass Good(unittest.TestCase):\n"
               "    def test_a(self):\n        m.run()\n\n\nclass Bad(unittest.TestCase):\n    def test_b(self):\n        self.assertEqual(1, 1)\n"},
              ("misplaced-test",), "", {"tests/test_m.py:10"}),
