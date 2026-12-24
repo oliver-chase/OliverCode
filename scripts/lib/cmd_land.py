@@ -540,6 +540,10 @@ def promote(repo: Path) -> int:
     if not ahead:
         print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
+    edited = gitfiles.run(repo, "log", "-1", "--format=%H", f"origin/{staging}", "--", "CHANGELOG.md").stdout.strip()
+    if edited and (late := gitfiles.run(repo, "log", "--no-merges", "--format=%s", f"{edited}..origin/{staging}").stdout.splitlines()):
+        print(f"Refused: {len(late)} changes landed since CHANGELOG.md was last edited, so nothing was promoted. Update it, then run promote again:\n" + "\n".join(late))
+        return 1
     head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
     issues = open_issues.fetch(slug) if slug else None  # the P0 check reads it
     why = _p0_refusal(issues) or _ci_refusal(slug, head)

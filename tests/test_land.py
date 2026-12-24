@@ -873,6 +873,18 @@ class TestPromote(PromoteBase):
                 self.assertNotIn("#8", out)
                 self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
+    def test_a_changelog_older_than_a_change_refuses_and_lists_it_and_a_current_one_does_not(self):
+        def commit(name, text, subject):
+            (self.main / name).write_text(text)
+            git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", subject)
+            git(self.main, "push", "-q", "origin", "stg:staging")
+        commit("CHANGELOG.md", "one", "Changelog (#4)")
+        commit("s7.txt", "7", "Story 7 (#7)")
+        self.assert_refused("Story 7 (#7)")
+        self.assertNotIn("Changelog (#4)", self.promote()[1])
+        commit("CHANGELOG.md", "two", "Changelog again (#8)")
+        self.assertEqual(0, self.promote()[0])
+
     def test_a_failed_validation_or_one_over_the_limit_promotes_nothing_and_says_why(self):
         main, staging = self.sha("origin/main"), self.sha("origin/staging")
         for result, seconds, said in ((False, 10, "gate 'tests' failed"), (True, 300.5, "took 301 seconds, over the 300-second limit")):
