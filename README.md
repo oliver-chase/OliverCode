@@ -78,6 +78,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
 | [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | How the system works and the tests that guard it |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
+| [`docs/PRODUCT.md`](docs/PRODUCT.md) | OliverCode's product brief: purpose, goal, metric and users |
 | [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
 
 ## License
