@@ -276,19 +276,29 @@ def lex(command: str, punctuation: str = OPERATOR_CHARS):
         yield words
 
 
-def _read(command: str, punctuation: str) -> list[list[str]]:
+def _split(command: str, punctuation: str) -> tuple[list[list[str]], list[str]]:
     """`lex` of the line, or of each part between operators when an odd quote breaks the whole, so one unreadable part
-    hides no other."""
+    hides no other; with the parts that could not be read."""
     try:
-        return list(lex(command, punctuation))
+        return list(lex(command, punctuation)), []
     except ValueError:
         found: list[list[str]] = []
+        skipped: list[str] = []
         for part in re.split(r"&&|\|\||[;|\n`()]", command):
             try:
                 found += lex(part, punctuation)
             except ValueError:
-                continue
-        return found
+                skipped.append(part.strip())
+        return found, skipped
+
+
+def _read(command: str, punctuation: str) -> list[list[str]]:
+    return _split(command, punctuation)[0]
+
+
+def unread(command: str) -> list[str]:
+    """The parts of `command` that an odd quote leaves unreadable, so a guard can ask what was skipped."""
+    return _split(command, OPERATOR_CHARS)[1]
 
 
 def _body(heredoc: re.Match) -> str:

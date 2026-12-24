@@ -426,11 +426,15 @@ class TestGuardScript(unittest.TestCase):
                         "for x in 1; do touch tmp-x; done","{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
             self.assertIn("deny", self.run_guard(command, folder)[1], command)
 
-    def test_a_fault_inside_the_guard_leaves_it_for_pretool_guard_to_log(self):
+    def test_an_unreadable_clone_or_a_fault_on_one_is_refused_and_other_faults_are_left_to_pretool_guard(self):
         sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
         import placement_guard
-        with mock.patch.object(placement_gate, "violation", side_effect=ValueError("bad")), self.assertRaises(ValueError):
-            placement_guard.reason("git clone https://example.com/x.git", Path.home())
+        self.assertIn("it's", placement_guard.reason("git clone https://example.com/x.git /tmp/it's", Path.home()))
+        with mock.patch.object(placement_gate, "violation", side_effect=ValueError("bad")):
+            self.assertIn("bad", placement_guard.reason("git worktree add /tmp/x -b x", Path.home()))
+        self.assertEqual("", placement_guard.reason('echo "it\'s done', Path.home()))
+        with mock.patch.object(placement_gate, "scratch_violation", side_effect=ValueError("bad")), self.assertRaises(ValueError):
+            placement_guard.reason("ls", Path.home())
 
 
 class TestOtherDevice(unittest.TestCase):
