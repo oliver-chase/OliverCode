@@ -494,7 +494,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
     busy = []  # kept while in use: the report names them, the owner is never asked
-    unlanded = {}  # key -> owner line for each unmerged worktree not in use
+    unlanded = {}  # key -> each unmerged worktree not in use
     stranded = set()  # keys of every unmerged worktree, in use or not, so a running drain's line stays open
     for wt in trees:
         if str(wt.path) in gone:
@@ -505,8 +505,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         if placement.runs_olivercode(wt.path):
             continue
         if key in stranded:
-            newest = gitfiles.run(wt.path, "log", "-1", "--format=%h %s", timeout=60).stdout.strip() or "no commits"
-            unlanded[key] = f"{placement._story_of(wt)} in {wt.common.name}: branch {wt.branch} holds commits not on the default branch, newest {newest}"
+            unlanded[key] = wt
         if wt.dirty:
             why, owner = "uncommitted changes", True
         elif not wt.merged:
@@ -984,15 +983,30 @@ def sync_restart(text: str) -> None:
         owner_queue.close(item["id"], GONE_REASON)
 
 
-def _sync_unlanded(lines: dict[str, str], held: set[str]) -> None:
-    """One owner line per story branch with commits not on the default branch, keyed by repo and branch; closed once the branch lands or goes."""
+def _sync_unlanded(idle: dict[str, placement.Worktree], held: set[str]) -> None:
+    """Send the card of each open story whose unmerged branch nothing uses back to Ready once, so a drain resumes the branch through every landing check.
+    A branch already retried, one with no open story and one whose story has an open owner question stay as they are: the tidy report names them and no owner line is queued.
+    HELD is every unmerged branch's key, in use or not, so a retry's record outlives a running drain. Closes the lines an older run queued."""
     from lib import owner_queue
-    for key, text in lines.items():
-        with contextlib.suppress(ValueError):
-            owner_queue.add("maintain", f"unlanded work: {text}", key=key,
-                            extra={"recommend": "land it or delete the branch, since built work on a branch alone is never seen"})
+    import batch_project  # noqa: PLC0415 -- it loads modules that import this one
+    record = saved_state.path("unlanded-retried.json")
+    tried = saved_state.read(record)
+    asked = {str(i.get("key", "")).rpartition(":")[2] for i in owner_queue.open_items()}  # each open question ends in its story's slug#N
+    for key, wt in idle.items():
+        story = placement.STORY_BRANCH.fullmatch(wt.branch or "")
+        slug = repo_state.origin(wt.common, timeout=30)
+        tag = f"{slug}#{story[1]}" if story and slug else ""
+        if not tag or tag in tried or tag in asked or placement._claimed(story[1]) or board_api.epic_state(slug, int(story[1])) != "open":
+            continue
+        try:
+            cfg = local_config.backlog_config(wt.common)
+        except (OSError, ValueError, KeyError):
+            continue
+        batch_project.with_queue(lambda q, cfg=cfg, n=int(story[1]): (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": "Ready"}}]}]))
+        tried[tag] = key
+    saved_state.write(record, {t: k for t, k in tried.items() if k in held})
     for item in owner_queue.open_items():
-        if str(item.get("key", "")).startswith("unlanded:") and item["key"] not in held:
+        if str(item.get("key", "")).startswith("unlanded:"):
             owner_queue.close(item["id"], GONE_REASON)
 
 

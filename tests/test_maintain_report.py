@@ -4,6 +4,7 @@ import os
 import plistlib
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
@@ -24,8 +25,24 @@ class TestReport(Base):
         self.daily(**{s: [maintain.Problem(s, "unproven")] for s in ("tidy", "branches", "stashes")})
         self.assertEqual([], owner_queue.open_items())  # a keep-only leftover is logged, and its old line closes
         self.assertEqual(3, (self.home / "maintenance.log").read_text().count(": unproven"))
-        maintain._sync_unlanded({"unlanded:app:story/1": "app: story/1"}, {"unlanded:app:story/1"})
-        self.assertEqual(["unlanded work: app: story/1"], [i["step"] for i in owner_queue.open_items()])
+        key, queued = "unlanded:app:story/1", []
+        owner_queue.add("maintain", "unlanded work: old", key=key)
+        owner_queue.add("settle", "question", key="settle:o/app#2")
+        wt, waiting = (placement.Worktree(Path(f"/w/app-{n}"), f"story/{n}", False, False, Path("/r/app")) for n in (1, 2))
+        with mock.patch.object(maintain.repo_state, "origin", return_value="o/app"), mock.patch.object(maintain.board_api, "epic_state") as state, \
+                mock.patch.object(maintain.local_config, "backlog_config", return_value={}), mock.patch.object(maintain.placement, "_claimed", return_value=False), \
+                mock.patch("batch_project.with_queue", side_effect=lambda f: queued.append(f([]))):
+            state.return_value = "closed"
+            maintain._sync_unlanded({key: wt}, {key})
+            self.assertEqual([], queued)  # a closed story's branch is only kept
+            self.assertEqual(["question"], [i["step"] for i in owner_queue.open_items()])  # the old branch line closes, the owner's question stays
+            state.return_value = "open"
+            maintain._sync_unlanded({key: wt}, {key})
+            maintain._sync_unlanded({key: wt}, {key})
+            self.assertEqual(1, len(queued))  # retried once
+            self.assertEqual("Ready", queued[0][1][0]["issues"][0]["fields"]["status"])
+            maintain._sync_unlanded({"unlanded:app:story/2": waiting}, {"unlanded:app:story/2"})
+            self.assertEqual(1, len(queued))  # its story waits on the owner: the card stays
         self.assertEqual(quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it")], True)[0], 1)
         notes = failure_log.log_path().with_name("health-notes.log").read_text()
         self.assertIn("\tmaintain\tplacement: repo out of place", notes)
