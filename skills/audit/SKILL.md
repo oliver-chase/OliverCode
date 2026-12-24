@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files one rewrite story per scattered job, and fixes only when asked to audit and fix. Trigger on 'audit', 'run the audit', 'run an audit', 'run a audit', 'run the olivercode audit', 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable', 'pressure test this plan', 'find leftovers', 'what's outdated', 'remove old versions', 'do a cut', 'what can we cut' or 'audit for cuts'."
+description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Also any request, in any words, to make a repo or system smaller or to find what to cut: that runs the cut route, reports first and files only on a yes; trimming prose, one function or an image is not one. Verifies each finding against the code, files one rewrite story per scattered job, and fixes only when asked to audit and fix. Trigger on 'audit', 'run the audit', 'run an audit', 'run a audit', 'run the olivercode audit', 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable', 'pressure test this plan', 'find leftovers', 'what's outdated', 'remove old versions', 'do a cut', 'what can we cut' or 'audit for cuts'."
 ---
 
 # Audit
@@ -9,7 +9,7 @@ An audit tells the owner what a target is meant to be, what it is today and what
 
 ## Opening message
 
-Send this first, in one turn, exactly as written, with no other line. A request that names its target (a repo, skill, skills or docs folder, commit range or plan file) skips it and audits that target.
+Send this first, in one turn, exactly as written, with no other line. A request that names its target (a repo, skill, skills or docs folder, commit range or plan file) skips it and audits that target. A size question skips it too and opens with one line naming the cut pass.
 
 > I read every line of what you point me at, check it against twelve lenses, the design lens and test necessity (autonomy and user flow, self-containment, accuracy, one home per concept, over-engineering and unused parts, cost in use, voice, documentation coverage, functionality gaps, portability and sharing, old versions, script candidates), verify each finding, and file one rewrite story per scattered job in your backlog, plus one for each broken thing no rewrite holds. Say "audit and fix" and I build them too.
 >
@@ -32,7 +32,7 @@ Load the file of the route the request names. A request that fits two routes run
 | This session's work, a commit range, "QA this" | Changes | `references/changes.md` |
 | A plan file, or a plan about to run | Plan | `references/plan.md` |
 | "Find leftovers", "what's outdated" or "remove old versions" | Leftovers: old versions and script candidates | `references/leftovers.md` |
-| "Do a cut", "what can we cut" or "audit for cuts" | Cut pass, in any git repo | `references/cut.md` |
+| "Do a cut", "what can we cut", "audit for cuts" or any size question ("how could this repo be smaller") | Cut route, in any git repo; reports first, files each cut on a yes, and never widens to a full audit | `references/cut.md` |
 | "Security audit" | Security: proven boundary crossings only | `references/security.md` |
 
 The whole-target, skills, docs, changes and leftovers routes also load `references/lenses.md`, and the whole-target route also loads `references/leftovers.md` and `references/cut.md`. The plan and security routes load neither. A target with a user interface also loads `references/frontend-ux.md`. A target whose `.olivercode/policy.json` declares a `kind` of `skills` or `files` reads only the lenses and routes that fit it: a `skills` repo is read by the Skills route and skips the code lenses (cost in use, script candidates) the audit cannot run with no code, and a `files` repo is read by the Docs route and skips every lens that judges code.

@@ -6,7 +6,8 @@ Usage:
     findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--job NAME] [--author S] [--red FILE::test] [--kind strategic]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
-    findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; cut is the whole route's only; report --full records report itself
+    findings.py LEDGER step --session S --step map|read|cut|file|report   # record a step, in order; report --full records report itself
+    findings.py LEDGER step --session S --step cut --from FILE.json   # the cut pass (whole and cut routes): {check: [what it found]} for every check in CUT_CHECKS, [] for nothing found
     findings.py LEDGER plan --session S --from FILE.json   # record the roles' filing plan: a list of groups, each
         # {ids: [F1, F2], title, candidates, options, recommendation, priority, priority_reason, measure[, question, answer]};
         # a later pass over the same ledger calls plan again with its new findings' groups, which are added
@@ -83,6 +84,7 @@ LENSES = {
     "script candidates": r"script candidate",
 }
 # the lenses whose confirmed findings are cuts
+CUT_CHECKS = ("usage", "history", "same job twice", "test mass", "leftover scan", "dead code", "over-engineering")  # references/cut.md
 CUT_LENSES = ("over-engineering and unused parts", "test necessity", "leftovers")
 KINDS = ("strategic",)  # a finding's kind beyond its lens; strategic is the outcome step's own
 # a strategic finding's evidence cites a figure read from the target: a number, with or without a decimal or percent
@@ -168,14 +170,29 @@ def _saved(f):
     return int(m.group(1) or m.group(2)) if m else 0
 
 
-def _record_step(led, session, step):
+def _cut_record(path):
+    """The cut pass's record from PATH, a JSON object naming each of CUT_CHECKS with the list of what it found,
+    where an empty list is a result: the check ran and found nothing."""
+    try:
+        rec = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refused(f"cannot read the cut record {path}: {e}. Fix: pass --from FILE.json naming each check ({', '.join(CUT_CHECKS)})") from e
+    lack = [c for c in CUT_CHECKS if not isinstance(rec, dict) or not isinstance(rec.get(c), list)]
+    if lack:
+        raise Refused(f"the cut record has no result for {', '.join(lack)}. Fix: add each as a list of what it found, "
+                      "[] when nothing was found, and run step --step cut --from FILE.json again")
+    return {c: rec[c] for c in CUT_CHECKS}
+
+
+def _record_step(led, session, step, cut=None):
     """Records STEP as the ledger's next step, and mirrors it into the session's driver when that driver is due it.
-    The cut pass records the target's line count first, the start the report compares against."""
+    The cut pass records the target's line count first, the start the report compares against, and its checks' results."""
     done = led.setdefault("steps", [])
     due_step = next((s for s in audit.route_steps(led.get("route", "whole")) if s not in done), None)
     if step != due_step:
         raise Refused(f"step {step!r} is out of order. Fix: run {due_step or 'nothing more, every step ran'} first")
     if step == "cut":
+        led["cut_checks"] = cut
         led["start_lines"] = _target_lines(led["target"])
     done.append(step)
     if _audit(audit.due, session) == step:
@@ -568,11 +585,15 @@ def _removed_and_cut(led):
 
 def _cut_text(led, removed):
     """The removed-and-cut table, led by the cut pass's line count at its start and the count once the confirmed cuts land."""
+    route = led.get("route", "whole")
     head = ""
+    if route not in ("whole", "cut"):
+        head = "The full cut pass did not run: this route reads its own target only.\n\n"
     if "start_lines" in led:
         saved = sum(_saved(f) for f in led["findings"] if _confirmed(f) and f["lens"] in CUT_LENSES)
-        head = (f"Lines at the start: {led['start_lines']}. Expected once the confirmed cuts land: "
-                f"{led['start_lines'] - saved}.\n\n")
+        head += (f"Lines at the start: {led['start_lines']}. Expected once the confirmed cuts land: "
+                 f"{led['start_lines'] - saved}.\n\n")
+        head += "".join(f"- {c}: {'; '.join(r) if r else 'checked, nothing found'}\n" for c, r in led.get("cut_checks", {}).items()) + "\n"
     return head + ("\n".join(removed) if len(removed) > 2 else "None.")
 
 
@@ -629,7 +650,7 @@ def report_full(led, session, target):
         state = {x["number"]: "Open" if x["state"] != "CLOSED"
                  else "Closed, not planned" if x["stateReason"] == "NOT_PLANNED" else "Done" for x in issues}
     open_rows = [f for f in led["findings"] if not f["issue"] and f["verdict"]["status"] != "rejected"]
-    unread, lines = _unread_files(target)
+    unread, lines = _unread_files(target) if led.get("route") != "cut" else ([], 0)
     large = _large_tests(target)
     removed = _removed_and_cut(led)
     kept = sum(f["verdict"]["status"] != "rejected" for f in led["findings"])
@@ -1116,7 +1137,8 @@ def _ledger_cmd(path, led, cmd, opts, flags):
     elif cmd == "step":
         if opts.get("step") == "plan":
             raise Refused("the plan step records itself with its data. Fix: run findings.py LEDGER plan --session S --from FILE.json")
-        _record_step(led, opts.get("session", ""), opts.get("step", ""))
+        cut = _cut_record(opts.get("from", "")) if opts.get("step") == "cut" else None
+        _record_step(led, opts.get("session", ""), opts.get("step", ""), cut)
         print(f"{opts['step']} done")
     elif cmd == "plan":
         groups = json.loads(Path(opts["from"]).read_text(encoding="utf-8"))

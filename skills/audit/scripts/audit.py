@@ -23,12 +23,15 @@ import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
 LEDGER_STEPS = ("map", "outcome", "read", "cut", "plan", "file", "report")
-ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers")
-WHOLE_ONLY = ("outcome", "cut", "plan")  # ledger-only steps the whole-target route alone runs
+ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut")
+WHOLE_ONLY = ("outcome", "cut", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route
+CUT_ROUTE = ("cut", "file", "report")  # a size question: the cut pass, its filing and its report, nothing wider
 
 
 def route_steps(route):
-    """The steps ROUTE owes, in order: the outcome step and the cut pass only on the whole-target route."""
+    """The steps ROUTE owes, in order: the outcome step, the cut pass and the plan step only on the whole-target route, the cut route holds the cut pass alone."""
+    if route == "cut":
+        return CUT_ROUTE
     return tuple(s for s in LEDGER_STEPS if s not in WHOLE_ONLY or route == "whole")
 
 

@@ -50,6 +50,7 @@ class AuditDriver(unittest.TestCase):
     def test_a_route_with_no_cut_pass_is_not_asked_for_one(self):
         audit.require(["map", "read"], "file", "docs")
         self.assertEqual(audit.route_steps("docs"), ("map", "read", "file", "report"))
+        self.assertEqual(audit.route_steps("cut"), ("cut", "file", "report"))
 
     def test_missing_names_the_steps_left(self):
         audit.open_audit("s1")

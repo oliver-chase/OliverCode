@@ -83,6 +83,13 @@ def plan_group(ids, **kw):
     return base
 
 
+def write_cut(tmp, **found):
+    """Writes the cut record a `step --step cut --from` flag names: every check found nothing, but for FOUND's rows."""
+    path = Path(tmp) / "cut.json"
+    path.write_text(json.dumps({**{c: [] for c in findings.CUT_CHECKS}, **found}))
+    return str(path)
+
+
 def write_plan(tmp, groups):
     """Writes `groups` as the plan.json a `plan --from` flag names, and returns its path."""
     path = Path(tmp) / "plan.json"
@@ -699,7 +706,13 @@ class Pipeline(Base):
         step("read")
         code, out = stories()
         self.assertEqual((code, "cut" in out), (1, True))  # filing before the cut pass is refused
-        self.assertEqual(step("cut")[0], 0)
+        self.assertEqual(step("cut")[0], 1)  # the bare command records nothing
+        short = Path(self.tmp.name) / "short.json"
+        short.write_text(json.dumps({c: [] for c in findings.CUT_CHECKS if c != "dead code"}))
+        code, out = self.run_cli("step", "--session", "lead", "--step", "cut", "--from", str(short))
+        self.assertEqual((code, "dead code" in out), (1, True))  # a check with no result is named
+        cut = write_cut(self.tmp.name)
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         self.assertIsInstance(findings.load(self.path)["start_lines"], int)
         code, out = report()
         self.assertEqual((code, "plan" in out), (1, True))  # filing before the plan step is refused
@@ -778,7 +791,8 @@ class Pipeline(Base):
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", 900)
         self.set_steps("map", "outcome", "read")
-        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut")[0], 0)
+        cut = write_cut(self.tmp.name, **{"dead code": ["old.py: no caller"]})
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         plan_file = write_plan(self.tmp.name, [plan_group(["F1"])])
         self.assertEqual(self.run_cli("plan", "--session", "lead", "--from", plan_file)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
@@ -788,6 +802,17 @@ class Pipeline(Base):
         start = findings.load(self.path)["start_lines"]
         self.assertIn(f"Lines at the start: {start}. Expected once the confirmed cuts land: {start - 30}.", out)
         self.assertIn("| Cut old copy | sweep.py finds the copy | removes 30 lines of it | #900 |", out)
+        self.assertIn("- dead code: old.py: no caller", out)
+        self.assertIn("- usage: checked, nothing found", out)  # a check with no finding is named
+        led = findings.load(self.path)
+        led["route"] = "docs"
+        self.assertIn("The full cut pass did not run", findings._cut_text(led, []))
+        led.update(route="cut", steps=["cut", "file"])
+        findings.save(self.path, led)
+        code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("steps: cut ok, file ok, report ok"))  # a cut route owes no unread file
+        self.assertNotIn("full cut pass did not run", out)
 
     def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")

@@ -158,6 +158,6 @@ A check that fails because OliverCode lacks support for the user's setup prints 
 
 `CLAUDE.md` loads into every session, so every word in it is paid on every turn. It holds only the rules a session must follow from any folder, each as a short paragraph or bullet that says what to do and when. The detail behind a rule lives in the document it names. A repo's own `CLAUDE.md` holds only what is true of that repo.
 
-In a `CLAUDE.md`, a bare path means the repo the session is in, and no machine path is hardcoded. The `audit` skill runs only when the owner names it.
+In a `CLAUDE.md`, a bare path means the repo the session is in, and no machine path is hardcoded. The `audit` skill runs only when the owner names it, except that a size question (how a repo could be smaller, judged by meaning) counts as naming it and runs its cut route, which reports first and files only on a yes.
 
 The memory rule's detail is here. A fresh clone has no `$OC/.claude-optimization/memory/` folder and uses Claude Code's own memory. `scripts/hooks/memory_guard.py` refuses any write that puts a rule into the local memory folder, and it refuses every write to auto-memory under `~/.claude/projects/`.
