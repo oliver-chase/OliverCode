@@ -570,6 +570,8 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
                 # a second install on the same unchanged state never adds a second backup
                 self.assertEqual(cmd_install.command_install(self.root), 0)
                 self.assertEqual([backup] if status == "backed-up" else [], list(claude_dir.glob("CLAUDE.md.pre-olivercode*")))
+        work = self.tmp / "repos" / "_work"  # install's work folder: made inside this test's temp folder, never the shared repo root
+        self.assertTrue(work.is_dir())
 
     def test_the_reader_definition_is_linked_a_users_own_file_stays_and_uninstall_removes_only_the_link(self):
         source = self.root / "core" / "agents" / "audit-reader.md"

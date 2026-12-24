@@ -1,5 +1,6 @@
 """The scratch HOME, checkout and launcher runner the launcher tests share."""
 
+import json
 import os
 import subprocess
 import sys
@@ -43,7 +44,12 @@ class CheckoutHomeCase(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self)
         self.enterContext(mock.patch.object(Path, "home", staticmethod(lambda: self.tmp)))
-        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.tmp), "OLIVERCODE_HOME": str(self.tmp / "oc-home")}))
+        repos = self.tmp / "repos"  # the repo root this test's install and placement read, so `_work` lands in the temp folder
+        repos.mkdir()
+        local = self.tmp / "olivercode.local.json"
+        local.write_text(json.dumps({"repoRoot": str(repos)}))
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.tmp), "OLIVERCODE_HOME": str(self.tmp / "oc-home"),
+                                                       "OLIVERCODE_LOCAL_CONFIG": str(local)}))
         self.root = self._make_checkout()
 
     def _make_checkout(self, path=None, init=True):
