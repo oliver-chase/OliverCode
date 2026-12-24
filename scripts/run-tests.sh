@@ -17,7 +17,7 @@ set -u
 repo="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 sha="$(git -C "$repo" rev-parse HEAD 2>/dev/null)" || { echo "run-tests: $repo is not a git repo with a commit" >&2; exit 2; }
 
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/oc-run-tests.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 git clone -q --no-hardlinks --no-local "$repo" "$work/clone" || { echo "run-tests: clone failed" >&2; exit 2; }
 git -C "$work/clone" checkout -q --detach "$sha" || { echo "run-tests: could not check out $sha" >&2; exit 2; }

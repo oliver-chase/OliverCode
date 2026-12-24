@@ -5,6 +5,8 @@ file, so the clean files run once on their own to prove the exit code, and then 
 that must name each secret file and no clean one.
 """
 
+import os
+
 from test_precommit_gates import GateHarness, setUpModule, tearDownModule  # noqa: F401
 __all__ = ["setUpModule", "tearDownModule"]  # unittest runs them from this module
 
@@ -66,9 +68,14 @@ class TestGate1Secrets(GateHarness):
         for path, content in files.items():
             self.stage(path, content)
 
-    def test_clean_files_pass(self):
+    def test_clean_files_pass_and_the_temp_file_follows_tmpdir(self):
+        stub = self.tmp / "stub"
+        stub.mkdir()
+        (stub / "mktemp").write_text('#!/bin/bash\ncase "${@: -1}" in "$TMPDIR"/*) exec /usr/bin/mktemp "$@";; esac\nexit 1\n')
+        (stub / "mktemp").chmod(0o755)
+        (self.tmp / "scratch").mkdir()
         self.stage_all(CLEAN)
-        self.assertAllowed()
+        self.assertAllowed(TMPDIR=str(self.tmp / "scratch"), PATH=f"{stub}:{os.environ['PATH']}")
 
     def test_each_secret_file_and_no_clean_file_is_named(self):
         self.stage_all({**CLEAN, **SECRETS})
