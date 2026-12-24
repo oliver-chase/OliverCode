@@ -40,7 +40,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 6. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
 7. A reader judges the sweep rows and does not search for them again
 8. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
-9. The audit session runs the mutation that moves the cutoff of each `edge` row rule 4 covers, in a scratch copy, within the cap of 10 mutations and only while `load_guard.py` prints `mutations: yes`, and files a row whose mutation no test fails as a finding
+9. The audit session runs mutations in a scratch copy, only while `load_guard.py` prints `mutations: yes`, and stops at 10 runs in all. It runs the `fail-open` rows first: it removes each row's gate and runs the test that covers it; a test that fails records the row as protected, and a gate no test covers, or whose test still passes, is filed as an unprotected gate. Then it runs the `edge` rows rule 4 covers: it moves each cutoff, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
 
