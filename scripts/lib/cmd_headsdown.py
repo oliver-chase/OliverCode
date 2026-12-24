@@ -332,6 +332,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
+        cap = cap if cap is not None else cmd_drain.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
@@ -351,7 +352,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
             owner_queue.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
-    held = f"a spending cap of {figures.cost_words(cap)}" if cap else "no spending cap"
+    held = f"a spending cap of {figures.cost_words(cap)}"
     own = (" It answers open items with their recommendations, and holds the story"
            " of an item with none." if autonomous else "")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "

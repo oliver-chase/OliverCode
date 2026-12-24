@@ -617,12 +617,12 @@ class HeadsDown(unittest.TestCase):
 
         return quiet(cmd_drain.command_drain, list(argv), factory or (lambda *a, **k: self.fail("a drain ran")), spawn=spawn)
 
-    def test_hours_start_a_run_over_the_repos_with_no_cap_and_a_goal_alone_with_no_end(self):
+    def test_hours_start_a_run_over_the_repos_with_the_default_cap_and_a_goal_alone_with_no_end(self):
         a, b, _ = self.repos
         self.assertEqual(0, self.command(b, a, "--hours", "1.5")[0])
         record = cmd_headsdown.read()
         slugs = [r["slug"] for r in record["repos"]]
-        self.assertEqual((["o/b", "o/a"], None, "", 5400),
+        self.assertEqual((["o/b", "o/a"], cmd_drain.SPEND_CAP, "", 5400),
                          (slugs, record["cap"], record["goal"],
                           round(record["until"] - record["start"])))
         self.assertEqual(["-m", "lib.cmd_headsdown"], self.spawned[0][0][-2:])

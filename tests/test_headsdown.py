@@ -201,15 +201,15 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("The run now holds o/a, o/b", out)
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
 
-    def test_a_start_that_names_a_cap_while_a_run_with_no_cap_is_going_is_refused(self):  # #3379
+    def test_a_start_that_names_a_cap_while_a_run_with_the_default_cap_is_going_is_refused(self):  # #3379
         io = FakeDrains()
         code, out = self.start(io, repos=self.repos[:1])  # start with no cap
         self.assertEqual(0, code)
-        self.assertIn("no spending cap", out)
+        self.assertIn(f"with a spending cap of {figures.cost_words(cmd_drain.SPEND_CAP)}", out)
         cmd_headsdown.write({**cmd_headsdown.read(), "spent": 10.5})  # simulate some spending
         code, out = self.start(io, repos=self.repos[1:], cap=10.0)  # try to start with cap while run has no cap
         self.assertEqual(1, code)
-        self.assertIn("no spending cap", out)
+        self.assertIn("a cap of", out)
         self.assertIn("$10.50 spent", out)
         self.assertIn("cap 10.00", out)
         self.assertEqual(["o/a"], [r["slug"] for r in cmd_headsdown.read()["repos"]])  # b was not added
@@ -545,13 +545,9 @@ class TestHeadsDownCap(HeadsDownCase):
         self.assertEqual(["a", "b"], io.started())
         self.assertEqual((105.0, False, cmd_headsdown.CAP_REACHED), (record["spent"], record["partial"], record["why"]))
 
-    def test_a_run_with_no_cap_says_so_and_keeps_going_past_100_dollars(self):
-        io = FakeDrains({"a": [(1, 1)]}, ticks=[lambda io: cost_row(150)])
-        said = self.start(io, hours=5)[1]
-        self.assertIn("no spending cap", said)
-        quiet(cmd_headsdown.run, io)
-        record = cmd_headsdown.read()
-        self.assertEqual((150.0, False), (record["spent"], record["cap_reached"]))
+    def test_an_older_record_with_no_cap_keeps_going_past_100_dollars(self):
+        self.start(FakeDrains(), repos=self.repos[:1])
+        record = {**cmd_headsdown.read(), "cap": None, "spent": 150.0}
         self.assertIn("with no cap.", figures.speed_lines(record, None, {}, 0, 60)[1])
         self.assertEqual("", drain_story.at_cap({"spend": dict(record), "counted": set()}))
 
@@ -599,10 +595,10 @@ class TestHeadsDownCap(HeadsDownCase):
 
 class TestHeadsDownPhrase(HeadsDownCase):
     def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
-        for said, hours, cap in (([], None, None), (["--hours", "2"], 2, None),
-                                 (["--cap", "5"], None, 5.0),
+        for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0),
+                                 (["--cap", "5"], None, 5.0), (["--cap", "250"], None, 250.0),
                                  (["--cap", "5", "--hours", "2"], 2, 5.0),
-                                 (["--autonomous"], None, None)):
+                                 (["--autonomous"], None, 100.0)):
             cmd_headsdown.record_path().unlink(missing_ok=True)
             io_ = FakeDrains()
             self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)

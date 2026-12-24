@@ -40,7 +40,7 @@ END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end
 OWNER_STOPPED = "The owner stopped the run."  # in the run-end row's reason too
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
-SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
+SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
 
