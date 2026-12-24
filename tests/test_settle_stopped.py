@@ -275,29 +275,29 @@ class TestSplit(SettleStoppedCase):
                     self.settle(io)
                 filed.assert_not_called()
                 self.assertEqual([], [c for c in io.comments if c[1].startswith(settle_stopped.SPLIT)])
-                self.assertNotIn("hunter2", repr(self.queued()))  # the owner line names the refusal, never the report (#3186)
+                self.assertNotIn("hunter2", repr(io.comments) + repr(self.queued()))  # the comment names the refusal, never the report (#3186)
 
-    def test_a_part_that_asks_for_the_whole_suite_files_nothing_and_names_the_step_and_the_runner(self):
+    def test_a_part_that_asks_for_the_whole_suite_files_nothing_and_comments_the_step_and_the_runner(self):
         io = SettleIo([_drain_case.issue(1, BIG.replace("Then it prints 6\n", "Then the full test suite passes\n"), status="Backlog")])
         self.stop(1, reason=HALF_DONE.format(", then it ran out of turns."))
         with mock.patch.object(settle_stopped.board_api, "file_story", return_value=101) as filed:
             self.settle(io)
         filed.assert_not_called()
-        line = {i["key"]: i["step"] for i in self.queued()}["settle-split:o/r#1"]
-        self.assertIn('Whole-suite run in "Then the full test suite passes"', line)
-        self.assertIn("smoke_runner.py", line)
+        self.assertEqual([], self.queued())  # #3484: a refused split queues no owner line
+        self.assertIn('Whole-suite run in "Then the full test suite passes"', io.comments[-1][1])
+        self.assertIn("smoke_runner.py", io.comments[-1][1])
 
-    def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
+    def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_change_and_a_comment(self):
         io = SettleIo([_drain_case.issue(1, BIG, status="Backlog")])
         self.stop(1, reason=HALF_DONE.format(", then it ran out of turns."))
         with mock.patch.object(settle_stopped.board_api, "file_story", return_value=None):
             self.assertEqual([], self.settle(io))
-        self.assertEqual([], io.comments)
         self.assertEqual([], getattr(io, "cards", []))  # the fake creates the list on the first card write
         self.assertTrue(any("#1 is not split, since GitHub refused part 1" in line for line in self.said))
+        self.assertIn("since GitHub refused part 1", io.comments[0][1])
+        self.assertFalse(self.queued())  # #3484: the refusal is commented on the story and queues no owner line
         self.assertEqual([], self.asked)  # #3186: a split that files nothing is no judgement, so no reviewer starts and no stop reads as judged
         self.assertEqual({}, self.repo.get("judgements", {}))
-        self.assertIn("since GitHub refused part 1", {i["key"]: i["step"] for i in self.queued()}["settle-split:o/r#1"])
 
 
 class TestSharedFault(SettleStoppedCase):
@@ -568,6 +568,17 @@ class SettleStopped(SettleStoppedCase):
         self.assertIn("(spending): May the run buy the licence? It holds #2.", item["step"])
         self.assertEqual([(3, {"status": "Ready"})], io.cards)
         self.assertIn("Question: May the run buy the licence?", io.comments[0][1])
+
+    def test_a_judged_story_that_stops_again_is_parked_in_backlog_with_a_comment_and_no_owner_line(self):  # #3484
+        io = SettleIo([issue(1, status="Ready")])
+        self.stop(1)
+        self.settle(io)  # the reader's verdict is a leave, which settles the story in place
+        self.stop(1)
+        self.settle(io)
+        self.assertIn("Parked in Backlog", io.comments[-1][1])
+        self.assertEqual((1, {"status": "Backlog"}), io.cards[-1])
+        self.assertFalse(self.queued())
+        self.assertEqual(1, len(self.asked))  # no reviewer starts for the second stop
 
 
 

@@ -5,8 +5,8 @@ with its own brief, once in the run, and its recommended option and reason are c
 that is owner-gated, held by an open blocker, claimed or written by an outside account, and none starts once the story or the run has no spend left. A
 reply with no verdict, or one that holds a secret, writes nothing to GitHub, and the run record says so. Another repo's name in a reply is replaced
 by "another repo" before anything reads the reply, so its verdict is still acted on (#2554). A question only the
-owner can answer, which every policy ask is, joins the owner queue under `settle:OWNER/NAME#N`, and a judged story that stops again queues one line
-under `settle-again:OWNER/NAME#N`. A story's card goes to Ready for a `retry` verdict that names what changed since the stop, or with an applied rewrite.
+owner can answer, which every policy ask is, joins the owner queue under `settle:OWNER/NAME#N`. A judged story that stops again is parked in Backlog
+with a comment saying why, and queues no owner line (#3484). A story's card goes to Ready for a `retry` verdict that names what changed since the stop, or with an applied rewrite.
 A `rewrite` verdict carries the new body, which replaces the old one only when it passes `loosened`, a second fresh reviewer agrees and the body did not
 change meanwhile. A `security` story's rewrite goes to the owner, as does one the second reviewer does not agree to. Neither change is made to a story
 whose stop only the owner may lift. A label is never changed. A `leave` verdict that names an open story it waits on adds that number to the story's
@@ -21,8 +21,8 @@ When a heads down run ends, `goal_check` has one fresh reviewer judge the run's 
 open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
 
 A stop whose report says `n of m items` done, with some left, is split instead of judged (#2042): the story's finished part is commented on it, and each
-batch of at most 20 remaining scenarios is filed as a story of its own, and one owner line names the story and its parts (#3186). No reviewer starts for it.
-A split that files nothing queues one owner line with its reason, and no reviewer starts for it either.
+batch of at most 20 remaining scenarios is filed as a story of its own, and the story's comment names its parts (#3186). No reviewer starts for it.
+A split that files nothing comments its reason on the story, and no reviewer starts for it either. Neither queues an owner line (#3484).
 """
 
 from __future__ import annotations
@@ -391,8 +391,8 @@ def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | No
 
 def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int, int, list[str]]) -> tuple[str, bool]:
     """File each batch of the remaining scenarios as a story, `part k of K` of the title, then comment on the story what was finished and which stories hold
-    the rest (#2042). The story stays open in Backlog, and one owner line names it and its parts, since no drain lands its finished work (#3186). Nothing is
-    filed when a part fails the format check, the report cannot be posted or GitHub refuses part 1: the owner gets one line with the reason instead.
+    the rest (#2042). The story stays open in Backlog, and its comment names it and its parts, since no drain lands its finished work (#3186). Nothing is
+    filed when a part fails the format check, the report cannot be posted or GitHub refuses part 1: the story's comment gives the reason instead (#3484).
     Returns what the run says of it and whether parts were filed."""
     n, title = issue["number"], issue.get("title") or ""
     done, total, bodies = plan
@@ -414,9 +414,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     io.send_cards()
     nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
-    owner = {"kind": "settle-split", "n": n, "step": f"Story #{n} was split into {nums}. Its finished work is on story/{n}, which no drain lands: land that branch, "
-                                                  f"then close #{n}, since the parts hold the rest."}
-    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog", line=owner)  # a drain builds a Ready story again from the start, which the split replaces
+    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog")  # a drain builds a Ready story again from the start, which the split replaces
     if (old := issue["status"]) != "Backlog":
         record_change(repo, n, "Status", old, "Backlog")
     record_change(repo, n, "Split into", "nothing", nums)
@@ -426,9 +424,9 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     return f"#{n} is split into {nums}", True
 
 def refused_split(io, n: int, why: str) -> str:
-    """Queue the owner one line that says why a stop was not split, which names no part of the report, and return what the run says of it (#3186)."""
-    move(Story(io, n, "stopped"), "open", "the settle pass", line={"kind": "settle-split", "n": n,
-         "step": f"Story #{n} stopped with work to split, and was not split, since {why}. Its next step is yours."})
+    """Comment on the story why a stop was not split, which names no part of the report, and return what the run says of it (#3186, #3484)."""
+    move(Story(io, n, "stopped"), "open", "the settle pass", note=f"Not split: the stop had work to split, and it was not, since {why}. "
+         "The story stays in Backlog, and a later stop with work to split is tried again.")
     return f"#{n} is not split, since {why}"
 
 def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments: list,
@@ -510,7 +508,8 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if unread:
             continue
         if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(drain_io.JUDGED) for c in comments)):
-            move(Story(io, n, "stopped"), "owner-waits", "the settle pass", line={"kind": "settle-again", "n": n, "step": f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours."})
+            move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog", note="Parked in Backlog: a second reviewer has judged this story and it has stopped again. "
+                 "A drain builds it only once its card is set to Ready.")  # no owner line: the owner decides only what a reader cannot (#3484)
             seen[key] = at
             continue
         if not question and key in judgements:
