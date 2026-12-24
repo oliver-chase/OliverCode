@@ -165,7 +165,8 @@ def print_usage() -> None:
             lines = textwrap.wrap(cmd, 98, initial_indent="  ", subsequent_indent="      ")
             print("\n".join(lines))
         print(f"  {'' if len(cmd) > 32 else cmd:<32} {summary}")
-    print("\nNew here? Run: olivercode guide")
+    print("\nAsk for an audit in chat to run it. A whole-repo audit includes the cut pass.")
+    print("New here? Run: olivercode guide")
 
 
 def take_root_flag(argv: list[str]) -> tuple[Path | None, list[str]]:
