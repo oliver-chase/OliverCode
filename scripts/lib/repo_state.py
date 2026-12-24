@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
@@ -217,10 +217,11 @@ class Config:
     archive: Path
     watch: list
     allow: list
-    work: Path | None = None  # the one folder for files that are not repos: workRoot, default a folder named Work beside the repo root
+    work: Path | None = None  # the one folder for files that are not repos: workRoot, default _work inside the repo root
+    scan_outside: list = field(default_factory=list)  # the only folders outside the repo root that placement reads: scanOutside
 
     def __post_init__(self):
-        self.work = self.work or self.root.parent / "Work"
+        self.work = self.work or self.root / "_work"
 
 
 def _p(value: str) -> Path:
@@ -234,6 +235,7 @@ def config() -> Config:
     watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
     return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
                   watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])],
+                  scan_outside=[_p(a) for a in local.get("scanOutside", [])],
                   work=_p(local["workRoot"]) if local.get("workRoot") else None)
 
 

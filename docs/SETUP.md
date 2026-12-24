@@ -120,6 +120,8 @@ List private repos in `olivercode.local.json` after their setup commits land on 
 
 File a story on the board with a Size and a `Files area:` line.
 
+Placement reads only `repoRoot`. To have it also report strays in another folder, list the folder in `scanOutside` in `olivercode.local.json`; the work folder defaults to `_work` inside `repoRoot`.
+
 ## Step 5: reconcile
 
 Confirm moved files exist, tell the user what could not be classified, and remove backups only after human confirms.

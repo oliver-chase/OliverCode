@@ -45,7 +45,7 @@ DEFAULTS: dict = {
     "maxHelpers": None, "neverShip": [], "notifications": True, "organizationNames": [],
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
     "repoRoot": None, "rescuedDays": None,
-    "schedules": {},
+    "scanOutside": [], "schedules": {},
     "skillsRoot": None, "statusBand": True, "temporary": [], "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None, "workRoot": None,
 }

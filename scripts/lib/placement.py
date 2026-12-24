@@ -1,11 +1,12 @@
 """One home for repos: every checkout, worktree and backup lives under repoRoot.
 
 `olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
-the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
+the folders the write guard watches (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents),
+the only folders outside it that are scanned for strays (`scanOutside`, default none)
 and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
 `<repoRoot>/_worktrees.noindex` and backups in `<repoRoot>/_archive`.
-Every file that is not part of a repo lives in the work folder (`workRoot`, default a folder named Work beside the repo root); an entry loose in a
-watch root or the iCloud Drive root is a finding. Sessions open in the work folder.
+Every file that is not part of a repo lives in the work folder (`workRoot`, default `_work` inside the repo root); an entry loose in a
+scanOutside folder is a finding. Sessions open in the work folder.
 Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
 
 `health`, `place` and the session-start hook read findings from here, placement_gate.py holds
@@ -30,7 +31,7 @@ from lib.gitfiles import is_worktree
 from lib.repo_state import MAX_DEPTH, SKIP_DIRS, WORKTREES, Config, _p, checkouts, config, main_checkout  # noqa: F401
 
 FRESH_HOURS = 2
-# Folder besides the watch roots whose loose entries are findings: the iCloud Drive root. The session folder is the work folder, where sessions open.
+# Folder besides the watch roots that the write guard also guards: the iCloud Drive root. The session folder is the work folder, where sessions open.
 LOOSE_PLACES = ("Library/Mobile Documents/com~apple~CloudDocs",)
 LOOSE_ALLOWED = {".DS_Store", ".claude", "Library", ".localized"}
 
@@ -120,7 +121,7 @@ def findings(cfg: Config | None = None) -> list[Finding]:
     cfg = cfg or config()
     out: list[Finding] = []
     seen: set[Path] = set()
-    for base in cfg.watch:
+    for base in cfg.scan_outside:
         for repo in checkouts(base):
             real = repo.resolve()
             if real in seen or inside(repo, cfg.root) or any(inside(repo, a) for a in cfg.allow):
@@ -157,7 +158,7 @@ def findings(cfg: Config | None = None) -> list[Finding]:
                 out.append(Finding("repo", child, f"only linked worktrees belong in {folder.name}"))
             elif repo_gates.has_gates(child) and repo_gates.gate_problem(child):
                 out.append(Finding("worktree-hooks", child, f"run `{repo_gates.fix_command(child)}`, so its first commit is not refused ({repo_gates.gate_problem(child)})"))
-    for place in dict.fromkeys([*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]):
+    for place in dict.fromkeys(cfg.scan_outside):
         out += [Finding("loose", child, f"{_megabytes(child)}. Recommended: move it into {cfg.work}, or into a repo under {cfg.root} when it belongs to one. Nothing here is moved for you")
                 for child in _loose(place, cfg)]
     return out
@@ -328,7 +329,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
     found = []
     seen: set[Path] = set()
     candidates = [path for path, _ in linked_worktrees(cfg)]
-    for base in cfg.watch:
+    for base in cfg.scan_outside:
         candidates += [r for r in checkouts(base) if is_worktree(r)]
     for repo in candidates:
         if repo.resolve() in seen or not repo.is_dir():

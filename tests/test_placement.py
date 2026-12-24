@@ -20,7 +20,7 @@ GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 def make_config(root, watch, allow=()):
     return placement.Config(root=root, worktrees=root / placement.WORKTREES, archive=root / "_archive",
-                            watch=list(watch), allow=list(allow))
+                            watch=list(watch), allow=list(allow), scan_outside=list(watch))
 
 
 class TestWorktreeHooks(unittest.TestCase):
@@ -95,6 +95,14 @@ class TestFindings(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
                     self.assertEqual(expect, placement.config().watch)
                     self.assertEqual(self.root / "_worktrees.noindex", placement.config().worktrees)  # #2423
+                    self.assertEqual([], placement.config().scan_outside)
+        scratch_repo(self.other / "stray")
+        (self.other / "notes.txt").write_text("x")
+        self.cfg.scan_outside = []
+        self.assertEqual(([], []), (placement.findings(self.cfg), placement.worktrees(self.cfg)))
+        self.assertEqual(self.root / "_work", self.cfg.work)
+        self.cfg.scan_outside = [self.other]
+        self.assertEqual({"repo", "loose"}, {f.kind for f in placement.findings(self.cfg)})
 
     def test_a_repo_with_no_origin_spends_no_call(self):
         scratch_repo(self.other / "bare")

@@ -82,14 +82,15 @@ SETTING_LINES = {
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
+    "scanOutside": "The only folders outside the repo root that `olivercode place` reads for strays; none by default",
     "skillsRoot": "Your personal skills folder, which health checks",
     "statusBand": "False keeps install and update from adding the status band mod to env.CLAUDE_CODE_PLUGIN_DIRS; on by default",
     "temporary": "Changes the daily job undoes once their date passes or issue closes",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
-    "watchRoots": "The folders `olivercode place` scans for stray checkouts",
-    "workRoot": "The one folder for files that are not part of a repo (default a folder named Work beside the repo root)",
+    "watchRoots": "The folders the write guard refuses loose files in",
+    "workRoot": "The one folder for files that are not part of a repo (default `_work` inside the repo root)",
 }
 # One line for each mode a user asks for by words in a chat: what it does and how to ask.
 MODE_LINES = {
