@@ -759,7 +759,7 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
                 _, _, target, by = complete_story.measure_line(body)
                 with contextlib.suppress(ValueError):
                     owner_queue.add("maintain", f"measure missed: {slug}#{number} did not reach its target of {target:g} by {by}",
-                                    key=f"measure:{slug}:{number}")
+                                    key=f"measure:{slug}:{number}", decision=None)
     return []
 
 
@@ -954,6 +954,7 @@ def _is_loose(p: Problem) -> bool:
 
 LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
+DECISION = {"pull requests": "public change", "dead weight": "deleting"}  # the steps whose answer is an owner decision, by name; every other step is logged only
 OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
 KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
@@ -978,7 +979,7 @@ def sync_restart(text: str) -> None:
     if text and not opened:
         with contextlib.suppress(ValueError):
             owner_queue.add("maintain", f"{RESTART_STEP} {text}",
-                          extra={"recommend": RECOMMEND["restart"]})
+                          extra={"recommend": RECOMMEND["restart"]}, decision=None)
     for item in opened if not text else []:
         owner_queue.close(item["id"], GONE_REASON)
 
@@ -1017,15 +1018,18 @@ def _queue_decision(step: str) -> None:
     same = [i for i in owner_queue.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
-    advice = _advice(step)
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
-        owner_queue.add("maintain", step, extra={"recommend": advice})
+        owner_queue.add("maintain", step, extra={"recommend": _advice(step)}, decision=DECISION.get(_step_name(step)))
+
+
+def _step_name(step: str) -> str:
+    return step.removeprefix("maintain ").partition(":")[0]
 
 
 def _advice(step: str) -> str:
     """What to do about an owner line: its step's RECOMMEND text, or the fix its own text names."""
     from lib import owner_queue
-    name = step.removeprefix("maintain ").partition(":")[0]
+    name = _step_name(step)
     advice = RECOMMEND.get(name, NO_ADVICE)
     if fix := owner_queue._FIX.search(step):
         advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"

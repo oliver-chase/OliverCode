@@ -212,10 +212,10 @@ class DailyDigest(unittest.TestCase):
         self.log([240] * 15 + [480] * 15)
         self.spend()
         first = owner_queue.add("maintain", "maintain branches: delete one?",
-                              extra={"recommend": "delete it"})
+                              extra={"recommend": "delete it"}, decision="permission")
         for step in ("branches: two?", "branches: three?", "tidy: a?", "tidy: b?", "hooks: c?",
                      "hooks: d?", "backups: e?"):
-            owner_queue.add("maintain", f"maintain {step}")
+            owner_queue.add("maintain", f"maintain {step}", decision="permission")
         lines = self.added().split("\n")
         self.assertEqual(["Tell the owner this daily digest. 8 open decisions, the largest kinds "
                           "3 maintain-branches, 2 maintain-tidy, 2 maintain-hooks; the oldest, "
@@ -242,7 +242,7 @@ class HandedBack(unittest.TestCase):
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
-        return owner_queue.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
+        return owner_queue.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n}, decision="permission")
 
     def added(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd), "transcript_path": str(self.tmp / "t.jsonl")}
@@ -254,7 +254,7 @@ class HandedBack(unittest.TestCase):
     def test_a_new_item_adds_one_line_per_story_and_is_not_repeated(self):
         self.hand_back(7)
         self.hand_back(8)
-        owner_queue.add("maintain", "a step that names no story")
+        owner_queue.add("maintain", "a step that names no story", decision="permission")
         self.assertEqual(f"{self.line(7)}\n{self.line(8)}", self.added())
         self.assertEqual("", self.added())
         self.assertEqual("", self.added(session="s2"))

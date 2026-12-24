@@ -451,7 +451,8 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(0, self.run_bugs(bad))
         self.assertEqual(0, self.run_bugs(bad))  # a later run does not read it again
         entry = json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]
-        line, = [i["step"] for i in owner_queue.open_items()]
+        self.assertEqual([], owner_queue.open_items())  # a failure names no owner decision, so it goes to the failure log
+        line, = [row[3] for row in failure_log.entries() if row[2] == "owner-queue"]
         self.assertEqual(("bug", 1, [], 'the story fails the format check (Scenario "y" lacks Then)'), (entry["verdict"], len(self.prompts), self.bodies, entry["not_filed"]))
         self.assertIn("Close refused: no commit", line)
         self.assertIn('the story fails the format check (Scenario "y" lacks Then)', line)
@@ -473,7 +474,7 @@ class TestBugIntake(unittest.TestCase):
                     self.assertIn("Then `python3 scripts/lib/smoke_runner.py . test_intake.py` passes", self.bodies[0])
                 else:
                     self.assertEqual([], self.bodies)
-                    line, = [i["step"] for i in owner_queue.open_items()]
+                    line, = [row[3] for row in failure_log.entries() if row[2] == "owner-queue"]
                     self.assertIn('Whole-suite run in "Then the full test suite passes"', line)
 
     def test_a_red_ci_run_carries_the_end_of_the_failing_job_log(self):  # #1483

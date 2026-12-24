@@ -16,7 +16,7 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, cmd_repo, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, cmd_repo, failure_log, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):
@@ -622,7 +622,7 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertEqual("", git(repo, "status", "--porcelain", "--", ".githooks").stdout)
         self.assertIn("acme/widgets#7", git(repo, "log", "-1", "--format=%B").stdout)
 
-    def test_update_keeps_a_repo_with_an_uncommitted_hook_edit_untouched_and_queues_one_decision(self):
+    def test_update_keeps_a_repo_with_an_uncommitted_hook_edit_untouched_and_logs_one_line(self):
         repo = self.repo("included")
         cmd_fleet.repo_gates.install_hook_pair(repo, TEMPLATES, private_only=False)
         commit_paths(repo, "Hooks", ".githooks")
@@ -631,10 +631,10 @@ class TestSyncHooksAdopted(FleetCase):
         code, out = self.update_sync(str(repo), includedRepos=["included"])
         self.assertEqual((0, "", before), (code, out, self.files(repo)))
         from lib import owner_queue
-        steps = [i["step"] for i in owner_queue.items()]
+        self.assertEqual([], owner_queue.items())  # an uncommitted edit is no owner decision, so the failure log holds it
+        steps = [row[3] for row in failure_log.entries() if row[2] == "owner-queue"]
         self.assertEqual(1, len(steps), steps)
         self.assertIn("included", steps[0])
-        self.assertIn("commit or stash", owner_queue.items()[0]["recommend"])
 
     def test_update_prints_nothing_about_an_excluded_or_unlisted_repo_and_writes_nothing(self):
         repos = [self.repo("excluded"), self.repo("unlisted")]

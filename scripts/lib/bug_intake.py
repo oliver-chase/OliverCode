@@ -300,7 +300,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                     entry.update(reason=rest, not_filed=format_failure(problems))
                     cause = safe(stated[1] if stated else rest or "none given", 400)
                     owner_queue.add("bug-intake", f"Bug in {slug}: {safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
-                                  key=c["sig"])
+                                  key=c["sig"], decision=None)
                     continue
                 entry.update(drafted)
                 new += file_entry(entry) is None

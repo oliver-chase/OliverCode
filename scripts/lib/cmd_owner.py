@@ -4,8 +4,7 @@
 
     {"id": 1, "created": "...", "session": "SID", "step": "...", "command": "...", "error": "...", "status": "open"}
 
-A step is queued with the command the session ran and the error it returned, marked a decision the session
-could not make, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
+A step is queued under the owner decision it needs (`--decision KIND`), with the command the session ran and the error it returned if it has them, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
 remain, what happens after submit and how to check the result. A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
 With `--allow-skip FILE` that line also names the story and FILE, so the weakened-test gate passes one skip the story adds to FILE.
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
@@ -23,11 +22,12 @@ from datetime import datetime, timedelta
 
 from lib import failure_log
 from lib.cli import flags as _flags
-from lib.owner_queue import add, close, holds_secret, items, now, open_items, path
+from lib.owner_queue import OWNER_DECISIONS, add, close, holds_secret, items, now, open_items, path
 
 USAGE = """Usage:
-  olivercode owner add --session SID --step "TEXT" (--command "CMD" --error "ERROR" | --decision)
-  olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
+  olivercode owner add --session SID --step "TEXT" --decision KIND [--command "CMD" --error "ERROR"]
+  olivercode owner add --session SID --step "TEXT" --decision KIND --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
+  (KIND is one of the owner decisions: release, permission, spending, deleting, public change, account change, outside write)
   olivercode owner list
   olivercode owner done ID|KIND [--answer "TEXT"]
   olivercode owner done ID --answer "TEXT" --allow-skip FILE   (approves one added skip in FILE for that question's story)
@@ -89,22 +89,23 @@ def _owner_confirms(target: str, skip: str) -> bool:
 def command_owner(argv: list[str]) -> int:
     sub, rest = (argv[0], argv[1:]) if argv else ("", [])
     if sub == "add":
-        decision = "--decision" in rest
-        parsed = _flags([a for a in rest if a != "--decision"], {"--session", "--step", "--command", "--error", "--tab", "--after", "--check"})
+        parsed = _flags(rest, {"--session", "--step", "--command", "--error", "--tab", "--after", "--check", "--decision"})
         if parsed is None or parsed[1]:
             print(USAGE)
             return 1
         vals = parsed[0]
-        prepared = bool(vals.get("--tab") or vals.get("--after"))
-        if prepared and decision or (not prepared and (vals.get("--check") or decision == bool(vals.get("--command") or vals.get("--error")))):
-            print("Refused: queue a step with the command tried and its error, with --decision, or with --tab, --after and an optional --check. Nothing was written.")
+        if not vals.get("--decision"):
+            print(f"Refused: name the decision with --decision, one of {', '.join(OWNER_DECISIONS)}. Nothing was written.")
+            return 1
+        if vals.get("--check") and not (vals.get("--tab") or vals.get("--after")):
+            print("Refused: --check belongs to a step prepared with --tab and --after. Nothing was written.")
             return 1
         if len(vals.get("--step", "").split()) > 40:  # shortcut: only the owner's command is limited, so the longer automated lines are not refused, when to upgrade: shorten those lines to 40 words (#2358)
             print("Refused: state the step in 40 words or fewer, with the detail in a separate note. Nothing was written.")
             return 1
         try:
             item = add(vals.get("--session", ""), vals.get("--step", ""), vals.get("--command", ""), vals.get("--error", ""),
-                       vals.get("--tab", ""), vals.get("--after", ""), vals.get("--check", ""))
+                       vals.get("--tab", ""), vals.get("--after", ""), vals.get("--check", ""), decision=vals["--decision"])
         except ValueError as exc:
             print(f"Refused: {exc}. Nothing was written.")
             return 1

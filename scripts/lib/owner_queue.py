@@ -2,7 +2,7 @@
 
     {"id": 1, "created": "...", "session": "SID", "step": "...", "command": "...", "error": "...", "status": "open"}
 
-The latest line per id wins. `add` refuses a secret in any field, `close` appends a done line, and `compact` drops long-closed rows.
+The latest line per id wins. `add` queues only a step that names an owner decision, refuses a secret in any field, `close` appends a done line, and `compact` drops long-closed rows.
 The command that reads and answers the queue is cmd_owner.
 """
 
@@ -17,6 +17,7 @@ from pathlib import Path
 from lib import failure_log, local_config, saved_state
 
 KEEP_CLOSED = timedelta(days=30)  # a closed question is dropped after this
+OWNER_DECISIONS = ("release", "permission", "spending", "deleting", "public change", "account change", "outside write")  # the only decisions the queue holds
 
 
 def path() -> Path:
@@ -107,13 +108,19 @@ def holds_secret(text: str) -> bool:
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
-        extra: dict | None = None, key: str = "") -> dict | None:
-    """Queue one step. Refused unless it carries the command tried and its error, is a decision, or is prepared to its final screen
-    (a tab, and what happens after submit)."""
+        extra: dict | None = None, key: str = "", *, decision: str | None) -> dict | None:
+    """Queue one step that names an owner decision (one of OWNER_DECISIONS), with the command tried and its error, or prepared to its final screen
+    (a tab, and what happens after submit). With no decision (None) nothing is queued: the text goes to the failure log, which the run report reads.
+    An unknown decision is refused."""
     if not session.strip() or not step.strip():
         raise ValueError("a step needs the session and the step text")
     if any(holds_secret(v) for v in (step, command, error, tab, after, check)):
         raise ValueError("a step never holds a password, card number, key or code")
+    if decision is not None and decision not in OWNER_DECISIONS:
+        raise ValueError(f"a decision is one of {', '.join(OWNER_DECISIONS)}")
+    if decision is None:
+        failure_log.record("owner-queue", f"{step} {command} {error}".strip())
+        return None
     if bool(tab.strip()) != bool(after.strip()):
         raise ValueError("a prepared step carries its tab and what happens after submit together")
     if tab.strip() and (command.strip() or error.strip()):
@@ -124,7 +131,7 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
         if key and any(i.get("key") == key for i in open_items()):
             return None  # one open line per key, tested under the lock so two callers never both queue it (#1901)
         nxt = max((i["id"] for i in _lines()), default=0) + 1
-        item = {"id": nxt, "created": now().isoformat(timespec="seconds"), "session": session, "step": step, "command": command, "error": error}
+        item = {"id": nxt, "created": now().isoformat(timespec="seconds"), "session": session, "step": step, "decision": decision, "command": command, "error": error}
         if tab.strip():
             item |= {"tab": tab, "after": after, "check": check, "status": "open"}
         else:

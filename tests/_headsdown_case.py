@@ -137,7 +137,7 @@ class HeadsDownCase(HomeCase):
 def ask(n=7, slug="o/a", **extra):
     """A question as a run queues it."""
     return owner_queue.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
-                         extra={"key": f"settle:{slug}#{n}", "story": n, **extra})
+                         extra={"key": f"settle:{slug}#{n}", "story": n, **extra}, decision="permission")
 
 
 def answer(item, text="Yes, allow it."):

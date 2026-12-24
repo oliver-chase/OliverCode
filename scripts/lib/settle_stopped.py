@@ -62,7 +62,7 @@ NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
 KEPT_LINES = ("Epic", "Blocked by", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
 FIELD_VALUE = re.compile(r"\b(Priority|Size|Work type):[ \t*]*(\w+)", re.I)
 SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.*?)\s*$", re.M)
-OWNER_CATEGORIES = "release, permission, spending, deleting, public change, account change or outside write"
+OWNER_CATEGORIES = f"{', '.join(owner_queue.OWNER_DECISIONS[:-1])} or {owner_queue.OWNER_DECISIONS[-1]}"
 JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down run stopped without landing it. You get the story, the comments of the repo's own "
                "people and why it stopped, and you may read and search the repo to settle a point they leave open. Change nothing. Recommend one next step. The verdict "
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
@@ -350,6 +350,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
         line = {"kind": "settle", "n": n, "step": f"Story #{n} waits on your answer ({category}): {question}{also}",
+                "decision": category if category in owner_queue.OWNER_DECISIONS else "permission",
                 "recommend": found["recommended"], "waits": ", ".join(f"#{i}" for i in [n, *held])}
     card = "Ready" if retry or applied or blocker else ""
     body = f"{found['body']}\n" if applied else edit[0] if blocker else ""
@@ -624,6 +625,6 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
     verdict = found.group(1)
     if verdict == "not met":
         owner_queue.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
-                      key=f"goal:{int(record['start'])}")
+                      key=f"goal:{int(record['start'])}", decision=None)
     say(f"The goal was checked: {verdict}.")
     return {"verdict": verdict, "evidence": evidence}

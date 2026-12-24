@@ -43,7 +43,7 @@ class TestEpics(Base):
 
 
 class TestReadbacks(Base):
-    """A closed story's Measure is read back once its window passes: a miss reaches the owner queue, and an unread source
+    """A closed story's Measure is read back once its window passes: a miss reaches the failure log, and an unread source
     is not recorded as met, so the next day's readback_due still finds it due (#3369)."""
 
     def readbacks(self, due, back, measure):
@@ -55,7 +55,7 @@ class TestReadbacks(Base):
                 mock.patch.object(maintain.repo_state, "fleet_repos", return_value=[]), mock.patch.object(maintain.repo_repair, "adopted", return_value=[]):
             return maintain.check_readbacks(self.cfg, True)
 
-    def test_a_miss_reaches_the_owner_queue_and_a_check_only_run_reads_nothing(self):
+    def test_a_miss_reaches_the_failure_log_and_a_check_only_run_reads_nothing(self):
         due, back = mock.Mock(return_value=[(5, "body-5")]), mock.Mock(return_value="missed")
         measure = mock.Mock(return_value=("command", "echo 5", 10.0, "2026-01-01"))
         self.assertEqual([], maintain.check_readbacks(self.cfg, False))
@@ -63,10 +63,11 @@ class TestReadbacks(Base):
         self.assertEqual([], self.readbacks(due, back, measure))
         due.assert_called_once_with("o/r", maintain.board_api.gh_api, ())
         back.assert_called_once_with({"repoOwner": "o", "repoName": "r"}, 5, "body-5", maintain.OC_ROOT, maintain.board_api.gh_api)
-        lines = self.lines()
-        self.assertEqual(1, len(lines))
-        self.assertIn("measure missed: o/r#5", lines[0])
-        self.assertIn("10", lines[0])
+        self.assertEqual([], self.lines())  # a status names no owner decision, so the queue holds none
+        missed = [row[3] for row in failure_log.entries() if row[2] == "owner-queue"]
+        self.assertEqual(1, len(missed))
+        self.assertIn("measure missed: o/r#5", missed[0])
+        self.assertIn("10", missed[0])
 
     def test_an_unread_source_is_not_recorded_as_met_and_reaches_no_owner_queue(self):
         due = mock.Mock(return_value=[(6, "body-6")])
@@ -146,14 +147,12 @@ class TestTemporary(Base):
         with mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
             super().daily(real=("temporary",))
 
-    def test_a_failed_undo_keeps_the_record_and_asks_the_owner_once(self):
+    def test_a_failed_undo_keeps_the_record_and_queues_no_owner_line(self):
         self.record(("pin", "echo broke >&2; exit 3", "2000-01-01"))
         self.daily()
         self.daily()
         self.assertEqual(["pin"], [r["change"] for r in local_config.temporary()])
-        [item] = owner_queue.open_items()
-        for part in ("pin", "echo broke >&2; exit 3", "exit 3: broke"):
-            self.assertIn(part, item["step"])
+        self.assertEqual([], owner_queue.open_items())  # a failed undo is no owner decision
 
 class TestWorktrees(Base):
     def make(self):

@@ -9,6 +9,13 @@ from _support import git, health_results, quiet, scratch_repo, temp_dir
 from lib import health_machine, maintain, owner_queue, placement, repo_repair
 
 
+class EveryStepDecides(dict):
+    """A DECISION table where every maintain step names a decision, so a test of the queue's lifecycle (once, closed when gone) queues each step."""
+
+    def get(self, key, default=None):
+        return "permission"
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)

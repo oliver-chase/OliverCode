@@ -274,7 +274,7 @@ def turn(say=print):
                     else:
                         top = ", ".join([f"{n} {c:.0f}%" for n, c, own in rows if not own][:3])
                         why = f"Close what you can of the busiest outside processes: {top}."
-                    owner_queue.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY)
+                    owner_queue.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY, decision=None)
                 calm = _tune(calm, say)
                 time.sleep(TURN_PAUSE)
         except OSError:

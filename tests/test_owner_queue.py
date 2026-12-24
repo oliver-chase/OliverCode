@@ -11,9 +11,10 @@ import types
 import unittest
 from unittest import mock
 
+from _maintain_case import EveryStepDecides
 from _support import HomeCase, quiet, scratch_repo, started, temp_dir
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # the fake heads down run and the questions it queues
-from lib import board_api, cmd_headsdown, cmd_owner, maintain, owner_queue, settle_stopped
+from lib import board_api, cmd_headsdown, cmd_owner, failure_log, maintain, owner_queue, settle_stopped
 from lib import health_standards, story_state
 from lib.health_standards import stale_hook_text
 
@@ -32,10 +33,10 @@ class TestOwnerQueue(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, cmd_owner.command_owner(["summary"]))
                 self.assertEqual(1, cmd_owner.command_owner(["add", "--session", "s1", "--step", "Install"]))
-                self.assertEqual(1, cmd_owner.command_owner(["add", "--session", "s1", "--step", "x", "--command", "ls"]))
+                self.assertEqual(1, cmd_owner.command_owner(["add", "--session", "s1", "--step", "x", "--command", "ls", "--decision", "permission"]))
                 self.assertEqual(0, cmd_owner.command_owner(
-                    ["add", "--session", "s1", "--step", "Enter the key", "--command", "gh auth login", "--error", "refused"]))
-                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "s2", "--step", "Pick a price", "--decision"]))
+                    ["add", "--session", "s1", "--step", "Enter the key", "--command", "gh auth login", "--error", "refused", "--decision", "permission"]))
+                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "s2", "--step", "Pick a price", "--decision", "spending"]))
                 self.assertEqual(0, cmd_owner.command_owner(["done", "2"]))
                 self.assertEqual(1, cmd_owner.command_owner(["done", "2"]))
             text = cmd_owner.summary()
@@ -56,11 +57,11 @@ class TestOwnerQueue(unittest.TestCase):
 
     def test_a_repeated_key_is_queued_once_and_a_block_closes_on_one_answer(self):
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
-        first =owner_queue.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k")
-        self.assertIsNone(owner_queue.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k"))
+        first =owner_queue.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k", decision="permission")
+        self.assertIsNone(owner_queue.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k", decision="permission"))
         self.assertEqual(1, sum(i.get("key") == "k" for i in owner_queue.items()))
         for n in range(3):  # three lines of one kind are one block, and one answer closes all of them (#2009)
-            quiet(cmd_owner.command_owner, ["add", "--session", "s3", "--step", f"maintain branches: branch {n} is behind", "--decision"])
+            quiet(cmd_owner.command_owner, ["add", "--session", "s3", "--step", f"maintain branches: branch {n} is behind", "--decision", "deleting"])
         self.assertIn("maintain-branches: 3 open. One answer closes them all: olivercode owner done maintain-branches", cmd_owner.summary())
         self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
         self.assertEqual(["Backlog"] * 3, [i["answer"] for i in owner_queue.items() if i.get("step", "").startswith("maintain branches:")])
@@ -72,11 +73,11 @@ class TestOwnerQueue(unittest.TestCase):
 
     def test_a_keyed_line_closes_once_its_cause_clears_and_a_new_block_queues_again(self):  # #2589
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
-        owner_queue.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked")
+        owner_queue.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked", decision="permission")
         owner_queue.close_key("checkout-blocked", "the installed checkout can take a landing again")
         self.assertEqual([], owner_queue.open_items())
         self.assertEqual(["the installed checkout can take a landing again"], [i["reason"] for i in owner_queue.items() if i["status"] == "done"])
-        self.assertIsNotNone(owner_queue.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked"))  # a new block queues again
+        self.assertIsNotNone(owner_queue.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked", decision="permission"))  # a new block queues again
 
 
 class TestHooksOwnerLine(unittest.TestCase):
@@ -86,6 +87,7 @@ class TestHooksOwnerLine(unittest.TestCase):
         self.home = temp_dir(self)
         started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.cfg = mock.Mock(root=temp_dir(self))
+        started(self, mock.patch.object(maintain, "DECISION", EveryStepDecides()))
 
     def run_daily(self, problems):
         """One daily run's owner work: close what it no longer reports, then queue its one hooks line. Returns the report it prints."""
@@ -99,7 +101,7 @@ class TestHooksOwnerLine(unittest.TestCase):
         paths = ["/w/app", "/w/api", "/w/tool"]
         texts = [stale_hook_text(path, "hooks.py changed on origin/main") for path in paths]
         for text in texts:
-            owner_queue.add("maintain", f"maintain hooks: {text}")
+            owner_queue.add("maintain", f"maintain hooks: {text}", decision="permission")
         report = self.run_daily([maintain.Problem("hooks", text) for text in texts])
         [step] = self.open_steps()
         self.assertTrue(all(path in step for path in paths))
@@ -125,7 +127,7 @@ class TestHooksOwnerLine(unittest.TestCase):
 
     def test_a_failed_hooks_read_keeps_the_line_open(self):
         step = "maintain hooks: /w/app runs commit hooks older than origin/main (hooks.py changed on origin/main)."
-        owner_queue.add("maintain", step)
+        owner_queue.add("maintain", step, decision="permission")
         with mock.patch.object(maintain.placement, "worktrees", side_effect=OSError("git is gone")):
             problems = maintain.check_worktree_hooks(self.cfg)
         self.assertTrue(problems[0].unread)
@@ -151,8 +153,8 @@ class TestPreparedOwnerSteps(unittest.TestCase):
         return code, buf.getvalue()
 
     def test_an_allowed_skip_is_kept_for_its_story_and_a_headless_session_cannot_approve_it(self):
-        owner_queue.add("s1", "Answer the question about story #7", extra={"story": 7, "repo": "a"})
-        owner_queue.add("s1", "Answer the question about story #8", extra={"story": 8, "repo": "a"})
+        owner_queue.add("s1", "Answer the question about story #7", extra={"story": 7, "repo": "a"}, decision="permission")
+        owner_queue.add("s1", "Answer the question about story #8", extra={"story": 8, "repo": "a"}, decision="permission")
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual(1, self.run_cmd("done", "1", "--answer", "yes", "--allow-skip", "tests/test_a.py")[0])
         self.assertEqual(set(), owner_queue.skip_allowed(7, "a"))
@@ -168,7 +170,7 @@ class TestPreparedOwnerSteps(unittest.TestCase):
     def test_a_prepared_step_names_its_tab_and_what_happens_after_submit(self):
         code, _ = self.run_cmd("add", "--session", "s1", "--step", "Create the Kit account",
                                "--tab", "https://app.kit.com/signup", "--after", "queues the first newsletter",
-                               "--check", "the Kit API account endpoint")
+                               "--check", "the Kit API account endpoint", "--decision", "account change")
         self.assertEqual(0, code)
         _, listed = self.run_cmd("list")
         self.assertIn("https://app.kit.com/signup", listed)
@@ -183,40 +185,43 @@ class TestPreparedOwnerSteps(unittest.TestCase):
                      ["--step", "Pay with 4242 4242 4242 4242", "--tab", "https://x.test", "--after", "go on"],
                      ["--step", "Sign up", "--tab", "https://x.test"],
                      ["--step", "Sign up", "--after", "go on"],
-                     ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--decision"],
-                     ["--step", "Pick a price", "--decision", "--check", "the price page"],
+                     ["--step", "Pick a price", "--check", "the price page"],
                      ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"],
-                     ["--step", " ".join(["word"] * 41), "--decision"],  # a question of more than 40 words (#2358)
-                     ["--step", "ghp_" + "a" * 36, "--decision"],  # a bare vendor token, with no label, is refused as a labelled one is
-                     ["--step", "sk-ant-api03-" + "b" * 20, "--decision"],
-                     ["--step", "AKIA" + "Q" * 16, "--decision"],
-                     ["--step", "xoxb-" + "1" * 12 + "-abcdef", "--decision"],
-                     ["--step", "AIza" + "c" * 35, "--decision"],
-                     ["--step", "github_pat_" + "d" * 22, "--decision"]):
-            code, out = self.run_cmd("add", "--session", "s1", *argv)
+                     ["--step", "Pick a price", "--decision", "status"],  # not one of the owner decisions
+                     ["--step", " ".join(["word"] * 41), "--decision", "permission"],  # a question of more than 40 words (#2358)
+                     ["--step", "ghp_" + "a" * 36, "--decision", "permission"],  # a bare vendor token, with no label, is refused as a labelled one is
+                     ["--step", "sk-ant-api03-" + "b" * 20, "--decision", "permission"],
+                     ["--step", "AKIA" + "Q" * 16, "--decision", "permission"],
+                     ["--step", "xoxb-" + "1" * 12 + "-abcdef", "--decision", "permission"],
+                     ["--step", "AIza" + "c" * 35, "--decision", "permission"],
+                     ["--step", "github_pat_" + "d" * 22, "--decision", "permission"]):
+            code, out = self.run_cmd("add", "--session", "s1", *argv, *([] if "--decision" in argv else ["--decision", "permission"]))
             self.assertEqual(1, code, argv)
             self.assertIn("Refused", out)
+        self.assertEqual(1, self.run_cmd("add", "--session", "s1", "--step", "Pick a price")[0])  # no decision named
         self.assertEqual([], owner_queue.items())
+        item = owner_queue.add("s1", "Cut the release", decision="release")  # the three decision scenarios
+        self.assertEqual([item["id"]], [i["id"] for i in owner_queue.open_items()])
+        self.assertIsNone(owner_queue.add("s1", "Story #4 waits on you: a status", command="ls", error="denied", decision=None))
+        self.assertTrue(any("Story #4 waits on you" in reason for *_, reason in failure_log.entries()))
+        with self.assertRaisesRegex(ValueError, "release, permission, spending, deleting, public change, account change, outside write"):
+            owner_queue.add("s1", "Story #4 status", decision="status")
+        self.assertEqual(1, len(owner_queue.items()))
 
     def test_a_keyword_secret_is_refused_whatever_its_case_or_prefix(self):
         for step in ("verification code: 123456", "OTP code: 4411", "passcode: 99182", "api_key=abc123", "my_password: hunter2", "card 4111 1111 1111 1111"):
             with self.assertRaisesRegex(ValueError, "a step never holds a password, card number, key or code"):
-                owner_queue.add("s1", step)
+                owner_queue.add("s1", step, decision="permission")
         self.assertEqual([], owner_queue.items())
         for step in ("exit code: 1, code=128, at 1795752229000",
                      "branches: OliverCode: 1 unmerged branch(es) older than 24 hours with no worktree: story/594"):
-            self.assertEqual("open", owner_queue.add("s2", step)["status"])
+            self.assertEqual("open", owner_queue.add("s2", step, decision="permission")["status"])
         self.assertEqual(2, len(owner_queue.items()))
-
-    def test_a_command_step_still_resumes_with_no_tab_line(self):
-        self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
-        _, closed = self.run_cmd("done", "1")
-        self.assertNotIn("Resume:", closed)
 
 
 class TestOwnerAnswer(HeadsDownCase):
     def test_the_line_closes_with_the_answer_and_a_secret_is_refused(self):  # #1659
-        item = owner_queue.add("s1", "Pick a price")
+        item = owner_queue.add("s1", "Pick a price", decision="permission")
         for bad in ("password: hunter2", " "):
             self.assertEqual(1, answer(item, bad)[0], bad)
         self.assertEqual("open", owner_queue.items()[0]["status"])
@@ -225,9 +230,9 @@ class TestOwnerAnswer(HeadsDownCase):
         self.assertEqual(("done", "Nine dollars."), (owner_queue.items()[0]["status"], owner_queue.items()[0]["answer"]))
 
     def test_a_step_whose_fix_is_a_command_reads_it_as_its_recommendation_unless_it_has_one(self):
-        owner_queue.add("maintain", "maintain branches: a setting is off. Fix: `git config a b`")
-        owner_queue.add("s1", "Pick a price. Fix: `later`", extra={"recommend": "Ten."})
-        owner_queue.add("s1", "Pick a colour")
+        owner_queue.add("maintain", "maintain branches: a setting is off. Fix: `git config a b`", decision="permission")
+        owner_queue.add("s1", "Pick a price. Fix: `later`", extra={"recommend": "Ten."}, decision="permission")
+        owner_queue.add("s1", "Pick a colour", decision="permission")
         recs = [i.get("recommend") for i in owner_queue.items()]
         self.assertEqual(["git config a b", "Ten.", None], recs)
 
@@ -293,7 +298,7 @@ class TestOwnerAnswer(HeadsDownCase):
 
 class TestClosedStoryLines(HomeCase):
     def test_a_question_closes_once_its_story_closed_and_stays_open_while_it_is_open_or_unreadable(self):
-        for key in ("settle:o/r#2", "groom:o/r#2"): owner_queue.add("s1", "Answer the question about story #2", key=key)
+        for key in ("settle:o/r#2", "groom:o/r#2"): owner_queue.add("s1", "Answer the question about story #2", key=key, decision="permission")
         for state, closed in (("open", 0), ("unreadable", 0), ("closed", 2)):
             with self.subTest(state=state), mock.patch.object(board_api, "epic_state", return_value=state) as read:
                 self.assertEqual(closed, maintain.close_resolved())
@@ -303,13 +308,13 @@ class TestClosedStoryLines(HomeCase):
         self.assertEqual([], owner_queue.open_items())
 
     def test_an_answer_closes_only_the_policy_stop_line_of_its_story(self):
-        for key in ("policy-stop:o/r#2", "groom:o/r#2"): owner_queue.add("s1", "Story #2 waits", key=key)
+        for key in ("policy-stop:o/r#2", "groom:o/r#2"): owner_queue.add("s1", "Story #2 waits", key=key, decision="permission")
         story_state.move(story_state.Story(types.SimpleNamespace(slug="o/r"), 2, "owner-waits"), "settled", "test", reason="Answered.")
         self.assertEqual(["groom:o/r#2"], [i["key"] for i in owner_queue.open_items()])
 
     def test_an_after_landing_step_stays_open_when_its_story_closes(self):
         owner_queue.add("s1", "After-landing step pending for story #3: run check",
-                      key="settle:o/r#3")
+                      key="settle:o/r#3", decision="permission")
         with mock.patch.object(board_api, "epic_state", return_value="closed"):
             self.assertEqual(0, maintain.close_resolved())
         self.assertEqual(1, len(owner_queue.open_items()))

@@ -143,7 +143,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io)
         for key in ("goal:1", "other:1"):
-            owner_queue.add("headsdown", f"line {key}", key=key)
+            owner_queue.add("headsdown", f"line {key}", key=key, decision="permission")
         still_open = lambda: [i["key"] for i in owner_queue.open_items()]
         code, out = self.start(io)
         self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain
@@ -647,8 +647,8 @@ class TestFollow(HeadsDownCase):
 
     def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
         def others(io_):
-            owner_queue.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
-            owner_queue.add("s1", "Pick a price")
+            owner_queue.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"}, decision="permission")
+            owner_queue.add("s1", "Pick a price", decision="permission")
 
         quiet_so_far = []
 
@@ -673,14 +673,14 @@ class TestAutonomous(HeadsDownCase):
         io_.hold = lambda repo, n, why: held.append((n, why)) or True
         question = "Story #8 needs your decision: should it still delete a.txt?"
         scope = owner_queue.add("headsdown", question,
-                              extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."})
+                              extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."}, decision="permission")
         owner = ask(recommend="Allow it once.")
         bare = owner_queue.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
-                             extra={"key": "groom:o/a#9", "story": 9})
+                             extra={"key": "groom:o/a#9", "story": 9}, decision="permission")
         bare_owner = owner_queue.add("headsdown", "Story #10 waits on your answer (release): ship?",
-                                   extra={"key": "settle:o/a#10", "story": 10})
-        fix = owner_queue.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
-        plain = owner_queue.add("maintain", "maintain branches: y is stale")
+                                   extra={"key": "settle:o/a#10", "story": 10}, decision="permission")
+        fix = owner_queue.add("maintain", "maintain branches: x is off. Fix: `git config a b`", decision="permission")
+        plain = owner_queue.add("maintain", "maintain branches: y is stale", decision="permission")
         cmd_headsdown.answer_own(io_, {**cmd_headsdown.read(), "autonomous": False})
         ids = [scope["id"], owner["id"], bare["id"], bare_owner["id"], fix["id"], plain["id"]]
         # off unless the flag is given

@@ -331,14 +331,12 @@ class TestGoalCheck(SettleStoppedCase):
     def check(self, record=None):
         return settle_stopped.goal_check(record or self.record, self.opened, review=self.review, say=lambda *_: None)
 
-    def test_not_met_queues_one_owner_line_and_changes_nothing_else(self):
+    def test_not_met_is_a_status_and_queues_no_owner_line(self):
         for head in ("VERDICT: not met", "VERDICT: not met, the tests still fail"):
             with self.subTest(head=head):
                 self.reply = {"verdict": "findings", "text": f"{head}\nEVIDENCE: No commit names a P1."}
                 self.assertEqual({"verdict": "not met", "evidence": "No commit names a P1."}, self.check())
-                self.assertEqual(1, len(self.queued()))
-                self.assertIn("clear the P1s", self.queued()[0]["step"])
-                self.assertEqual(f"goal:{int(self.record['start'])}", self.queued()[0]["key"])
+                self.assertEqual([], self.queued())
 
     def test_a_run_with_no_goal_a_spent_cap_a_hold_or_a_refusal_or_a_reply_without_verdict_and_evidence_asks_no_one_or_is_unknown(self):
         met = {"verdict": "findings", "text": "VERDICT: met"}
@@ -465,14 +463,14 @@ class TestGroom(unittest.TestCase):
         self.assertEqual(2, len(filed))
 
 
-    def test_a_closed_plan_with_no_readable_table_queues_one_owner_line_and_files_nothing(self):  # #3079
+    def test_a_closed_plan_with_no_readable_table_files_nothing_and_queues_no_owner_line(self):  # #3079
         self.plan("No table here.")
         io = GroomIo(_drain_case.issue(7, "Priority: P1."))
         with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
             self.groom(io)
         filed.assert_not_called()
-        self.assertEqual(1, len(self.queued(50)))
+        self.assertEqual(0, len(self.queued(50)))
 
     def test_a_closed_plan_whose_parent_epic_is_closed_files_nothing_and_queues_no_owner_line(self):  # #3386
         table = "| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |"
@@ -591,7 +589,7 @@ class SettleStopped(SettleStoppedCase):
                 io = SettleIo([issue(1, status="Backlog")])
                 io.notes[1] = said(note) if note else []
                 if key:
-                    owner_queue.add("drain", "Story #1 waits on you.", key=key)
+                    owner_queue.add("drain", "Story #1 waits on you.", key=key, decision="permission")
                 self.replies["story-1"] = RETRY
                 self.stop(1)
                 self.assertEqual([], self.settle(io))

@@ -172,7 +172,7 @@ def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None
 
 
 def pending_step(wt: Path, story: str, body: str, log) -> None:
-    """For a body with an after-landing section, queue one open owner line naming the story and the step, and say it in the log and on the terminal.
+    """For a body with an after-landing section, queue one open owner line, a release decision, naming the story and the step, and say it in the log and on the terminal.
     A section whose text starts with "Nothing" has no step. Its key is its own, so it never holds back the story's stop line. The push is done, so a queue that cannot be written fails nothing."""
     found = [text for text in AFTER_LANDING.findall(body) if not re.match(r"[\W_]*Nothing\b", text, re.I)]
     if not found:
@@ -182,10 +182,10 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     line = f"{land_steps.PENDING} for story #{story}: {step}"
     try:
         try:
-            owner_queue.add("land", line, key=key)
+            owner_queue.add("land", line, key=key, decision="release")
         except ValueError:  # the queue refuses text that reads as a secret, so the line points at the story instead
             line = f"{land_steps.PENDING} for story #{story}: read it in the story"
-            owner_queue.add("land", line, key=key)
+            owner_queue.add("land", line, key=key, decision="release")
     except OSError as exc:
         line += f" (no owner line was written: {exc})"
     log.write(line + "\n")

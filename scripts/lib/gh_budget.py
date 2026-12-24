@@ -172,7 +172,7 @@ def refusal(resource: str = "") -> str:
 QUEUE = "gh-queue.jsonl"
 QUEUE_REPORT = "gh-queue-report.txt"
 REPLAY_LOCK = "gh-replay.lock"
-# A queued write that fails this many times leaves the queue for the owner queue (`olivercode owner`).
+# A queued write that fails this many times leaves the queue for the failure log.
 OWNER_AFTER = 3
 
 
@@ -231,12 +231,12 @@ def _settle(row_id: str, attempts: int | None = None) -> None:
 
 
 def _to_owner(argv: list[str], err: str) -> bool:
-    """Put a write that keeps failing in the owner queue with the command and its error. False when the owner queue refuses the
-    text, which leaves the write queued."""
+    """Send a write that keeps failing, with its command and error, to the failure log through the owner queue, which holds no failure. False when it
+    refuses the text, which leaves the write queued."""
     try:
         from lib import owner_queue
         owner_queue.add("gh-replay", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it",
-                        command=" ".join(argv)[:200], error=err[:200] or "no output")
+                        command=" ".join(argv)[:200], error=err[:200] or "no output", decision=None)
     except (ImportError, ValueError):  # ImportError: loaded bare, where the owner queue is not on the path
         return False
     return True
@@ -272,7 +272,7 @@ def sends_a_write(argv: list[str]) -> bool:
 def replay(run=None) -> str:
     """Run the queued gh commands once GraphQL is free. A command that succeeds leaves the queue at once, so it is never sent
     twice. One refused because its card is archived can never be sent, so it leaves the queue at once as dropped (#1810). Any other
-    failure stays queued and counted, and after OWNER_AFTER failures it moves to the owner queue. A rate limit stops the run and
+    failure stays queued and counted, and after OWNER_AFTER failures it moves to the failure log. A rate limit stops the run and
     counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
     in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs, and while REST is held no REST write does. An empty queue returns '' and makes no gh call."""
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
@@ -328,11 +328,11 @@ def _replay(run) -> str:
         if attempts >= OWNER_AFTER and _to_owner(argv, err):
             _settle(row["id"])
             owned += 1
-            lines.append(f"owner: {cmd} (failed {attempts} times, so it is in the owner queue)")
+            lines.append(f"logged: {cmd} (failed {attempts} times, so it is in the failure log)")
         else:
             _settle(row["id"], attempts)
             lines.append(f"kept: {cmd} ({err.splitlines()[-1][:100] if err else 'failed'})")
-    moved = f", {owned} moved to the owner queue" if owned else ""
+    moved = f", {owned} moved to the failure log" if owned else ""
     report = f"{sent} of {len(rows)} queued gh command(s) written{moved}.\n" + "\n".join(lines)
     failure_log.write_private(saved_state.path(QUEUE_REPORT), report + "\n")
     return report

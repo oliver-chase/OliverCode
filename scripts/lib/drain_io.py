@@ -260,7 +260,8 @@ class Io:
         elif state == "edited" or behind:
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
-            owner_queue.add(self.agent, f"Drain waits on you: {why}. Ask Claude in chat to commit or discard the edits to {files}, then update OliverCode.", key="checkout-blocked")
+            owner_queue.add(self.agent, f"Drain waits on you: {why}. Ask Claude in chat to commit or discard the edits to {files}, then update OliverCode.", key="checkout-blocked",
+                            decision="deleting" if state == "edited" else None)
             return why
         owner_queue.close_key("checkout-blocked", "the installed checkout can take a landing again")  # the check passes, so the owner's line on it closes (#2589)
         return ""
@@ -1112,15 +1113,15 @@ class Io:
         move(Story(self, n, "open"), "claimed", self.agent)
 
 
-def queue(io, kind: str, n: int, step: str, **extra) -> None:
-    """One open owner-queue line for story n under the key of `kind`. A step the queue refuses as a secret, such as story numbers that pass
+def queue(io, kind: str, n: int, step: str, decision: str | None = None, **extra) -> None:
+    """One open owner-queue line for story n under the key of `kind`, when `decision` names an owner decision, and a log line when it names none. A step the queue refuses as a secret, such as story numbers that pass
     the card check, points at the story instead, so the question is never lost."""
     key = f"{kind}:{io.slug}#{n}"
     extra = {"story": n, "repo": io.repo.name, **extra}  # the repo groups the Needs me list (scripts/lib/cmd_status.py needs_list)
     try:
-        owner_queue.add(io.agent, step, extra=extra, key=key)
+        owner_queue.add(io.agent, step, extra=extra, key=key, decision=decision)
     except ValueError:
-        owner_queue.add(io.agent, f"Story #{n} waits on you: read it in the story", extra=extra, key=key)
+        owner_queue.add(io.agent, f"Story #{n} waits on you: read it in the story", extra=extra, key=key, decision=decision)
 
 
 def policy_stop_in(repo: str, start: str) -> dict | None:

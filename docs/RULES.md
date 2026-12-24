@@ -53,7 +53,7 @@ The owner works in one thread. `olivercode drain REPO` builds each story in one 
 
 ### Prepared owner steps
 
-A step only the owner can take (a sign-up, a payment, a key, a one-time code) is prepared to its final screen: the agent opens the page in the signed-in browser, fills every field that is not a secret or payment detail, stops where only the secret and submit remain and queues it with `olivercode owner add --tab URL --after TEXT`. When the owner says it is done, `olivercode owner done ID` prints the check to run and the work that waited on it. Agents never type a password, card number or code.
+A step only the owner can take (a sign-up, a payment, a key, a one-time code) is prepared to its final screen: the agent opens the page in the signed-in browser, fills every field that is not a secret or payment detail, stops where only the secret and submit remain and queues it with `olivercode owner add --decision KIND --tab URL --after TEXT`. When the owner says it is done, `olivercode owner done ID` prints the check to run and the work that waited on it. Agents never type a password, card number or code.
 
 ## History rewrite
 

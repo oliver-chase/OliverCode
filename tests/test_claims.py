@@ -40,7 +40,7 @@ class StateCase(HomeCase):
 
 class SharedState(StateCase):
     def test_two_owner_steps_added_at_once_get_two_ids(self):
-        together(*[lambda i=i: owner_queue.add("s", f"step {i}", command="c", error="e") for i in range(8)])
+        together(*[lambda i=i: owner_queue.add("s", f"step {i}", command="c", error="e", decision="permission") for i in range(8)])
         ids = [i["id"] for i in owner_queue.items()]
         self.assertEqual(sorted(ids), list(range(1, 9)))
 
