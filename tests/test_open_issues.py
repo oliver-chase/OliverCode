@@ -76,6 +76,14 @@ class TestOpenIssues(unittest.TestCase):
             ran.assert_not_called()
             refusal.assert_called_with("rest")
 
+    def test_a_full_minute_is_waited_out_and_the_stories_are_read(self):
+        full = "This machine has made 30 gh calls in the last minute, the cap under GitHub's limit. Try again in 3 seconds."
+        reply = mock.Mock(returncode=0, stdout='{"number":1}\n')
+        with mock.patch.object(gh_budget, "refusal", return_value=""), mock.patch.object(gh_budget, "reserve_call", side_effect=[full, ""]), \
+                mock.patch.object(gh_budget.time, "sleep") as slept, mock.patch.object(gh_budget.subprocess, "run", return_value=reply):
+            self.assertEqual([{"number": 1}], open_issues.fetch("o/a"))
+        slept.assert_called_once_with(3)
+
 
 if __name__ == "__main__":
     unittest.main()

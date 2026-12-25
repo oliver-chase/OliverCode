@@ -18,7 +18,7 @@ LINK = re.compile(r"https?://|\bwww\.", re.I)
 def rest_rows(path: str, jq: str = ".[]|tojson") -> list | None:
     """The rows of one paginated REST read, or None on a REST hold or a failed read. A GraphQL hold leaves REST free."""
     try:
-        ran = gh_budget.run(["api", path, "--paginate", "--jq", jq], refuse=True)
+        ran = gh_budget.run(["api", path, "--paginate", "--jq", jq], refuse=True, wait=True)
         # split on newlines only: an outsider's text may hold a Unicode line separator, which splitlines() would break a row at
         return None if ran.returncode else [json.loads(l) for l in ran.stdout.split("\n") if l.strip()]
     except (OSError, ValueError, subprocess.SubprocessError):
