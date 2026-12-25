@@ -32,7 +32,8 @@ STARTED_PREFIX = "background (from the session that started this one)"  # the ap
 SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
                  "system-notification:", "<system-reminder", "<task-notification", "<side-sessions-event", "<ci-monitor-event",
                  "[system notification", "another claude session sent a message", "<agent-message", "[subagent hand-back]",
-                 "<scheduled-task", STARTED_PREFIX)
+                 "<scheduled-task", STARTED_PREFIX,
+                 "this session is being continued from a previous conversation", "base directory for this skill")
 
 
 def from_owner(prompt: str) -> bool:
