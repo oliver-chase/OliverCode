@@ -54,7 +54,20 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
                           "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
+        head = "import unittest\nimport helper_mod\n\n\nclass P(unittest.TestCase):\n"
+        due = "def due(items, now):\n    return sorted(i for i in items if i <= now)\n"
+        rules = head + ("    def test_a_later_item_is_left_out(self):\n        self.assertEqual([], helper_mod.due([5], 3))\n\n"
+                        "    def test_an_item_due_now_is_returned(self):\n        self.assertEqual([2, 3], helper_mod.due([3, 2], 3))\n")
+        self.assertEqual(["tests 2 to 2, test lines 4 to 4, 0% removed; 0 erroring tests kept, 0 failing unbroken, 0 not judged"],
+                         screen({"helper_mod.py": due, "test_pair.py": rules})[1])
+        same = head + "    def test_one(self):\n        self.assertTrue(helper_mod.pos(1))\n\n    def test_two(self):\n        self.assertTrue(helper_mod.pos(2))\n"
+        self.assertEqual("T::P.test_one\tcovered by T::P.test_two", screen({"helper_mod.py": "def pos(x):\n    return x > 0\n", "test_pair.py": same})[1][0])
+        child = head.replace("import unittest", "import subprocess, sys, unittest") + (
+            "    def test_one(self):\n        self.assertEqual(2, helper_mod.g())\n\n"
+            "    def test_two(self):\n        self.assertEqual(2, helper_mod.g())\n"
+            "        subprocess.run([sys.executable, __file__.replace('test_pair', 'helper_mod')], check=True)\n")
+        self.assertTrue(screen({"helper_mod.py": HELPER, "test_pair.py": child})[1][-1].endswith("1 not judged"))
 
     def test_a_test_outside_the_candidate_set_is_never_declared_spare(self):
         outside = ("import unittest\nimport helper_mod\n\n\nclass Outside(unittest.TestCase):\n"
@@ -62,7 +75,7 @@ class ScreenTest(unittest.TestCase):
                    "    def test_z_reads_f(self):\n        self.assertEqual(helper_mod.f(1), 2)\n")
         _, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": outside})
         self.assertEqual(["T::Outside.test_z_reads_f\tcovered by T::Outside.test_a_reads_f_and_g",
-                          "tests 2 to 1, test lines 4 to 2, 50% removed; 0 erroring tests kept, 0 failing unbroken"], rows)
+                          "tests 2 to 1, test lines 4 to 2, 50% removed; 0 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
 
     def test_a_test_that_fails_in_the_unbroken_copy_is_kept_and_catches_no_break(self):
         needs_file = "\n    def test_reads_a_file_git_does_not_track(self):\n        import pathlib\n        pathlib.Path(__file__).with_name('data.txt').read_text()\n        self.assertEqual(helper_mod.f(1), 2)\n"
@@ -138,7 +151,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(["T::Pair.test_a\tcovered by T::Pair.test_a_leaked_secret_is_refused",
                           "T::Pair.test_b\tcovered by T::Pair.test_a_leaked_secret_is_refused",
-                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken"], rows)
+                          "tests 12 to 10, test lines 25 to 21, 16% removed; 1 erroring tests kept, 0 failing unbroken, 0 not judged"], rows)
 
     def test_a_break_with_a_stuck_child_finishes_within_timeout(self):
         stuck_helper = "import subprocess\nimport time\n\ndef f(x):\n    p = subprocess.Popen(['sleep', '100'])\n    return x + 1\n\ndef g():\n    return 2\n"
