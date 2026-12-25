@@ -6,7 +6,7 @@ landing or after the run returned a story to Ready. A repo is done after two dra
 three holds. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
 A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
 at most. A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
-that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
+that only if it landed a story. The run waits for no reset after its end. A repo another run holds, or a drain still finishing a story in it, gets its drain once that run or drain ends, and such a drain counts for no empty drain. The record names each
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
 a rewrite before it replaces a body. Before the first drain the groom (settle_groom.groom) files finished plans' stages and stage 0 of oversized stories, with no reviewer. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
@@ -617,7 +617,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif reset:
         repo["resume"] = reset
         repo_outcome(repo, f"GitHub is held until {when(reset)}", "paused")
-    elif not limited and not landed and not run_lock.active(repo["slug"], io.now()):  # an empty drain (#1952)
+    elif not limited and not landed and not run_lock.active(repo["slug"], io.now()) and not run_lock.finisher(repo["slug"]):  # an empty drain (#1952); one an earlier drain still finishing shares the repo, so it counts for nothing (#3524)
         repo["empty"] = repo.get("empty", 0) + 1
         if repo["empty"] >= EMPTY_PASSES:
             io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
@@ -712,7 +712,7 @@ def run(io=None) -> int:
             slug, limit = repo["slug"], record["limit"]
             if repo["state"] == "done" or slug in drains:
                 continue
-            held = run_lock.active(slug, io.now())
+            held = run_lock.active(slug, io.now()) or run_lock.finisher(slug)  # a drain still finishing its story holds the repo too (#3524)
             if record["why"]:
                 repo_outcome(repo, HELD if held else ENDING, final=True)
             elif slug in record.get("stopped", []):

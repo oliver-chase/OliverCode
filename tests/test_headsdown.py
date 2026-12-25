@@ -502,6 +502,22 @@ class TestHeadsDownHeld(HeadsDownCase):
         repo = self.run_it(FakeDrains(ticks=[lose, release]), repos=self.repos[:1])["repos"][0]
         self.assertEqual((3, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
 
+    def test_a_drain_that_ends_while_an_earlier_drain_still_finishes_a_story_holds_the_repo_until_it_ends(self):  # #3524
+        alive = [True]  # the earlier drain's process: it handed the repo over and still validates its story
+
+        def finishing(io):
+            failure_log.write_private(run_lock.path("o/a"), json.dumps({"finishing": {"pid": 7, "building": [], "stories": [4]}}))
+            return False
+
+        def ends(io):
+            alive[0] = False
+            return False
+
+        io = FakeDrains(ticks=[finishing, ends])
+        with mock.patch.object(run_lock, "pid_alive", side_effect=lambda pid: pid == 7 and alive[0]):
+            repo = self.run_it(io, repos=self.repos[:1])["repos"][0]
+        self.assertEqual((["a", "a", "a"], [cmd_headsdown.HELD], cmd_headsdown.NO_PROGRESS), (io.started(), repo["waited"], repo["why"]))
+
     def test_a_backlog_story_a_drain_can_build_goes_to_ready_and_the_rest_stay(self):  # #2040
         rows = [{"number": 4, "status": "Backlog", "labels": [], "body": ""},
                 {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
