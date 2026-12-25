@@ -408,11 +408,16 @@ class TestViolation(unittest.TestCase):
             self.assertTrue(placement_gate.scratch_violation(["cp", "a", str(desktop / "b")], desktop, cfg))
             self.assertFalse(placement_gate.scratch_violation(["cp", "a", "$NOPE_UNSET/b"], desktop, cfg))
             named = lambda text: (lambda: text)  # a place the user named in this chat (#3546)
-            for said, refused in (("save it to my Desktop", False), ("put it in Example", False), ("use the Desktop", False), ("check ~/Downloads", True), ("", True), ("my Desktops", True)):
+            for said, refused in (("save it to my Desktop", False), ("put it in the Example folder", False), ("keep the desktop true", True), ("check ~/Downloads", True), ("", True), ("my Desktops", True)):
                 with self.subTest(said=said):
                     self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(desktop / "Example" / "a.md")}, desktop, cfg, named(said))))
                     self.assertEqual(refused, bool(placement_gate.scratch_violation(["mkdir", str(desktop / "Example")], desktop, cfg, named(said))))
             self.assertIn("name the place", placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
+            docs = home / "Documents"  # an everyday word opens no folder, a named file does (#3553)
+            cfg.watch.append(docs)
+            for said, target, refused in (("keep the documents true", docs / "dump.txt", True), ("save it to my desktop", desktop / "dump.txt", False), ("put it in budget.csv", docs / "budget.csv", False)):
+                with self.subTest(said=said):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(target)}, desktop, cfg, named(said))))
 
 
 class TestGuardScript(unittest.TestCase):

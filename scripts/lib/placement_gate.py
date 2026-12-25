@@ -20,7 +20,7 @@ _WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
 
 def loose_violation(dest: Path, cfg: Config, request: Callable[[], str] = lambda: "") -> str:
     """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''.
-    A place the user's `request` (their messages in this chat, read only when needed) names as a whole word, by its folder or its file name, is allowed."""
+    A place the user's `request` (their messages in this chat, read only when needed) asks for is allowed: a folder as "my NAME", "to NAME", "on (the) NAME", "NAME folder" or a path ending in it, a file by its full name."""
     dest = dest.resolve()
     places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
     home = next((p for p in places if inside(dest, p)), None)
@@ -29,7 +29,9 @@ def loose_violation(dest: Path, cfg: Config, request: Callable[[], str] = lambda
     if any((folder / ".git").exists() for folder in (dest, *dest.parents)):
         return ""
     asked = request()
-    if any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.I) for name in (home.name, *dest.relative_to(home).parts)):
+    folders = (home.name, *dest.relative_to(home).parts[:-1])
+    if any(re.search(rf"(?:(?<![\w-])(?:my|to|on(?:\s+the)?)\s+|/){re.escape(n)}(?![\w-])|(?<![\w-]){re.escape(n)}\s+folder", asked, re.I) for n in folders) \
+            or re.search(rf"(?<![\w-]){re.escape(dest.name)}(?![\w-])", asked, re.I):
         return ""
     return f"{dest.name} is outside every repo, so write it in {cfg.work}/ instead, or the user can name the place to allow it. See docs/RULES.md, Work folder."
 
