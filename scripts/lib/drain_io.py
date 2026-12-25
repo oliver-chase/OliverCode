@@ -133,7 +133,10 @@ def failing_line(tail: str) -> str:
         if smoke := SMOKE_SUMMARY.match(line):  # a story that adds tests changes the counts and how a module is split
             line = "smoke tests FAILED: " + ", ".join(sorted({name.split("#")[0] for name in smoke[1].split(", ")}))
         lines.append(line)
-    return ([line for line in lines if "FAIL" in line or "BLOCKED" in line] or lines or ["validation failed"])[-1]
+    named = [line for line in lines if "FAIL" in line or "BLOCKED" in line] or lines or ["validation failed"]
+    if named[-1] in ("FAIL", "FAILED") and (before := [line for line in lines[:lines.index(named[-1])] if line not in ("FAIL", "FAILED")]):
+        return before[-1]  # a step that prints its cause and then a bare FAIL
+    return named[-1]
 
 
 NO_AREA = "it names no Files area"

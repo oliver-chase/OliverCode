@@ -83,6 +83,10 @@ class TestRealIo(unittest.TestCase):
                 self.io.runner, ran = lambda args: done, []
                 _, said = quiet(self.base, lambda wt: ran.append(wt) or (0, ""))
                 self.assertEqual((runs, not runs), (len(ran), "last passing base was kept" in said))
+        record.unlink()
+        for output, line in (("ok\nBuild failed because of webpack errors\nFAIL\n", "Build failed because of webpack errors"), ("FAIL\n", "FAIL")):
+            self.io.base_failed.clear()
+            self.assertEqual(line, quiet(self.base, lambda wt: (1, output), fresh=True)[0], output)  # a step's cause before a bare FAIL names the base
 
     def read_commit(self, tests, body="", base_moves=False, size="M", labels=(), code="scripts/a.py"):
         """Build story 7, whose builder commits `tests` over a two-assertion test file and adds more code than it deletes. Returns (sessions run, outcome)."""
@@ -560,6 +564,7 @@ class CurrentBase(unittest.TestCase):
             self.left_as_it_was()
             self.assertEqual("uncommitted\n", (self.wt / path).read_text())
             git(self.wt, "checkout", "-q", "story.txt")
+
 
 class NotTheStorysFailure(DrainStubs):
     """#1481: a failure the base shares costs the story nothing, and its backstop covers what earlier drains spent."""
