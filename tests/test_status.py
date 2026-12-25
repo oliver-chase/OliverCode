@@ -151,12 +151,13 @@ class TestWhere(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # the run log is read from here
 
-    def where(self, argv, problem=""):
+    def where(self, argv, problem="", held=None, log=None, items=None):
         lines = []
-        with mock.patch.object(cmd_status, "claims", return_value={}), \
+        read = mock.patch.object(cmd_status.failure_log, "run_log_rows", return_value=log) if log is not None else contextlib.nullcontext()
+        with read, mock.patch.object(cmd_status, "claims", return_value=held or {}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
-                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=items if items is not None else [{"id": 4, "step": "Pick a name"}]), \
                 mock.patch("lib.drain_io.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
         return code, lines
@@ -174,6 +175,22 @@ class TestWhere(unittest.TestCase):
         row = {**queue([[n, f"#{n}"] for n in range(10)]), "waiting": 24}
         self.assertIn("24 left", cmd_status.where_banner(since + 60, {}, [row], "o/r", since))
         self.assertIn("10 left", cmd_status.where_banner(since + 60, {}, [queue([[n, f"#{n}"] for n in range(10)])], "o/r", since))
+
+    def test_a_landed_story_whose_claim_is_still_held_is_not_building(self):  # #3554
+        log = [stage("story-5", "claimed", "09:00"), stage("story-5", "landed", "09:10")]
+        _, lines = self.where(["r"], held={"o/r#5": {"at": time.time() - 600, "agent": "builder"}}, log=log)
+        self.assertTrue(lines[0].startswith("Working, nothing needs you. Run "), lines[0])  # the banner names no story
+        self.assertFalse(any(line.startswith("#5 in") or "Now:" in line for line in lines))  # no building line for it
+        self.assertIn("The runner is running and no story is building.", lines)
+
+    def test_the_needs_line_for_a_repo_counts_the_items_of_others(self):  # #3554
+        _, lines = self.where(["r"], items=[{"id": 9, "repo": "other", "step": "Story #1472 waits on your answer"}])
+        self.assertIn("Needs you: nothing in this repo (1 in others; see `olivercode owner list`).", lines)
+
+    def test_with_no_repo_each_needs_line_names_its_repo_before_the_question(self):  # #3554
+        items = [{"id": 9, "repo": "other", "step": "Pick a color"}, {"id": 4, "repo": "r", "step": "Pick a name"}]
+        _, lines = self.where([], items=items)
+        self.assertIn("Needs you: other: Pick a color. Your choice.; r: Pick a name. Your choice.", lines)
 
     def test_needs_lines_carry_no_path_or_output_and_a_story_is_one_line(self):  # #3241
         tool = {"id": 7, "repo": "ThirdRepo", "recommend": "Save or discard by hand",

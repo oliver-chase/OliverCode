@@ -104,6 +104,11 @@ def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | No
     return stages[-1]["stage"], stages[-1].get("repo"), figures.epoch(stages[-1]["at"]), began
 
 
+def _landed_last(rows: list[dict]) -> bool:
+    """True when a story's newest stage row is landed or closed: its claim is held only until the release, so nothing is building for it."""
+    return [r["stage"] for r in rows if r.get("stage")][-1:] in (["landed"], ["closed"])
+
+
 def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: float) -> str:
     """'#7 in repo: validating for 3 minutes, 5 minutes in all' from the story's stage rows. The stage time runs from the latest stage row and the total from the
     claimed row."""
@@ -143,6 +148,8 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
     for key, mine in held.items():
         n = key.rpartition("#")[2]
         mine_rows = [r for r in own_rows(log, slug, n) if r.get("story") == f"story-{n}"]
+        if _landed_last(mine_rows):
+            continue
         title = next((r["title"] for r in reversed(mine_rows) if r.get("title")), "a story")
         building.append((title, float(mine.get("at", 0)), max([float(mine.get("at", 0)), *(figures.epoch(r.get("at")) for r in mine_rows)])))
     queued = next((r for r in reversed(rows) if r.get("stage") == "queue"), {})
@@ -417,6 +424,18 @@ def needs_list(items: list[dict]) -> list[dict]:
     return sorted(out, key=lambda o: (not o["repo"], o["repo"]))
 
 
+def needs_line(needs: list[dict], others: int, name: str = "") -> str:
+    """The `Needs you:` line from needs_list's NEEDS. With no NAME each decision names its repo first; with one, the line says how many of the
+    OTHERS are in other repos. Three decisions show and the rest are counted."""
+    see = "see `olivercode owner list`"
+    texts = [f"{n['repo']}: {n['line']}" if n["repo"] and not name else n["line"] for n in needs]
+    notes = ([f"and {len(texts) - 3} more"] if len(texts) > 3 else []) + ([f"{others} in others"] if name and others else [])
+    note = f" ({'; '.join(notes)}; {see})" if notes else ""
+    if not texts:
+        return f"Needs you: nothing in this repo{note}." if name and others else "Needs you: nothing."
+    return "Needs you: " + "; ".join(texts[:3]) + note
+
+
 def run_line(record: dict, now: float) -> str:
     """The heads down run's repos, spend, cap and end time, or ''."""
     if not record:
@@ -450,7 +469,10 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
         lines.insert(0, where_banner(stamp, held, log, slug, float(live_run(slug, stamp).get("since", stamp))))
-    needs = needs_list(owner_queue.open_items())
+    open_items = owner_queue.open_items()
+    name = repo.name if repo else ""
+    here = [i for i in open_items if not name or not i.get("repo") or i["repo"] == name]  # an item with no repo is for every repo
+    needs = needs_list(here)
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = day_spend(today, stamp)
     problem = problem_line()
@@ -465,9 +487,8 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
                         "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
                         "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
         return 0
-    texts = [n["line"] for n in needs]
     run_msg = run_line(run_record, stamp)
-    for line in [*lines, "Needs you: " + ("; ".join(texts[:3]) + (f" (and {len(texts) - 3} more; see `olivercode owner list`)" if len(texts) > 3 else "") if texts else "nothing."), f"Drain spend today: {spend}.", *(([run_msg] if run_msg else [])), *([problem] if problem else [])]:
+    for line in [*lines, needs_line(needs, len(open_items) - len(here), name), f"Drain spend today: {spend}.", *(([run_msg] if run_msg else [])), *([problem] if problem else [])]:
         out(line)
     return 0
 
@@ -501,13 +522,15 @@ def run_holders(claims: dict, slug: str, now: float) -> dict:
 def building_block(now: float, claims: dict, log: list[dict], alive: bool, holders: dict | None = None,
                    slug: str = "") -> tuple[list[str], list[str]]:
     """The Building lines and their warnings. One line for each story building (its stage, its time in that stage and its time in all), or the idle or running
-    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly. A claim marked for release, or
-    whose newest stage row is landed or closed, raises no stall warning. `holders` holds each repo's live run by slug, and `slug` is the repo
-    status runs for. It reads only what it is given."""
+    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly. A story whose newest stage row is landed
+    or closed is not building and raises nothing; a claim marked for release raises no stall warning. `holders` holds each repo's live run by slug,
+    and `slug` is the repo status runs for. It reads only what it is given."""
     lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
         rows = own_rows(log, repo, n)
+        if _landed_last(rows):
+            continue
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
                        + [figures.epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
@@ -515,7 +538,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
         elif (now - progress) / 60 <= STALL_MINUTES:
             lines.append(building_line(n, repo, float(mine.get("at", 0)), rows, now))
-        elif not mine.get("release") and [r["stage"] for r in rows if r.get("stage")][-1:] not in (["landed"], ["closed"]):
+        elif not mine.get("release"):
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else "Runner idle: no story is building. Start it with `olivercode drain REPO`.")
