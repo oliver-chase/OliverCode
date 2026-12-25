@@ -154,22 +154,23 @@ class TestLandResumes(Base):
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
 
-    def conflicting_commits(self, moved=True):
-        """The story's first commit rewrites a.txt, and main does too when `moved`."""
+    def conflicting_commits(self, moved=True, name="Change a (#9)"):
+        """The story's first commit, named `name`, rewrites a.txt, and main does too when `moved`."""
         (self.wt / "a.txt").write_text("story")
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", name)
         if moved:
             self.move_main("a.txt", "main")
             git(self.wt, "fetch", "-q", "origin")
 
     def test_a_conflict_resolved_by_a_merge_commit_lands_as_one_commit(self):
-        self.conflicting_commits()
+        git(self.wt, "reset", "-q", "--hard", "origin/main")  # only the merge carries the number
+        self.conflicting_commits(name="Change a")
         self.assertNotEqual(0, subprocess.run(["git", "-C", str(self.wt), "merge", "-q", "origin/main"], capture_output=True).returncode)
         (self.wt / "a.txt").write_text("resolved")
         git(self.wt, "add", "a.txt"); git(self.wt, "commit", "-q", "-m", "Merge main (#9)")
         tree = git(self.wt, "rev-parse", "HEAD^{tree}").stdout
         self.landed()
-        self.assertEqual(["Add b (#9)", "Main moves (#1)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
+        self.assertEqual(["Change a (#9)", "Main moves (#1)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
         self.assertEqual(tree, git(self.main, "rev-parse", "origin/main^{tree}").stdout)
         self.assertEqual("resolved", git(self.main, "show", "origin/main:a.txt").stdout)
 
@@ -1176,6 +1177,7 @@ class TestStopGuards(CommitCheck):
             "a comment between the code and the opener": SHELL + "echo\n\n# stops\n" + _stop(kill),
             "a call to a stop function below": SHELL + _stop(kill, "later") + _stop(kill, opener="later() {"),
             "a shebang and no suffix": SHELL + _stop(kill),
+            "a comment after the closing brace that holds the operator": SHELL + f'stop() {{ kill -9 "$1" {OR}; }}  # make {OR}\n',
         }
         # one commit holds every form, and a refusal names the script it refuses
         files = {".githooks/pre-commit" if "suffix" in form else f"case{n}/validate.sh": text
@@ -1199,7 +1201,7 @@ class TestStopGuards(CommitCheck):
         cases["another opener"] = _stop(guard, opener="function stop {")
         cases["a call to a function that is none"] = _stop(guard, "other") + _stop(guard, "echo", opener="other() {")
         cases["a carriage return"] = _stop(guard) + "echo\r\n"
-        cases["another swallowed result"] = GUARDS.removeprefix(SHELL).replace(STOP, STOP.rstrip() + f" # make {OR}\n") + f"make {OR}\n"
+        cases["another swallowed result"] = GUARDS.removeprefix(SHELL) + f"make {OR}\n"
         for above in ("echo \\", "echo |", "echo |&", "echo &&", f"echo {'|' * 2}", "echo # then", "echo |\n\n# why"):
             cases[f"a function joined to {above!r}"] = f"{above}\n{FREEZE}"
         for line in ("kill() { :; }", "function pgrep { :; }", "  sleep () { :; }", "alias true=false", "alias -g a=b 'local'=c", "freeze() { :; }",

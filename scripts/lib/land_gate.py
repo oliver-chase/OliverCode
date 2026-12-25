@@ -325,8 +325,7 @@ def _stop_guards(path: str, source: str) -> set[int]:
     while lost := [name for name, (_, calls) in functions.items() if calls - functions.keys()]:
         for name in lost:
             del functions[name]
-    guards = Counter(number for numbers, _ in functions.values() for number in numbers)
-    return {number for number, count in guards.items() if count == len(OR_TRUE.findall(lines[number - 1]))}
+    return {number for numbers, _ in functions.values() for number in numbers}
 
 
 def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> tuple[set[tuple[str, int]], list[str]]:
