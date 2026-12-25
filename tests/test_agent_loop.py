@@ -1022,23 +1022,45 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("haiku", agent_loop.escalate("haiku", 1))
 
     def test_a_finding_sends_the_story_back_once_with_the_finding_and_the_reader_reads_again(self):
-        run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
         real = agent_loop.gitfiles.out
         head = lambda repo, *args, **kw: "held1\n" if args[:1] == ("rev-parse",) else real(repo, *args, **kw)  # the test's repo has no commit
-        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF") as diff, mock.patch.object(agent_loop.gitfiles, "out", head):
-            out = self.loop(run, [(True, ""), (True, "")])
-        self.assertEqual((True, 2), (out["done"], out["rounds"]))
-        self.assertEqual(4, len(run.prompts))
-        self.assertIn("scripts/a.py: no test", run.prompts[3])  # the second read gets the finding and the fix's diff, not the story
-        self.assertNotIn("do it", run.prompts[3])
-        self.assertEqual("held1", diff.call_args_list[-1].kwargs["since"])  # the diff since the held commit
-        for text in ("do it", "THE-DIFF", "scripts/a.py: no test"):
-            self.assertIn(text, run.prompts[2])  # the fix session gets the story, the diff and the finding
-        self.assertNotIn("held", out)
-        self.assertEqual("", run.resumes[2])  # a new session, never the builder's resumed one
-        self.assertIn("one commit", run.prompts[2])
-        rows = agent_loop.run_log_rows()
-        self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
+        real_run = agent_loop.gitfiles.run
+        scratch_repo(self.repo)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        expected, rounds = [], []
+
+        def worked(scripted):  # each builder round changes the worktree, so none is idle
+            def run(prompt, cwd, **kw):
+                if not kw["session"].endswith("-review"):
+                    rounds.append(1)
+                    (self.repo / f"w{len(rounds)}.py").write_text("x = 1\n")
+                return scripted(prompt, cwd, **kw)
+            run.prompts, run.resumes = scripted.prompts, scripted.resumes
+            return run
+        # a rebase leaves the held commit out of HEAD's history: a whole read. A failed named check is no reader's finding: the first reader reads whole
+        for check, ancestor, short in ((False, 0, True), (False, 1, False), (True, 0, False)):
+            finding = "`test -f ok.txt` fails" if check else "scripts/a.py: no test"
+            run = worked(Scripted(reply("built"), reply("fixed"), reply("PASS")) if check else Scripted(reply("built"), reply(finding), reply("fixed"), reply("PASS")))
+            held = lambda repo, *args, **kw: subprocess.CompletedProcess([], ancestor) if args[:1] == ("merge-base",) else real_run(repo, *args, **kw)  # "held1" is not a real commit
+            failed = iter((finding,) if check else ())
+            with self.subTest(check=check, ancestor=ancestor), mock.patch.object(agent_loop, "branch_diff", return_value=f"THE-DIFF{int(check)}{ancestor}") as diff, \
+                    mock.patch.object(agent_loop.gitfiles, "out", head), mock.patch.object(agent_loop.gitfiles, "run", held), \
+                    mock.patch.object(agent_loop, "changes_risky", return_value=True), mock.patch.object(agent_loop, "story_checks", side_effect=lambda *a: (next(failed, ""), "")):
+                out = self.loop(run, [(True, ""), (True, "")])
+                self.assertEqual((True, 2), (out["done"], out["rounds"]))
+                self.assertEqual(3 if check else 4, len(run.prompts))
+                self.assertEqual(short, "do it" not in run.prompts[-1])  # the short second read gets the finding and the fix's diff, not the story
+                self.assertIn(finding, run.prompts[-1]) if short else self.assertIn("do it", run.prompts[-1])
+                self.assertEqual("held1" if short else "", diff.call_args_list[-1].kwargs.get("since", ""))
+                for text in ("do it", "THE-DIFF", finding):
+                    self.assertIn(text, run.prompts[-2])  # the fix session gets the story, the diff and the finding
+                self.assertNotIn("held", out)
+                self.assertEqual("", run.resumes[-2])  # a new session, never the builder's resumed one
+                self.assertIn("one commit", run.prompts[-2])
+            expected += [("s1", "pass", "")] if check else [("s1", "findings", finding), ("s1", "pass", "")]  # a failed check is held before any reader and logs no review row
+        rows = [r for r in agent_loop.run_log_rows() if "review" in r]
+        self.assertEqual(expected, [(r["story"], r["review"], r["findings"]) for r in rows])
 
     def test_a_second_findings_verdict_holds_the_story_in_any_wording_and_the_comment_names_both(self):
         for second in ("scripts/a.py: no test", "scripts/b.py: still wrong"):

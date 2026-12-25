@@ -956,7 +956,9 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     # the reader has no git, and a quoted sweep row lives in a commit message
     messages = gitfiles.out(cwd, "log", "--format=%B",
                             f"origin/{default_branch(cwd)}..HEAD").strip()
-    again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held_at else {}
+    # a held commit a rebase replaced is no longer in HEAD's history, so the read is a whole one
+    held = held_at and gitfiles.run(cwd, "merge-base", "--is-ancestor", held_at, "HEAD").returncode == 0
+    again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held else {}
     verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
                      run=run, say=say, model_name=reader_for(model_name), rewrite=rewrite, **again)
     if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
@@ -1128,7 +1130,8 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                                    else "the reader found a problem. A fix session, then the reader reads again."))
             first_finding, last = outcome["finding"], None  # validation passed in between
             finding_returns += not outcome.get("check")
-            held_at = gitfiles.out(cwd, "rev-parse", "HEAD").strip()
+            if not outcome.get("check"):
+                held_at = gitfiles.out(cwd, "rev-parse", "HEAD").strip()
             review_mode = review_mode if outcome.get("check") else "full"  # a fix round that undoes the risky change is still read again
             prompt, claude_session = review_brief(task, cwd, first_finding), ""
             continue
