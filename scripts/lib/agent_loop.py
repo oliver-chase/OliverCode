@@ -705,10 +705,10 @@ def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the def
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "", undone: str = "") -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF, since: str = "", earlier: str = "", undone: str = "") -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
     and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
-    The reader of a rewrite gets the diff uncut. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
+    The reader gets the whole diff, and a prompt the system refuses is the reader's failure. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
     line, so the reader checks each against the test rule.
     A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
@@ -740,10 +740,9 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         log_review(session, "pass", "", diff=key, reused=True)
         tell("Review: pass, reused from an earlier read of the same diff.")
         return {"verdict": "pass", "text": "PASS"}
-    diff = full if rewrite else cut_diff(full)
-    prompt = brief.format(task=task, diff=diff, tail=tail, earlier=earlier)
+    prompt = brief.format(task=task, diff=full, tail=tail, earlier=earlier)
     schema = VERDICT_SCHEMA if "Answer PASS" in brief else None
-    failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # a cut or rewrite diff takes longer to check
+    failure, turns = "", READER_TURNS * 2 if len(full) > DIFF_LIMIT else READER_TURNS  # a long diff takes longer to check
     limit: dict = {}
     for attempt in range(1, attempts + 1):
         began = time.time()
@@ -963,7 +962,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     held = held_at and gitfiles.run(cwd, "merge-base", "--is-ancestor", held_at, "HEAD").returncode == 0
     again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held else {}
     verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
-                     run=run, say=say, model_name=reader_for(model_name), rewrite=rewrite, **again)
+                     run=run, say=say, model_name=reader_for(model_name), **again)
     if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
         return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
                 "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in "
@@ -1032,7 +1031,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
     change a risky path.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
-    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff.
+    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds.
     An L or XL story is planned and the plan read before its first code, once: a branch that holds a commit or a changed file, and a story whose plan
     was already read, start with the build. `post(text)` publishes the plan. `warn()` is called at a builder call's second timeout of the story, and a third
     ends the loop with 'stuck' and 'timed_out'.

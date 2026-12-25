@@ -781,18 +781,19 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(0.0, agent_loop.SPEND.get("s1", 0.0))
         self.assertEqual("too slow", out["text"])
 
-    def test_a_diff_over_the_limit_is_cut_and_the_marker_names_each_file_the_reader_did_not_see(self):
-        full = ("diff --git a/scripts/a.py b/scripts/a.py\n+ok\n" "diff --git a/scripts/b.py b/scripts/b.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
-                "diff --git a/scripts/c.py b/scripts/c.py\n+z\n")
-        cut = agent_loop.cut_diff(full)
-        self.assertTrue(cut.startswith(full[:agent_loop.DIFF_LIMIT]))
-        self.assertIn("The reader did not see these files in full: scripts/b.py, scripts/c.py.", cut)
-        self.assertEqual(full[:agent_loop.DIFF_LIMIT], agent_loop.cut_diff(full[:agent_loop.DIFF_LIMIT]))
+    def test_the_reader_gets_a_diff_over_the_limit_whole_and_a_prompt_the_system_refuses_is_its_failure(self):
+        full = "diff --git a/scripts/a.py b/scripts/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n+the last line\n"
         run, seen = self.reader_seen()
         with mock.patch.object(agent_loop, "branch_diff", return_value=full):
-            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, rewrite=True)
-        self.assertIn(full, seen["prompt"])
-        self.assertEqual("Read,Grep,Glob", seen["allowed_tools"])  # the reader never edits
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+            self.assertIn(full, seen["prompt"])
+            self.assertNotIn("The diff was cut", seen["prompt"])
+            self.assertEqual("Read,Grep,Glob", seen["allowed_tools"])  # the reader never edits
+            refused = mock.Mock(side_effect=OSError(7, "Argument list too long"))
+            (self.home / "run-log.jsonl").unlink(missing_ok=True)
+            out = agent_loop.review("the story", self.repo, "s1", "gate", run=refused, say=lambda *_: None)
+        self.assertEqual("none", out["verdict"])
+        self.assertIn("Argument list too long", out["text"])
 
     def test_the_reader_is_never_weaker_than_the_builder_and_the_run_log_names_its_model(self):
         self.assertEqual(["sonnet", "sonnet", "opus"], [agent_loop.reader_for(m) for m in ("haiku", "sonnet", "opus")])
@@ -1118,7 +1119,7 @@ class TestLoop(unittest.TestCase):
 
     def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):
         turns, capped = agent_loop.READER_TURNS, {**reply("", code=1), "stop": "max_turns"}
-        cut, whole = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1)), agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
+        cut, whole = "y" * (agent_loop.DIFF_LIMIT + 1), "y" * agent_loop.DIFF_LIMIT
         cases = (
             ("turn-cap stop", "", (capped, reply("PASS")), [turns, 2 * turns]),
             ("another failure", "", ({**reply("", code=1), "stop": "error_during_execution"}, reply("PASS")), [turns, turns]),
