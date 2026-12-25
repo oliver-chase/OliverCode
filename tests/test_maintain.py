@@ -171,6 +171,10 @@ class TestMemory(Base):
             sync.reset_mock()
             maintain.run(False, health=False)
             sync.assert_not_called()
+        maintain.sync_restart(need)  # #3559: the line is logged once and the owner list stays as it was
+        maintain.sync_restart("")
+        self.assertEqual([f"{maintain.RESTART_STEP} {need}"], [row[3] for row in failure_log.entries() if row[2] == "owner-queue"])
+        self.assertEqual([], self.lines())
 
     def test_the_daily_health_run_skips_its_gate_and_test_runs_while_a_run_builds(self):
         for building in (False, True):

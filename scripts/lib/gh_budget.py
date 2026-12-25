@@ -233,14 +233,15 @@ def _settle(row_id: str, attempts: int | None = None) -> None:
 
 
 def _to_owner(argv: list[str], err: str) -> bool:
-    """Send a write that keeps failing, with its command and error, to the failure log through the owner queue, which holds no failure. False when it
-    refuses the text, which leaves the write queued."""
+    """Send a write that keeps failing, with its command and error, to the failure log. False when either holds a secret, which leaves the write queued."""
     try:
         from lib import owner_queue
-        owner_queue.add("gh-replay", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it",
-                        command=" ".join(argv)[:200], error=err[:200] or "no output", decision=None)
-    except (ImportError, ValueError):  # ImportError: loaded bare, where the owner queue is not on the path
+    except ImportError:  # loaded bare, where the owner queue is not on the path
         return False
+    command, error = " ".join(argv)[:200], err[:200] or "no output"
+    if owner_queue.holds_secret(f"{command}\n{error}"):
+        return False
+    failure_log.record("owner-queue", f"a queued GitHub write failed {OWNER_AFTER} times and was not sent: run it by hand or drop it {command} {error}")
     return True
 
 

@@ -142,7 +142,8 @@ def _read_record(claude_dir: Path) -> dict | None:
 # shortcut: only these files and definitions count as install code, with the hook registrations in claude_settings; add one when install sets up something from it
 SETUP_FILES = ("scripts/lib/cmd_install.py", "scripts/lib/claude_settings.py", "scripts/lib/launcher.py", "scripts/lib/launchd.py")
 # Files that change for other reasons too, so only the definitions install writes from count: the compaction window and the scheduled jobs.
-SETUP_DEFINITIONS = {"scripts/lib/health_chat.py": ("AUTO_COMPACT_KEY", "AUTO_COMPACT_WINDOW"),
+SETUP_DEFINITIONS = {"scripts/lib/health_chat.py": ("AUTO_COMPACT_KEY",),
+                     "scripts/lib/local_config.py": ("DEFAULTS",),
                      "scripts/lib/maintain.py": ("LABEL", "plist"),
                      "scripts/lib/cmd_ghreplay.py": ("LABEL", "plist")}
 
@@ -151,7 +152,7 @@ def _definitions(path: Path, names: tuple[str, ...]) -> str:
     """The source of the module-level assignments and functions in path that names lists."""
     source = path.read_text(encoding="utf-8") if path.is_file() else ""
     return "\n".join(ast.get_source_segment(source, node) for node in ast.parse(source).body
-                     if any(getattr(t, "id", getattr(t, "name", None)) in names for t in getattr(node, "targets", [node])))
+                     if any(getattr(t, "id", getattr(t, "name", None)) in names for t in getattr(node, "targets", [getattr(node, "target", node)])))
 
 
 def setup_stamp(oc_root: Path) -> str:

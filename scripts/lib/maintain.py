@@ -957,31 +957,21 @@ RESTART_STEP = "maintain restart:"
 DECISION = {"pull requests": "public change", "dead weight": "deleting"}  # the steps whose answer is an owner decision, by name; every other step is logged only
 OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
-KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
-    "tidy": KEEP, "branches": KEEP, "stashes": KEEP,
     "docs": "update the document to match the code, since the code is what runs",
     "dead weight": "archive them, since an archive can be undone and a delete cannot",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",
     "sync-hooks": "commit or stash the edit, then the next update syncs and commits the hooks; update never discards it",
-    "restart": "restart once your work is saved, since only a restart clears it",
 }
 
 
 def sync_restart(text: str) -> None:
-    """The one owner line that says a restart is required: added when `text` is not empty and none is open, closed when it is empty. Its figures are
-    not compared, so a second reading while it is open adds none (#2157)."""
-    from lib import owner_queue
-    opened = [i for i in owner_queue.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
-    if text and not opened:
-        with contextlib.suppress(ValueError):
-            owner_queue.add("maintain", f"{RESTART_STEP} {text}",
-                          extra={"recommend": RECOMMEND["restart"]}, decision=None)
-    for item in opened if not text else []:
-        owner_queue.close(item["id"], GONE_REASON)
+    """Log the line that says a restart is required, when `text` is not empty. The caller says it once, so a second reading logs none (#2157)."""
+    if text:
+        failure_log.record("owner-queue", f"{RESTART_STEP} {text}")
 
 
 def _sync_unlanded(idle: dict[str, placement.Worktree], held: set[str]) -> None:

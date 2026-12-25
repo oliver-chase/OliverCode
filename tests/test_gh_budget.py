@@ -764,6 +764,12 @@ class TestReplay(Isolated):
         archived = subprocess.CompletedProcess([], 1, "", "gh: The item is archived and cannot be updated")
         self.assertIn("dropped: gh issue close 6", gh_budget.replay(run=lambda a, c: archived))
         self.assertEqual([], self.rows())
+        self.queue(7)  # #3559: an error that holds a secret stays queued and reaches no log
+        secret = subprocess.CompletedProcess([], 1, "", "password: hunter2")
+        for _ in range(3):
+            gh_budget.replay(run=lambda a, c: secret)
+        self.assertEqual(["7"], [row["argv"][-1] for row in self.rows()])
+        self.assertNotIn("hunter2", failure_log.log_path().read_text())
 
     def test_a_write_queued_during_a_replay_stays_queued(self):
         self.queue(1)

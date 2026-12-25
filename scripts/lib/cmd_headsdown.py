@@ -303,7 +303,7 @@ class Io:
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
           goal: str = "", io=None, autonomous: bool = False) -> int:
     """Write the run record and start the run in its own session. A start while a run is in
-    progress adds its repos to that run if new. An accepted start closes unmet-goal lines."""
+    progress adds its repos to that run if new."""
     io = io or Io()
     if why := run_lock.stop_refusal():
         print(why)
@@ -356,9 +356,6 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         awake = io.keep_awake(process.pid)
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
     maintain.close_resolved()
-    for item in owner_queue.open_items():
-        if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
-            owner_queue.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     held = f"a spending cap of {figures.cost_words(cap)}"
     own = (" It answers open items with their recommendations, and holds the story"

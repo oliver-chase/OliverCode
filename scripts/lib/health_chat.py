@@ -20,7 +20,6 @@ from lib.usage_sessions import TOKENS
 
 
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
-AUTO_COMPACT_WINDOW = 250_000  # the baseline in local_config.DEFAULTS, summarized near 217,000; a chat restarts at about 100,000 to 118,000 tokens, so less leaves no room (#3507)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 COMPACT_BUFFER = 33_000  # tokens Claude Code keeps free: a chat is summarized near the window minus this
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
@@ -67,7 +66,7 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
 def wanted_window() -> int:
     """The autoCompactWindow the user saved in olivercode.local.json, else the baseline (#3507)."""
     saved = local_config.setting("autoCompactWindow")
-    return saved if isinstance(saved, int) and saved >= 100_000 else AUTO_COMPACT_WINDOW
+    return saved if isinstance(saved, int) and saved >= 100_000 else local_config.DEFAULTS[AUTO_COMPACT_KEY]
 
 
 def low_window(claude_dir: Path) -> int | None:

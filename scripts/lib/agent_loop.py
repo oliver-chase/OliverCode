@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, limits, model, owner_queue, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
+from lib import failure_log, gitfiles, limits, model, process_table, run_scope, saved_state, smoke_runner, standard, usage_sessions, validated
 from lib.usage_sessions import json_objects  # noqa: F401 -- the one JSON line reader, re-exported for cmd_status and report_days
 from lib.failure_log import append_run_log, roll, run_log_lines, run_log_rows  # noqa: F401 -- re-exported: the loop's callers read the run log through it
 from lib.gitfiles import default_branch, is_engine_repo, origin_of  # noqa: F401 -- re-exported for the same callers
@@ -104,7 +104,6 @@ TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
-HOLD_KEY = "validation-hold"
 GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn count rises by one
 
 
@@ -274,13 +273,11 @@ def turn(say=print):
                     else:
                         top = ", ".join([f"{n} {c:.0f}%" for n, c, own in rows if not own][:3])
                         why = f"Close what you can of the busiest outside processes: {top}."
-                    owner_queue.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY, decision=None)
+                    failure_log.record("owner-queue", f"drain Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}")
                 calm = _tune(calm, say)
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass
-    if told:
-        owner_queue.close_key(HOLD_KEY, "the validation turn came free")  # the next hold queues a new line
     try:
         yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}
     finally:
