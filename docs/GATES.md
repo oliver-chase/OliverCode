@@ -152,7 +152,7 @@ A host that cannot be read is denied too:
 The rule is a pattern check with these limits:
 
 - It cannot catch a download by an interpreter such as Python or Node, by git, by `gh release download` or `gh run download`, by a package's install script, through an alias or a variable that holds the command name, or by a script the builder writes and then runs
-- A command under `xargs` or `find -exec`, inside quoted command substitution, behind a wrapper the guard does not list (such as `stdbuf`), piped or fed by a here-string into a shell, or nested more than two shells deep is not seen
+- A command under `xargs` or `find -exec`, behind a wrapper the guard does not list (such as `stdbuf`), piped or fed by a here-string into a shell, or nested more than two shells deep is not seen
 - A package install from a web address downloads from any host
 - A redirect from an allowed host is followed, and `api.github.com` serves files from any public repo
 - A proxy variable or a config file already in place before the command runs is not read

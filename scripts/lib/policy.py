@@ -40,8 +40,6 @@ WRAPPERS = set(VALUE_OPTIONS)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 INTERPRETERS = re.compile(r"(?:python|node|ruby|perl)[\d.]*$")
 OPERATOR_CHARS = ";&|()`\n"
-# A substitution inside double quotes, which the lexer keeps within its word although the shell runs it.
-SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
 NESTING = 8  # how many strings run by `eval`, `bash -c` or a shell heredoc `commands` follows, one inside the next
 CLOSERS = ("fi", "done", "esac")
 MARK = re.compile("\x01(\\d+)\x01")  # follows a double-quoted text holding substitutions
@@ -55,7 +53,8 @@ FD_FILE = re.compile(r"&(>>?)")
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
 # The shell words that stand before the command they run, or close a compound command ahead of its redirects.
 KEYWORDS = {"do", "then", "if", "elif", "else", "while", "until", "!", "{", "}", "fi", "done", "esac"}
-COMMENT = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""")  # group 1 is quoted or escaped text, which stays
+SPECIAL = re.compile(r"""['"\\#]""")
+CASE_WORD = re.compile(r"(?<![\w.-])(case|esac)(?![\w.-])")
 # Group 1 is quoted or escaped text, which stays, and group 2 the inside of a backtick substitution outside it.
 BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
 # A `NAME()` header declares a function and runs nothing, so only its body is read. Group 1 is quoted or escaped text.
@@ -201,9 +200,100 @@ def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
     return env, words
 
 
+def _backtick_end(text: str, i: int) -> int:
+    """The index past the backtick that closes the one at `i`, or -1."""
+    i += 1
+    while i < len(text):
+        if text[i] == "`":
+            return i + 1
+        i += 2 if text[i] == "\\" else 1
+    return -1
+
+
+def _paren_end(text: str, i: int) -> int:
+    """The index past the `)` that closes a `(` just before `i`, or -1. A quoted text inside holds its own brackets, and a
+    `case` pattern's `)` closes nothing."""
+    depth, cases = 1, []
+    while i < len(text):
+        ch = text[i]
+        if ch in "'\"`":
+            i = text.find("'", i + 1) + 1 or -1 if ch == "'" else _double(text, i)[0] if ch == '"' else _backtick_end(text, i)
+            if i < 0:
+                return -1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        word = CASE_WORD.match(text, i)
+        if word:
+            cases.append(depth) if word[1] == "case" else cases and cases.pop()
+            i = word.end()
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and not (cases and cases[-1] == depth):
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _double(text: str, i: int) -> tuple[int, list[tuple[int, int, str]]]:
+    """(the index past the double-quoted text that opens at `i`, the (start, end, body) of each substitution in it), or
+    (-1, []) when it never closes. An inner quote or bracket does not end it, as in the shell. shortcut: a `$(( ))`
+    arithmetic has no body, so a substitution inside it is not read; upgrade when a guard needs one."""
+    spans, start = [], i
+    i += 1
+    while i < len(text):
+        if text[i] == '"':
+            return i + 1, spans
+        if text.startswith("$(", i) or text[i] == "`":
+            end = _paren_end(text, i + 2) if text[i] == "$" else _backtick_end(text, i)
+            if end < 0:
+                return -1, []
+            body = text[i + 2 : end - 1] if text[i] == "$" else re.sub(r"\\([$`\"\\])", r"\1", text[i + 1 : end - 1])
+            arithmetic = text[i] == "$" and body.startswith("(") and body.endswith(")")
+            spans.append((i - start, end - start, "" if arithmetic or not body.strip() else body))
+            i = end
+        else:
+            i += 2 if text[i] == "\\" else 1
+    return -1, []
+
+
+def _scan(command: str):
+    """(kind, text, spans) for each piece of `command`: a quoted or escaped text ("q", with the spans `_double` finds in a
+    double-quoted one), a comment ("c"), or the text between ("o"). A quote that never closes is plain text."""
+    i = 0
+    while i < len(command):
+        found = SPECIAL.search(command, i)
+        if not found or found.start() > i:
+            end = found.start() if found else len(command)
+            yield "o", command[i:end], []
+            i = end
+            continue
+        ch, kind, bodies, end = command[i], "q", [], -1
+        if ch == "'":
+            end = command.find("'", i + 1) + 1 or -1
+        elif ch == '"':
+            end, bodies = _double(command, i)
+        elif ch == "\\":
+            end = i + 2 if command[i + 1 : i + 2] not in ("", "\n") else -1
+        elif i == 0 or command[i - 1].isspace() or command[i - 1] in ";&|()":
+            kind, end = "c", command.find("\n", i)
+            end = len(command) if end < 0 else end
+        yield (kind, command[i:end], bodies) if end > 0 else ("o", ch, [])
+        i = end if end > 0 else i + 1
+
+
+def _comments(command: str, keep=lambda text: "") -> str:
+    """The text with each comment replaced by `keep(comment)`."""
+    return "".join(keep(text) if kind == "c" else text for kind, text, _ in _scan(command))
+
+
 def _drop_heredoc_comments(command: str) -> str:
     """The text without the comments that hold `<<`, which open no heredoc and must not swallow the lines after them."""
-    return COMMENT.sub(lambda m: m.group(1) or ("" if "<<" in m.group(0) else m.group(0)), command)
+    return _comments(command, lambda text: "" if "<<" in text else text)
 
 
 def _cut_heredocs(command: str) -> str:
@@ -217,14 +307,14 @@ def _drop_fd(command: str) -> str:
 
 def _uncomment(command: str) -> str:
     """The text with comments and function headers dropped and continued lines joined."""
-    command = COMMENT.sub(lambda m: m.group(1) or "", command).replace("\\\n", "")
+    command = _comments(command).replace("\\\n", "")
     return DEFINITION.sub(lambda m: m.group(1) or "", command)
 
 
 def spell_backticks(command: str) -> str:
     """The text without comments and with backticks written as $(...), for a guard that must see where a substitution
     cut a word: it then ends in `$`. The others split at the backtick, so `rm -rf ~/`x`` still names `~/`."""
-    return BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", COMMENT.sub(lambda m: m.group(1) or "", command))
+    return BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", _comments(command))
 
 
 def read_line(command: str) -> str:
@@ -331,18 +421,18 @@ def _follow(words: list[str], repeated: bool, depth: int, spell: bool, redirects
 
 def _mark_quoted(line: str) -> tuple[str, list[list[str]]]:
     """The line with a marker after each double-quoted text that holds substitutions, and the bodies by marker, so a
-    body stays with the word it came from."""
+    body stays with the word it came from. A quote inside a substitution is escaped, so the lexer keeps the text one word."""
     quoted: list[list[str]] = []
-
-    def mark(m: re.Match) -> str:
-        text = m.group(1) or ""
-        bodies = [b for pair in SUBSTITUTION.findall(text) for b in pair if b.strip()] if text.startswith('"') else []
-        if not bodies:
-            return m.group(0)
-        quoted.append(bodies)
-        return f"{text}\x01{len(quoted) - 1}\x01"
-
-    return COMMENT.sub(mark, line), quoted
+    out = []
+    for _, text, spans in _scan(line):
+        if spans:
+            for a, b, _ in reversed(spans):
+                text = text[:a] + text[a:b].replace("\\", "\\\\").replace('"', '\\"') + text[b:]
+            if any(body for *_, body in spans):
+                quoted.append([body for *_, body in spans if body])
+                text += f"\x01{len(quoted) - 1}\x01"
+        out.append(text)
+    return "".join(out), quoted
 
 
 def command_rows(command: str, depth: int = 0, spell: bool = False, redirects: bool = False, repeated: bool = False):
@@ -462,7 +552,8 @@ def _pattern_views(command: str, depth: int = 0) -> list[str]:
     except ValueError:
         views = [command]
     if depth < 2:
-        scripts = [_script(words) for words in commands(command, NESTING)] + list(shell_heredoc_bodies(command))
+        quoted = [body for bodies in _mark_quoted(read_line(command))[1] for body in bodies]
+        scripts = [_script(words) for words in commands(command, NESTING)] + list(shell_heredoc_bodies(command)) + quoted
         for script in scripts:
             if script is not None:
                 views += _pattern_views(script, depth + 1)

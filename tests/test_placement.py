@@ -394,6 +394,9 @@ class TestViolation(unittest.TestCase):
                     ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
                 with self.subTest(command=command):
                     self.assertEqual(refused, bool(placement_gate.scratch_violation(next(policy.write_segments(command)), self.cwd, self.cfg, lambda: request)))
+            for command, refused in (('echo "$(sort "in file" > out-1.txt)"', True), ('echo "$(node -e "f(m=>g.log(1))")"', False)):
+                with self.subTest(command=command):
+                    self.assertEqual(refused, any(placement_gate.scratch_violation(words, self.cwd, self.cfg, lambda: "") for words in policy.write_segments(command)))
         self.assertIn(str(self.cfg.work), placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
         desktop = self.cfg.root.parent / "Desktop"  # a loose file or a Write under a watch root (#3374)
         repo = scratch_repo(desktop / "app")

@@ -193,6 +193,18 @@ class TestEvaluate(unittest.TestCase):
         self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, "bash <<'EOF'\nrm -rf ~\nEOF").kind)
         self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, "echo `rm -rf ~`").kind)
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "rm notes.txt"))
+        reads = lambda command: list(policy.commands(command, spell=True, redirects=True))
+        for command in ('echo "$(printf "x"; git push --force)"', 'echo "$(printf $(date); git push --force)"', 'echo "$(echo " #")"; git push --force',
+                        'echo "$(echo ")")"; git push --force', 'echo "$(case x in a) git push --force;; esac)"', 'echo "`echo \\"q\\"; git push --force`"',
+                        'echo "$(git config core.hooksPath /x)"'):
+            self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
+        self.assertIn(["sort", "in file", ">", "out.txt"], reads('echo "$(sort "in file" > out.txt)"'))
+        for command in ('echo "$(node -e "f(m=>g.log(1))")"', "node -e \"m=>console.log(m)\"", 'echo "$((1>2))"', 'echo "\\$(git push --force)"'):
+            self.assertFalse([w for w in reads(command) if ">" in w[:1] or ["git", "push", "--force"] == w], command)
+            self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command), command)
+        self.assertEqual([["echo", "x", ">", ".env"]], reads("echo x>.env"))
+        self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, "bash -c 'git push --force'").kind)
+        self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, 'echo "$(date'+"\n"+'git push --force').kind)  # an odd quote falls back
 
     def test_push_rows_pass_on_the_default_branch_and_a_remote_besides_origin_asks(self):
         """One row per push: the command, the branch checked out (None: no repo) and the verdict (None: allowed)."""
