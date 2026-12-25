@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -145,8 +146,10 @@ def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
     try:
         # No .pyc: a break of the same size inside one mtime second would reuse the stale copy (#3472).
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        # The child's own alarm ends it a few seconds after the limit, even when the screen is killed and cannot stop it.
+        alarm = int(timeout) + 3
         proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=os.setsid, env=env)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:

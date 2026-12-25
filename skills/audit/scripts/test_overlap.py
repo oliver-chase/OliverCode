@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -130,6 +131,35 @@ class ScreenTest(unittest.TestCase):
             os.utime(helper, (1000, 1000))
             codes.append(overlap.run_tests(root, root, root / "test_pair.py", ["test_pair.Same.test_v"]).returncode)
         self.assertEqual([1, 0], codes)
+
+    def test_a_parent_killed_during_a_hanging_test_leaves_no_test_running_after_the_limit(self):
+        root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, root)
+        pid_file = root / "pid.txt"
+        (root / "test_pair.py").write_text("import os, time, unittest\n\n\nclass Hang(unittest.TestCase):\n"
+                                           "    def test_hang(self):\n"
+                                           f"        with open({str(pid_file)!r}, 'w') as f:\n            f.write(str(os.getpid()))\n"
+                                           "        time.sleep(600)\n")
+        script = ("import sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\nimport overlap\n"
+                  "root = Path(sys.argv[2])\noverlap.run_tests(root, root, root / 'test_pair.py', ['test_pair.Hang.test_hang'], timeout=2)\n")
+        parent = subprocess.Popen([sys.executable, "-c", script, str(Path(overlap.__file__).parent), str(root)])
+        deadline = time.monotonic() + 30
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        pid = int(pid_file.read_text())
+        parent.kill()
+        parent.wait()
+        gone = False
+        for _ in range(100):  # the time limit is 2 seconds: the test must end well within this wait
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            time.sleep(0.1)
+        if not gone:
+            os.kill(pid, 9)
+        self.assertTrue(gone)
 
     def test_above_a_tenth_of_the_file_erroring_gives_no_result(self):
         code, rows, _ = screen({"helper_mod.py": HELPER, "test_pair.py": TESTS.split("    def test_k0")[0]})
