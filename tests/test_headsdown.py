@@ -508,14 +508,19 @@ class TestHeadsDownHeld(HeadsDownCase):
                 {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
                 {"number": 7, "status": "Ready", "labels": [], "body": ""},
                 {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]},
-                {"number": 9, "status": "Backlog", "labels": [{"name": "held-in-backlog"}], "body": ""}]  # the audit's deletion waits for the owner
+                {"number": 9, "status": "Backlog", "labels": [{"name": "held-in-backlog"}], "body": ""},  # the audit's deletion waits for the owner
+                {"number": 10, "status": "Backlog", "labels": [], "body": ""}]  # the run judged this one (#3518)
         for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
             with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
                 board = cmd_headsdown.Io()
                 board.open_stories = lambda repo, issues=issues: (issues, "")
-                result, printed = quiet(board.promote, {"slug": "o/r", "path": "/repo"})
-                self.assertEqual(moved, result)
+                repo = {"slug": "o/r", "path": "/repo", "judgements": {"10": {"outcome": "waits"}}}
+                result, printed = quiet(board.promote, repo)
                 self.assertEqual([mock.call(n, {"status": "Ready"}) for n in moved], card.call_args_list)
+                self.assertEqual(moved, result)
+                self.assertEqual(1 if issues is rows else 0, printed.count("keeps #10 in Backlog"))
+                self.assertEqual(0, quiet(board.promote, repo)[1].count("keeps #10"))  # named once
+                card.reset_mock()
                 self.assertEqual(bool(moved), send.called)
                 self.assertIn(said, printed)
 

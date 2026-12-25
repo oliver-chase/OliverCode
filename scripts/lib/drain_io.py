@@ -793,9 +793,15 @@ class Io:
         """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario."""
         return self._review(issue, worktree, report, brief=REPORT_BRIEF)
 
+    def unmet(self, issue: dict, worktree: Path) -> str:
+        """"" when the worktree's tree has a recorded validation pass, the story's named checks pass and a fresh reader passes the commit; else why not."""
+        if not validated.recorded_pass(validated.working_tree(worktree)):
+            return "the commit has no recorded validation pass"
+        verdict = self._review(issue, worktree, "")
+        return "" if verdict["verdict"] == "pass" else str(verdict.get("text") or verdict["verdict"])
+
     def checked(self, issue: dict, worktree: Path) -> bool:
-        """True when the worktree's tree has a recorded validation pass, the story's named checks pass and a fresh reader passes the commit."""
-        return validated.recorded_pass(validated.working_tree(worktree)) and self._review(issue, worktree, "")["verdict"] == "pass"
+        return not self.unmet(issue, worktree)
 
     def onto_base(self, worktree: Path, n: int) -> list[str]:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.

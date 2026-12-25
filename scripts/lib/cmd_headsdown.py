@@ -244,6 +244,11 @@ class Io:
         numbers = [s["number"] for s in stories
                    if s.get("status") == "Backlog" and not intake.is_epic(s)
                    and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
+        judged = [n for n in numbers if str(n) in repo.get("judgements", {})]  # a story the run judged stays where its reader left it
+        if fresh := [n for n in judged if n not in repo.setdefault("named", [])]:
+            repo["named"].extend(fresh)
+            print(f"{repo['slug']} keeps {', '.join(f'#{n}' for n in fresh)} in Backlog: the run judged it.")
+        numbers = [n for n in numbers if n not in judged]
         if not numbers:
             return []
         _to_ready(repo, numbers)

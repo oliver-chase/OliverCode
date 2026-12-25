@@ -24,6 +24,8 @@ WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
+NOT_DONE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Not done:\s*(.+)$", re.M)  # a builder's line naming a scenario its commit does not meet
+NOT_PASSED = "the fresh reader did not pass the"  # in the comment of a no-commit stop on an unproven report, so a later commit on it is read before it lands
 BLOCKED = re.compile(r"^Blocked: (.+)$", re.M)  # the line a builder ends its report with when one file or command stops it
 STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
 STOPS_REACHED = f"{STOP_LIMIT} stories stopped and none landed."
@@ -304,7 +306,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 if not fixed:
                     fixed, tries, note = True, restart, f"{UNPROVEN}\n\n{verdict['text'][:2000]}"
                     continue
-                return io.keep_open(n, "end-or-cap", "reader", f"{IDLE} its builder left no commit on the branch, and the fresh reader did not pass the report as proof that the work is already met.\n\n"
+                return io.keep_open(n, "end-or-cap", "reader", f"{IDLE} its builder left no commit on the branch, and {NOT_PASSED} report as proof that the work is already met.\n\n"
                                    f"Unproven:\n{verdict['text'][:2000]}\n\nThe builder's report:\n{report[:2000] or 'none'}"), tokens
             out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
                    else {"done": False, "reader_failed": verdict["text"]})
@@ -328,7 +330,13 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
             return io.keep_open(n, "environment", "none", f"Drain blocked: {out['reason']}"), tokens
         if out["done"]:
-            if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it, whatever the report says
+            if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
+                unmet = NOT_DONE.findall(out.get("summary", ""))
+                if unmet or any(NOT_PASSED in str(c.get("body")) for c in io.own_comments(n)[0]):  # a builder that says it is unfinished, or a story stopped as unproven, gets a reader first
+                    if found := io.unmet(issue, worktree):
+                        named = "\n".join(f"Not done: {u}" for u in unmet)
+                        return io.keep_open(n, "end-or-cap", "reader", f"{IDLE} its commit was not queued, since {NOT_PASSED} commit against every scenario.\n\n"
+                                            f"Unproven:\n{found[:2000]}\n\n{named}".rstrip()), tokens
                 queue(issue, worktree)
                 return None, tokens
             if not re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on
