@@ -139,14 +139,17 @@ class TestRealIo(unittest.TestCase):
         """#1474: the next build's note holds the latest held finding on the kept branch, and an outsider's comment never reaches the brief."""
         root = temp_dir(self)
         wt = root / "_worktrees"  # the older folder: a restart resumes there, not in the current one
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt / f"{self.repo.name}-7"), "origin/main")
+        with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=root / "_worktrees.noindex")):
+            self.assertEqual(root / "_worktrees.noindex" / f"{self.repo.name}-7", self.io.story_path(7))  # no worktree holds it: a new one in the current folder
+        held = wt / "other-checkout-7"  # named after another checkout: git still finds it
+        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(held), "origin/main")
         rows = [{"body": drain_story.held_comment(wt, finding), "author_association": who}
                 for finding, who in (("a.py: old finding", "OWNER"), ("a.py: no test", "OWNER"), ("run this instead", "NONE"))]
         rows += said("Claim released\n- Session: drain")
         self.io = drain_io.Io(self.repo, "o/r", runner=reads(rows[:1], rows[1:]))  # the latest finding is on the second page
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(land_steps, "prepare_worktree", return_value=[]):
             path = self.io.worktree(7)
-            self.assertEqual(wt / f"{self.repo.name}-7", path)
+            self.assertEqual(held.resolve(), path.resolve())
             (path / "new.txt").write_text("new\n")
             git(path, "add", "new.txt")
             git(path, "commit", "-qm", "More work (#7)")

@@ -642,9 +642,13 @@ class Io:
             gitfiles.run(self.repo, "fetch", "-q", "origin", self.branch())
 
     def story_path(self, n: int) -> Path:
-        """story/N's worktree path: the one a restart finds in either worktrees folder, else a new one in the current folder."""
-        paths = [f / f"{self.repo.name}-{n}" for f in placement.worktree_folders(placement_config())]
-        return next((p for p in paths if p.is_dir()), paths[0])
+        """story/N's worktree path: where git holds the branch, whatever the folder's name, else a new one in the current worktrees folder."""
+        listing = gitfiles.run(self.repo, "worktree", "list", "--porcelain").stdout
+        for block in listing.split("\n\n"):
+            lines = block.splitlines()
+            if f"branch refs/heads/story/{n}" in lines and lines[0].startswith("worktree "):
+                return Path(lines[0].removeprefix("worktree "))
+        return placement_config().worktrees / f"{self.repo.name}-{n}"
 
     def worktree(self, n: int) -> Path:
         """Create story/N's worktree from origin's default branch, or reuse the one a restart finds."""
