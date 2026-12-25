@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -143,6 +144,12 @@ def _deny(found: list, gate: str, cwd: Path, check, *args) -> None:
         _found(found, gate, "deny", why, cwd)
 
 
+def _asked(data: dict) -> Callable[[], str]:
+    """The owner's messages in this chat, joined: a place or file they name is allowed by the placement guard."""
+    transcript = str(data.get("transcript_path") or "")
+    return lambda: "\n".join(model_guard.owner_messages(transcript)) if Path(transcript).is_file() else ""
+
+
 def verdicts(data: dict) -> list[tuple[str, str]]:
     """(decision, reason) from every guard that has an opinion, in the order the guards run."""
     command = (data.get("tool_input") or {}).get("command") or ""
@@ -154,13 +161,11 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
         _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
         if not any(k == "deny" for k, _ in found):
             _deny(found, "archived_guard", cwd, archived_guard.reason, command, cwd)
-        transcript = str(data.get("transcript_path") or "")  # a scratch-named file the owner's latest message names is a deliverable
-        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd,
-              lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
+        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd, _asked(data))
         _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
         _deny(found, "suite_guard", cwd, suite_reason, command)
     else:
-        _deny(found, "placement_guard", cwd, placement_gate.write_violation, data.get("tool_input") or {}, cwd)
+        _deny(found, "placement_guard", cwd, placement_gate.write_violation, data.get("tool_input") or {}, cwd, None, _asked(data))
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
     _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)

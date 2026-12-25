@@ -407,6 +407,12 @@ class TestViolation(unittest.TestCase):
             self.assertIn(str(cfg.work), placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
             self.assertTrue(placement_gate.scratch_violation(["cp", "a", str(desktop / "b")], desktop, cfg))
             self.assertFalse(placement_gate.scratch_violation(["cp", "a", "$NOPE_UNSET/b"], desktop, cfg))
+            named = lambda text: (lambda: text)  # a place the user named in this chat (#3546)
+            for said, refused in (("save it to my Desktop", False), ("put it in Example", False), ("use the Desktop", False), ("check ~/Downloads", True), ("", True), ("my Desktops", True)):
+                with self.subTest(said=said):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(desktop / "Example" / "a.md")}, desktop, cfg, named(said))))
+                    self.assertEqual(refused, bool(placement_gate.scratch_violation(["mkdir", str(desktop / "Example")], desktop, cfg, named(said))))
+            self.assertIn("name the place", placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
 
 
 class TestGuardScript(unittest.TestCase):

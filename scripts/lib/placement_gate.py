@@ -18,8 +18,9 @@ SCRATCH_NAME = re.compile(r"(out-.*|scratch-.*|tmp-.*|.*-copy|.*-backup.*)", re.
 _WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
 
 
-def loose_violation(dest: Path, cfg: Config) -> str:
-    """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''."""
+def loose_violation(dest: Path, cfg: Config, request: Callable[[], str] = lambda: "") -> str:
+    """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''.
+    A place the user's `request` (their messages in this chat, read only when needed) names as a whole word, by its folder or its file name, is allowed."""
     dest = dest.resolve()
     places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
     home = next((p for p in places if inside(dest, p)), None)
@@ -27,13 +28,16 @@ def loose_violation(dest: Path, cfg: Config) -> str:
         return ""
     if any((folder / ".git").exists() for folder in (dest, *dest.parents)):
         return ""
-    return f"{dest.name} is outside every repo, so write it in {cfg.work}/ instead. See docs/RULES.md, Work folder."
+    asked = request()
+    if any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.I) for name in (home.name, *dest.relative_to(home).parts)):
+        return ""
+    return f"{dest.name} is outside every repo, so write it in {cfg.work}/ instead, or the user can name the place to allow it. See docs/RULES.md, Work folder."
 
 
-def write_violation(tool_input: dict, cwd: Path, cfg: Config | None = None) -> str:
+def write_violation(tool_input: dict, cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
     """The refusal text when the Write or Edit tool names a file that is loose (see loose_violation), or ''."""
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
-    return loose_violation(cwd / _p(path), cfg or config()) if path else ""
+    return loose_violation(cwd / _p(path), cfg or config(), request) if path else ""
 
 
 def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
@@ -51,7 +55,7 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
         if "$" in target:  # an unexpanded variable names no known place
             continue
         dest = (cwd / _p(target)).resolve()
-        if loose := loose_violation(dest, cfg):
+        if loose := loose_violation(dest, cfg, request):
             return loose
         if SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
             return f"{dest.name} is a scratch file, so write it in {cfg.work}/ instead. See docs/RULES.md, File locations."
