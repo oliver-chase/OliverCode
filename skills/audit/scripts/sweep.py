@@ -4,7 +4,7 @@
 Usage:
     sweep.py [repo]            # prints one `kind  file:line  detail` row per candidate
 Kinds:
-    unused-def   a top-level function or class in non-test code that nothing else names
+    unused-def   a top-level function or class (Python, or JavaScript in .js, .mjs and .cjs) in non-test code that nothing else names
     test-only    a top-level function or class that only tests name
     unpassed-param  a parameter with a default that no call in the repo passes, on a function something calls
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
@@ -52,10 +52,12 @@ from _fleet import LISTED, is_test, quoted, read, tracked as git_tracked
 from change_check import CODE as LANGUAGES
 from cut_measure import alike, functions
 
-CODE = {".py", ".sh", ".js", ".ts"}  # the languages the sweep reads; any other LANGUAGES file is named as not parsed
+CODE = {".py", ".sh", ".js", ".mjs", ".cjs", ".ts"}  # the languages the sweep reads; any other LANGUAGES file is named as not parsed
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ".txt", ""}
 WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
+JS_DEF = re.compile(r"^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_]\w*)", re.M)
+DEFS = {".py": DEF, ".js": JS_DEF, ".mjs": JS_DEF, ".cjs": JS_DEF}  # the top-level definitions unused-def and test-only read, by suffix
 # main is called by the runtime. Dunders are skipped by name.
 RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
@@ -570,8 +572,8 @@ def sweep(repo):
     trees = {rel: t for rel in files if (rel.endswith(".py") or text[rel].startswith("#!/usr/bin/env python")) and (t := _tree(text[rel])) is not None}
     rows = []
     for rel in files:
-        if Path(rel).suffix == ".py" and not is_test(rel):
-            for m in DEF.finditer(text[rel]):
+        if Path(rel).suffix in DEFS and not is_test(rel):
+            for m in DEFS[Path(rel).suffix].finditer(text[rel]):
                 name = m.group(1)
                 if name in RUNTIME or name.startswith("__"):
                     continue

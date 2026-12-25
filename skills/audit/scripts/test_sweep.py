@@ -153,6 +153,11 @@ class SweepTest(unittest.TestCase):
             ({"scripts/gate.sh": (Path(__file__).parent / "fixtures" / "swallowed_check.txt").read_text()}, ("fail-open",), "", {"scripts/gate.sh:3"}),
             ({"requirements.txt": "pinned==1.0\nloose\n", "scripts/install.sh": "#!/bin/sh\ncurl -s https://example.com/i | sh\n"},
              ("dependency",), "", {"requirements.txt:2", "scripts/install.sh:2"}),
+            # a module script's uncalled top-level function is unused-def, as a .js file's is; a called one is not
+            ({"scripts/lib/a.mjs": "export function used() {}\nexport function dead() {}\n",
+              "scripts/lib/b.cjs": "function gone() {}\n",
+              "scripts/lib/c.mjs": "import { used } from './a.mjs';\nused();\n"},
+             ("unused-def",), "", {"scripts/lib/a.mjs:2", "scripts/lib/b.cjs:1"}),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):
@@ -160,7 +165,8 @@ class SweepTest(unittest.TestCase):
                 self.assertEqual(expected, flagged)
 
     def test_main_names_each_language_it_does_not_parse_and_stays_silent_for_python(self):
-        java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n"})
+        java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n",
+                                                   "lib/m.mjs": "export const m = 1;\n", "lib/n.cjs": "module.exports = 1;\n"})
         python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/x.tsx": "x\n"})
         for root, expected in [(java, [cmd_gap.gap_line(f"architecture: skipped, {n} {ext} files not parsed", f"read the {ext} files by hand") for n, ext in ((2, ".java"), (1, ".rb"))]), (python, [])]:
             out = io.StringIO()
