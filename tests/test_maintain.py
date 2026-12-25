@@ -493,9 +493,9 @@ class TestClosedStorySweep(Base):
         repo = self.make(branches=("story/7",))
         tree7 = self.tree("app", "story/7")
         (tree7 / "note.txt").write_text("work")
-        with mock.patch.object(placement, "remove_checkout", return_value="FAILED x: nope"):
+        with mock.patch.object(placement, "remove_checkout", return_value=f"FAILED {tree7}: the patch could not be saved, so nothing was removed"):
             lines = placement.sweep(repo)
-        self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
+        self.assertEqual([f"FAILED {tree7}: the patch could not be saved, so nothing was removed"], lines)
         self.assertTrue(tree7.exists())
         self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
 
@@ -574,13 +574,13 @@ class TestClosedStorySweep(Base):
                       str(self.tree("one", "story/7")), str(bundles["one"])):
             self.assertIn(named, said)
 
-    def test_a_closed_worktree_with_an_ignored_env_file_stays_with_its_file_and_is_reported_failed(self):
+    def test_a_closed_worktree_with_an_ignored_env_file_stays_with_its_file_and_is_reported_kept(self):
         repo = self.make(branches=("story/7",))
         tree7 = self.tree("app", "story/7")
         (tree7 / ".env").write_text("TOKEN=local\n")
         (repo / ".git" / "info" / "exclude").write_text(".env\n")
         lines = placement.sweep(repo)
-        self.assertEqual([f"FAILED {tree7}: story #7 is closed, but its uncommitted changes could not be saved"], lines)
+        self.assertEqual([f"KEEP   {tree7} (it holds an ignored env, secrets or local file, or git cannot read it)"], lines)
         self.assertEqual("TOKEN=local\n", (tree7 / ".env").read_text())
         self.assertEqual((["story/7"], ["story/7"]), self.left(repo))
 

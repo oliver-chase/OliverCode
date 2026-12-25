@@ -461,12 +461,13 @@ def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
             elif dirty:
                 if not apply:
                     why = f"story #{n} is closed, with uncommitted changes"
-                elif remove_checkout(path).startswith("REMOVE"):
+                else:
+                    line = remove_checkout(path)
+                    if not line.startswith("REMOVE"):
+                        lines.append(line)
+                        continue
                     _forget(path)
                     path = None  # already saved as a rescued patch and removed; the branch below still goes
-                else:
-                    lines.append(f"FAILED {path}: story #{n} is closed, but its uncommitted changes could not be saved")
-                    continue
             elif n != done:
                 why = held_reason(Worktree(path, branch, False, False, main))
         if not why and f"refs/remotes/origin/{branch}" in refs and _open_pr(repo, branch):
