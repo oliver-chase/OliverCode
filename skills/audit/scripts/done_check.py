@@ -3,7 +3,7 @@
 
 Usage:
     done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
-Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge and untested-refusal rows are listed, never counted); a sharing verdict is recorded ("Sharing:
+Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge, untested-refusal and fail-open rows are listed, never counted); a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters (a note is none); and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled

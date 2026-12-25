@@ -51,8 +51,9 @@ class DoneCheckTest(unittest.TestCase):
         debt_only = {"sweep.py": (0, "debt        scripts/lib/a.py:3  600 s wait limit, raise it when a drain runs longer\n")}
         no_voice_file = {"fleet_check": (0, "voice: skipped, no voice file is configured\n")}
         untested = {"sweep.py": (0, "edge:\nedge        a.py:3  600\nuntested-refusal:\nuntested-refusal a.py:4  Refused: x\n")}
+        fail_open = {"sweep.py": (0, "fail-open:\nfail-open   hooks/g.py:3  except handler returns allow\n")}
         notes = {"portability.py": (0, "note            SKILL.md  org-name check had no names\n")}
-        for out in ({}, clean_voice, debt_only, no_voice_file, untested, notes):
+        for out in ({}, clean_voice, debt_only, no_voice_file, untested, fail_open, notes):
             with self.subTest(out=out):
                 self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 

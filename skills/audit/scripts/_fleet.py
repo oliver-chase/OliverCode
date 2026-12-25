@@ -8,9 +8,9 @@ from pathlib import Path
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
-# sweep.py's kinds that are listed and never candidates: a recorded shortcut, and a cutoff or refusal with no test,
-# since a test is owed only where a failure does harm.
-LISTED = ("debt", "edge", "untested-refusal")
+# sweep.py's kinds that are listed and never candidates: a recorded shortcut, a cutoff or refusal with no test,
+# since a test is owed only where a failure does harm, and a fail-open gate, which the security gate judges.
+LISTED = ("debt", "edge", "untested-refusal", "fail-open")
 
 
 def fleet_root():
