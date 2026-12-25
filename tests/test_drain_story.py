@@ -85,7 +85,7 @@ class DrainCase(Patched):
                 self.assertIn("scenario 2 is unproven", io.comments[-1][1])
         for name, reads, builds, queues in (("finding then pass", ["fold the test", ""], 2, 1), ("two findings", ["fold the test", "still unfolded"], 2, 0)):  # one more builder round after a finding
             io = FakeIo([issue(1)], builds={1: [{**done, "summary": "Not done: scenario 2"}] * 2})
-            io.unmet = lambda i, wt, reads=reads: reads.pop(0)
+            io.unmet = lambda i, wt, lines=(), reads=reads: reads.pop(0)
             queued = mock.Mock()
             drain_story.work_story(io, issue(1), state(), queued)
             self.assertEqual((builds, queues), (len(io.started), queued.call_count), name)

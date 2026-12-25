@@ -705,7 +705,7 @@ def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the def
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "") -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF, rewrite: bool = False, since: str = "", earlier: str = "", undone: str = "") -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
     and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
     The reader of a rewrite gets the diff uncut. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
@@ -714,7 +714,8 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
     A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
     `brief` swaps the question: bug intake asks about a failure, not a diff. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
-    No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse.
+    No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse, unless `undone`
+    holds the builder's lines that name work not done: those go in `tail` and the read is made again.
     Before a commit read, the story's own named checks (named_checks) run in `cwd`. A failing one holds the story as a finding, named with its command
     and output, so the builder fixes it with no reader started and no model call spent. Passing checks are listed in `tail` as passing, so the reader
     reads them and never reruns them. Only `test` and a grep are judged by exit status, a grep on a line that expects none as failed when it finds one; any other check's exit code and output go to the reader as evidence.
@@ -729,11 +730,13 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             return {"verdict": "findings", "text": text}
         tail += listing
     full = branch_diff(cwd, cut=False, since=since) if "{diff}" in brief else ""
+    if undone:
+        tail += f"\n\nThe builder's report says this is not done:\n{undone}"
     if brief == REVIEW_BRIEF:
         tail += new_tests_note(task, added_tests(full))
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
-    if key and passed_before(session, key):
+    if key and not undone and passed_before(session, key):
         log_review(session, "pass", "", diff=key, reused=True)
         tell("Review: pass, reused from an earlier read of the same diff.")
         return {"verdict": "pass", "text": "PASS"}

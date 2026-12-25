@@ -230,6 +230,15 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
     return False
 
 
+def usage_stop(io, n: int, state: dict, out: dict) -> bool:
+    """Park story n in Backlog on a usage limit and tell the drain to start no builder before the latest reset any session named."""
+    if "reset" in out:
+        state["reset"] = max(out["reset"], state.get("reset", 0))
+    stopped = io.keep_open(n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")
+    drain_io.announce(limit_stop(state))
+    return stopped
+
+
 def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
     """Stop a story that is struggling: spending too much, held twice by the reader, out of turns twice, stuck or at the hard backstop. Saves what the
     builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
@@ -322,18 +331,20 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
             return io.keep_open(n, "refused-landing", "reader", f"Drain blocked: Landing failed: {REFUSED} {out['refused']}"), tokens
         if out.get("usage_limit"):  # the story goes to Backlog, and the drain starts no new builder
-            if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
-                state["reset"] = max(out["reset"], state.get("reset", 0))
-            stopped = io.keep_open(n, "usage-limit", "limit", f"Drain stopped: {out['reason']}")
-            drain_io.announce(limit_stop(state))
-            return stopped, tokens
+            return usage_stop(io, n, state, out), tokens
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
             return io.keep_open(n, "environment", "none", f"Drain blocked: {out['reason']}"), tokens
         if out["done"]:
             if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
                 unmet = NOT_DONE.findall(out.get("summary", ""))
                 if unmet or any(NOT_PASSED in str(c.get("body")) for c in io.own_comments(n)[0]):  # a builder that says it is unfinished, or a story stopped as unproven, gets a reader first
-                    if found := io.unmet(issue, worktree):
+                    try:
+                        found = io.unmet(issue, worktree, unmet)
+                    except drain_io.ReaderFailed as exc:  # no builder is sent again for a reader that failed
+                        if exc.verdict.get("usage_limit"):
+                            return usage_stop(io, n, state, {**exc.verdict, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {exc}"}), tokens
+                        return io.keep_open(n, "end-or-cap", "reader", f"Drain blocked: the reader of its commit gave no verdict.\n\n{str(exc)[:2000]}"), tokens
+                    if found:
                         if not fixed:  # the reader's first finding on a commit goes back to the builder once
                             fixed, tries, note = True, restart, f"{AGAIN}\n\n{found[:2000]}"
                             continue

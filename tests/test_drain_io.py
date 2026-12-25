@@ -476,6 +476,28 @@ class TestRealIo(unittest.TestCase):
                 sessions, out = self.read_commit(tests, **kwargs)
                 self.assertEqual((["build", "review"], True), (sessions, out["done"]))
 
+        # the real unmet: a named Not done line reads again, none reuses the pass, a failed reader raises
+        prompts, answers = [], [{"structured": {"verdict": "pass"}}] * 2 + [{"stderr": "x", "code": 1}] * 2
+        story = {"number": 7, "title": "t", "body": "b", "labels": []}
+
+        def run(prompt, cwd, **kw):
+            prompts.append(prompt)
+            return answers[len(prompts) - 1]
+
+        def unmet(*lines):
+            with mock.patch.object(agent_loop, "branch_diff", return_value="+x\n"), mock.patch.object(agent_loop, "story_checks", return_value=("", "")), \
+                    mock.patch.object(agent_loop, "_run_cli", run):
+                return self.io.unmet(story, self.repo, lines)
+
+        self.assertEqual(unmet(), "")
+        self.assertEqual(unmet(), "")  # a report naming nothing undone reuses the pass
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(unmet("scenario 2"), "")  # a named line reads again, and the reader's prompt holds it
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("Not done: scenario 2", prompts[1])
+        with mock.patch.object(agent_loop, "passed_before", return_value=False), self.assertRaises(drain_io.ReaderFailed):
+            unmet()
+
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
             with self.subTest(labels=labels, code=code):

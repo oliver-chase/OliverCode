@@ -84,6 +84,14 @@ SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)"
 UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks
 
 
+class ReaderFailed(RuntimeError):
+    """A reader that gave no verdict, or met a usage limit; `verdict` is agent_loop.review's reply."""
+
+    def __init__(self, text: str, verdict: dict):
+        super().__init__(text)
+        self.verdict = verdict
+
+
 class NotTheStorys(RuntimeError):
     """A failed validation the story did not cause, so it counts no failure and starts no restart. The message is the failing line, `key` is where the
     run's state keeps the story and `cause` is what its comment says."""
@@ -805,13 +813,19 @@ class Io:
         """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario."""
         return self._review(issue, worktree, report, brief=REPORT_BRIEF)
 
-    def unmet(self, issue: dict, worktree: Path) -> str:
-        """"" when a fresh reader passes the commit, else why not. The landing validates in full before it pushes."""
-        verdict = self._review(issue, worktree, "")
+    def unmet(self, issue: dict, worktree: Path, lines=()) -> str:
+        """"" when a fresh reader passes the commit, else its findings. `lines` are the builder's "Not done:" lines, which the reader sees and which
+        void an earlier pass of the same diff. A reader that gives no verdict raises ReaderFailed. The landing validates in full before it pushes."""
+        verdict = self._review(issue, worktree, "", undone="\n".join(f"Not done: {u}" for u in lines))
+        if verdict["verdict"] == "none":
+            raise ReaderFailed(str(verdict.get("text") or "The reader gave no verdict."), verdict)
         return "" if verdict["verdict"] == "pass" else str(verdict.get("text") or verdict["verdict"])
 
     def checked(self, issue: dict, worktree: Path) -> bool:
-        return not self.unmet(issue, worktree)
+        try:
+            return not self.unmet(issue, worktree)
+        except ReaderFailed:
+            return False
 
     def onto_base(self, worktree: Path, n: int) -> list[str]:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.
