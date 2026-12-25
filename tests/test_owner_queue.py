@@ -312,6 +312,22 @@ class TestClosedStoryLines(HomeCase):
         story_state.move(story_state.Story(types.SimpleNamespace(slug="o/r"), 2, "owner-waits"), "settled", "test", reason="Answered.")
         self.assertEqual(["groom:o/r#2"], [i["key"] for i in owner_queue.open_items()])
 
+    def test_a_closed_storys_policy_stop_leaves_the_list_and_another_storys_stays(self):
+        for key in ("policy-stop:o/r#2", "policy-stop:o/r#3"): owner_queue.add("s1", "Story waits", key=key, decision="permission")
+        io = types.SimpleNamespace(slug="o/r", repo=types.SimpleNamespace(name="r"), release=lambda *a: None)
+        with mock.patch.object(story_state, "release", return_value=True):
+            story_state.move(story_state.Story(io, 2, "landing"), "closed", "test")
+        self.assertEqual(["policy-stop:o/r#3"], [i["key"] for i in owner_queue.open_items()])
+
+    def test_a_held_close_closes_the_policy_stop_only_once_the_close_succeeded(self):
+        owner_queue.add("s1", "Story waits", key="policy-stop:o/r#2", decision="permission")
+        io = types.SimpleNamespace(slug="o/r", repo=types.SimpleNamespace(name="r"), release=lambda *a: None)
+        held = ("/wt", "why", "stage")
+        for closed, left in ((False, 1), (True, 0)):
+            with mock.patch.object(story_state, "close", return_value=(closed, "refused")):
+                story_state.move(story_state.Story(io, 2, "close-waits"), "closed", "test", held=held)
+            self.assertEqual(left, len(owner_queue.open_items()))
+
     def test_an_after_landing_step_stays_open_when_its_story_closes(self):
         owner_queue.add("s1", "After-landing step pending for story #3: run check",
                       key="settle:o/r#3", decision="permission")

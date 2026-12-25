@@ -603,7 +603,8 @@ class DrainCase(Patched):
             io = FakeIo([issue(1, body), *rest], cap=1)
             if red:
                 io.red = red
-            with mock.patch.object(cmd_drain.owner_queue, "open_items", return_value=[{"key": "policy-stop:o/r#1", "step": "x"}]):
+            with mock.patch.object(cmd_drain.owner_queue, "open_items", return_value=[{"id": 1, "key": "policy-stop:o/r#1", "step": "x"}]), \
+                    mock.patch.object(cmd_drain.owner_queue, "close"):
                 out = self.run_drain(io)[1]
             self.assertEqual(([1] if red else [1, 2], 0), (io.started, out.count("an owner item for it is open")))
 

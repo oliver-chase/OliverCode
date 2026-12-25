@@ -173,6 +173,7 @@ class Patched(unittest.TestCase):
     def setUp(self):
         self.removed = self.enterContext(mock.patch.object(drain_io.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
         self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
+        self.enterContext(mock.patch.object(story_state.owner_queue, "open_items", return_value=[]))  # a closed story reads the owner list: not the real one, and no read to slow the builder threads
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #2579: a real reading under pressure runs `top` on every drain pass
 
     def with_real_blockers(self, io, linked=()):

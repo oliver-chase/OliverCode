@@ -163,9 +163,14 @@ def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", 
         return None
     if to == "closed" and held:
         closed, refusal = close(io, n, held)
-        if closed and was in HELD:
+        if not closed:
+            return refusal
+    if to == "closed" and (held or was in HELD):
+        close_lines(io.slug, n, ("policy-stop",), reason or "the story closed", text)
+    if to == "closed" and held:
+        if was in HELD:
             io.release(n, "closed")
-        return "" if closed else refusal
+        return ""
     if to in ("open", "closed") and was in HELD:
         return release(io, n, was == "landing")
     if to != "stopped":
