@@ -18,7 +18,7 @@ from pathlib import Path
 
 from lib import (agent_loop, board_api, bug_intake, brief, claims, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, land_steps, limits, local_config, maintain_state, owner_queue,
-                 model, policy, repo_state, run_lock, saved_state, standard, storage, validated)
+                 model, policy, repo_state, run_lock, saved_state, spend_record, standard, storage, validated)
 from lib.open_issues import BODY_PRIORITY, fetch as fetch_open, owner_gated
 from lib.story_state import Stop, Story, move
 from lib.validate_gates import PROGRESS
@@ -518,10 +518,15 @@ class Io:
         highest the machine limit may rise to. capacity() holds the count below it."""
         return self.parallel or agent_loop.ceiling("maxBuilders")
 
+    def earlier_waits(self) -> bool:
+        """Whether a live run waits in a repo the heads down run in progress names before this one. Drains no such run names have no order."""
+        order = [repo["slug"] for repo in spend_record.active(time.time()).get("repos", [])]
+        return self.slug in order and any(run_lock.active(slug).get("waiting") for slug in order[:order.index(self.slug)])
+
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N,
         else the machine limit less what other repos' runs are building. With none held it allows
-        one, however busy the computer is, unless a run in another repo waits for one and this run was not waiting: then it queues and gets 0. A waiting run keeps this run from growing. Each call tunes the machine limit the same way a
+        one, however busy the computer is, unless a run in another repo waits for one and this run was not waiting, or a waiting run is in a repo the heads down run names earlier: then it queues and gets 0. A waiting run keeps this run from growing. Each call tunes the machine limit the same way a
         validation's wait does, so it rises while the computer has room, and a drain waiting
         for a builder starts one. Otherwise it allows
         one more only when START_GAP seconds have passed since this run last started one, the
@@ -532,7 +537,7 @@ class Io:
         elsewhere += len(run_lock.finisher(self.slug).get("building") or [])  # a handing run
         free = self.parallel or max(0, agent_loop.builders() - elsewhere)
         queued = bool(saved_state.read(run_lock.path(self.slug)).get("waiting"))
-        yielded = not held and free >= 1 and not queued and run_lock.waiting_elsewhere(self.slug)  # a freed builder goes to the run already waiting; this one queues
+        yielded = not held and free >= 1 and (self.earlier_waits() or not queued and run_lock.waiting_elsewhere(self.slug))  # a freed builder goes to the run already waiting, and of waiting runs to the repo the heads down run names first; this one queues
         run_lock.wait(self.slug, os.getpid(), not held and (free < 1 or yielded or queued))  # the mark stays until a builder starts
         if not held:
             self.note_slot_hold(free < 1 or yielded)

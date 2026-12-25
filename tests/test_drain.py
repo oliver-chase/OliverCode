@@ -254,6 +254,13 @@ class DrainCase(Patched):
             with mock.patch.object(drain_io.saved_state, "read", return_value={"waiting": True}):
                 self.assertEqual(1, io.capacity(0))
             wait.assert_called_with(io.slug, os.getpid(), True)  # #3549: a queued run keeps its mark until a builder starts
+        run = {"repos": [{"slug": "o/a"}, {"slug": "o/r"}]}  # #3572: of waiting runs, the repo the heads down run names first gets the builder
+        for named, a_waits, expected in ((run, True, 0), (run, False, 1), ({}, True, 1)):
+            with self.subTest(named=bool(named), a_waits=a_waits), mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=0), \
+                    mock.patch.object(drain_io.spend_record, "active", return_value=named), mock.patch.object(drain_io.run_lock, "active", return_value={"waiting": a_waits}), \
+                    mock.patch.object(drain_io.run_lock, "waiting_elsewhere", return_value=a_waits), mock.patch.object(drain_io.run_lock, "wait"), \
+                    mock.patch.object(drain_io.saved_state, "read", return_value={"waiting": True}):
+                self.assertEqual(expected, drain_io.Io(Path("/nonexistent"), "o/r").capacity(0))
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
@@ -946,7 +953,7 @@ class DrainCase(Patched):
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
-    capacity, note_load_hold = drain_io.Io.capacity, drain_io.Io.note_load_hold
+    capacity, earlier_waits, note_load_hold = drain_io.Io.capacity, drain_io.Io.earlier_waits, drain_io.Io.note_load_hold
     note_slot_hold, parallel, calm = drain_io.Io.note_slot_hold, None, None
     hold_since, hold_cause, load_told, slot_since, slot_total, slot_who = None, "", "", None, 0.0, ""
 
