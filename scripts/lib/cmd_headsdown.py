@@ -63,6 +63,7 @@ OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 HOLDS = 3  # times a repo with buildable stories left is held and drained again before it is called done (#2027)
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
+REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -590,6 +591,12 @@ def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> 
     return True
 
 
+def _rebuilt(repo: dict, n: int, rows: list[dict]) -> bool:
+    """Whether a story the drain stopped goes back to Ready: a reader's "waits" always does, and a "leave" does unless its newest stop is one a rebuild repeats (#3544)."""
+    verdict = repo.get("judgements", {}).get(str(n), {}).get("outcome")
+    return verdict == "waits" or (verdict == "leave" and rows[-1].get("code") not in REPEAT_STOPS)
+
+
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
     """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or ready for a start."""
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
@@ -631,9 +638,8 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             else:
                 repo_outcome(repo, NO_PROGRESS, final=True)
         # the stories this drain stopped that the run judged to be left, or to wait on a Blocked by story (#2568), not yet put back on Ready once
-        elif again := [n for n in settle_stopped.stopped_stories(repo, drain["started"])
-                       if repo.get("judgements", {}).get(str(n), {}).get("outcome") in ("leave", "waits")
-                       and n not in repo.get("relaunched", [])]:
+        elif again := [n for n, rows in settle_stopped.stopped_stories(repo, drain["started"]).items()
+                       if _rebuilt(repo, n, rows) and n not in repo.get("relaunched", [])]:
             io.relaunch(repo, again)
             repo.setdefault("relaunched", []).extend(again)
 

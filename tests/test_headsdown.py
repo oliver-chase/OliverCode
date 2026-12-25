@@ -61,6 +61,16 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual([("a", [9, 8])], io.relaunched)  # the second empty drain ends the repo without returning its stopped story
         self.assertEqual([9, 8], a["relaunched"])
 
+    def test_a_left_story_whose_newest_stop_a_rebuild_repeats_stays_left_and_any_other_stop_goes_back_once(self):  # #3544
+        # the same two empty drains: a "leave" after reader-held or idle stays in Backlog, while another stop or a "waits" verdict is put back on Ready once
+        for stop, verdict, put_back in (("reader-held", "leave", []), ("idle", "leave", []),
+                                        ("end-or-cap", "leave", [9]), ("reader-held", "waits", [9])):
+            with self.subTest(stop=stop, verdict=verdict):
+                io = FakeDrains({"a": [(0, 0), (1, 1), (0, 3, 1), (0, 0)]}, stops={"a": [[], [], [(9, stop, verdict)], []]})
+                record = self.run_it(io)
+                self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
+                self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
+
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
 

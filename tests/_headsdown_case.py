@@ -69,11 +69,12 @@ class FakeDrains(cmd_headsdown.Io):
             self.drains.append((name, kwargs))
             self.flags.append(argv[argv.index("drain") + 2:])
             self.live[name] = process
-            numbers = self.stops.get(name, []).pop(0) if self.stops.get(name) else []
+            planned = self.stops.get(name, []).pop(0) if self.stops.get(name) else []
+            stories = [s if isinstance(s, tuple) else (s, "stopped", "leave") for s in planned]  # a stop is a number, or (number, stop code, verdict) (#3544)
             stamp = datetime.fromtimestamp(self.clock, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            for n in numbers:
-                agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "at": stamp})
-            self.judging[name] = numbers
+            for n, code, _ in stories:
+                agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "code": code, "at": stamp})
+            self.judging[name] = stories
         else:
             self.runs.append((argv, kwargs))
         return process
@@ -82,8 +83,8 @@ class FakeDrains(cmd_headsdown.Io):
         return self.successor
 
     def settle(self, record, repo, may_review):
-        for n in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped to be left
-            repo.setdefault("judgements", {})[str(n)] = {"outcome": "leave", "posted": True}
+        for n, _, verdict in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped
+            repo.setdefault("judgements", {})[str(n)] = {"outcome": verdict, "posted": True}
         return []
 
     def send_cards(self, repo):
