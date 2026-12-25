@@ -552,6 +552,13 @@ class TestGroom(unittest.TestCase):
         review.assert_not_called()
         self.assertEqual(([], [], [], []), (io.writes, io.cards, io.comments, io.closed[1:]))
 
+    def test_a_groom_question_is_open_on_the_list_with_its_recommendation(self):  # #3551
+        io = GroomIo(_drain_case.issue(1, "Priority: P2."))
+        self.assertIn("Asked the owner about #1", settle_groom.ask(io, self.repo, 1, "Keep it?", "Close it."))
+        (line,) = self.queued(1)
+        self.assertEqual("permission", line["decision"])
+        self.assertIn("Keep it?", line["step"])
+        self.assertIn("Close it.", str(line))
 
 
 
@@ -598,14 +605,14 @@ class TestGroom(unittest.TestCase):
         self.assertEqual(2, len(filed))
 
 
-    def test_a_closed_plan_with_no_readable_table_files_nothing_and_queues_no_owner_line(self):  # #3079
+    def test_a_closed_plan_with_no_readable_table_files_nothing_and_asks_the_owner_once(self):  # #3079, #3551
         self.plan("No table here.")
         io = GroomIo(_drain_case.issue(7, "Priority: P1."))
         with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
             self.groom(io)
         filed.assert_not_called()
-        self.assertEqual(0, len(self.queued(50)))
+        self.assertEqual(1, len(self.queued(50)))
 
     def test_a_closed_plan_whose_parent_epic_is_closed_files_nothing_and_queues_no_owner_line(self):  # #3386
         table = "| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |"

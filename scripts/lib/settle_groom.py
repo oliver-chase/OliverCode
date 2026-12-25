@@ -34,7 +34,7 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
     if why := unsafe(f"{question} {recommend}", repo):
         return f"Not asked about #{n}, since {why}."
     move(Story(io, n, "open"), "owner-waits", "the backlog groom",
-         line={"kind": "groom", "n": n, "step": f"Story #{n} needs your decision: {question}", "recommend": recommend, "waits": f"#{n}"})
+         line={"kind": "groom", "n": n, "step": f"Story #{n} needs your decision: {question}", "recommend": recommend, "waits": f"#{n}", "decision": "permission"})
     return f"Asked the owner about #{n}: {question}"
 
 

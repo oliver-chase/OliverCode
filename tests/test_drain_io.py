@@ -1411,7 +1411,7 @@ class DrainCase(Patched):
         with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
             self.assertIsNone(drain_io.policy_stop_in("OliverCode-1012", "2026-11-23T16:00:00Z"))
 
-    def test_the_owner_line_names_the_gate_or_the_reason_and_queues_no_open_line(self):  # #1531: with no owner decision (#3491) the text goes to the failure log
+    def test_the_owner_line_names_the_gate_or_the_reason_and_leaves_one_open_permission_line(self):  # #1531, #3491
         gate = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "", "file": ""}
         for n, stop, fragments in (
             (1012, gate, ["Story #1012 waits on you", "at the Owner identifiers gate"]),
@@ -1420,13 +1420,12 @@ class DrainCase(Patched):
         ):
             with self.subTest(n):
                 io = drain_io.Io(Path("/repo"), "o/r", runner=reads([]))
-                with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}), mock.patch.object(drain_io.owner_queue.failure_log, "record") as record:
+                with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
                     io.queue_owner(n, stop)
-                    open_steps = [i["step"] for i in owner_queue.items() if i["status"] == "open"]
-                self.assertEqual([], open_steps)
-                self.assertEqual(1, record.call_count)
+                    (line,) = [i for i in owner_queue.items() if i["status"] == "open"]
+                self.assertEqual("permission", line["decision"])
                 for fragment in fragments:
-                    self.assertIn(fragment, record.call_args.args[1])
+                    self.assertIn(fragment, line["step"])
 
     def test_checkout_blocker_updates_a_clean_checkout_that_is_behind_and_asks_the_owner_about_edits(self):  # #2026
         io = mock.Mock(agent="a")

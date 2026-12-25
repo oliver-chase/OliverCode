@@ -868,7 +868,7 @@ class Io:
         """One open owner-queue line for a story a policy ask stopped, or for the cause `stop['why']` names. A story already waiting on the owner gets no second line."""
         gate = stop.get("gate", "")
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
-        move(Story(self, n, "stopped"), "owner-waits", "the drain", line={"kind": "policy-stop", "n": n, "step": f"Story #{n} waits on you: {why}"})
+        move(Story(self, n, "stopped"), "owner-waits", "the drain", line={"kind": "policy-stop", "n": n, "step": f"Story #{n} waits on you: {why}", "decision": "permission"})
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
