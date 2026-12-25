@@ -802,9 +802,7 @@ class Io:
         return self._review(issue, worktree, report, brief=REPORT_BRIEF)
 
     def unmet(self, issue: dict, worktree: Path) -> str:
-        """"" when the worktree's tree has a recorded validation pass, the story's named checks pass and a fresh reader passes the commit; else why not."""
-        if not validated.recorded_pass(validated.working_tree(worktree)):
-            return "the commit has no recorded validation pass"
+        """"" when a fresh reader passes the commit, else why not. The landing validates in full before it pushes."""
         verdict = self._review(issue, worktree, "")
         return "" if verdict["verdict"] == "pass" else str(verdict.get("text") or verdict["verdict"])
 
