@@ -68,7 +68,7 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path "
+               "and Renames lines and every Creates line, which it may add to, and the Check before landing section as they are, every scenario name and Files area path "
                "and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
@@ -221,7 +221,7 @@ def loosened(issue: dict, new: str, root) -> str:
     """Why the new body may not replace the story's, judged by code against the old one, or ''."""
     old = (issue.get("body") or "").replace("\r\n", "\n")
     was, now = frozen(old), frozen(new)
-    if changed := [name for name in was if was[name] != now[name]]:
+    if changed := [name for name in was if (Counter(was[name]) - Counter(now[name]) if name == "Creates" else was[name] != now[name])]:  # a rewrite may add a Creates line
         return f"the rewrite changes {', '.join(changed)}"
     if gone := Counter(SCENARIO.findall(old)) - Counter(SCENARIO.findall(new)):
         return f"the rewrite drops the scenario {', '.join(gone)}"

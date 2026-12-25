@@ -68,6 +68,7 @@ UNREAD = re.compile(r"^Unread:\s*(.*)$", re.I | re.M)  # the last line of a read
 HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back
 FINDING = "\n\nFinding:\n"
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log
+CALL_CAP, CAP_WAIT = "gh calls in the last minute, the cap", 60  # the per-minute read cap's text, and the seconds a comment read waits for it once
 JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it
 REFUSAL = re.compile(r"Landing refused(?:, so this story waits in Backlog)?: ([\w-]+)")
 CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict
@@ -733,6 +734,9 @@ class Io:
         model is the one the brief names. No builder starts when the comments cannot be read."""
         n, size = issue["number"], intake.size_of(issue)
         comments, unread = self.own_comments(n)
+        if unread and CALL_CAP in unread:  # the per-minute call cap frees within a minute
+            time.sleep(CAP_WAIT)
+            comments, unread = self.own_comments(n)
         if unread:
             reason = f"no builder started, since the story's comments could not be read: {unread}"
             print(f"#{n}: {reason}", flush=True)

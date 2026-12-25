@@ -184,7 +184,6 @@ class TestRewrite(SettleStoppedCase):
                  (put("Size: S", "Size: XS"), "changes Size"),
                  (put("Work type: Story", "Work type: Epic"), "changes Work type"),
                  (after_epic("Renames: thing -> item"), "changes Renames"),
-                 (after_epic("Creates:\nscripts/other.py"), "changes Creates"),
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
@@ -198,7 +197,9 @@ class TestRewrite(SettleStoppedCase):
                 self.assertKept(io)
                 self.assertIn(why, io.comments[0][1])
                 self.assertEqual([], self.queued())
-
+        old = OLD_BODY.replace("Files area:", "Creates: scripts/a.py\nFiles area:")  # a rewrite may add a Creates line, not change or drop one
+        for new, refused in ((old.replace("Files area:", "Creates: scripts/b.py\nFiles area:"), False), (old.replace("scripts/a.py", "scripts/c.py"), True), (OLD_BODY, True)):
+            self.assertEqual(refused, "changes Creates" in settle_stopped.loosened({"body": old}, new, Path(".")))
 
     def test_added_owner_scope_is_refused_and_queued_under_its_category(self):
         for verdict in ("disagree", "agree"):

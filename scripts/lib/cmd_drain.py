@@ -17,7 +17,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns, standard
 from lib import gh_budget, intake, limits, run_lock, run_scope, spend_record, storage
 from lib.drain_io import NO_AREA, REFUSED, START_GAP, Io, resolve_repo, skip_reason
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
@@ -27,8 +27,8 @@ from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 from lib.story_state import Stop, Story, move
 
-_FIX = "validate-failed|unplanned-file"
-REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
+_FIX = "validate-failed|unplanned-file|dirty-worktree"
+REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b|{re.escape(standard.DIRTY)}")
 
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 WAIT_FIRST, WAIT_MAX = 60, 3600  # the first of a repeated wait in seconds, and the longest: a GitHub hold that ends within WAIT_MAX is waited out instead of ending the run
