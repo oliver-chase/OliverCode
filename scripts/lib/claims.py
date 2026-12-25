@@ -26,8 +26,8 @@ def own_people(row):
 
 
 def gh(args: list[str]):
-    """Run `gh` through gh_budget.run, refused first while the shared GitHub hold is on for what the call spends (#1603)."""
-    return gh_budget.run(args, refuse=True)
+    """Run `gh` through gh_budget.run, refused first while the shared GitHub hold is on for what the call spends (#1603), and waiting out a full minute."""
+    return gh_budget.run(args, refuse=True, wait=True)
 
 
 def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:

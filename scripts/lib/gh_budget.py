@@ -60,12 +60,14 @@ WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
 LANE_ENV = "OLIVERCODE_GH_LANE"
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
+CALL_WAIT = 120  # seconds a call that may wait sleeps for a full minute to clear
 # Stop before GitHub does: below this many GraphQL points every agent holds until the reset. 0 switches it off.
 POINTS_FLOOR = 500  # OLIVERCODE_GH_POINTS_FLOOR overrides it, read on each call so a test or session can change it
 POINTS_TTL = 60
 REREAD_SECONDS = 5  # the points check reads GitHub again past this age
 LIMIT_TEXT = re.compile(
-    r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit|gh calls in the last minute, the cap",
+    r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit|rate limit (was hit|is out)"
+    r"|gh calls in the last minute, the cap|GitHub writes in the last (minute|hour)|GraphQL points left",
     re.IGNORECASE)
 
 
@@ -247,12 +249,20 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
 
 
 def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None,
-        input: str | None = None) -> subprocess.CompletedProcess:
+        input: str | None = None, wait: bool = False) -> subprocess.CompletedProcess:
     """The one runner of `gh ARGS`, with `input` on its stdin. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
-    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), or while the per-minute call cap is full, and nothing is recorded.
+    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), or while the per-minute call cap is full, and nothing is recorded. With `wait` a full minute is waited out, CALL_WAIT seconds at most, and the call is then sent once.
     Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
     if refuse:
-        if why := refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql") or reserve_call():
+        why = refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql")
+        deadline = time.time() + CALL_WAIT
+        while not why and (why := reserve_call()):
+            pause = int(re.search(r"in (\d+) seconds", why)[1])
+            if not wait or time.time() + pause > deadline:
+                break
+            time.sleep(pause)
+            why = ""
+        if why:
             return subprocess.CompletedProcess(args, 1, "", why)
     elif lane is not None:
         record_if_write(["gh", *args], lane)

@@ -70,6 +70,7 @@ class TestWriteFigures(Isolated):
         self.assertEqual("", gh_budget.reserve_write(now=now))
         why = gh_budget.reserve_write(now=now)
         self.assertIn("would pass the cap of 250", why)
+        self.assertTrue(gh_budget.is_limit(why))
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
         self.assertEqual(250, len(recorded_writes(self.home)))
 
@@ -80,6 +81,7 @@ class TestWriteFigures(Isolated):
             with self.subTest(lane=lane):
                 why = gh_budget.reserve_write(now=now, lane=lane)
                 self.assertIn("in the last minute", why)
+                self.assertTrue(gh_budget.is_limit(why))
                 seconds = int(re.search(r"Try again in (\d+) seconds", why).group(1))
                 self.assertIn(seconds, (10, 11))  # the oldest write leaves the minute about 10 seconds from now, rounded up
                 self.assertEqual(30, len(recorded_writes(self.home)))
@@ -213,7 +215,9 @@ class TestCallCap(Isolated):
         with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 2):
             now = time.time()
             self.assertEqual(["", ""], [gh_budget.reserve_call(now=now) for _ in range(2)])
-            self.assertIn("Try again in 60 seconds", gh_budget.reserve_call(now=now))
+            why = gh_budget.reserve_call(now=now)
+            self.assertIn("Try again in 60 seconds", why)
+            self.assertTrue(gh_budget.is_limit(why))
 
     def test_a_refusing_run_past_the_cap_starts_no_gh(self):
         with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 1), mock.patch.object(gh_budget.subprocess, "run") as ran:
@@ -242,7 +246,9 @@ class TestPointsReserve(Isolated):
         readings = iter([{"remaining": 4000, "reset": time.time() + 600}, {"remaining": 120, "reset": time.time() + 600}])
         self.assertEqual("", gh_budget.points_refusal(fetch=lambda: next(readings)))
         later = time.time() + gh_budget.REREAD_SECONDS + 1
-        self.assertIn("120", gh_budget.points_refusal(fetch=lambda: next(readings), now=later))
+        why = gh_budget.points_refusal(fetch=lambda: next(readings), now=later)
+        self.assertIn("120", why)
+        self.assertTrue(gh_budget.is_limit(why))
         self.assertEqual([], list(readings))  # both calls read GitHub, so no reading is left over
 
     def test_a_reading_saved_seconds_ago_needs_no_new_read(self):
@@ -786,8 +792,14 @@ class TestRun(Isolated):
     def test_a_hold_refuses_a_call_before_it_is_sent_and_a_failure_to_run_is_a_failed_result(self):
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as sent:
             gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
-            self.assertIn("GraphQL rate limit", gh_budget.run(["issue", "close", "1"], refuse=True).stderr)
+            held = gh_budget.run(["issue", "close", "1"], refuse=True).stderr
+            self.assertIn("GraphQL rate limit", held)
+            self.assertTrue(gh_budget.is_limit(held))
             self.assertEqual("ok", gh_budget.run(["api", "repos/o/r"], refuse=True).stdout)  # REST is not held
+            self.assertEqual(1, sent.call_count)
+            with mock.patch.object(gh_budget.time, "sleep") as slept:
+                self.assertIn("GraphQL rate limit", gh_budget.run(["issue", "close", "1"], refuse=True, wait=True).stderr)
+            slept.assert_not_called()
             self.assertEqual(1, sent.call_count)
         for failure, text in ((subprocess.TimeoutExpired("gh", 5), "timed out after 5s"), (FileNotFoundError("gh"), "could not run")):
             with self.subTest(text=text), mock.patch.object(subprocess, "run", side_effect=failure):
