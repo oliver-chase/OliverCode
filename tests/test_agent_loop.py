@@ -937,6 +937,8 @@ class TestLoop(unittest.TestCase):
         self.assertIn("rounds 1 and 2 failed validation the same way", out["reason"])
         self.assertIn("test_a (m.T.test_a); test_b (m.T.test_b)", out["reason"])
         self.assertNotIn("capped", out)
+        out = self.loop(Scripted(reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 2)  # a bare FAIL names its cause
+        self.assertIn("Repeated: FAIL; cause: docs check: bad link in README.md", out["reason"])
 
     def test_output_that_names_no_test_is_compared_by_its_lines_without_timestamps_order_or_gate_progress(self):
         first = (f"{agent_loop.PROGRESS}'refs' passed in 3s ===\n10:01:02 BLOCKED: broken link in docs/a.md\n"

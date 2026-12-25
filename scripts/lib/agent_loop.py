@@ -1142,6 +1142,10 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         failure = tail.key if isinstance(tail, Tail) else failure_key(tail)  # a plain string, such as a timeout's, is its own whole output
         if failure == last:
             repeated = sorted(line for line in failure if "FAIL" in line or "BLOCKED" in line) or sorted(failure)
+            if set(repeated) <= {"FAIL", "FAILED"}:  # a bare FAIL names no cause
+                from lib import drain_io  # imported here because drain_io imports this module
+                if (cause := drain_io.failing_line(tail)) not in repeated:
+                    repeated.append(f"cause: {cause}")
             return {"done": False, "stuck": True, "reason": f"Stuck: rounds {n - 1} and {n} failed validation the same way, so no further round starts. "
                     f"The tree is as the last round left it. Repeated: {'; '.join(repeated)[:600] or 'no output'}", "rounds": n, "tokens": tokens, "summary": summary}
         last = failure

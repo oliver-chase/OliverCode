@@ -296,7 +296,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("stopped"):  # the board closed or moved the story, so its card stays as it is and its work is kept on its branch
             io.comment(n, f"Builder stopped: its story was closed or moved on the board. The card is left as it is. Saved to story/{n}: {', '.join(io.save_work(worktree, n)) or 'nothing'}.")
             return False, tokens
-        if out.get("no_commit") and not io.policy_stop(n, worktree) and io.pending(n):  # saved partial work is the branch's newest commit, and the builder found it complete: one empty commit names the story so the landing queue validates and reads the diff
+        if out.get("no_commit") and not io.policy_stop(n, worktree) and io.pending(n):  # saved partial work is the branch's newest commit, and the builder found it complete: one empty commit names the story so the landing queue validates and gates it
             gitfiles.run(worktree, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"{issue['title']} (#{n})")
             queue(issue, worktree)
             return None, tokens

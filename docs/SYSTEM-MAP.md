@@ -67,7 +67,7 @@ flowchart LR
 |---|---|
 | Backlog | Turns a request into a story with Gherkin criteria on the repo's board. Say what you want in chat |
 | Drain and heads down | Works open stories in priority order unattended, retrying a stalled story with a brief that asks for other ways first, and reaching the owner only when none is left. Say "heads down" or run `olivercode drain REPO` |
-| Builder and reader | A fresh session builds each story and a second reads the diff before it lands. Runs inside a drain |
+| Builder and reader | A fresh session builds each story. A fresh reader reads the diff of a story on a larger model or a risky file, and a small routine story lands on its validation and gates with no reader. Runs inside a drain |
 | Landing | Validates, squashes and pushes a change, then closes its story. `olivercode land` |
 | Commit and tool guards | Refuse secrets, personal data, unsafe commands and pushes. Always on once `olivercode install` has run |
 | Health and maintenance | Checks the machine and each adopted repo and repairs setup gaps. `olivercode health`, `olivercode maintain --fix` |
