@@ -4,7 +4,8 @@ A scheduled task (~/.claude/scheduled-tasks/NAME/SKILL.md) or a launchd job (~/L
 that points at a moved script or a retired repo fails on every run and nobody sees it. `check()` reads both,
 pulls out the absolute and ~-relative paths, and reports a FAIL for a missing path (unless a `worktree add` line in the task makes it), a retired name or an
 archived repo, and a WARN for a script its own repo does not track (untracked means untracked by its repo; a script in no repo is skipped). It also WARNs when a live task's last three runs
-all ended interrupted or failed; a task whose folder is deleted is not read. Run history is read from the Claude desktop app's session files, one per run,
+all ended interrupted or failed; a task whose folder is deleted is not read. It also FAILs an enabled recurring task whose start folder (`cwd` in the
+app's scheduled-tasks.json) is missing, since such a run writes no session file and the run history cannot show it. Run history is read from the Claude desktop app's session files, one per run,
 or from an injected source. Standard library only; GitHub is asked only through repo_state's daily cache.
 """
 
@@ -173,6 +174,22 @@ def deleted(task: str, tasks_dir: Path | None = None) -> bool:
     return not ((tasks_dir or Path.home() / ".claude" / "scheduled-tasks") / task).is_dir()
 
 
+def _missing_starts() -> list[Finding]:
+    """A FAIL for each enabled recurring task whose start folder (`cwd`) is not a folder. The app keeps scheduled-tasks.json beside the session files."""
+    out: list[Finding] = []
+    for f in sessions_dir().glob("*/*/scheduled-tasks.json"):
+        try:
+            tasks = json.loads(f.read_text(encoding="utf-8")).get("scheduledTasks", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for t in tasks:
+            cwd = t.get("cwd") or ""
+            if t.get("enabled") and t.get("cronExpression") and cwd and not Path(cwd).is_dir():
+                out.append(Finding("FAIL", t.get("displayName") or t.get("id", "?"),
+                                   f"its start folder {cwd} is missing; choose a folder with Edit on the task's page"))
+    return out
+
+
 def _git_root(path: Path) -> Path | None:
     probe = path if path.is_dir() else path.parent
     while not probe.exists() and probe != probe.parent:
@@ -199,7 +216,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
     if repo_root is None:
         repo_root = repo_state.config().root
     archived = archived or repo_state.archived
-    out: list[Finding] = []
+    out: list[Finding] = _missing_starts()
     tracked: dict[Path, tuple[Path, set[str]]] = {}
     repo_seen: dict[str, str | None] = {}
     listed = jobs(tasks_dir, agents_dir, home, prefixes)

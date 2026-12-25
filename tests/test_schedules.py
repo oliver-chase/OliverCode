@@ -1,4 +1,4 @@
-"""Scheduled tasks and launchd jobs must name real tracked paths, and health warns on three interrupted or failed runs in a row.
+"""Scheduled tasks and launchd jobs must name real tracked paths, a recurring task must start in a folder that exists, and health warns on three interrupted or failed runs in a row.
 
 Every test builds its own tasks folder, LaunchAgents folder and repo under a temporary folder, so the real ones are never read.
 """
@@ -39,7 +39,23 @@ class Schedules(unittest.TestCase):
     def check(self, **kw):
         kw.setdefault("runs", {})
         kw.setdefault("archived", lambda p: None)
-        return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)[0]
+        with mock.patch.object(schedules, "sessions_dir", return_value=self.tmp / "sessions"):
+            return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)[0]
+
+    def test_a_recurring_task_whose_start_folder_is_missing_fails_by_name(self):
+        folder = self.tmp / "sessions" / "acct" / "day"
+        folder.mkdir(parents=True)
+        gone, here = self.tmp / "Desktop" / "Claude", self.tmp / "work"
+        here.mkdir()
+        tasks = [{"id": "stuck", "displayName": "Stuck task", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "fine", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(here)},
+                 {"id": "off", "enabled": False, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "once", "enabled": True, "cronExpression": None, "cwd": str(gone)}]
+        (folder / "scheduled-tasks.json").write_text(json.dumps({"scheduledTasks": tasks}))
+        self.assertEqual([(f.level, f.task, f.text) for f in self.check()],
+                         [("FAIL", "Stuck task", f"its start folder {gone} is missing; choose a folder with Edit on the task's page")])
+        (folder / "scheduled-tasks.json").unlink()
+        self.assertEqual(self.check(), [])  # no schedule file on this computer, no finding
 
     def test_a_path_the_task_recreates_is_not_missing_but_one_nothing_recreates_is(self):
         wt = self.tmp / "ops-wt"
