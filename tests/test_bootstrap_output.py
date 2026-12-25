@@ -29,6 +29,11 @@ def run_bootstrap(repo, env, *flags):
     return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
 
 
+def run_structure_check(repo):
+    """Run the structure contract script that bootstrap ships into repo and return the finished process."""
+    return subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=repo, capture_output=True, text=True)
+
+
 def setUpModule():
     """One template repo with an origin and a docs gate, bootstrapped once; each BootstrapOutput test copies it."""
     tmp = Path(tempfile.mkdtemp(prefix="olivercode-bootout-template-"))
@@ -280,15 +285,23 @@ class TestBootstrapWithoutOrigin(unittest.TestCase):
     def test_the_structure_contract_script_fails_a_package_script_git_does_not_track(self):
         run_bootstrap(self.repo, git_env())
         (self.repo / "scripts" / "x.sh").write_text("echo x\n")
-        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh"}}')
-        ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(1, ran.returncode, ran.stdout + ran.stderr)
-        self.assertIn("not git-tracked", ran.stderr)
+        (self.repo / "scripts" / "x.ts").write_text("console.log('x')\n")
+        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh", "b": "tsx scripts/x.ts"}}')
+
+        def check(code):
+            ran = run_structure_check(self.repo)
+            self.assertEqual(code, ran.returncode, ran.stdout + ran.stderr)
+            return ran
+
+        self.assertIn("not git-tracked", check(1).stderr)
+        self.assertIn("scripts/x.ts", check(1).stderr)
+        git(self.repo, "add", "scripts/x.sh", "scripts/x.ts")
+        check(0)
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):
         run_bootstrap(self.repo, git_env())
-        ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
+        ran = run_structure_check(self.repo)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
 
