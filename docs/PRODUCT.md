@@ -22,8 +22,9 @@ Waiting for the owner. Proposed: stories landed on the staging branch, where the
 ## Data sources
 
 ```bash
-# Stories landed on staging in the last 30 days, with the date
-echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s staging | grep -c '(#')"
+# Stories landed on origin's staging branch in the last 30 days, with the date; stops if the branch is missing
+git fetch -q origin staging && git rev-parse --verify -q origin/staging >/dev/null || { echo "origin/staging is missing, stop" >&2; exit 1; }
+echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging | grep -c '(#')"
 ```
 
 ## Constraints

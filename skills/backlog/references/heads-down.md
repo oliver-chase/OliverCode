@@ -5,7 +5,7 @@
 - **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, files the stages of oversized stories without asking and asks only the questions that are the owner's to answer
 - **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left
 - **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress
-- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. There is no cap unless one is named, and then new work stops at it, and work in progress can pass that figure. Chat turns do not count against it
+- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. It stops new work at 100 US dollars at API prices unless a cap is named, and work in progress can pass that figure. Chat turns do not count against it
 
 The offer also says the computer has to stay on, and that a Mac is kept from sleeping while the run lasts. Start a run only after the owner's yes.
 

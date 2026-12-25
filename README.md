@@ -10,7 +10,7 @@ OliverCode is for changing software with agents so that each job is changed whol
 | --- | --- |
 | Plan | Files one story for the whole job, at or below size M, or an epic of stages above it. Large work states a short plan first |
 | Build | A fresh session finds every place that does the job, changes them together and proves what can do harm |
-| Read | A second fresh session checks the change against the story and the rules before it lands |
+| Read | A second fresh session checks the change against the story and the rules before it lands. Medium and larger changes and changes to risky paths get this reader; a small routine change is checked by the validation and the commit gates |
 | Audit | Maps each job to the places that do it, groups the confirmed findings by root cause on a whole-target audit, and files one rewrite for each scattered job. A whole-repo audit includes the cut pass |
 
 ## How work runs
