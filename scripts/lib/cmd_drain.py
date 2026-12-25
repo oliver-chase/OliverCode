@@ -510,9 +510,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
-            started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
+            started, taken, free = False, set(), None  # `free`: the capacity the pick got, which the end-of-pass check reuses, as a second ask counts this run as waiting; `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
+                if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= (free := io.capacity(len(running))):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -539,7 +539,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
+                if todo and not started and (io.capacity(0) if free is None else free) == 0 and not low and not stopped_for_restart and not limited(state):
                     if not waits:  # said again after a story started
                         why = "for a builder held by another repo's run, checking for a free one each minute" + (" (the base-fix story starts first)" if base_red else "")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)

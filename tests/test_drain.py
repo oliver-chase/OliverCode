@@ -265,7 +265,7 @@ class DrainCase(Patched):
 
     def test_a_full_machine_waits_for_a_free_builder(self):
         """#1055: no free builder means wait, then start. #1821: the first wait says so, once. #3517: a wait checks each minute."""
-        io = FakeIo([issue(1)], cap=[0, 0, 0, 0, 0, 1])
+        io = FakeIo([issue(1)], cap=[0, 0, 0, 1])
         naps, rows = [], []
         with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason")))):
             _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
@@ -273,6 +273,10 @@ class DrainCase(Patched):
         why = "for a builder held by another repo's run, checking for a free one each minute"
         self.assertEqual(1, out.count(f"Waiting {why}."))
         self.assertEqual([("waiting", why)], [r for r in rows if r[0] == "waiting"])
+        io = FakeIo([issue(1)], cap=[0, 1])  # #3547: the pick's answer is the pass's answer, so a run that lets another go first keeps waiting
+        with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
+            quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=lambda s: None)
+        self.assertEqual([1], io.started)
 
     def test_a_failing_base_keeps_waiting_for_a_builder_past_the_usual_limit(self):  # #2028
         io = FakeIo([issue(1, body="Priority: P0")], cap=[0] * 60 + [1])
