@@ -29,6 +29,9 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.refusal("zz-example-repository is another word", NAMES), "")
         self.assertEqual(guard.refusal("nothing here", NAMES), "")
         self.assertEqual(guard.refusal("zz-example-repo", []), "")
+        self.assertEqual(guard.refusal("Creates: `.zz-example-repo/policy.json`", NAMES), "")
+        for text in ("Run ZZ-Example-Repo here", "see https://github.com/o/ZZ-Example-Repo/issues/1", "the .zz-example-repo folder"):
+            self.assertIn("line 1", guard.refusal(text, NAMES))
 
     def test_the_names_come_from_the_checkouts_under_repoRoot_and_privateRepos(self):
         root = temp_dir(self)

@@ -43,7 +43,9 @@ def others(repo: str) -> list[str]:
 
 
 def _pattern(names: list[str]) -> re.Pattern:
-    return re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
+    alt = "|".join(re.escape(n) for n in names)
+    # a dot folder in a path (`.olivercode/policy.json`) is a repo's own settings folder, no mention
+    return re.compile(rf"(?<![A-Za-z0-9])(?:(?<!\.)|(?!(?:{alt})/))({alt})(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
