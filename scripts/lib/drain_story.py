@@ -337,7 +337,8 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out["done"]:
             if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
                 unmet = NOT_DONE.findall(out.get("summary", ""))
-                if unmet or any(NOT_PASSED in str(c.get("body")) for c in io.own_comments(n)[0]):  # a builder that says it is unfinished, or a story stopped as unproven, gets a reader first
+                comments, unread = io.own_comments(n)
+                if unmet or unread or any(NOT_PASSED in str(c.get("body")) for c in comments):  # a builder that says it is unfinished, a story stopped as unproven, or comments that could not be read, gets a reader first
                     try:
                         found = io.unmet(issue, worktree, unmet)
                     except drain_io.ReaderFailed as exc:  # no builder is sent again for a reader that failed

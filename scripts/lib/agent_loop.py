@@ -705,7 +705,7 @@ def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the def
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           attempts: int = 2, brief: str = REVIEW_BRIEF, since: str = "", earlier: str = "", undone: str = "") -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF, since: str = "", earlier: str = "", undone: str = "", listing: str | None = None) -> dict:
     """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
     and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
     The reader gets the whole diff, and a prompt the system refuses is the reader's failure. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
@@ -716,18 +716,19 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     `brief` swaps the question: bug intake asks about a failure, not a diff. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse, unless `undone`
     holds the builder's lines that name work not done: those go in `tail` and the read is made again.
-    Before a commit read, the story's own named checks (named_checks) run in `cwd`. A failing one holds the story as a finding, named with its command
+    Before a commit read, the story's own named checks (named_checks) run in `cwd`, unless the caller ran them and passes their `listing`. A failing one holds the story as a finding, named with its command
     and output, so the builder fixes it with no reader started and no model call spent. Passing checks are listed in `tail` as passing, so the reader
     reads them and never reruns them. Only `test` and a grep are judged by exit status, a grep on a line that expects none as failed when it finds one; any other check's exit code and output go to the reader as evidence.
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
     run, tell = run or _run_cli, story_say(say, session)
     kind = "read" if brief in (REVIEW_BRIEF, REREAD_BRIEF) else "overhead"  # any other question is the drain's own, not a read of the story's commit
     if kind == "read":
-        text, listing = story_checks(task, cwd)
-        if text:
-            log_review(session, "findings", text)
-            tell(f"Review: a named check failed before the reader started. {text[:300]}")
-            return {"verdict": "findings", "text": text}
+        if listing is None:
+            text, listing = story_checks(task, cwd)
+            if text:
+                log_review(session, "findings", text)
+                tell(f"Review: a named check failed before the reader started. {text[:300]}")
+                return {"verdict": "findings", "text": text}
         tail += listing
     full = branch_diff(cwd, cut=False, since=since) if "{diff}" in brief else ""
     if undone:
@@ -943,7 +944,10 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     """What follows a passed validation: no reader for a routine story, unless a risky path calls
     for one, else a fresh reader of the commits. Returns the loop's result, with 'done', or
     {'finding'} when a fix session is due."""
-    if finding := story_checks(task, cwd)[0]:  # the story's own checks hold any story, with no model call and before a reader
+    finding, listing = story_checks(task, cwd)  # the story's own checks hold any story, with no model call and before a reader; the reader is handed the listing
+    if finding:
+        log_review(session, "findings", finding)
+        say(f"Review: a named check failed before the reader started. {finding[:300]}")
         return {"finding": finding, "check": True}
     if review_mode == "none" and not changes_risky(cwd):
         return {"done": True, "reason": "The repo's validation passes; routine story review is "
@@ -962,7 +966,7 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     held = held_at and gitfiles.run(cwd, "merge-base", "--is-ancestor", held_at, "HEAD").returncode == 0
     again = {"brief": REREAD_BRIEF, "since": held_at, "earlier": first_finding} if first_finding and held else {}
     verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
-                     run=run, say=say, model_name=reader_for(model_name), **again)
+                     run=run, say=say, model_name=reader_for(model_name), listing=listing, **again)
     if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
         return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
                 "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in "

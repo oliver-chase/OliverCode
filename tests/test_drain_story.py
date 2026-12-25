@@ -72,10 +72,11 @@ class DrainCase(Patched):
         done = {"done": True, "reason": "ok"}  # a finished build is read first after a Not done line or an unproven stop (#3518)
         for name, summary, earlier, passes, queues in (("not done", "Not done: scenario 2", False, True, 1), ("not done, unproven", "Not done: scenario 2", False, False, 0),
                                                        ("unproven stop", "Run output: ok", True, False, 0), ("unproven stop, proven", "Run output: ok", True, True, 1),
-                                                       ("no earlier stop", "Run output: ok", False, False, 1),
+                                                       ("no earlier stop", "Run output: ok", False, False, 1), ("comments unread", "Run output: ok", False, False, 0),
                                                        ("none left", "Not done: none. Every scenario is met.", False, False, 1)):
             io = FakeIo([issue(1)], builds={1: [{**done, "summary": summary}] * 2})
             io.passes = passes
+            io.unread = "HTTP 502" if name == "comments unread" else ""  # comments that could not be read start the reader (#3556)
             if earlier:
                 io.comment(1, f"{drain_story.IDLE} {drain_story.NOT_PASSED} report as proof")
             queued = mock.Mock()

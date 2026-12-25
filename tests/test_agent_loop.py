@@ -1049,8 +1049,9 @@ class TestLoop(unittest.TestCase):
             failed = iter((finding,) if check else ())
             with self.subTest(check=check, ancestor=ancestor), mock.patch.object(agent_loop, "branch_diff", return_value=f"THE-DIFF{int(check)}{ancestor}") as diff, \
                     mock.patch.object(agent_loop.gitfiles, "out", head), mock.patch.object(agent_loop.gitfiles, "run", held), \
-                    mock.patch.object(agent_loop, "changes_risky", return_value=True), mock.patch.object(agent_loop, "story_checks", side_effect=lambda *a: (next(failed, ""), "")):
+                    mock.patch.object(agent_loop, "changes_risky", return_value=True), mock.patch.object(agent_loop, "story_checks", side_effect=lambda *a: (next(failed, ""), "")) as checks:
                 out = self.loop(run, [(True, ""), (True, "")])
+                self.assertEqual(2, checks.call_count)  # once per read, never again inside the reader
                 self.assertEqual((True, 2), (out["done"], out["rounds"]))
                 self.assertEqual(3 if check else 4, len(run.prompts))
                 self.assertEqual(short, "do it" not in run.prompts[-1])  # the short second read gets the finding and the fix's diff, not the story
@@ -1061,7 +1062,7 @@ class TestLoop(unittest.TestCase):
                 self.assertNotIn("held", out)
                 self.assertEqual("", run.resumes[-2])  # a new session, never the builder's resumed one
                 self.assertIn("one commit", run.prompts[-2])
-            expected += [("s1", "pass", "")] if check else [("s1", "findings", finding), ("s1", "pass", "")]  # a failed check is held before any reader and logs no review row
+            expected += [("s1", "findings", finding), ("s1", "pass", "")]  # a failed check is held before any reader and logs its finding
         rows = [r for r in agent_loop.run_log_rows() if "review" in r]
         self.assertEqual(expected, [(r["story"], r["review"], r["findings"]) for r in rows])
 

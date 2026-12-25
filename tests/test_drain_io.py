@@ -281,6 +281,7 @@ class TestRealIo(unittest.TestCase):
 
         self.io.validation, self.io.worktree, self.io.build, self.io.land = lambda: ["true"], lambda n: wt, build, land
         self.io.close_by_script = lambda *a, **k: (True, "")
+        self.io.own_comments = lambda n: ([], "")  # no board here: an unreadable list would start the reader
         self.io.comment, self.io.set_card = lambda n, body: comments.append(body), lambda n, fields: None
         self.assertTrue(self.io.commits(wt, saved=True))
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=wt.parent, worktrees=wt.parent)):
