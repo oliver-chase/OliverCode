@@ -10,7 +10,7 @@ PII_EXEMPT="$(gate_list docs/PII-GATE.json exempt)"
 strip_fixture_placeholders() {
   case "$1" in
     tests/*|*/tests/*|*.test.*|*_test.*|*__tests__*|*/mocks/*|*.mock.*|*_mock.*)
-      sed -E 's#[A-Za-z0-9._%+-]+@(example\.(com|org|net|invalid|test)|anthropic\.com)#X#g; s#git@github\.com#X#g; s#/(Users|home)/(example|someone|me|x)([/"'"'"' ]|$)#X\3#g' ;;
+      sed -E 's#[A-Za-z0-9._%+-]+@(example\.(com|org|net|invalid)|anthropic\.com)#X#g; s#[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+test([^A-Za-z0-9.-]|$)#X\2#g; s#git@github\.com#X#g; s#/(Users|home)/(example|someone|me|x)([/"'"'"' ]|$)#X\3#g' ;;
     *) cat ;;
   esac
 }
