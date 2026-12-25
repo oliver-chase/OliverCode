@@ -670,7 +670,8 @@ def report_full(led, session, target):
         ("Unread", f"{len(unread)} files ({lines} lines) not read, so the audit stays open: {', '.join(unread)}. "
                    "Fix: run the next reader wave from `audit_ledger.py --batches 3000`, mark each batch, and run report again"
                    if unread else "None, every file was read."),
-        ("Architecture", _architecture(target)),
+        ("Architecture", _architecture(target) if led.get("route", "whole") == "whole"
+         else "Skipped: only the whole-target route judges the architecture."),
         ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
     return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread
 

@@ -872,6 +872,17 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         self.assertIn("Checked, nothing found across the 13 lenses", out)
         self.assertIn("skills, scripts", out)
+        # a changes audit ends with no architecture section; a whole one on a code target is refused without it
+        (self.target / "app.py").write_text("x = 1\n")
+        with mock.patch.object(audit_ledger, "pending", return_value=[]):
+            for route, code, text in (("changes", 0, "Skipped: only the whole-target route judges the architecture."),
+                                      ("whole", 1, "Architecture section not written")):
+                self.led["route"] = route
+                findings.save(self.path, self.led)
+                got, out = self.run_cli("report", "--full", "--session", "lead")
+                self.assertEqual(got, code, out)
+                self.assertIn(text, out)
+                self.assertEqual("report: complete." in out, code == 0)
 
 
 if __name__ == "__main__":
