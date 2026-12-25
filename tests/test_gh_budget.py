@@ -586,7 +586,7 @@ class TestIsWrite(unittest.TestCase):
                   "gh issue unpin 3", "gh issue unlock 3", "gh issue develop 3", "gh pr lock 3", "gh pr update-branch 3",
                   "gh repo fork a/b", "gh repo sync", "gh run delete 9", 'eval "gh pr merge 1"',
                   "bash -c 'bash -c \"bash -c \\\"gh pr merge 1\\\"\"'")
-        reads = ("cat skills/backlog/scripts/log_action.py", "shasum scripts/complete_story.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
+        reads = ("cat skills/backlog/scripts/log_action.py", "python3 skills/backlog/scripts/log_action.py --check-claim", "python3 skills/backlog/scripts/complete_story.py --help", "python3 skills/backlog/scripts/complete_story.py --dry-run", "shasum scripts/complete_story.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
                  "gh workflow list", "gh label list", "gh api repos/o/r --method=GET", "bash script.sh -c 'gh pr merge 1'", 'gh api graphql -f query="{ repository(owner: \\"o\\") { id } }"')
         self.assertEqual([], [c for c in writes if gh_guard.count_writes(c) != 1], "these should be writes")
         self.assertEqual([], [c for c in reads if gh_guard.count_writes(c) != 0], "these should be reads")

@@ -1087,7 +1087,8 @@ def gh_steps(command: str, repeated: bool = False):
         if os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in SHELLS:
             if _script(words) is not None:
                 continue  # `bash -c "gh pr merge 1"`: its string is a row of its own
-            words = [w for w in words[1:] if not w.startswith("-")] or words
+            lead = next((i for i, w in enumerate(words[1:], 1) if not w.startswith("-")), None)  # the interpreter's own options end here; the script keeps its flags
+            words = words[lead:] if lead else words
             if len(words) == 1 and " " in words[0]:  # `python -c "gh pr merge 1"`
                 yield from gh_steps(words[0], again)
                 continue
@@ -1136,6 +1137,7 @@ WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("iss
                ("issue", "unpin"), ("issue", "unlock"), ("issue", "develop"), ("pr", "lock"), ("pr", "update-branch"),
                ("repo", "fork"), ("repo", "sync"), ("run", "delete")}
 WRITE_SCRIPTS = ("complete_story", "log_action")
+READ_FLAGS = {"--check-claim", "--dry-run", "--help"}  # a write script run with one of these changes nothing
 
 
 # gh's global flags whose value is the next word, which would otherwise read as the subcommand.
@@ -1162,7 +1164,7 @@ def step_writes(words: list[str], every: list[str]) -> bool:
         return "--apply" in words
     head = os.path.basename(words[0])
     if head != "gh":
-        return head.startswith(WRITE_SCRIPTS)
+        return head.startswith(WRITE_SCRIPTS) and not READ_FLAGS.intersection(words)
     rest = gh_words(words)
     if tuple(rest[:2]) in WRITE_WORDS:
         return True
