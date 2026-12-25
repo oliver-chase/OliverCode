@@ -195,14 +195,23 @@ class TestLandSquash(Base):
                 self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
 
     def test_several_commits_land_as_one_with_the_title_and_number(self):  # another story's commit, left in the range by a history rewrite, names nothing
-        for message, landed in (
-                ("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."),
-                ("Add d (#90)", "Add d (#9)"),
-                ("Story #9: add e\n\nWhy.", "Story #9: add e (#9)\n\nWhy."),
-                ("Add f (#9)\n\nWhy.", "Add f (#9)\n\nWhy.")):
-            with self.subTest(message):
+        for messages, landed in (
+                (("Add c\n\nWhy it is so.",), "Add c (#9)\n\nWhy it is so."),
+                (("Add d (#90)",), "Add d (#9)"),
+                (("Story #9: add e\n\nWhy.",), "Story #9: add e (#9)\n\nWhy."),
+                (("Add f (#9)\n\nWhy.",), "Add f (#9)\n\nWhy."),
+                (("Add a (#9)", "Add b\n\nWhy b.", "Add c"), "Add a (#9)\n\nAdd b\nWhy b.\n\nAdd c"),
+                (("Add a (#9)", f"{land_steps.PARTIAL}\n\nSaved note.", "Merge side"), "Add a (#9)\n\nSide work")):
+            with self.subTest(messages):
                 git(self.wt, "reset", "-q", "--hard", "origin/main")
-                git(self.wt, "commit", "-q", "--allow-empty", "-m", message)
+                for message in messages:
+                    if message == "Merge side":
+                        git(self.wt, "checkout", "-q", "-B", "side", "origin/main")
+                        git(self.wt, "commit", "-q", "--allow-empty", "-m", "Side work")
+                        git(self.wt, "checkout", "-q", "story/9")
+                        git(self.wt, "merge", "-q", "--no-ff", "-m", message, "side")
+                    else:
+                        git(self.wt, "commit", "-q", "--allow-empty", "-m", message)
                 self.assertTrue(land_steps.squash(self.wt, "9", io.StringIO()))
                 self.assertEqual(landed, git(self.wt, "log", "-1", "--format=%B").stdout.strip())
         self.setUp()

@@ -163,19 +163,18 @@ def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
     story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
     that ends in (#N), or else the first one, with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
-    when its subject ends in (#N), the form placement's landing_sha reads, and else gains the
-    number and keeps its body. Returns False when the squash failed."""
+    when its subject ends in (#N), the form placement's landing_sha reads. Else the body joins the other commits' subjects and bodies, leaving out merges and saved partial work. Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
-    commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
-    alone = len(commits) == 1
-    if not commits or alone and commits[0].endswith(f"(#{story})"):
+    log_out = gitfiles.run(wt, "log", "--reverse", "--format=%p%x1f%s%x1f%b%x1e", f"{upstream}..HEAD").stdout
+    commits = [r.strip("\n").split("\x1f") for r in log_out.split("\x1e") if r.strip()]
+    if not commits or len(commits) == 1 and commits[0][1].endswith(f"(#{story})"):
         return True
-    subjects = [s for parents, _, s in (c.partition("\t") for c in commits) if " " not in parents and not s.startswith(PARTIAL)]  # two parents make a merge
-    own = next((s for s in subjects if s.endswith(f"(#{story})")), subjects[0] if subjects else "")  # a range reaching past a history rewrite holds other stories' commits (#2580)
+    kept = [(s, b.strip()) for parents, s, b in commits if " " not in parents and not s.startswith(PARTIAL)]  # two parents make a merge
+    own = next((s for s, _ in kept if s.endswith(f"(#{story})")), kept[0][0] if kept else "")  # a range reaching past a history rewrite holds other stories' commits (#2580)
     title = re.sub(r"\s*\(#\d+\)\s*$", "", own).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
-    body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip() if alone else ""
+    body = "\n\n".join(f"{'' if s == own else s + chr(10)}{b}".strip() for s, b in kept if s != own or b)
     made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})", *(["-m", body] if body else []))
     new = made.stdout.strip()
     if made.returncode or not new or gitfiles.run(wt, "reset", "--soft", new).returncode:
