@@ -1,6 +1,6 @@
 """Open stories from gh REST with no model call: the priority, owner-gate and rank rules `olivercode drain` shares.
 
-Priority is the "Priority: P0..P3" line of the issue body, else a label such as P1 or "priority: P1". A story is owner-gated only when a label contains "owner"
+Priority is the "Priority: P0..P2" line of the issue body, else a label such as P1 or "priority: P1". A story is owner-gated only when a label contains "owner"
 (owner-action, owner-gate). A GitHub hold skips the reads.
 """
 

@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from lib import agent_loop, failure_log, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, gitfiles, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
 from lib.claude_settings import MEMORY_DIR
 from lib.local_config import OC_ROOT
@@ -288,26 +288,32 @@ def check_plans(cfg: placement.Config, fix: bool) -> list[Problem]:
     found, asked = [], {}
     for repo in repo_state.fleet_repos(cfg.root):
         slug = repo_state.origin(repo, timeout=30)
-        plans = sorted((repo / "docs" / "plans").glob("*.md"))
+        ref = f"origin/{gitfiles.default_branch(repo)}"
+        plans = sorted(gitfiles.out(repo, "ls-tree", "--name-only", f"{ref}:docs/plans/").split()) if slug else []
         rows = open_issues.fetch(slug) if plans and slug and has_backlog_config(repo) else None
-        for plan in plans if rows is not None else []:
-            numbers = {int(n) for n in re.findall(r"#(\d+)\b", plan.read_text(errors="replace"))}
-            if not numbers or numbers & {r["number"] for r in rows}:
+        for name in plans if rows is not None else []:
+            body = gitfiles.out(repo, "show", f"{ref}:docs/plans/{name}")
+            numbers = {int(n) for n in re.findall(r"#(\d+)\b", body)}
+            stages = re.split(r"^#+[ \t]*(?:Stage|Step)\b", body, flags=re.M | re.I)[1:]
+            if not numbers or numbers & {r["number"] for r in rows} or not all(re.search(r"#\d+\b", st) for st in stages):
                 continue
-            title = f"Delete the finished plan {plan.name}"
-            text = f"{repo.name}: {plan.relative_to(repo)} names only closed stories ({', '.join(f'#{n}' for n in sorted(numbers))}), so it can go"
+            title = f"Delete the finished plan {name}"
+            text = f"{repo.name}: docs/plans/{name} names only closed stories ({', '.join(f'#{n}' for n in sorted(numbers))}), so it can go"
             epic = epic_of(repo, OC_ROOT, gh_api, asked=asked) if fix and title not in {r["title"] for r in rows} else None
-            if epic and epic[2] in ("open", "closed") and (n := file_story(epic[0], repo, title, _plan_story(plan, epic[1]), gh_api)):
+            if epic and epic[2] in ("open", "closed") and (n := file_story(epic[0], repo, title, _plan_story(name, epic[1]), gh_api)):
                 text += f"; filed story #{n} to delete it"
             found.append(Problem("plans", text, fixable=False))
     return found
 
 
-def _plan_story(plan: Path, epic: int) -> str:
-    return (f"**As the owner**, I want {plan.name} deleted, so that a finished plan leaves no stale file behind.\n\n```gherkin\nFeature: A finished plan goes\n"
-            f"  Scenario: The plan is deleted\n    Given docs/plans/{plan.name} names only closed stories\n    When this story is built\n"
-            f"    Then docs/plans/{plan.name} is deleted\n```\n\nChange: delete docs/plans/{plan.name}\nTests: none, because a deleted document has no behavior\n"
-            f"Files area: docs/plans/{plan.name}\n\nFit: removes one finished document; no code.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P3. Size: XS. Work type: Story.\n")
+def _plan_story(name: str, epic: int) -> str:
+    path = f"docs/plans/{name}"
+    return (f"**As the owner**, I want {name} deleted, so that a finished plan leaves no stale file behind.\n\n```gherkin\nFeature: A finished plan goes\n"
+            f"  Scenario: The plan is deleted\n    Given {path} names only closed stories\n    When this story is built\n"
+            f"    Then `test ! -e {path}` passes\n```\n\nExisting coverage checked: {path} on the landing branch names only closed stories, and no open story deletes it. Second opinion skipped: the change deletes one finished document.\n"
+            f"Change: edit {path}, delete the file\nTests: none, because a deleted document has no behavior\nFiles area: {path}\n\n"
+            f"Home: Daily maintenance and upkeep, scripts/lib/maintain_state.py\nFit: removes one finished document; no code.\nRepeatable: yes, for every finished plan.\n"
+            f"Left out: deleting the plan's stories, because they are already closed.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2. Size: XS. Work type: Story.\n")
 
 
 def clear_leftovers() -> list[Problem]:

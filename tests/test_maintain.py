@@ -15,6 +15,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
+import check_story_format
 from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -40,6 +41,47 @@ class TestEpics(Base):
             close.assert_not_called()
             self.assertEqual([], maintain.check_epics(self.cfg, True))
         close.assert_called_once_with(board, maintain.OC_ROOT)
+
+
+class TestPlans(Base):
+    """A plan goes up for deletion only when origin's landing branch holds it and every stage names a closed story (#3568)."""
+
+    def check(self, plans, gone=False):
+        """check_plans on a repo whose origin holds PLANS (name: text), or with GONE deleted there while the clone is left behind; returns the problems, the file_story mock and the clone."""
+        origin, work = self.origin_and_work("README.md", "x\n")
+        (work / "docs" / "plans").mkdir(parents=True)
+        for name, text in plans.items():
+            (work / "docs" / "plans" / name).write_text(text)
+        git(work, "add", "."); git(work, "commit", "-q", "-m", "plans"); git(work, "push", "-q", "origin", "main")
+        if gone:
+            git(work, "rm", "-q", "-r", "docs/plans"); git(work, "commit", "-q", "-m", "gone"); git(work, "push", "-q", "origin", "main")
+            git(work, "reset", "-q", "--hard", "HEAD~1")
+        filed = mock.Mock(return_value=9)
+        with mock.patch.object(maintain_state.repo_state, "fleet_repos", return_value=[work]), \
+                mock.patch.object(maintain_state.repo_state, "origin", return_value="o/r"), \
+                mock.patch.object(maintain_state.open_issues, "fetch", return_value=[{"number": 8, "title": "other"}]), \
+                mock.patch.object(board_api, "epic_of", return_value=("o/r", 3535, "open")), \
+                mock.patch.object(board_api, "file_story", filed), \
+                mock.patch.object(local_config, "has_backlog_config", return_value=True):
+            return maintain.check_plans(self.cfg, True), filed, work
+
+    def test_a_plan_with_an_unfiled_stage_files_nothing(self):
+        found, filed, _ = self.check({"x.md": "## Stage 1\nDone in #3.\n\n## Stage 3\nStill to file.\n"})
+        self.assertEqual([], found)
+        filed.assert_not_called()
+
+    def test_a_plan_deleted_on_origin_files_nothing_even_when_the_folder_is_behind(self):
+        found, filed, _ = self.check({"x.md": "## Stage 1\nDone in #3.\n"}, gone=True)
+        self.assertEqual([], found)
+        filed.assert_not_called()
+
+    def test_a_finished_plan_files_one_story_that_passes_the_format_check(self):
+        found, filed, work = self.check({"x.md": "## Stage 1\nDone in #3.\n\n## Stage 2\nDone in #4.\n"})
+        self.assertEqual(1, len(found))
+        filed.assert_called_once()
+        body = filed.call_args.args[3]
+        self.assertIn("Priority: P2. Size: XS. Work type: Story.", body)
+        self.assertEqual([], [p for p in check_story_format.check_body(body, new=True, root=work) if "Home" not in p[0]])
 
 
 class TestReadbacks(Base):
