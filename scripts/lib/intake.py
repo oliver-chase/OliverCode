@@ -335,10 +335,11 @@ def api_json(gh, path: str) -> dict:
 
 def failed_ci_run(slug: str, gh, branch: str = "staging", runs: int = 1) -> dict:
     """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}. A failed read is {} too.
-    A pull request's run is skipped, since an outsider can start one under the same branch name.
-    shortcut: only the 20 newest runs are read, so 20 newer pull request runs read as not failed, page further when that is seen."""
+    A pull request's run is skipped, since an outsider can start one under the same branch name. A scheduled run is skipped too,
+    since a timer job checks a live service or moves data, so its result says nothing about the code.
+    shortcut: only the 20 newest runs are read, so 20 newer pull request or scheduled runs read as not failed, page further when that is seen."""
     listed = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page=20").get("workflow_runs") or []
-    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target")][:runs]
+    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target", "schedule")][:runs]
     return found[0] if len(found) >= runs and all(r.get("conclusion") == "failure" for r in found) else {}
 
 
