@@ -30,7 +30,8 @@ class TestMainCheckout(Base):
                             "if true\nthen\n  printf x | tee a.txt\nfi", "{ echo hi; } > a.txt", "function f { touch b.txt; }",
                             "cat <<EOF | sh\necho hi > a.txt\nEOF", ". /dev/stdin <<EOF\necho hi > a.txt\nEOF", "cat <<EOF\n$(echo hi > a.txt)\nEOF",
                             "bash <<EOF\necho\ntee a.txt\nEOF",
-                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF",
+                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF", "cat <<'EOF' | sh\necho hi > a.txt\nEOF",
+                            "python3 - <<EOF\nif a>'2026-12-21': pass\nEOF", "python3 - <<'EOF' | sh\necho hi > a.txt\nEOF",
                             "echo ok # <<EOF\necho hi > a.txt\nEOF",
                             "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB",
                             f"cd /tmp; cd {work}; echo hi > a.txt", "cd sub 2>/dev/null; cd ..; touch b",
@@ -38,6 +39,7 @@ class TestMainCheckout(Base):
                 self.assertIn("git worktree add", why(command), command)
             for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr",
                             'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF",
+                            "python3 - <<'EOF'\nif a>'2026-12-21': pass\nEOF",
                             "cd /tmp && echo hi > a.txt", "bash -c 'echo hi > /tmp/a.txt'"):
                 self.assertEqual("", why(command), command)
 

@@ -38,6 +38,7 @@ VALUE_OPTIONS = {"env": {"-u", "-C", "-S"}, "command": set(), "builtin": set(), 
 OPERANDS = {"timeout": 1, "gtimeout": 1}
 WRAPPERS = set(VALUE_OPTIONS)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+INTERPRETERS = re.compile(r"(?:python|node|ruby|perl)[\d.]*$")
 OPERATOR_CHARS = ";&|()`\n"
 # A substitution inside double quotes, which the lexer keeps within its word although the shell runs it.
 SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
@@ -351,7 +352,8 @@ def command_rows(command: str, depth: int = 0, spell: bool = False, redirects: b
     apart from the rest. `spell` reads backticks as spell_backticks does, at every depth. With `redirects`, `<` and `>` stand
     as their own words, a line that starts with its redirect gets `:` as its command so the target is not read as the
     command's name, and a heredoc body no shell runs is read too, as data after `:`, with its newlines inside the words,
-    since a `>` there may write through a pipe or a substitution."""
+    since a `>` there may write through a pipe or a substitution. A quoted body fed to python, node, ruby or perl, with no
+    shell on its line, is code and is not read."""
     punctuation = REDIRECT_CHARS if redirects else OPERATOR_CHARS
     line, quoted = _mark_quoted(read_line(spell_backticks(_cut_heredocs(command)) if spell else command))
     loops = 0
@@ -371,7 +373,7 @@ def command_rows(command: str, depth: int = 0, spell: bool = False, redirects: b
         body = _body(match)
         if body in run and depth < NESTING:
             yield from command_rows(body, depth + 1, spell, redirects, repeated)
-        elif redirects:
+        elif redirects and not _is_code(_drop_heredoc_comments(command), match):
             data = _read(_uncomment(body), punctuation.rstrip("\n"))
             yield from (([":", *words] if i == 0 else words, repeated) for i, words in enumerate(data))
 
@@ -406,6 +408,17 @@ def _head(words: list[str]) -> tuple[str, list[str]]:
     return os.path.basename(rest[0]), rest[1:]
 
 head = _head  # the public name for the hooks outside this module that read a simple command
+
+
+def _is_code(command: str, heredoc: re.Match) -> bool:
+    """True for a quoted heredoc fed to an interpreter on a line no shell stands on, whose `>` compares and writes nothing."""
+    start = command.rfind("\n", 0, heredoc.start()) + 1
+    try:
+        feeding = list(segments(command[start : heredoc.start()] + heredoc.group(0).split("\n", 1)[0]))
+    except ValueError:
+        return False
+    heads = [_head(words)[0] for words in feeding]
+    return bool(heredoc.group(1)) and bool(heads) and bool(INTERPRETERS.match(heads[-1])) and not SHELLS & set(heads)
 
 
 def shell_heredoc_bodies(command: str):
