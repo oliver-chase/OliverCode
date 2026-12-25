@@ -558,16 +558,17 @@ class DrainCase(Patched):
             with self.subTest(result):
                 io = FakeIo([issue(1), issue(2)], cap=2)
                 real_land = io.land
+                gate = threading.Event()
                 def land(wt, n):
                     if n == 2:
+                        gate.set()  # story 1 builds on after this failed landing, not after a timer
                         return False, f"RESULT {result}"
                     return real_land(wt, n)
                 io.land = land
-                gate = threading.Event()
                 real_build = io.build
                 def build(i, wt, note):
                     if i["number"] == 1:
-                        gate.wait(0.3)
+                        gate.wait(5)
                     return real_build(i, wt, note)
                 io.build = build
                 _, _, st = self.run_drain(io)

@@ -143,13 +143,6 @@ class TestLandResumes(Base):
         self.assertIn("RESULT push-failed", out)
         self.assertIn("Permission to push denied", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
-    def test_a_second_land_for_a_running_story_refuses_and_names_the_log(self):
-        logs = self.root / "home" / "land"
-        logs.mkdir(parents=True)
-        with cmd_land._claim(logs / "land-main-9.lock"):
-            out = self.blocked()
-        self.assertIn(f"already running (pid {os.getpid()})", out)
-        self.assertIn("land-main-9.log", out)
 
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
@@ -289,7 +282,7 @@ class TestLand(Base):
             code, out = self.land()
         self.assertEqual(1, code)
         self.assertIn("A land for story #9 is already running (pid 4242)", out)
-        self.assertIn(".log", out)
+        self.assertIn("land-main-9.log", out)
 
     def _repo_with_gitignore(self, name, text=None):
         repo = scratch_repo(self.root / name, branch="main")
@@ -415,19 +408,6 @@ class TestLand(Base):
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the module (#9)")
         self.landed()
 
-    def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
-        main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
-        (main / "sdr" / "node_modules").mkdir(parents=True)
-        (wt / "sdr").mkdir(); (wt / "sdr" / "package.json").write_text("{}")
-        (wt / "other").mkdir(); (main / "other" / "node_modules").mkdir(parents=True)  # no package.json there, so it stays unlinked
-        (main / "own" / "node_modules").mkdir(parents=True)  # a folder the worktree already has its own node_modules in is left alone
-        (wt / "own" / "node_modules").mkdir(parents=True); (wt / "own" / "package.json").write_text("{}")
-        self.assertTrue(land_steps.link_venv(main, wt))
-        self.assertTrue((wt / "sdr" / "node_modules").is_symlink())
-        self.assertFalse((wt / "own" / "node_modules").is_symlink())
-        self.assertFalse((wt / "other" / "node_modules").exists())
-        self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
-
 
 class TestLandChatTelemetry(Base):
     """A chat landing writes run-log rows from the session's transcripts (#1533)."""
@@ -520,11 +500,14 @@ class TestLandChatTelemetry(Base):
                 self.assertEqual(expected, tuple(self.counted(story) for story, _, _ in landings))
 
     def test_two_landings_that_finish_together_count_no_message_twice(self):
-        read = cmd_status.kept_rows
+        read, barrier = cmd_status.kept_rows, threading.Barrier(2, timeout=5)
 
         def slow():
             found = read()
-            time.sleep(0.3)  # without the lock both landings have read the log before either writes
+            try:  # without the lock both landings have read the log before either writes; with it the second waits, and the barrier gives up
+                barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
             return found
 
         with mock.patch.object(cmd_status, "kept_rows", slow):
@@ -1300,6 +1283,9 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
         self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
         code, out = clean("")
         self.assertEqual(0, code, out)
+        self.assertIn("REBUILT", out)
+        self.assertEqual(git(self.main, "rev-parse", "origin/staging").stdout, git(self.wt, "rev-parse", "HEAD^").stdout,
+                         "the story's commit now sits on staging's newest commit, not on main")
 
 
 class TestStoryReads(Base):

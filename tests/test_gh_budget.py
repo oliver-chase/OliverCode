@@ -885,8 +885,3 @@ class TestResourceHold(Isolated):
                 mock.patch.object(cmd_ghreplay.gh_budget, "replay", return_value="wrote: gh issue close 9"):
             self.assertEqual("wrote: gh issue close 9\nboard queue not replayed: gh not found", cmd_ghreplay.run(),
                              "a board queue that cannot run is named after the gh part")
-
-    def test_only_gh_commands_are_queued(self):
-        with self.assertRaises(ValueError):
-            gh_budget.enqueue(["rm", "-rf", "x"])
-

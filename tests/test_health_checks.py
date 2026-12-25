@@ -859,8 +859,10 @@ class InstallSettings(HealthBase):
     def test_a_user_install_prints_no_maintainer_in_help_or_the_guide(self):
         config = temp_dir(self) / "olivercode.local.json"
         config.write_text("{}")
+        before = list(cli.COMMANDS)
+        self.addCleanup(lambda: self.assertEqual(before, cli.COMMANDS))  # cleanups run last first: this runs after the reload below
+        self.addCleanup(importlib.reload, cli)  # ...which runs after the settings are restored, so the list is read without them
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}))
-        self.addCleanup(importlib.reload, cli)
         importlib.reload(cli)  # COMMANDS reads the settings when it loads
         text = "\n".join(f"{c} {d}" for c, d in cli.COMMANDS) + quiet(cmd_guide.command_guide, Path(__file__).resolve().parent.parent, "tour")[1]
         self.assertNotIn("maintainer", text.lower())
