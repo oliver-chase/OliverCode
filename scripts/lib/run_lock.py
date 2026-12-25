@@ -217,6 +217,8 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
         rec["beat"] = now
         if building is not None:
             rec["building"] = sorted(building)
+            if building:  # a run that started a builder no longer waits
+                rec.pop("waiting", None)
         _write(target, rec)
 
 

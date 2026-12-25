@@ -103,6 +103,11 @@ class TestRunLock(LockCase):
     def test_a_beat_keeps_the_lock_live_and_a_displaced_holder_cannot_rewrite_it(self):
         self.acquire("drain r", 111)
         run_lock.beat("o/r", 111, NOW + 25 * 60)
+        run_lock.wait("o/r", 111, True)
+        run_lock.beat("o/r", 111, NOW + 25 * 60, [])
+        self.assertTrue(run_lock.active("o/r", NOW + 25 * 60, lambda p: True).get("waiting"))  # #3549: an empty build keeps the mark
+        run_lock.beat("o/r", 111, NOW + 25 * 60, [7])
+        self.assertNotIn("waiting", run_lock.active("o/r", NOW + 25 * 60, lambda p: True))  # a story in building drops it
         self.assertEqual(111, self.acquire("dispatch 1", 222, NOW + 40 * 60, want=[1])[0]["pid"])
         self.alive[111] = False
         self.acquire("drain r", 222, NOW + 41 * 60)

@@ -533,7 +533,7 @@ class Io:
         free = self.parallel or max(0, agent_loop.builders() - elsewhere)
         queued = bool(saved_state.read(run_lock.path(self.slug)).get("waiting"))
         yielded = not held and free >= 1 and not queued and run_lock.waiting_elsewhere(self.slug)  # a freed builder goes to the run already waiting; this one queues
-        run_lock.wait(self.slug, os.getpid(), not held and (free < 1 or yielded))
+        run_lock.wait(self.slug, os.getpid(), not held and (free < 1 or yielded or queued))  # the mark stays until a builder starts
         if not held:
             self.note_slot_hold(free < 1 or yielded)
             return 0 if yielded else min(free, 1)

@@ -253,6 +253,7 @@ class DrainCase(Patched):
             wait.assert_called_with(io.slug, os.getpid(), True)
             with mock.patch.object(drain_io.saved_state, "read", return_value={"waiting": True}):
                 self.assertEqual(1, io.capacity(0))
+            wait.assert_called_with(io.slug, os.getpid(), True)  # #3549: a queued run keeps its mark until a builder starts
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
