@@ -115,7 +115,7 @@ class TestRealIo(unittest.TestCase):
                 (repo / code).parent.mkdir(parents=True, exist_ok=True)
                 (repo / code).write_text("x = 1\ny = 2\nz = 3\n")
                 git(repo, "add", ".")
-                git(repo, "commit", "-qm", "work (#7)")
+                git(repo, "commit", "-qm", "work (#7)", "--allow-empty")
             return {"code": 0, "text": "PASS", "structured": {"verdict": "pass"}, "tokens": 1, "session_id": "c1"}
 
         story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py\nCreates: scripts/a.py, scripts/lib/policy.py", labels=labels, size=size)  # M by default, which is read
@@ -469,13 +469,13 @@ class TestRealIo(unittest.TestCase):
             self.assertEqual(said, any("timed out twice" in str(c) for c in out.call_args_list))
 
     def test_a_clean_commit_or_one_that_deletes_a_test_starts_the_reader(self):  # #1551, #2929
-        for name, tests, kwargs in (
-            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
-            ("a test deleted with no declaration", ONE_TEST, {}),
+        for name, tests, kwargs, want in (  # a commit that adds a test function asks the builder once first
+            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}, ["build", "build", "review"]),
+            ("a test deleted with no declaration", ONE_TEST, {}, ["build", "review"]),
         ):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
-                self.assertEqual((["build", "review"], True), (sessions, out["done"]))
+                self.assertEqual((want, True), (sessions, out["done"]))
 
         # the real unmet: a named Not done line reads again, none reuses the pass, a failed reader raises
         prompts, answers = [], [{"structured": {"verdict": "pass"}}] * 2 + [{"stderr": "x", "code": 1}] * 2

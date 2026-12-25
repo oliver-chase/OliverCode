@@ -903,13 +903,32 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader
         self.assertIn("reply 1", out["reason"])  # the builder's own reason
 
-    def test_a_round_with_a_commit_on_the_branch_starts_the_reader(self):
-        run, calls = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))  # an empty diff, yet a commit that could land
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
-            out = self.loop(run, [(True, "")])
-        self.assertEqual((True, 1, ["s1"]), (out["done"], read.call_count, calls))
-        self.assertIn("The commit messages:\nwork", read.call_args.args[3])  # the reader sees a quoted sweep row
+    def test_a_round_with_a_commit_on_the_branch_starts_the_reader_after_one_question_about_a_new_test_function(self):
+        def commit(body="x = 1\n", name="tests/test_a.py"):
+            def effect():
+                (self.repo / name).parent.mkdir(exist_ok=True)
+                (self.repo / name).write_text(body)
+                git(self.repo, "add", name)
+                git(self.repo, "commit", "-qm", "work", "--allow-empty")
+            return effect
+        add = "def test_new(self):\n    pass\n"
+        for name, effects, mode, want, reason in (
+                ("an empty diff, yet a commit that could land", (lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"),), "full", ["s1"], ""),
+                ("a kept test function goes to the reader with its reason", (commit(add), self.nothing), "full", ["s1", "s1"], "Its reason: reply 2"),
+                ("a folded one is not held", (commit(add), commit()), "full", ["s1", "s1"], ""),
+                ("no test function", (commit(name="a.py"),), "full", ["s1"], ""),
+                ("no reader", (commit(add),), "none", ["s1"], "")):
+            with self.subTest(name):
+                self.setUp()
+                run, calls = self.repo_run(*effects)
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
+                    out = self.loop(run, [(True, "")], review_mode=mode)
+                self.assertEqual((True, want, int(mode == "full")), (out["done"], calls, read.call_count))
+                if read.called:
+                    self.assertIn("The commit messages:\nwork", read.call_args.args[3])  # the reader sees a quoted sweep row
+                    self.assertEqual(bool(reason), "Its reason" in read.call_args.args[3])
+                    self.assertIn(reason, read.call_args.args[3])
 
     def test_a_round_that_commits_edits_or_adds_a_file_is_progress_and_resets_the_count(self):
         def commit():

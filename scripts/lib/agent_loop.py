@@ -454,6 +454,21 @@ def new_tests_note(task: str, added: list[str]) -> str:
             "Hold each one the test rule says belongs as an assertion or a table row in an existing test instead.")
 
 
+PLACE_ASK = ("Your commit adds these test functions:\n{names}\n\nThe test rule: {rule}.\nFold each into an existing test as an assertion or a table row and commit by "
+             "explicit path, or keep it and reply with one line naming the harm its failure would do. You are asked once.")
+
+
+def place_tests(run, cwd: str, session: str, model_name: str, claude_session: str, why: str, tell, so_far: dict, turns: int, system: str, warn) -> dict:
+    """The builder's one question about the diff's new test functions, asked in its own session before validation. Returns the loop's result, with 'done',
+    when the call fails, else {'claude_session', 'tokens', 'summary', 'kept'}, where 'kept' is its reason when it kept a function, else ''."""
+    names = "\n".join(added_tests(branch_diff(cwd, cut=False)))
+    asked = build_attempt(run, PLACE_ASK.format(names=names, rule=standard.TESTS), cwd, session, model_name, claude_session, why, tell, so_far, turns, system, warn)
+    if "done" in asked:
+        return asked
+    kept = added_tests(branch_diff(cwd, cut=False))
+    return {**asked, "kept": f"\n\nThe builder was asked to place its new test functions and kept {', '.join(kept)}. Its reason: {asked['summary'].strip()[:500]}" if kept else ""}
+
+
 def story_and_diff(task: str, cwd: str | Path) -> str:
     """The story and diff sections of both fix briefs."""
     return f"The story:\n{task}\n\nThe diff so far:\n{branch_diff(cwd)}"
@@ -1055,6 +1070,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     finding_returns = 0  # how many times the reader has already returned findings on this build, read against SPLIT_RETURNS
     check_rounds: dict[str, list[str]] = {}  # a failed named check's command -> the finding of each round it failed, read against CHECK_REPEATS
     commits, made = 0, 0  # commits the plan numbers, and the branch's commits when the last round ended
+    asked, kept = False, ""  # whether the builder was asked about its new tests, and the reason it kept any, which the reader's prompt holds
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
@@ -1104,6 +1120,13 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                     "rounds": n, "tokens": tokens, "summary": summary}
         if repo:
             log_stage(session, repo, "validating")
+        if (not asked and claude_session and (review_mode == "full" or changes_risky(cwd)) and ahead != "0"
+                and added_tests(branch_diff(cwd, cut=False))):
+            asked = True
+            placed = place_tests(run, cwd, session, model_name, claude_session, why, tell, {"rounds": n, "tokens": tokens, "summary": summary}, turns, system, warn)
+            if "done" in placed:
+                return placed
+            claude_session, tokens, summary, kept = [placed[k] for k in ("claude_session", "tokens", "summary", "kept")]
         passed, tail = check(cwd)
         if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
             made = int(ahead)
@@ -1114,7 +1137,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if passed:
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             try:
-                outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
+                outcome = after_pass(task, cwd, session, f"{tail}{kept}", run, say, model_name, review_mode, ahead,
                                      gate, first_finding, so_far, rewrite, held_at, finding_returns)
             except model.ModelStopped:
                 return halted(n, tokens, summary)
