@@ -241,8 +241,9 @@ class Io:
         return time.time()
 
     def code_head(self) -> str:
-        """The commit OliverCode's own checkout is on, which is the code a drain started now would run, or "" when git cannot say."""
-        return gitfiles.out(OC_ROOT, "rev-parse", "HEAD").strip()
+        """The last commit that changed the engine's files (scripts, core, the builder rules) in OliverCode's own checkout, which is the code a drain
+        started now would run, or "" when git cannot say. A commit of documents or tests leaves it as it was."""
+        return gitfiles.out(OC_ROOT, "log", "-1", "--format=%H", "--", "scripts", "core", "docs/BUILDER-RULES.md").strip()
 
     def update_checkout(self) -> bool:
         """Run `olivercode update` on the installed checkout, True when it succeeded."""
