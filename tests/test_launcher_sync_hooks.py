@@ -98,6 +98,25 @@ class TestCommandSyncHooks(FleetCase):
         self.assertEqual(1, code)
         self.assertIn("[SKIP]", out)
         self.assertFalse((listed / "sub" / ".githooks").exists())
+        adopted = scratch_repo(self.tmp / "repos" / "open")
+        (adopted / "QUALITY_BASELINE.md").write_text("baseline\n")
+        commit_paths(adopted, "Adopt", "QUALITY_BASELINE.md")
+        git(adopted, "remote", "add", "origin", "https://github.com/acme/open.git")
+        plain = scratch_repo(self.tmp / "repos" / "plain")
+        tree = self.tmp / "repos" / "open-wt"
+        git(adopted, "worktree", "add", "-q", "-b", "story", str(tree))
+        before = tree_bytes(adopted)
+        with mock.patch.dict(os.environ, git_env()), mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(repo_state, "archived", return_value=None):
+            code, out = self.sync(repo=str(tree), commit=True, story="acme/widgets#7")
+        self.assertEqual(0, code, out)
+        self.assertEqual((TEMPLATES / "pre-commit").read_bytes(), (tree / ".githooks" / "pre-commit").read_bytes())
+        self.assertIn(".githooks/pre-commit", git(tree, "show", "--stat", "--format=%B", "HEAD").stdout)
+        self.assertEqual(before, tree_bytes(adopted))
+        with mock.patch.object(repo_state, "repos_under_root", return_value=[plain]):
+            code, out = self.sync(repo=str(plain))
+        self.assertEqual(1, code)
+        self.assertIn("[SKIP] plain: no QUALITY_BASELINE.md", out)
 
     def test_with_the_harness_config_it_touches_nothing_outside_the_temp_dir(self):
         """No fixture config: the machine's olivercode.local.json must not reach the run."""

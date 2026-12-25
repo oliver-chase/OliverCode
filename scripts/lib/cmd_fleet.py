@@ -113,6 +113,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     from_update = _from_update()
     updated = current = skipped = unsynced = kept = 0
     failed_repos: list[str] = []
+    refused = False
     adopted: list[Path] = []
 
     private = _private_repos()
@@ -136,11 +137,12 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
                   "neither, so nothing was written")
             return 1
     for name, root, listed in targets:
-        why = repo_gates.left_alone(name, root, listed)
+        why = repo_gates.left_alone(name, root, listed, repo is not None)
         if not listed and (root / "QUALITY_BASELINE.md").is_file():
             adopted.append(root)
         if why:
             say(f"  [SKIP] {name}: {why}")
+            refused = repo is not None
         if why or _repo_state.skipped(name, root):
             skipped += 1
             continue
@@ -205,6 +207,6 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
 
     say(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
-    return 1 if failed_repos else 0
+    return 1 if failed_repos or refused else 0
 
 

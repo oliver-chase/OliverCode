@@ -403,13 +403,13 @@ def put_back(repo_path: Path, before: dict, rels: list[str]) -> None:
             path.chmod(0o755 if was["exec"] else 0o644)
 
 
-def left_alone(name: str, root: Path, listed: bool) -> str:
-    """Why sync-hooks writes nothing in this repo, or "". An archived repo is told apart by repo_state."""
+def left_alone(name: str, root: Path, listed: bool, named: bool = False) -> str:
+    """Why sync-hooks writes nothing in this repo, or "". An archived repo is told apart by repo_state. A worktree the caller named is not refused."""
     from lib import repo_state  # noqa: PLC0415 -- repo_state loads gh_budget, which a hook never needs
     from lib.local_config import belongs_to_other_device  # noqa: PLC0415
     if not (root / ".git").exists():
         return f"no .git at {root}"
-    if not listed and gitfiles.is_worktree(root):
+    if not listed and not named and gitfiles.is_worktree(root):
         return "a linked worktree"
     if not listed and not (root / "QUALITY_BASELINE.md").is_file():
         return "no QUALITY_BASELINE.md, so it has not adopted these hooks"
