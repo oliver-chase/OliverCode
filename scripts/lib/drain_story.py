@@ -334,6 +334,9 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 unmet = NOT_DONE.findall(out.get("summary", ""))
                 if unmet or any(NOT_PASSED in str(c.get("body")) for c in io.own_comments(n)[0]):  # a builder that says it is unfinished, or a story stopped as unproven, gets a reader first
                     if found := io.unmet(issue, worktree):
+                        if not fixed:  # the reader's first finding on a commit goes back to the builder once
+                            fixed, tries, note = True, restart, f"{AGAIN}\n\n{found[:2000]}"
+                            continue
                         named = "\n".join(f"Not done: {u}" for u in unmet)
                         return io.keep_open(n, "end-or-cap", "reader", f"{IDLE} its commit was not queued, since {NOT_PASSED} commit against every scenario.\n\n"
                                             f"Unproven:\n{found[:2000]}\n\n{named}".rstrip()), tokens
