@@ -280,7 +280,7 @@ def close_story(args, cfg, repo, runner, out, err, pushed, live, oc):
 
 
 def close(cfg, number, name, evidence, runner, out, err):
-    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. `name` is how each line
+    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it (a story with no card yet is closed without that write). `name` is how each line
     names the issue. A failed card write joins the shared gh queue, and an archived card is settled. Returns 0 when the issue closed,
     else 1."""
     repo = repo_name_guard.own_repo(cfg)
@@ -297,8 +297,7 @@ def close(cfg, number, name, evidence, runner, out, err):
             if state == "closed completed":  # a first close archived the card, so a second one has nothing left to write
                 print(f"{name} is already closed", file=out)
                 return 0
-            print(f"complete_story: cannot find {name} on the board: {name} is not on the project board, so nothing changed", file=out)
-            return 1
+            # a new story's card is added by GitHub some time after filing, so a fast build can land first; the issue is the record
     except (RuntimeError, ValueError, KeyError) as exc:
         print(f"complete_story: cannot find {name} on the board: {exc}", file=err)
         return 1
@@ -317,6 +316,9 @@ def close(cfg, number, name, evidence, runner, out, err):
             landed = ", ".join(s for s, _ in steps[:i]) or "nothing"
             print(f"complete_story: {name}: {label.split(' ', 1)[0]} write failed ({exc}); already done: {landed}", file=err)
             return 1
+    if not item:
+        print(f"{name} is commented and closed; it is not on the project board, so no card was moved", file=out)
+        return 0
     move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}", "-f", f"f={status_id}", "-f", f"v={option}"]
     lane = os.environ.get(gh_budget.LANE_ENV, "")  # a queued write keeps its share for the replay that sends it
     queued = gh_budget.refusal("graphql")

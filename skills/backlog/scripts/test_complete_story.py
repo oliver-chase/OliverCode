@@ -147,7 +147,6 @@ class CompleteStory(unittest.TestCase):
             ("the newest builder commit has not landed, past an older landed one", dict(
                 comments=[self.entry("def1234", "OWNER"), self.entry("abc5678", "OWNER")],
                 pushed=lambda c, root=None: "commit abc5678 is not on origin/main" if c == "abc5678" else None), "not on origin/main"),
-            ("item not on the board", dict(comments="builder-only.json", items=None), "not on the project board"),
             ("open sub-issue, with a builder entry", dict(comments="builder-only.json", subs=[(7, "closed", "completed"), (12, "open", None)],
                                                            evidence="Run output:\nOK"), "open sub-issue #12"),
             ("open sub-issue, no builder entry", dict(comments="no-builder.json", subs=[(7, "closed", "completed"), (12, "open", None)],
@@ -195,6 +194,7 @@ class CompleteStory(unittest.TestCase):
         for label, kwargs, said in (
             ("a failed sub-issue read refuses before any write", dict(fail="/sub_issues"), "cannot read #54"),
             ("a write that fails after the comment posted names what already landed", dict(fail="state=closed"), "already done: evidence comment posted"),
+            ("a failed board read refuses before any write", dict(fail="projectsV2", items=None), "cannot find #54 on the board"),
         ):
             with self.subTest(label):
                 code, _, _ = self.run_it("builder-only.json", **kwargs)
@@ -230,6 +230,12 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn("already closed", text)
         self.assertEqual([], writes(calls))
+
+        code, text, calls = self.run_it("builder-only.json", items=None)  # no card yet: the issue closes and no card is written
+        self.assertEqual(0, code, text)
+        self.assertIn("no card was moved", text)
+        self.assertTrue(any("state=closed" in c for c in calls), calls)
+        self.assertFalse(any("mutation" in c for c in calls), calls)
 
     def test_a_builder_entry_by_any_of_the_own_people_closes_the_story(self):
         for who in ("OWNER", "MEMBER", "COLLABORATOR"):
