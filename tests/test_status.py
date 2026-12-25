@@ -103,8 +103,9 @@ class TestWatchUntilExit(unittest.TestCase):
         """Run the watch over a log that grows by one batch at each sleep. Returns the lines it printed and the sleeps it took."""
         log, lines, steps = list(batches[0]), [], []
 
-        def sleep(_seconds):
+        def sleep(seconds):
             steps.append(1)
+            self.assertEqual(10, seconds)
             self.assertEqual([], lines)
             self.assertLess(len(steps), 20)
             log.extend(batches[len(steps)] if len(steps) < len(batches) else [])

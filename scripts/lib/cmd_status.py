@@ -309,7 +309,7 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
         if rows and rows[-1]["stage"] == "run-end" and ends(log)[-1:] != before and not _restarting(rows):
             break
         idle = 0 if _drain_holds(repo, rows, alive) else idle + 1
-        sleep(2)
+        sleep(10)  # each check parses the whole run log, so a short pause costs processor time all run long
     out(exit_line(repo, run_rows(run_log(), repo)))
     return 0
 
