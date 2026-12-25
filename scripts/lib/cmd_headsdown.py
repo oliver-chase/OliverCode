@@ -233,7 +233,7 @@ class Io:
         cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
 
     def promote(self, repo: dict) -> list[int]:
-        """Move the repo's Backlog stories a drain can build to Ready, and name them."""
+        """Move the repo's Backlog stories a drain can build to Ready, and name them. A story the run judged, or whose owner question is still open, stays in Backlog."""
         try:
             stories, why = self.open_stories(repo)
         except Exception as exc:  # noqa: BLE001 -- a board that raises never ends the run
@@ -244,7 +244,8 @@ class Io:
         numbers = [s["number"] for s in stories
                    if s.get("status") == "Backlog" and not intake.is_epic(s)
                    and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
-        judged = [n for n in numbers if str(n) in repo.get("judgements", {})]  # a story the run judged stays where its reader left it
+        asked = {i.get("key") for i in owner_queue.open_items()}  # the owner question of a story is open until the owner answers it (#3527)
+        judged = [n for n in numbers if str(n) in repo.get("judgements", {}) or f"settle:{repo['slug']}#{n}" in asked]  # a story the run judged stays where its reader left it
         if fresh := [n for n in judged if n not in repo.setdefault("named", [])]:
             repo["named"].extend(fresh)
             print(f"{repo['slug']} keeps {', '.join(f'#{n}' for n in fresh)} in Backlog: the run judged it.")
