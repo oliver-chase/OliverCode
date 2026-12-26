@@ -24,12 +24,13 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from model_guard import owner_text  # noqa: E402
-from lib import usage_sessions  # noqa: E402
+from lib import spend_record, usage_sessions  # noqa: E402
 import audit  # noqa: E402
 
 PROMISE_RE = re.compile(
@@ -191,6 +192,33 @@ def _handoff_without_attempt(text: str, transcript_path: Path) -> bool:
     return not any(c in call for c in commands for call in refused) if commands else not refused
 
 
+FOLLOW_RE = re.compile(r"cmd_headsdown(?:\.py)?\s+follow\b")
+TASK_ID_RE = re.compile(r"\bID: (\w+)")
+TASK_END_RE = re.compile(r"<task-id>(\w+)</task-id>")
+
+
+def _follows_live_run(transcript_path: Path) -> bool:
+    """True when the heads down run is live and this session started its `follow` in the background and no task notice has closed it."""
+    started: dict[str, str] = {}  # tool call id -> command of a background follow
+    open_ids: set[str] = set()
+    try:
+        for row in usage_sessions.rows(transcript_path):
+            for b in usage_sessions.blocks(row):
+                if b.get("type") == "tool_use":
+                    command = str((b.get("input") or {}).get("command", ""))
+                    if (b.get("input") or {}).get("run_in_background") and FOLLOW_RE.search(command):
+                        started[b.get("id", "")] = command
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in started and (m := TASK_ID_RE.search(str(b.get("content", "")))):
+                    open_ids.add(m[1])
+                elif b.get("type") == "text":
+                    open_ids -= set(TASK_END_RE.findall(str(b.get("text", ""))))
+            if isinstance(content := row.get("message", row).get("content"), str):
+                open_ids -= set(TASK_END_RE.findall(content))
+    except OSError:
+        return False
+    return bool(open_ids) and bool(spend_record.active(time.time()))
+
+
 def _block_reason(input_data: dict) -> str:
     """Why this stop is sent back to work, or "" when it may stand."""
     # Loop guard: never block twice in a row on the same stop.
@@ -216,7 +244,7 @@ def _block_reason(input_data: dict) -> str:
         return AUDIT_OPEN_REASON.format(steps=", ".join(left))
     closing = _closing_sentence(tail)
     promise = PROMISE_RE.search(closing) and not CONDITIONAL_RE.search(closing)
-    if promise:
+    if promise and not _follows_live_run(Path(transcript_path)):
         return PROMISE_REASON
     if _handoff_without_attempt(tail + "\n" + _written_owner_lists(turn), Path(transcript_path)):
         return HANDOFF_REASON

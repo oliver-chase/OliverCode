@@ -132,6 +132,19 @@ class EarlyStopGuard(unittest.TestCase):
         for closing in ("I'll implement the fix now.", "The fix is written. I'll run the tests now.",
                         "I'll run the tests once more now.", "The fix is written; I'll run the tests now."):
             self.assertTrue(self.blocks(user("x"), text(closing)), closing)
+        # A live run with this session's follow open excuses a wait; every other row is still sent back.
+        wait = "I'll only write again for a question or the final report."
+        follow = [tool("Bash", {"command": "python3 -m lib.cmd_headsdown follow", "run_in_background": True}),
+                  result("Command running in background with ID: bk1")]
+        handoff = "You need to run `git push` yourself."
+        for name, live, entries, blocked in (
+                ("live run and follow", True, [user("x"), *follow, text(wait)], False),
+                ("no follow", True, [user("x"), text("I'll add the test now.")], True),
+                ("run over", False, [user("x"), *follow, text(wait)], True),
+                ("follow finished", True, [user("x"), *follow, user("<task-notification><task-id>bk1</task-id></task-notification>"), text(wait)], True),
+                ("untried handoff", True, [user("x"), *follow, text(handoff)], True)):
+            with self.subTest(name), mock.patch.object(guard.spend_record, "active", return_value={"pid": 1} if live else {}):
+                self.assertEqual(blocked, self.blocks(*entries))
 
     def test_a_handoff_with_no_attempt_blocks_and_a_report_with_no_step_passes(self):
         for closing in ("The service is down. You need to restart it from the dashboard.", "Please run the migration on your machine."):
