@@ -197,7 +197,7 @@ class OneCoordinator(Base):
         self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        self.assertRefused(findings.brief, self.led, "chunk-session", "900")
+        self.assertRefused(findings.report_full, self.led, "chunk-session", self.led["target"])
 
     def test_a_finding_added_after_verdicts_started_is_accepted_and_filing_merges_it(self):
         findings.add(self.led, "skills", item())
@@ -273,28 +273,6 @@ class OneReport(Base):
         self.assertEqual([[f["id"] for f in fs] for fs in findings.group(self.led["findings"])], [["F1"]])
         findings.file_issue(self.led, "lead", "F1", "", "a rewrite answers it")
         self.assertEqual(findings.group(self.led["findings"]), [])
-
-    def test_brief_states_the_repeat_rule_owner_held_kinds_reading_only_rule_and_filed_list(self):
-        target = Path(self.tmp.name) / "repo"
-        (target / "docs").mkdir(parents=True)
-        config = target / "docs" / "backlog-config.json"
-        config.write_text(json.dumps({"ownerHeld": ["release", "deleting"]}), encoding="utf-8")
-        self.led["target"] = str(target)
-        findings.add(self.led, "skills", item())
-        findings.add(self.led, "scripts", item(where="k.py:1", defect="leak"))
-        self.cross_all()
-        confirm(self.led, "F1")
-        findings.verdict(self.led, "lead", "F2", "fresh-reader", "unproven", blocker="no run")
-        findings.file_issue(self.led, "lead", "F1", 910)
-        findings.save(self.path, self.led)
-        code, out = self.run_cli("report", "--brief", "--session", "lead", "--epic", "2561")
-        self.assertEqual(code, 0)
-        self.assertIn("filed under epic #2561 (issues #910 to #910)", out)
-        self.assertIn("Owner-held kinds: release, deleting", out)
-        self.assertIn("reading alone is unproven", out)
-        self.assertIn("- F1 filed #910: wrong count", out)
-        self.assertIn("- F2 not filed, unproven: leak", out)
-
 
 class Verdicts(Base):
     def crossed(self, n=1):
@@ -861,8 +839,6 @@ class Pipeline(Base):
             self.assertEqual(1, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
         code, out = self.run_cli(*full, run=fake_run([], issues, big))
         self.assertIn("report: complete.", out)
-        *_, record = sorted((Path(self.path).parent / "runs").glob("*-record.json"))  # the last run's record; each run writes one
-        self.assertLessEqual({"date", "commit", "counts"}, json.loads(record.read_text(encoding="utf-8")).keys())
         self.assertTrue(Path(self.path).exists(), "the report keeps the ledger")
 
     def test_a_report_with_no_finding_says_what_was_checked(self):

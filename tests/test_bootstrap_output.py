@@ -213,7 +213,6 @@ class BootstrapOutput(unittest.TestCase):
     def test_the_backlog_config_is_the_placeholder_and_the_skill_rejects_it(self):
         shipped = (self.repo / "docs" / "backlog-config.json").read_text()
         self.assertEqual((REPO_ROOT / "shared" / "backlog-config.example.json").read_text(), shipped)
-        self.assertTrue(json.loads(shipped)["ownerHeld"])
         done = subprocess.run([sys.executable, str(BACKLOG_CHECK), "--config",
                                str(self.repo / "docs" / "backlog-config.json"), "--verify-config"],
                               env=self.env, capture_output=True, text=True)

@@ -15,7 +15,6 @@ Usage:
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
         [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812     # or --reason TEXT, why a confirmed finding has no story
-    findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run] [--design FILE.json]
         # file each confirmed finding as a story; --design is a JSON list of rows with the keys
@@ -42,8 +41,7 @@ For reading in waves (the `read` step): `audit_ledger.py <target> --batches 3000
 
 For verification (in the `read` step): `audit_ledger.py <target> --check-claim FILE --claim TEXT`
 before readers start, `findings.py LEDGER verdicts --from FILE --claims DIR --session S` and
-`findings.py LEDGER report --brief --session S --epic N` for the brief, `findings.py LEDGER file
---session S --id F3 --issue 812` to file. `audit_ledger.py <target> --reject FILE --claim TEXT`
+`findings.py LEDGER file --session S --id F3 --issue 812` to file. `audit_ledger.py <target> --reject FILE --claim TEXT`
 remembers a claim `verdicts` did not.
 
 Exit 1 on a refusal, with the reason. Tests: python3 -m unittest test_findings
@@ -525,33 +523,6 @@ def _ready(led, session):
                           f"Fix: run file --reason TEXT to drop each one, or add it to a plan group")
 
 
-def brief(led, session, epic):
-    """The verifier's brief, given to each fresh reader with its claim and code: the repeat rule with the epic's issue
-    range, the owner-held kinds, the reading-only rule and each finding's state."""
-    _owner(led, session)
-    _epic_number(epic)
-    config, cfg = _config(led["target"])
-    held = cfg.get("ownerHeld")
-    if not held:
-        raise Refused(f"no ownerHeld list in {config}. Fix: name the owner-held kinds there")
-    issues = sorted(f["issue"] for f in led["findings"] if f["issue"])
-    span = f"#{issues[0]} to #{issues[-1]}" if issues else "none filed yet"
-    lines = [
-        f"Repeat rule: a claim that repeats a finding filed under epic #{epic} (issues {span}),",
-        "or listed below, is a repeat. Drop it and name the issue or finding it repeats.",
-        f"Owner-held kinds: {', '.join(held)}. A claim of one of these kinds is the owner's call:",
-        "mark it unproven and name the owner decision as its blocker.",
-        "Reading-only rule: a claim from reading alone is unproven until its evidence is rerun.",
-        "Read only: no edits, tests or mutations.",
-        "Filed and kept list:",
-    ]
-    for f in led["findings"]:
-        status = (f["verdict"] or {}).get("status", "no verdict")
-        state = f"filed #{f['issue']}" if f["issue"] else f"not filed, {status}"
-        lines.append(f"- {f['id']} {state}: {_cell(f['defect'])}")
-    return "\n".join(lines)
-
-
 def _size_pri(found):
     """The priority of a story's findings, the highest, and its size: XS for one, S for up to three, else M."""
     return min(f["priority"] for f in found), "XS" if len(found) == 1 else "S" if len(found) <= 3 else "M"
@@ -674,19 +645,6 @@ def report_full(led, session, target):
          else "Skipped: only the whole-target route judges the architecture."),
         ("Large test areas", "\n".join(f"- {t}" for t in large) if large else "None.")]
     return "\n\n".join(f"## {title}\n\n{text}" for title, text in sections), unread
-
-
-def _save_record(path, led, target):
-    """A dated record of this run beside the ledger: date, commit, line count and counts by lens and priority."""
-    try:
-        r = run(["git", "rev-parse", "HEAD"], cwd=target)
-        commit = r.stdout.strip() if r.returncode == 0 else "unknown"
-    except OSError:
-        commit = "unknown"
-    record = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "commit": commit,
-              "line_count": _target_lines(target),
-              "counts": collections.Counter(f"{f['lens']}:{f['priority']}" for f in led["findings"])}
-    save(Path(path).parent / "runs" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-record.json", record)
 
 
 def _clean(text):
@@ -1103,32 +1061,28 @@ def stories(path, led, session, epic, design=None, dry_run=False):
 
 
 def _report_cli(path, led, opts, flags):
-    """The report: the verifier's brief or the full report."""
+    """The full report, which closes the audit once no file is unread."""
+    if "--full" not in flags:
+        raise Refused("report needs --full. Fix: pass --full")
     session = opts.get("session", "")
-    if "--brief" in flags:
-        print(brief(led, session, opts.get("epic", "")))
-        return 0
-    if "--full" in flags:
-        _driven(led, "report")
-        t0 = time.perf_counter()
-        target = opts.get("target") or led["target"]
-        text, unread = report_full(led, session, target)
-        if not unread:
-            if "report" not in led.get("steps", []):
-                _record_step(led, session, "report")
-            save(path, led)
-        print(audit.steps_line(led.get("steps", []), led.get("route", "whole")))
-        print(text)
-        _save_record(path, led, target)
-        issues = {f["issue"] for f in led["findings"] if f["issue"]}
-        print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
-              f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
-        if unread:
-            return 1
-        audit.close(session)
-        print("report: complete.")
-        return 0
-    raise Refused("report needs --brief or --full. Fix: pass one of them")
+    _driven(led, "report")
+    t0 = time.perf_counter()
+    target = opts.get("target") or led["target"]
+    text, unread = report_full(led, session, target)
+    if not unread:
+        if "report" not in led.get("steps", []):
+            _record_step(led, session, "report")
+        save(path, led)
+    print(audit.steps_line(led.get("steps", []), led.get("route", "whole")))
+    print(text)
+    issues = {f["issue"] for f in led["findings"] if f["issue"]}
+    print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
+          f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
+    if unread:
+        return 1
+    audit.close(session)
+    print("report: complete.")
+    return 0
 
 
 def _ledger_cmd(path, led, cmd, opts, flags):
@@ -1179,7 +1133,7 @@ def main(argv):
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
-    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief")}
+    flags = {a for a in rest if a in ("--dry-run", "--full")}
     rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:

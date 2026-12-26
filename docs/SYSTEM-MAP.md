@@ -83,5 +83,5 @@ This table is partial: it names three saved files. `saved_state.FILES` in `scrip
 
 | File | Form | Writers | Readers | Limit | Loses work |
 |---|---|---|---|---|---|
-| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes |
+| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file); no code writes `runs/`, whose old records age out | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes |
 | `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |
