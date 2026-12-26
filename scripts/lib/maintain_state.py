@@ -129,8 +129,9 @@ def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
     try:
         rows = rows_of([p for p in (*every, home / "run-log.jsonl.1", home / "run-log.jsonl") if p.is_file()])
         days = sorted({figures.day(figures.epoch(r["at"])) for r in rows_of(old) if figures.epoch(r.get("at"))})
+        totals = report_days.usage_totals(days, [r for r in rows if "check" not in r])
         for day in days:
-            saved = report_days.save_day(day, rows)
+            saved = report_days.save_day(day, rows, totals[day])
             if saved_state.read(report_days.path()).get(day) != saved:
                 raise OSError(f"{report_days.path()} does not read back {day}")
         for path in old:

@@ -1225,20 +1225,22 @@ class TestStateFolder(Base):
         return path
 
     def test_run_log_backups_are_saved_by_day_and_read_back_before_removal_and_a_failed_save_keeps_them(self):
-        from lib import report_days
+        from lib import report_days, usage_sessions
         backups = self.home / "backups"
         backups.mkdir()
         old = backups / "run-log.jsonl.1"
-        old.write_text(json.dumps({"story": "story-1", "slug": "o/App", "stage": "landed", "at": "2026-01-05T10:00:00Z"}) + "\n")
+        old.write_text("".join(json.dumps({"story": "story-1", "slug": "o/App", "stage": "landed", "at": f"2026-01-0{d}T10:00:00Z"}) + "\n" for d in (3, 4, 5)))
         os.utime(old, (0, 0))
         with mock.patch.object(report_days, "_gh_count", return_value=None):
             with mock.patch.object(report_days, "save_day", side_effect=OSError("disk full")):
                 found = maintain_state._summarize_backups(True, self.home)
             self.assertTrue(old.exists())
             self.assertIn("disk full", found[0].text)
-            found = maintain_state._summarize_backups(True, self.home)
+            with mock.patch.object(usage_sessions, "split_in", wraps=usage_sessions.split_in) as read:
+                found = maintain_state._summarize_backups(True, self.home)
+        self.assertEqual(1, read.call_count)  # one transcript read for the three days
         self.assertFalse(old.exists(), found)
-        self.assertIn("2026-01-05", json.loads((self.home / "report-days.json").read_text()))
+        self.assertLessEqual({"2026-01-03", "2026-01-04", "2026-01-05"}, set(json.loads((self.home / "report-days.json").read_text())))
 
     def test_an_oversized_work_state_file_moves_its_oldest_sections_to_the_archive_and_a_small_one_stays(self):
         path = self.home / maintain_state.MEMORY_DIR / "state" / "current_state.md"

@@ -24,8 +24,23 @@ def _utc_range(first: float) -> str:
     stamps = [datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
               for at in (first, first + 86399)]
     return f"{stamps[0]}..{stamps[1]}"
-def save_day(day: str, rows: list[dict] | None = None) -> dict:
-    """Compute, merge and save DAY's figures from ROWS (kept log when unset) and gh; return them."""
+def _window(day: str) -> tuple[float, float]:
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
+    return start, start + 86400
+
+
+def usage_totals(days: list[str], rows: list[dict]) -> dict[str, dict]:
+    """The usage split of each of DAYS from the run-log ROWS' repos and the transcripts, which are read once for all of them."""
+    slugs = list(dict.fromkeys(r["slug"] for r in rows if r.get("slug")))
+    if not slugs:
+        return {day: {} for day in days}
+    repos = [{"slug": s, "name": s.rsplit("/", 1)[-1]} for s in slugs]
+    splits = figures.window_split([_window(day) for day in days], repos, rows)
+    return {day: split["total"] for day, split in zip(days, splits)}
+
+
+def save_day(day: str, rows: list[dict] | None = None, total: dict | None = None) -> dict:
+    """Compute, merge and save DAY's figures from ROWS (kept log when unset), gh and TOTAL, its usage split when already read; return them."""
     def merged(before, value):  # known over unknown, and not smaller
         if before is None or value is None:
             return before if value is None else value
@@ -34,12 +49,11 @@ def save_day(day: str, rows: list[dict] | None = None) -> dict:
         return value if not isinstance(value, (int, float)) or value >= before else before
     every = list(usage_sessions.json_objects(status_rows.kept_lines())) if rows is None else rows  # every row; the check rows are the validation figures
     rows = [r for r in every if "check" not in r]
-    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
-    end = start + 86400
+    start, end = _window(day)
     mine = [r for r in rows if start <= figures.epoch(r.get("at")) < end]
     slugs = list(dict.fromkeys(r["slug"] for r in rows if r.get("slug")))
-    repos = [{"slug": s, "name": s.rsplit("/", 1)[-1]} for s in slugs]
-    total = figures.window_split([(start, end)], repos, rows)[0]["total"] if repos else {}
+    if total is None:
+        total = usage_totals([day], rows)[day]
     models: dict[str, int] = {}
     for row in mine:
         if row.get("model") and row.get("kind") in figures.KINDS:

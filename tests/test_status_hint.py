@@ -43,6 +43,7 @@ class DailySpend(unittest.TestCase):
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
         self.enterContext(mock.patch.object(hint, "digest", return_value=""))
+        self.enterContext(mock.patch.object(hint, "SPEND_WALK_EVERY", 0))  # each prompt walks, unless a test says otherwise
         self.midnight = datetime.combine(date.today(), datetime.min.time()).timestamp()
 
     def reply(self, session, mid, dollars, model="claude-sonnet-5-5", at=None, end="\n"):
@@ -106,6 +107,9 @@ class DailySpend(unittest.TestCase):
         state["seen"].clear()  # a line read twice would now count twice
         self.assertEqual({"chat": 102}, usage_sessions.day_spend(state, self.midnight, 5)[0]["sessions"])
         self.assertIn("$102.00, past", self.added())
+        with mock.patch.object(hint, "SPEND_WALK_EVERY", 300), mock.patch.object(usage_sessions, "day_spend") as walk:
+            self.added("s2")  # walked just now, so no folder is walked again
+        walk.assert_not_called()
 
 
 class LongChat(unittest.TestCase):
@@ -133,8 +137,11 @@ class LongChat(unittest.TestCase):
         self.write(5, 2)
         self.assertIn("5 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
         self.write(6, 2)
-        self.assertEqual("", self.handoff(1))  # a new summary alone asks nothing
+        seen, real = [], usage_sessions.json_objects
+        with mock.patch.object(usage_sessions, "json_objects", side_effect=lambda lines: seen.extend(lines) or real(lines)):
+            self.assertEqual("", self.handoff(1))  # a new summary alone asks nothing
         self.assertIn("6 time(s)", self.handoff(7))
+        self.assertEqual(1, len(seen))  # only the line added since the last prompt is read
         self.write(0, 25)
         note = self.handoff(0, session="s2")  # a day old with no summary
         self.assertIn("25 hours old", note)
