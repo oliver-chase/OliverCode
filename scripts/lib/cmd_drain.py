@@ -106,9 +106,8 @@ def run_end_reason(io, state: dict, code: int) -> str:
 
 
 def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None) -> None:
-    """On an engine repo, close each of the open `issues` whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
-    a fresh landing gets, and add each to `closed`. A QA story with no commit there, or an issue not on the board, stays open and is named. While the installed checkout is
-    blocked nothing closes, since the close would be refused."""
+    """On an engine repo, close each open `issues` card that waits in QA or Ready and whose commit is on the engine branch, through the close a fresh landing gets, and add it to `closed`.
+    A QA story with no commit there, or not on the board, stays open and is named; nothing closes while the installed checkout is blocked, since the close would be refused."""
     if not io.staged():
         return
     for issue in issues:
@@ -143,9 +142,8 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
 
 
 def _stop_signal(mute: bool = False):
-    """A handler that ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out. `mute` is for SIGHUP, such as a
-    closed terminal: builder and validation sessions do not get the hangup themselves, and a closing terminal can hang up twice, so the second
-    must not cut the cleanup short by writing to it."""
+    """A handler that ends a run the way Ctrl-C does, so the run releases its claims and lock on the way out.
+    `mute` is for SIGHUP: a closing terminal can hang up twice, and the second must not cut the cleanup short by writing to it."""
     terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()] if mute else ()  # read now: a closed terminal may no longer say it is one
 
     def stop(signum, frame):
@@ -193,11 +191,8 @@ def wait_seconds(n: int, now: float, end: float = 0) -> float:
 
 @releasing
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
-    """Run the loop until no story is left to start. Returns 0 when it ended and 1 when the run stops early: OliverCode's
-    checkout is blocked, GitHub's hold is still on after its reset, or the open stories could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
-    the claims of the stories it was building and puts their cards on Backlog without waiting for their builders. No new story starts once OliverCode's
-    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone, once the
-    end time has passed, or once the spend reached the cap. None starts while the disk is nearly full, and `state['disk']` then holds the free space."""
+    """Run the loop until no story is left to start; returns 0 when it ended and 1 when it stops early (blocked checkout, GitHub's hold after its reset, or unreadable open stories).
+    A stop releases the claims of the stories it was building; none starts after the checkout leaves its head (`state['moved']`), a gone command, the end time, the spend cap or a nearly full disk (`state['disk']`)."""
     if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=blocker)
         say(f"Drain stopped: {blocker}.")
@@ -608,18 +603,16 @@ def attempt(*effects) -> None:
 
 
 def local_claims(slug: str) -> list[int]:
-    """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
-    behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
-    only ages out."""
+    """The story numbers of `slug` that hold a runner's local claim: each is a claim a runner's process left behind, or one whose release comment is still to be posted.
+    Any other claim under another agent is a chat session's, which only ages out."""
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.read_claims().items()
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 
 def take_run(io, slug: str, who: str, say=print) -> bool | None:
-    """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, the holder is
-    named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
-    None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
+    """Take the repo's run lock, or join the run that holds it; True when this process now holds the run, and a live holder is named with nothing started.
+    A dead holder's lock is taken over and its claims released; None when OliverCode may write nothing in the repo, with one line saying why."""
     if why := run_lock.stop_refusal(slug):
         say(why)
         return None
@@ -662,10 +655,8 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
 
 
 def parse_args(argv: list[str]) -> dict | None:
-    """The options of a `drain` command, or None when it would print its use: a plain drain of one
-    repo, a heads down run of one or more repos with
-    `--hours`, or `--stop` with an optional `--now`. `repos` holds the repos in the order named, and
-    each option given sits under its name without the dashes."""
+    """The options of a `drain` command, or None when it would print its use: a plain drain of one repo, a heads down run of one or more repos with `--hours`, or `--stop` with an optional `--now`.
+    `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
     if argv.count("--stop") == 1:  # `--stop`, or `REPO --stop`, each with an optional `--now`
         named = [a for a in argv if a not in ("--stop", "--now")]
         if len(named) <= 1 and argv.count("--now") <= 1 and not any(a.startswith("-") for a in named):
@@ -832,9 +823,8 @@ def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
 
 
 def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn, held=()) -> bool:
-    """Let the drain on the new code take the lock and the free slots now, while this run
-    finishes its builders. False while an earlier drain still finishes, since the lock
-    counts one finishing drain's builders."""
+    """Let the drain on the new code take the lock and the free slots now, while this run finishes its builders.
+    False while an earlier drain still finishes, since the lock counts one finishing drain's builders."""
     if run_lock.finisher(slug) or run_lock.stopping(slug, pid):  # a stopped drain hands nothing on
         return False
     run_lock.hand_off(slug, pid, held)

@@ -6,12 +6,8 @@ from pathlib import Path
 
 
 def link_state(link: Path, expected: Path) -> str:
-    """Return how `link` stands against the skill folder it should point at.
-
-    "absent" is nothing at that path, "real" is a file or folder that is not a link,
-    "broken" is a link to nothing, "elsewhere" is a live link to a different folder, and
-    "ok" is a link that resolves to `expected`.
-    """
+    """Return how `link` stands against the skill folder it should point at: "absent" is nothing at that path, "real" a file or folder that is not a link, "broken" a link to nothing, "elsewhere" a live link to a different folder.
+    "ok" is a link that resolves to `expected`."""
     if not link.is_symlink():
         return "real" if link.exists() else "absent"
     if not link.exists():

@@ -1,10 +1,5 @@
-"""The list of what the OliverCode home holds, and the one versioned read and write of it.
-
-FILES has one row per file or folder, keyed by its path under the home: its form, writer, version and limit. A JSON
-object carries `"v"` and a rows line carries `"v"`; a file with no `v` is version 0, read as it is and written back with
-its `v`. A `v` above the one the row knows is read and never written. A file that cannot be parsed is moved to
-`backups/NAME.bad-TIME` before the read returns empty.
-"""
+"""The list of what the OliverCode home holds, and the one versioned read and write of it: FILES has one row per file or folder, keyed by its path under the home, with its form, writer, version and limit.
+A file with no `v` is version 0, read as it is and written back with its `v`; a `v` above the one the row knows is read and never written, and a file that cannot be parsed is moved to `backups/NAME.bad-TIME` before the read returns empty."""
 
 from __future__ import annotations
 

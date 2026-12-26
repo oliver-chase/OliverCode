@@ -1,5 +1,4 @@
 """Machine checks: the scheduled jobs, sleep settings, long Claude processes and memory pressure of this computer.
-
 Drain and maintain also read the process and memory functions here."""
 
 from __future__ import annotations
@@ -21,10 +20,8 @@ from lib.local_config import OC_ROOT
 
 
 def job_lines() -> tuple[list[str], list[str]]:
-    """(missing, removed): one line per job install schedules that launchd has not loaded, with what stops without it and the command
-    that loads it (#1597), and one per job the user removed with its unschedule command, with the command that turns it back on. A
-    removed job is not a failure, so health prints that line and nothing else for it (#1609). Nothing is checked off macOS, for a
-    relocated HOME or where install has not linked this checkout, since install loads no job there."""
+    """(missing, removed): one line per job install schedules that launchd has not loaded, with what stops without it and the command that loads it (#1597), and one per job the user removed with its unschedule command (#1609).
+    A removed job is not a failure, and nothing is checked off macOS, for a relocated HOME or where install has not linked this checkout."""
     missing, removed = [], []
     if not (launchd.real_home() and install_linked(OC_ROOT)):
         return missing, removed
@@ -50,10 +47,8 @@ def old_job_python(plist_file: Path) -> str:
 
 
 def _check_scheduled_jobs(agents: Path | None = None) -> list[Problem]:
-    """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an
-    olivercode script that is gone: launchd keeps the job and it fails on every run, so a worktree removed after its install turns
-    the job off with no error (#1399). Only the first two arguments are checked: they are the python and the script, and a later
-    argument may be a path that never had to exist."""
+    """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an olivercode script that is gone: launchd keeps the job and it fails on every run with no error (#1399).
+    Only the first two arguments are checked, since a later one may be a path that never had to exist."""
     folder = agents or launchd.agents_dir()
     jobs = sorted(folder.glob("com.olivercode.*.plist"))
     missing, removed = job_lines()
@@ -76,10 +71,7 @@ SLEEP_FIX = ("In System Settings, open Battery or Energy and turn off sleep on p
 
 def sleep_warning(pmset_text: str) -> str | None:
     """The one plain line naming the fix when `pmset -g` shows a sleep that would stop a session, else None.
-
-    Only system sleep counts, when its timer is above 0 minutes: a dark display stops no process. A system sleep that
-    powerd reports as prevented by caffeinate holds the machine awake, so it does not count.
-    """
+    Only system sleep counts, when its timer is above 0 minutes, and one that powerd reports as prevented by caffeinate does not."""
     for line in pmset_text.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0] == "sleep" and parts[1].isdigit() and int(parts[1]) > 0 and "caffeinate" not in line:
@@ -92,10 +84,8 @@ def _pmset_text() -> str:
 
 
 def _check_sleep(runner=None, system: str | None = None) -> list[Problem]:
-    """Warn, never fail, when a sleep setting would stop a session. Skips on a host that is not macOS.
-
-    `runner` stands in for `pmset -g` in tests, so no check here reads the live machine.
-    """
+    """Warn, never fail, when a sleep setting would stop a session; skips on a host that is not macOS.
+    `runner` stands in for `pmset -g` in tests, so no check here reads the live machine."""
     if (system or sys.platform) != "darwin":
         return [row("INFO", "not macOS, so sleep settings were not checked")]
     try:
@@ -155,12 +145,8 @@ def footprints(runner=None) -> dict[int, int] | None:
 
 
 def _check_long_claude(runner=None, user: str | None = None, top=None) -> list[Problem]:
-    """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
-    memory and each process id with its running time and memory. Memory is the footprint, or the resident size when that read
-    fails, and the line says which (#1637). Ends no process and changes no thread (#1618).
-
-    `runner` stands in for `ps` and `top` for `top` in tests, so no check here reads the live machine.
-    """
+    """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, memory and each process id with its running time and memory (#1637); it ends no process (#1618).
+    `runner` stands in for `ps` and `top` for `top` in tests, so no check here reads the live machine."""
     try:
         text = (runner or _ps_text)()
     except (OSError, subprocess.SubprocessError):
@@ -248,10 +234,8 @@ def _pid_path(pid: int) -> str:
 
 
 def _work_in_progress() -> tuple[dict[int, str], set[int]] | None:
-    """(the work each process is part of, every process listed), or None when
-    the list cannot be read. A process is part of work when process_table's work
-    rule matches it, when it runs under a match or when it started one. No land
-    lock is tested."""
+    """(the work each process is part of, every process listed), or None when the list cannot be read.
+    A process is part of work when process_table's work rule matches it, when it runs under a match or when it started one; no land lock is tested."""
     try:
         rows, run = process_table.table(), process_table.commands()
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -280,9 +264,8 @@ def _in_use(pid: int, work) -> str:
 
 
 def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[list[str], list[str]]:
-    """(each warning of low memory or of one process over the limit, each note on what could not be read). A warning's first line
-    names its processes, and low memory lists suggested actions under it. It reads only, ends no process and prints no command
-    line. Empty off macOS. `sysctl`, `top` and `ps` stand in for those commands in tests (#1637)."""
+    """(each warning of low memory or of one process over the limit, each note on what could not be read); a warning's first line names its processes, and low memory lists suggested actions under it.
+    It reads only, ends no process, prints no command line and is empty off macOS; `sysctl`, `top` and `ps` stand in for those commands in tests (#1637)."""
     if (system or sys.platform) != "darwin":
         return [], []
     level, swap, total, used = _read_memory(sysctl)

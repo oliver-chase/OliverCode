@@ -1,8 +1,5 @@
-"""`olivercode maintain`: check this machine's harness and repair what is safe to repair.
-
-Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work.
-The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance.
-"""
+"""`olivercode maintain`: check this machine's harness and repair what is safe to repair; each step returns the problems it found and, with --fix, repairs the ones that cannot lose work.
+The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance."""
 
 from __future__ import annotations
 
@@ -79,9 +76,8 @@ def _missing(repo: Path) -> list[str]:
 
 
 def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A worktree whose folder is gone leaves metadata that git keeps listing. `git worktree prune` drops only that. A worktree in the older _worktrees
-    folder, which Spotlight indexes, is named, and with --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo,
-    and the emptied older folder goes."""
+    """A worktree whose folder is gone leaves metadata that git keeps listing, and `git worktree prune` drops only that; a worktree in the older _worktrees folder, which Spotlight indexes, is named.
+    With --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo, and the emptied older folder goes."""
     found = []
     for repo in repo_state.fleet_repos(cfg.root):
         if not (gone := _missing(repo)):
@@ -155,8 +151,7 @@ def _save_bundle(repo: Path, sha: str, base: str, kind: str) -> Path | None:
 
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
     """Merged local branches are clutter, and with --fix only those are deleted, each through `placement.remove_branch`, which keeps one it cannot clear.
-    An unmerged branch older than 24 hours that no worktree has checked out has no live session: with --fix one proven landed (patch-equivalent on the base, or its
-    story closed with the landing commit there) is bundled and removed, and an unproven one is reported and left."""
+    An unmerged branch older than 24 hours that no worktree has checked out has no live session: with --fix one proven landed is bundled and removed, and an unproven one is reported and left."""
     now = time.time() if now is None else now
     found, swept = [], swept_repos(cfg)
     for repo in repo_state.fleet_repos(cfg.root):
@@ -308,9 +303,8 @@ def _building() -> list[str]:
 
 
 def check_update(start: str) -> list[Problem]:
-    """Runs `olivercode update` when the tracked branch has new commits and no drain or landing runs
-    here. `start` is the commit the daily run began on: check_main_checkout may have fast-forwarded
-    past it, and install still has to run. A refused update is the owner's to fix."""
+    """Runs `olivercode update` when the tracked branch has new commits and no drain or landing runs here.
+    `start` is the commit the daily run began on, since check_main_checkout may have fast-forwarded past it and install still has to run; a refused update is the owner's to fix."""
     root = OC_ROOT
     if stuck := update_state.problem(root):
         return [Problem("update", f"{platform.node()}: OliverCode at {root} was not updated: "
@@ -376,9 +370,8 @@ def _stray_processes(ps_text: str, own_pid: int) -> list[str]:
 
 
 def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tasks_dir: Path | None = None, today: str | None = None) -> list[Problem]:
-    """The daily tidy: with --fix, remove merged and clean worktrees (the `olivercode clean --apply` step). List, and delete none of, the
-    worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day,
-    and one-time scheduled tasks whose dated name has passed."""
+    """The daily tidy: with --fix, remove merged and clean worktrees (the `olivercode clean --apply` step).
+    It lists, and deletes none of, the worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day, and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
     removed, kept = [], {}  # kept: repo name -> (path, commit time) of each worktree held for the owner
     found += [*stray_worktree_files(cfg, fix), *check_plans(cfg, fix)]
@@ -531,9 +524,8 @@ STALE_PULL = timedelta(days=7)
 
 
 def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem | None:
-    """The problem for an idle pull request OliverCode or a bot opened: a story to land or close it,
-    filed with `fix` and commented on the pull request. None when an open story already names it.
-    A failed read of the open stories is unread."""
+    """The problem for an idle pull request OliverCode or a bot opened: a story to land or close it, filed with `fix` and commented on the pull request.
+    None when an open story already names it, and a failed read of the open stories is unread."""
     try:
         opened = intake.open_stories(slug)
     except RuntimeError as error:
@@ -561,10 +553,8 @@ def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem
 
 
 def check_pull_requests(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each open pull request with no update for 7 days, of each repo with a backlog config that
-    names the checkout's origin. An idle one that OliverCode or a bot opened gets a story to land
-    or close it (_idle_story). A person's gets one owner line that recommends. Nothing is merged
-    or closed."""
+    """Each open pull request with no update for 7 days, of each repo with a backlog config that names the checkout's origin.
+    An idle one that OliverCode or a bot opened gets a story to land or close it (_idle_story), a person's gets one owner line that recommends, and nothing is merged or closed."""
     from lib import outsiders
     now, found = datetime.now(timezone.utc), []
     for repo, board, slug in _backlog_repos(cfg):
@@ -615,8 +605,7 @@ def readme_summary(path) -> str:
 
 
 def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855),
-    and fill an empty repository description from the README (#3584).
+    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855), and fill an empty repository description from the README (#3584).
     Without it, name each one and write nothing."""
     from lib import board_api, health_standards
     found = []
@@ -636,9 +625,8 @@ def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config and
-    each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
-    returns no problem, since each close and failed check prints its own line and the next run tries again."""
+    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config and each adopted private repo, only where the config names the checkout's origin.
+    A user's install leaves its OliverCode checkout out, and it returns no problem, since each close and failed check prints its own line and the next run tries again."""
     if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
@@ -654,10 +642,8 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, read back each closed story's Measure whose window has passed (complete_story.readback_due, complete_story.readback)
-    of each repo with a backlog config and each adopted private repo, only where the config names the checkout's
-    origin. A miss queues one owner item naming the story and its gap; a source that could not be read is reported and tried again the
-    next day. It returns no problem, since each post and failed check prints its own line."""
+    """With --fix, read back each closed story's Measure whose window has passed (complete_story.readback_due, complete_story.readback), only where the config names the checkout's origin.
+    A miss queues one owner item naming the story and its gap, and a source that could not be read is reported and tried again the next day; it returns no problem."""
     if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
@@ -739,9 +725,8 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
 
 
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, install=None, health_results=None) -> list[Problem]:
-    """Every maintain step. `cfg` and `health=False` are test seams: a given config checks only its repoRoot and skips the machine steps,
-    memory and restart, and health=False skips the health step. `command_maintain` passes neither. `install` and `health_results` are
-    the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
+    """Every maintain step; `cfg` and `health=False` are test seams (a given config checks only its repoRoot and skips the machine steps, and health=False skips the health step), and `command_maintain` passes neither.
+    `install` and `health_results` are the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
     with placement.one_reading():  # the tidy, the hooks step and health read the worktree list once between them
         return _run(fix, cfg, health, install, health_results)
 
@@ -838,8 +823,7 @@ def sync_restart(text: str) -> None:
 
 def _sync_unlanded(idle: dict[str, placement.Worktree], held: set[str]) -> None:
     """Send the card of each open story whose unmerged branch nothing uses back to Ready once, so a drain resumes the branch through every landing check.
-    A branch already retried, one with no open story and one whose story has an open owner question stay as they are: the tidy report names them and no owner line is queued.
-    HELD is every unmerged branch's key, in use or not, so a retry's record outlives a running drain. Closes the lines an older run queued."""
+    A branch already retried, one with no open story and one whose story has an open owner question stay as they are, and HELD is every unmerged branch's key so a retry's record outlives a running drain."""
     from lib import owner_queue
     import batch_project  # noqa: PLC0415 -- it loads modules that import this one
     record = saved_state.path("unlanded-retried.json")

@@ -1,9 +1,5 @@
-"""Reads what a process is doing, from the process table.
-
-`table`, `commands` and `tree` list the live processes and what runs under a
-process, and `work` says which process does real work, for the health and
-storage reports.
-"""
+"""Reads what a process is doing, from the process table: `table`, `commands` and `tree` list the live processes and what runs under a process.
+`work` says which process does real work, for the health and storage reports."""
 
 from __future__ import annotations
 
@@ -65,9 +61,8 @@ def tree(roots: set[int], rows: dict) -> set[int]:
 
 
 def work(program: str, command: str) -> str:
-    """What real work a process is, '' for none: judged by the program it runs.
-    The text of an inline shell or Python command is never read, so a loop that
-    waits for a validation is not one."""
+    """What real work a process is, '' for none, judged by the program it runs.
+    The text of an inline shell or Python command is never read, so a loop that waits for a validation is not one."""
     if "/" in program and f"{command} ".startswith(f"{program} "):
         first, words = program, command[len(program):].split()
     else:

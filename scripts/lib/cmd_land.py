@@ -1,23 +1,5 @@
-"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main.
-
-It squashes a branch of several commits into one whose message is the first commit's title and the story number, adds that number to a lone commit that names no story, rebases that on origin/main, so a merge of main on the branch keeps its resolution, runs the repo's validation up to twice unless a passing run already recorded the same tree, pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
-checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
-squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
-`RESULT no-validate` (no validation command), `RESULT grew` (a shrink story whose commits left the code and test lines the same or higher), `RESULT unplanned-file` (an added file no
-Creates line names; a test file, a file under test, tests or __tests__ and a renamed file need none), `RESULT push-failed` (the push failed while
-main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
-minutes while main moves and each rebase is clean). A second land for a story that is already
-running refuses.
-A tree that passed before the rebase is not validated again when the commits the rebase picked
-up change none of the story's files, the tests that import them or the modules those import.
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test or validation file ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
-A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
-
-A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
-stays in its worktree, and no branch is pushed for it.
-`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story or unread audit files. `promote --rollback` gives main the previous release's content again in a new commit.
-"""
+"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main, squashed to one commit, rebased, validated up to twice and pushed with retries when main moves.
+The log is ~/.olivercode/land/land-REPO-N.log and ends with `RESULT pushed SHA` or a refusal such as `RESULT validate-failed`; `promote` moves the owner's staging branch to main and `promote --rollback` gives main the previous release's content again."""
 
 from __future__ import annotations
 
@@ -92,10 +74,8 @@ def _clean_debris(wt: Path, before: set[str]) -> list[str]:
 
 
 def _validates(wt: Path, log, after_wait=None) -> bool:
-    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit. Every
-    line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
-    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log.
-    Whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
+    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit; every line goes to the log, and a wait for a turn also prints at that moment.
+    A run that waited calls `after_wait` with the seconds, and whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
         log.flush()
@@ -154,9 +134,8 @@ def story_title(wt: Path, story: str) -> str:
 
 
 def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
-    """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment. A failed post changes nothing about
-    the landing, whose log already says it. Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
-    why once and the landing goes on."""
+    """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment; a failed post changes nothing about the landing, whose log already says it.
+    Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say why once and the landing goes on."""
     if text not in told and (slug := land_steps.story_slug(wt)):
         told.add(text)
         from log_action import write_refusal  # noqa: PLC0415 -- backlog_setup puts the backlog scripts on the path
@@ -260,13 +239,8 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
 
 
 def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[str], log) -> bool:
-    """Squash and rebase on the fetched base and check the commit. Raises _Stop on a refusal.
-    True when its tree needs no validation: it has a pass on record, or HEAD passed before the
-    rebase and nothing the base gained since changes a file of the story, a test that imports one
-    or a module such a test imports. That pass is then recorded for the new tree, which the
-    pre-push hook reads.
-    shortcut: imports are followed one level, by module name, upgrade when a break lands that a
-    test reaches through a second module or a path it reads."""
+    """Squash and rebase on the fetched base and check the commit; raises _Stop on a refusal, and True when its tree needs no validation (a pass is on record, or nothing the base gained changes a file of the story, a test that imports one or a module such a test imports).
+    shortcut: imports are followed one level, by module name, upgrade when a break lands that a test reaches through a second module or a path it reads."""
     # the base HEAD passed on, when it did, read before the reset drops that commit
     passed = validated.recorded_pass(gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
     prior = gitfiles.out(wt, "merge-base", "HEAD", f"origin/{base}").strip() if passed else ""
@@ -344,9 +318,8 @@ def _repo_name(wt: Path) -> str:
 
 @contextlib.contextmanager
 def _claim(lock: Path):
-    """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid
-    of the land that holds it. The kernel drops a flock when its holder exits, so no lock goes
-    stale. A land never removes the file, since two lands could then each lock their own copy."""
+    """Hold the story's lock while the block runs; yields "" once it is held here, else the pid of the land that holds it.
+    The kernel drops a flock when its holder exits, so no lock goes stale, and a land never removes the file, since two lands could then each lock their own copy."""
     with open(lock, "a+") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -361,9 +334,8 @@ def _claim(lock: Path):
 
 
 def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:
-    """Write a chat build's run-log rows: claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
-    reflog entry) to now, less what the session's earlier landings counted, so each message is in one story.
-    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens. Each names the repo's GitHub origin as `slug`, when it has one."""
+    """Write a chat build's run-log rows: claimed, the lead thread's tokens, one row per subagent transcript, and landed, counted from BEGAN (the branch's first reflog entry) to now less the session's earlier landings.
+    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens."""
     key, repo = f"story-{story}", _repo_name(wt)
     agent_loop.STORY_SIZE[key] = size
     slug = repo_state.origin(wt)
@@ -530,9 +502,8 @@ def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
 
 
 def promote(repo: Path) -> int:
-    """Put one commit of staging's files on main's head after CI, the upgrade rehearsal and one validation within slowdowns.VALIDATION_BUDGET seconds, tag the released staging head, merge main into staging with the ours strategy, and label each story since the last release `on-main`.
-    The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse before the main push leaves main, staging and every label as they were;
-    a refusal after it (the release tag, the merge into staging) leaves main released and says what to run. It refuses on an open P0 story, on files the audit has not read since they changed, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
+    """Put one commit of staging's files on main's head after CI, the upgrade rehearsal and one validation, tag the released staging head, merge main into staging with the ours strategy, and label each story since the last release `on-main`.
+    It refuses on an open P0 story or files the audit has not read since they changed, and a refusal before the main push leaves main, staging and every label as they were, while one after it leaves main released and says what to run."""
     staging, slug = local_config.setting("engineBranch") or "", land_steps.story_slug(repo)
     if slug and run_lock.active(slug):
         print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")

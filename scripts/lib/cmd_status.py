@@ -1,9 +1,5 @@
 """Launcher command `watch` and the figures it shares with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
-
-When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
-it once. It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
-log, with no model call. `figures.window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake.
-"""
+When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows it once."""
 
 from __future__ import annotations
 
@@ -50,8 +46,7 @@ def runner_alive(repo: str = "") -> bool:
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
     """The first story with no live claim in CLAIMS among those SLUG's drain last said it can start, or of any repo's drain with no slug.
-    None when no drain has recorded a queue for it, so it is unknown. '' when the last drain said it can start none. A story landed or closed since then is left out.
-    A queue row outside its repo's latest run is not read, so a run that stopped before it recorded a queue leaves it unknown."""
+    None when no drain has recorded a queue for it, '' when the last drain said it can start none, and a story landed or closed since then is left out."""
     # shortcut: the list is as old as the drain's last pass, so a card moved while no drain runs shows after the next run; read the board when status may spend a call.
     latest = {r.get("slug"): i for i, r in enumerate(log) if r.get("stage") == "queue" and (not slug or r.get("slug") == slug)}
     current = [i for i in sorted(latest.values(), reverse=True) if any(r is log[i] for r in run_rows(log, log[i].get("repo")))]
@@ -122,9 +117,8 @@ LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in 
 
 
 def banner(now: float, began: float, counts: tuple[int, int, int], building: list[tuple[str, float, float]], lead: str = "") -> str:
-    """The one text of every drain notification, state first: LEAD when the caller has one (what is needed, what it waits for, that it is done), else that
-    the longest idle story is stuck, that the longest story runs long, or that the run works and needs nothing. Then how long the run has gone, its
-    (landed, stopped, left) COUNTS and, unless LEAD named it, the current story. BUILDING holds each story's (title, claimed at, last progress at)."""
+    """The one text of every drain notification, state first: LEAD when the caller has one, else that the longest idle story is stuck, that the longest story runs long, or that the run works and needs nothing.
+    Then how long the run has gone, its (landed, stopped, left) COUNTS and, unless LEAD named it, the current story; BUILDING holds each story's (title, claimed at, last progress at)."""
     title, claimed, progress = max(building, key=lambda b: (now - b[2], now - b[1]), default=("", now, now))
     words, total, idle = figures.short_title(title), int((now - claimed) // 60), int((now - progress) // 60)
     named = not lead and bool(building) and (idle >= STALL_MINUTES or total > LONG_MINUTES)
@@ -158,9 +152,8 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
 
 
 def landings(log: list[dict]) -> list[dict]:
-    """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
-    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing. A story is keyed by
-    its repo as well, so a number two repos reuse is two stories."""
+    """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}; a stage's time is the `seconds` of the row after it, summed over repeats.
+    A story is keyed by its repo as well, so a number two repos reuse is two stories."""
     found, tagged = [], tag_repos(log)
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
         rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
@@ -252,10 +245,8 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
 
 
 def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: str = "", owner_stopped: bool = False) -> str:
-    """The `Next:` line after a run's end. A run that landed a story and left one to build or retry tells the session to start the drain
-    again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
-    since it never read the queue. Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
-    never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner, and one that stopped ten stories names the step that fixes them. CAPPED is that step's line, or ""."""
+    """The `Next:` line after a run's end: a run that landed a story and left one to build or retry tells the session to start the drain again, unless a usage limit, a GitHub hold, its end time or its spending cap stopped it.
+    Otherwise the step names the owner's work, or the step that needs no owner, and one that stopped ten stories names the step that fixes them; CAPPED is that step's line, or ""."""
     if capped:
         return capped
     if owner_stopped:
@@ -357,9 +348,8 @@ def day_spend(today: list[dict], stamp: float) -> str:
 
 
 def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[dict]:
-    """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}. `state` is
-    building, stopping (told to stop, ends after its work in progress), waiting (for a free builder), stuck (nothing landed for STALL_MINUTES) or died, which stays until a new run starts for the repo. `left` comes
-    from the repo's last queue row, so it reads no board."""
+    """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}; `state` is building, stopping, waiting, stuck (nothing landed for STALL_MINUTES) or died.
+    `left` comes from the repo's last queue row, so it reads no board."""
     # shortcut: how long a run waits for a builder is counted from its last log row, since the lock holds no time for it, upgrade when it records one.
     named = {r["slug"]: r for r in heads.get("repos", [])}
     entries = []
@@ -448,11 +438,8 @@ def run_line(record: dict, now: float) -> str:
 
 
 def command_where(argv: list[str], out=print, alive=None) -> int:
-    """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
-    and the last check's problem (today's spend is the drain's rounds only; chats are in `report`). It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
-    it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read: the stories building,
-    the stories landed today across every repo and by repo, the newest log row's local time (null with no log), one row for each repo's run (see
-    run_entries) and each open decision as {repo, line, full} (see needs_list)."""
+    """`where [REPO] [--json]` answers where things stand (what is building, what landed, the next Ready story, what waits on the owner, today's spend and the last check's problem) from the log, claims, owner queue and maintenance log only: no model and no GitHub call.
+    With --json it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read."""
     from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
@@ -521,10 +508,8 @@ def run_holders(claims: dict, slug: str, now: float) -> dict:
 
 def building_block(now: float, claims: dict, log: list[dict], alive: bool, holders: dict | None = None,
                    slug: str = "") -> tuple[list[str], list[str]]:
-    """The Building lines and their warnings. One line for each story building (its stage, its time in that stage and its time in all), or the idle or running
-    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly. A story whose newest stage row is landed
-    or closed is not building and raises nothing; a claim marked for release raises no stall warning. `holders` holds each repo's live run by slug,
-    and `slug` is the repo status runs for. It reads only what it is given."""
+    """The Building lines and their warnings: one line for each story building (stage, time in that stage and in all), or the idle or running line, and a warning for a stalled builder, a claim with no runner or a last run that did not stop cleanly.
+    A story whose newest stage row is landed or closed raises nothing, `holders` holds each repo's live run by slug, and it reads only what it is given."""
     lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
@@ -551,9 +536,8 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
 
 def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
-    """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
-    warnings. LOG is every run-log row, the validation rows included, and it reads only what it is given: with a SLUG only that repo's story rows, so another
-    repo's stop or landing never shows, and the validation turns come from the check rows of the last hour."""
+    """The building lines, then the last three landings, the last run of SLUG's repo and the next Ready line, then the warnings.
+    LOG is every run-log row and it reads only what it is given: with a SLUG only that repo's story rows, so another repo's stop or landing never shows."""
     stories = [row for row in log if "check" not in row]
     mine = own_rows(stories, slug) if slug else stories
     lines, warnings = building_block(now, claims, mine, alive, holders, slug)
@@ -647,9 +631,8 @@ def _run_facts(rows: list[dict]) -> dict:
 
 
 def _record_lines(repo: dict) -> list[str]:
-    """The rewrites and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked. A step
-    that makes one records it in the repo's entry: `rewrites` [{story, what}] and `changes` [{story, field, old, new}], each with
-    `checked` true once the run read the result back."""
+    """The rewrites and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked.
+    A step records them in the repo's entry: `rewrites` [{story, what}] and `changes` [{story, field, old, new}], each with `checked` true once the run read the result back."""
     def mark(item: dict) -> str:
         return "" if item.get("checked") is True else " (unverified)"
 

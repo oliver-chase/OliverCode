@@ -1,9 +1,5 @@
-"""The GitHub Project side of `olivercode backlog-setup`: GraphQL reads of a board, the plan that brings its
-fields to the baseline, the item snapshot, the value restore and count check, and the field writes.
-
-`lib/backlog_setup.py` runs the command and imports these. Every call goes through an injectable `Api`, so the
-unit tests run with a fake runner and no network.
-"""
+"""The GitHub Project side of `olivercode backlog-setup`: GraphQL reads of a board, the field plan, the item snapshot, the value restore and count check, and the field writes.
+Every call goes through an injectable `Api`, so the unit tests run with a fake runner and no network."""
 
 from __future__ import annotations
 
@@ -182,12 +178,8 @@ def gh_field_list(board: dict) -> dict:
 
 
 def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, str]) -> dict:
-    """Decide the final option list of one single-select field.
-
-    Returns {final, added, renamed, dropped, remap}. `final` keeps the id of every option it
-    carries over, which is what keeps item values attached. An existing option the baseline does not name is
-    renamed or merged only for Status, through GitHub's Todo and Done defaults, and otherwise stays and is
-    reported by the baseline check."""
+    """Decide the final option list of one single-select field: {final, added, renamed, dropped, remap}, where `final` keeps the id of every option it carries over so item values stay attached.
+    An existing option the baseline does not name is renamed or merged only for Status, and otherwise stays and is reported by the baseline check."""
     names = {d.lower(): d for d in desired}
     claimed = {o["name"].lower(): o for o in existing if o["name"].lower() in names}
     renamed, dropped, remap, extras = [], [], {}, []

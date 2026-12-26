@@ -1,9 +1,5 @@
-"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the python3 and gh this checkout runs with,
-and the PATH that reaches it.
-
-The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
-when that context is absent and a standalone clone stays HEALTHY.
-"""
+"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the python3 and gh this checkout runs with, and the PATH that reaches it.
+These checks read outside the framework repo, so each degrades to WARN when that context is absent and a standalone clone stays HEALTHY."""
 
 from __future__ import annotations
 
@@ -26,12 +22,8 @@ def _gh_auth_status() -> subprocess.CompletedProcess:
 
 
 def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """Every repo's origin must exist on its host: a deleted or renamed remote has no local symptom, and the work is simply not
-    backed up anywhere.
-
-    Only a host that answers and denies the repo fails. A network error is unverified, so it warns, and a repo with no origin is a
-    legitimate local-only repo.
-    """
+    """Every repo's origin must exist on its host: a deleted or renamed remote has no local symptom, and the work is simply not backed up anywhere.
+    Only a host that answers and denies the repo fails; a network error warns, and a repo with no origin is a legitimate local-only repo."""
     found: list[Problem] = []
     passed = 0
 
@@ -81,9 +73,8 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:
 
 
 def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """Each GitHub repo's default branch must be protected from a force push and a delete by a rule on GitHub, so a missed local guard
-    cannot lose work. A missing rule warns with the command that restores it. A read GitHub refuses, as on a plan with no rules, warns
-    once for the run."""
+    """Each GitHub repo's default branch must be protected from a force push and a delete by a rule on GitHub, so a missed local guard cannot lose work.
+    A missing rule warns with the command that restores it, and a read GitHub refuses warns once for the run."""
     from lib import backlog_setup, repo_state  # noqa: PLC0415 -- backlog_setup loads the skills path, which health needs nowhere else
     api = backlog_setup.Api()
     found: list[Problem] = []
@@ -126,10 +117,7 @@ def _check_gh_version(problem=gh_problem) -> list[Problem]:
 
 def _check_gh_auth(runner=None) -> list[Problem]:
     """`gh` must be signed in, because the backlog skill and the board checks all run through it.
-
-    Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh
-    are both warnings. `runner` stands in for `gh auth status` in tests.
-    """
+    Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh are both warnings."""
     state, line = _gh_verdict(runner)
     return [row({"ok": "OK", "short": "FAIL"}.get(state, "WARN"), line)]
 
@@ -143,10 +131,7 @@ def _claude_auth_status() -> subprocess.CompletedProcess:
 
 def _check_claude_auth(runner=None) -> list[Problem]:
     """The `claude` login must hold through an unattended run, so health warns when it is signed out or expires within seven days.
-
-    Only `loggedIn` and `loginExpiresAt` are read, so no account detail is printed. A missing claude, a later date or no date is
-    silent. `runner` stands in for `claude auth status --json` in tests.
-    """
+    Only `loggedIn` and `loginExpiresAt` are read, so no account detail is printed, and a missing claude, a later date or no date is silent."""
     try:
         result = (runner or _claude_auth_status)()
     except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -205,11 +190,8 @@ def gh_ready() -> str:
 
 
 def _check_path_checkout(claude_md: Path | None = None) -> list[Problem]:
-    """The `olivercode` first on PATH must run the checkout that ~/.claude/CLAUDE.md links to.
-
-    Two checkouts on PATH run two versions of the code, so a test of one is a run of the other.
-    No CLAUDE.md link or no `olivercode` on PATH is a skip; the activation and launcher checks report those.
-    """
+    """The `olivercode` first on PATH must run the checkout that ~/.claude/CLAUDE.md links to, since two checkouts on PATH run two versions of the code.
+    No CLAUDE.md link or no `olivercode` on PATH is a skip; the activation and launcher checks report those."""
     claude_md = claude_md or _claude_dir() / "CLAUDE.md"
     first = shutil.which("olivercode")
     if not claude_md.is_symlink() or not claude_md.exists() or not first:

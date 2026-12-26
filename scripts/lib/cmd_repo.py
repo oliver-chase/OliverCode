@@ -29,16 +29,8 @@ def _ask_repair(default: bool) -> bool:
 
 
 def command_repos(oc_root: Path) -> int:
-    """`olivercode repos`: choose, once, which repos under repoRoot this machine governs.
-
-    Each repo GitHub reports archived is excluded with no question, since every fleet command already
-    refuses to touch it. A repo whose archived state cannot be read right now (GitHub held or offline)
-    is left out of both lists, to be asked about on the next run, never guessed at. Every other repo is
-    asked once, with its saved answer (or, for a repo seen for the first time, Include) as the default,
-    so a saved list is both shown and changeable by answering again. The repair question is asked once
-    for the whole fleet. The three answers are saved in olivercode.local.json as includedRepos,
-    excludedRepos and repairIncluded, and `update` and `maintain` then read them and ask nothing (#3315).
-    """
+    """`olivercode repos`: choose, once, which repos under repoRoot this machine governs, saved in olivercode.local.json as includedRepos, excludedRepos and repairIncluded (#3315).
+    A repo GitHub reports archived is excluded with no question, and one whose archived state cannot be read right now is left out of both lists and asked about on the next run, never guessed at."""
     cfg = repo_state.config()
     included, excluded = set(local_config.included_repos()), set(local_config.load_local().get("excludedRepos", []))
     print(f"OliverCode repos chooses which repos under {cfg.root} this machine governs.")
@@ -111,20 +103,8 @@ def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
 
 
 def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
-    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
-
-    The manifest lists the templated files and the required directories, so a new repo starts
-    compliant on day one.
-
-    Honours the manifest's modes: `strict` files are overwritten (their contract is
-    byte-identity with the template) unless hand_changes names them or they match no
-    shipped version. `presence` files are only created when missing so
-    repo-specific content is never clobbered, and scripts/validate.sh is not created
-    where an npm script already validates the repo. An entry whose `requires` paths the repo
-    lacks is not written, and a copy already there is removed unless hand_changes names it.
-    A missing permission policy gets the default one, and a run that writes ends by naming the steps left.
-    Nothing is written through a link that leaves the repo.
-    """
+    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json, so a new repo starts compliant on day one.
+    `strict` files are overwritten unless hand_changes names them, `presence` files are only created when missing so repo-specific content is never clobbered, and nothing is written through a link that leaves the repo."""
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
     if not manifest_path.is_file():
         print(f"  [FAIL] manifest not found: {manifest_path}")
@@ -270,9 +250,8 @@ def command_place() -> int:
 
 
 def rebuild_stale_hooks(apply: bool) -> list[str]:
-    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch:
-    rebase it onto that branch, then build its hooks again. A merged worktree is retired by `clean`
-    itself, and a dirty one or one a builder holds is kept. A rebase that conflicts is aborted and named."""
+    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch: rebase it onto that branch, then build its hooks again.
+    A merged worktree is retired by `clean`, a dirty one or one a builder holds is kept, and a rebase that conflicts is aborted and named."""
     from lib import agent_loop, health_standards, land_steps, placement
     lines = []
     for wt in placement.worktrees():

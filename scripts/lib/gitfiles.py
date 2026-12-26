@@ -53,7 +53,6 @@ def tracked_files(repo_root: Path, *args: str) -> list[str]:
 
 def changed_paths(repo: Path, *paths: str) -> list[str]:
     """Every path git status shows as modified, staged, deleted or untracked, limited to PATHS when given.
-
     With -z a rename or copy entry is followed by its old name as a field of its own, which is skipped (#1885)."""
     fields = out(repo, "status", "--porcelain", "-z", "--untracked-files=all", *(["--", *paths] if paths else [])).split("\0")
     names, old_name = [], False
@@ -77,7 +76,6 @@ def story_ref(story: str) -> str:
 
 def commit_changes(repo: Path, paths: list[str], message: str) -> str:
     """The one commit helper for adoption commands (#775): commit PATHS with MESSAGE in one commit and say what happened.
-
     Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged."""
     if run(repo, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
         return "not committed, the repo has no commits"
@@ -96,7 +94,6 @@ def commit_changes(repo: Path, paths: list[str], message: str) -> str:
 
 def commit_after(repo: Path, change, subject: str, body: str) -> str:
     """Run CHANGE (a callable that edits files in REPO) and commit every file it changed in one commit.
-
     A repo with any local change is skipped before CHANGE runs."""
     has_head = run(repo, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
     if clash := (sorted(changed_paths(repo)) if has_head else []):

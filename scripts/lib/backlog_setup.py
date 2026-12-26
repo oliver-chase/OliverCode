@@ -1,14 +1,5 @@
-"""One repeatable setup and repair for a repo's GitHub Project board.
-
-`olivercode backlog-setup [DIR] [--apply]` calls `run_setup`. The baseline itself lives once in `shared/kanban-baseline.json`, and the
-comparison lives once in `skills/backlog/scripts/check_kanban_baseline.py`, which this module imports.
-
-Every GitHub call goes through the injectable `Api` in `lib/board_api.py`, so the unit tests run with a fake runner and no network.
-
-Why the repair is safe: GitHub's `updateProjectV2Field` keeps an option's id and every item value on it when the
-option is sent with its `id`, and clears those values when it is sent without one. The command sends every
-existing option with its id, snapshots every item first and verifies the per-option counts afterward.
-"""
+"""One repeatable setup and repair for a repo's GitHub Project board, run by `olivercode backlog-setup [DIR] [--apply]` through `run_setup`.
+The repair is safe because every existing option is sent with its id, every item is snapshotted first and the per-option counts are verified afterward."""
 
 from __future__ import annotations
 
@@ -200,9 +191,8 @@ def _process(api: Api):
 
 def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_cfg: str, apply: bool,
                     changes: list[str], out) -> int | None:
-    """The number to write as errorEpic, or None (#1721). A key the repo's configs already name is kept. Otherwise the repo's own
-    issue with the exact title is reused, a hand-made open epic is named instead of making a second one, and the epic is created
-    when the account can push. A failure is one line and never a SetupError, so the other steps and the exit status stay as without it."""
+    """The number to write as errorEpic, or None (#1721): a key the configs already name is kept, else the repo's own epic with the exact title is reused, a hand-made open epic is named, or one is created when the account can push.
+    A failure is one line and never a SetupError, so the other steps and the exit status stay as without it."""
     if own_error_epic(target, config) is not None:
         return None
     try:

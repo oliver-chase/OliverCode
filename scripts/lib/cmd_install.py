@@ -234,8 +234,7 @@ def set_aside(path: Path, backups: list[str]) -> None:
 
 
 def _schedule_jobs() -> bool:
-    """Load each job of install_jobs and list it with when it runs and what it changes. Jobs load only on a Mac and only
-    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it prints a gap line with each job's crontab line.
+    """Load each job of install_jobs and list it with when it runs and what it changes; jobs load only on a Mac and only for the real home folder, and off macOS it prints a gap line with each job's crontab line.
     Returns False when a job did not load."""
     from lib import cmd_ghreplay, maintain
     modules = {"gh-limit": cmd_ghreplay, "maintain": maintain}
@@ -291,10 +290,8 @@ def _boot_out(folder: Path, labels) -> list[str]:
 
 
 def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
-    """Boot out and delete every com.olivercode.* launchd job this checkout can create, and any other com.olivercode.* plist
-    whose command runs this checkout's scripts/olivercode (a job from a newer or older version). Returns the labels it removed.
-    With stale_only, a job this code defines stays and only the others go, which is what install does.
-    Cron and systemd entries are never written by this code, so there is nothing to remove off macOS."""
+    """Boot out and delete every com.olivercode.* launchd job this checkout can create, and any other whose command runs this checkout's scripts/olivercode; returns the labels it removed.
+    With stale_only a job this code defines stays and only the others go, which is what install does; nothing is removed off macOS, since cron and systemd entries are never written."""
     if not launchd.supported():
         return []
     folder = launchd.agents_dir()
@@ -458,9 +455,8 @@ MEMORY_FOLDERS = (".claude-optimization/memory", "state")
 
 
 def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
-    """A checkout with no memory or state folder links to the one in the checkout ~/.claude/CLAUDE.md links to, else to the
-    main checkout of the same repo, since sessions read $OC/.claude-optimization/memory and $OC/state. One copy is kept: nothing
-    is copied, and a folder the checkout already holds stays as it is. A first install in the main checkout links nothing."""
+    """A checkout with no memory or state folder links to the one ~/.claude/CLAUDE.md links to, else to the main checkout of the same repo, since sessions read $OC/.claude-optimization/memory and $OC/state.
+    Nothing is copied, a folder the checkout already holds stays, and a first install in the main checkout links nothing."""
     sources = [s for s in (_prior_checkout(oc_root, claude_dir), placement.main_checkout(oc_root)) if s is not None]
     for name in MEMORY_FOLDERS:
         dest = oc_root / name
@@ -482,9 +478,8 @@ def _work_folder() -> None:
 
 
 def _converge_local_config() -> list[str]:
-    """Bring olivercode.local.json in line with this version. A key the version does not read is removed
-    and a list names each repo once.
-    The file is copied to the backups folder before the first change. Returns one line per change and warning, or none."""
+    """Bring olivercode.local.json in line with this version: a key the version does not read is removed and a list names each repo once.
+    The file is copied to the backups folder before the first change, and it returns one line per change and warning, or none."""
     path = local_path()
     if str(path) == os.devnull or not path.is_file():
         return []
@@ -534,9 +529,8 @@ def board_config(path: Path) -> dict | None:
 
 
 def board_step(repos: list[tuple[str, Path]]) -> str:
-    """Install's board step. With gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose
-    backlog config is absent, still the example's or another owner's, and prints the board URL. A repo with its own valid config is
-    left alone. Returns the line that stopped the step before any board, or "" when it ran."""
+    """Install's board step: with gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose backlog config is absent, still the example's or another owner's, and prints the board URL.
+    A repo with its own valid config is left alone; returns the line that stopped the step before any board, or "" when it ran."""
     from lib import backlog_setup, board_api
     from lib.cmd_fleet import command_backlog_setup
     from lib.health_topology import gh_ready
@@ -590,23 +584,8 @@ def _maintainer(oc_root: Path) -> bool:
 
 
 def command_install(oc_root: Path, maintainer: bool = False) -> int:
-    """Activate this checkout: symlink CLAUDE.md, the voice, the design file and every skill into
-    ~/.claude, build the hooks, write the launcher, set the settings and scheduled jobs and set
-    core.hooksPath in this checkout.
-
-    This is the step that makes the rules load in every session from any directory.
-    Never destructive: a real file or any other link at a target path, a dangling one or
-    one into another OliverCode checkout included, is moved aside to `<name>.pre-olivercode`
-    and the path is reported, because that file is usually the operator's entire
-    accumulated ruleset and docs/SETUP.md Step 3 exists to merge it back in
-    deliberately. Only a link an OliverCode install wrote that now dangles, because its
-    checkout moved, is replaced in place. `uninstall` restores the backup. Install records
-    the links it wrote in ~/.claude/.olivercode-install.json so uninstall need not guess.
-
-    Every exit writes one `install` row to the run log with the exit code and, on a failure, a fixed word for the step: the one
-    that raised or stopped install, else the first that failed while install went on.
-    Install keeps a `~/.claude/VOICE.md` or `DESIGN.md` the owner already has, and a failed job or an unparsable local config makes it exit 1 with no up-to-date stamp.
-    """
+    """Activate this checkout: symlink CLAUDE.md, the voice, the design file and every skill into ~/.claude, build the hooks, write the launcher, set the settings and jobs and set core.hooksPath.
+    Never destructive: any other file or link at a target path is moved aside to `<name>.pre-olivercode` because it is usually the operator's whole ruleset (docs/SETUP.md Step 3), and `uninstall` restores it."""
     at, failed = ["python"], []  # the step in progress, and each step that failed while install went on
     code = None  # stays None when a step raises
     try:
@@ -866,19 +845,8 @@ def _unset_hooks(repos: list[tuple[str, Path]]) -> tuple[list[str], bool]:
 
 
 def command_uninstall(oc_root: Path) -> int:
-    """Undo `install`: remove what it wrote in ~/.claude and nothing else, then move the OliverCode home to the Trash.
-
-    A link is removed when it points into this checkout or at the voice or design file install linked, or when it dangles and the
-    install record names it (a checkout that moved, see _dangling_from_install). Every other link stays,
-    and so does a link into another live checkout. The install record goes too.
-    The newest `<name>.pre-olivercode` backup install made is moved back once its path is
-    free, and any older one is listed. The hook entries come out of settings.json by the
-    same rule install uses to replace them, and every other key stays. Idempotent.
-
-    `core.hooksPath` is unset in this checkout, each private repo and each adopted repo where it names `.githooks`,
-    the value sync-hooks set; a value the owner set elsewhere stays. The home folder (run log,
-    owner queue, decision ledger) goes last, to the Trash on a Mac, so it can still be restored.
-    """
+    """Undo `install`: remove what it wrote in ~/.claude and nothing else, then move the OliverCode home to the Trash so it can still be restored; every other link, including one into another live checkout, stays.
+    The newest `<name>.pre-olivercode` backup is moved back, the hook entries come out of settings.json by install's own rule, and `core.hooksPath` is unset only where it names `.githooks`; idempotent."""
     claude_dir = _claude_dir()
     skills_dir = claude_dir / "skills"
     root = oc_root.resolve()

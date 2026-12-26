@@ -110,9 +110,8 @@ def cut_log(path: Path, cap: int) -> None:
 
 
 def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
-    """The run-log backups older than 30 days. With `fix` each day their rows hold is saved to
-    report-days.json and read back, and the files are removed only once every day is. A day that
-    cannot be saved keeps them all and is reported."""
+    """The run-log backups older than 30 days: with `fix` each day their rows hold is saved to report-days.json and read back, and the files are removed only once every day is.
+    A day that cannot be saved keeps them all and is reported."""
     from lib import figures, report_days  # lazy: report_days imports modules that import this one
     every = sorted((home / "backups").glob("run-log.jsonl.*"))
     cutoff = time.time() - SUMMARY_AFTER_SECONDS
@@ -144,10 +143,8 @@ def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
 
 
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
-    """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
-    each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
-    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders, prunes what runs
-    leave, clears the chosen tool caches and reports folder sizes."""
+    """The OliverCode home keeps only what is live: it reports each lock file no process holds, each output file of a removed job and each log over `stateLogBytes` in docs/LIMITS.json, and with --fix removes the locks and outputs and cuts the logs.
+    A lock a live process holds is never touched, and a run that passes no `home` (the real daily run) also sweeps the temp folders, prunes what runs leave, clears the chosen tool caches and reports folder sizes."""
     from lib.limits import state_limits
     real = home is None
     home = home or failure_log.home()
@@ -255,8 +252,7 @@ def _over_cap(work: Path, expired) -> set[Path]:
 
 
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
-    folder (workRoot) that nothing changed for 14 days, then the oldest of the rest while it holds more than the workEntries or workBytes cap.
+    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work folder (workRoot) unchanged for 14 days, then the oldest of the rest while it holds more than the workEntries or workBytes cap.
     With --fix each is removed and named, a work entry to the Trash (~/.local/share/Trash/files off macOS)."""
     work = Path(os.path.realpath(placement.work_dir()))
 
@@ -280,9 +276,8 @@ def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_plans(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each plan in a fleet repo's docs/plans that names stories (#N) and no open one is finished. It is named, and with --fix one story per plan
-    files its removal, unless an open story already has that title. A repo with no backlog config or no origin, one OliverCode may not write in, and
-    a board that cannot be read are skipped. shortcut: a #N is read as a story whether or not it is one, upgrade when a plan lists its steps' stories."""
+    """Each plan in a fleet repo's docs/plans that names stories (#N) and no open one is finished: it is named, and with --fix one story per plan files its removal, unless an open story already has that title.
+    shortcut: a #N is read as a story whether or not it is one, upgrade when a plan lists its steps' stories."""
     from lib.board_api import epic_of, file_story, gh_api
     from lib.local_config import has_backlog_config
     found, asked = [], {}

@@ -305,8 +305,7 @@ def _stop_body(lines: list[str], first: int, column: int) -> tuple[list[int], se
 
 def _stop_guards(path: str, source: str) -> set[int]:
     """The numbers of the lines of a shell validation script on which each `|| true` ends a guard in a stop function.
-    shortcut: a definition from a sourced file, eval or PATH is not seen, nor an opener inside an earlier open quote or heredoc; parse the shell when
-    one hides a result."""
+    shortcut: a definition from a sourced file, eval or PATH is not seen, nor an opener inside an earlier open quote or heredoc; parse the shell when one hides a result."""
     shell = SHELL_SHEBANG.match(source) if source.startswith("#!") else path.endswith((".sh", ".bash"))
     if not shell or TEST_FILE.search(path) or "workflows/" in path or re.search("[\r\0\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", source):
         return set()
@@ -349,12 +348,8 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
 def weakened(rows: list[tuple[str, int, str, str, int]], followed: set[tuple[str, int]] = frozenset(),
              guarded: set[tuple[str, int]] = frozenset(), added: frozenset[str] = frozenset(),
              allowed: set[str] | None = None, approved: set[str] = frozenset(), exempt: frozenset[str] = frozenset()) -> list[str]:
-    """What in a commit weakens a test, each as `file:line reason` or `file reason`: a skip added to a test file, or `|| true` added to a test
-    or validation file. `followed` holds the (file, line) of each added skip that only follows a removed re-export, names repeated skips once or
-    moved with its file, and `guarded` that of each line whose every `|| true` ends a guard in a stop function. Neither is counted. `added` holds
-    the path of each test file this commit adds, and `allowed` is None for a repo whose policy sets no `tests.allow`, else the paths it allows;
-    any other path in `added` is named and refused. `exempt` holds the .githooks/ files that equal a shipped hook template, where `|| true` passes. `approved` holds the files where the owner approved one added skip, and the first skip in each passes. A repo whose policy declares a "kind" of "skills" or "files" and sets no `tests.allow` of
-    its own reaches this as `allowed=set()` (policy.load fills in that kind's default), so it refuses every added test file with no key to set."""
+    """What in a commit weakens a test, each as `file:line reason` or `file reason`: a skip added to a test file, or `|| true` added to a test or validation file; `followed`, `guarded`, `exempt` and `approved` name what passes (a re-exported or moved skip, a guard in a stop function, a shipped hook template, an owner-approved skip).
+    A test file in `added` is refused unless `allowed` lists it, and a repo whose policy "kind" is "skills" or "files" with no `tests.allow` reaches this as `allowed=set()` (policy.load fills in that kind's default), so it refuses every added test file with no key to set."""
     found = []
     for path, line, sign, text, _ in rows:
         test = TEST_FILE.search(path)

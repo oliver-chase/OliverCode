@@ -1,17 +1,5 @@
-"""Where a story is and who acts next: the state names, the moves between them, and the one function that writes a move's places.
-
-What each state means, and where it is saved:
-open: Backlog or Ready, no live claim, nothing in flight (the card's Status).
-claimed: one session holds it, no builder started (claims.json, a Claim comment, the card In Progress, a `claimed` run-log row).
-building: a builder runs in `story/N`'s worktree (the claim, the worktree, `running` and `claim_start` in memory).
-checking: a fresh reader judges a report, or a refused commit is back with the builder (the claim; `held`, `fixed`, `refused`, `fix` in memory).
-landing: committed and queued, validation and the push run (the claim; `waiting` and `committed` in `drain`, a `queued` row).
-close-waits: landed, and GitHub's write limit holds the close (the claim; `waiting` in memory only).
-closed: on the default branch and the issue closed (the issue, the card Done, a `landed` or `closed` row).
-stopped: the run ended it without landing (a `stopped` row, the story comment, the card, `stops` and `again`, STOPPED_ENV for a restarted drain).
-settled: a reader judged a stopped story (`seen` and `judgements` in the run record, a `Judged` comment, the card).
-owner-waits: only the owner can decide (a line in `owner-queue.jsonl` under a `kind:slug#N` key).
-"""
+"""Where a story is and who acts next: the state names (open, claimed, building, checking, landing, close-waits, closed, stopped, settled, owner-waits), the moves between them, and the one function that writes a move's places.
+Each state's places are the claim, the worktree, the run-log row, the card's Status, the run record or the `owner-queue.jsonl` line that shows it, as the function that writes the move shows."""
 
 from __future__ import annotations
 
@@ -136,13 +124,8 @@ def settle_write(story: Story, note: str, line: dict | None, body: str, card: st
 
 def move(story: Story, to: str, who: str, reason: str = "", next: str = "none", text: str = "", note: str = "", owner: dict | None = None, held: tuple = (),
          card: str = "", body: str = "", line: dict | None = None) -> bool | str | None:
-    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list. A move to claimed writes the claim. A move to landing writes the queued row.
-    A move to close-waits files HELD, (worktree, why, stage), in io.waiting for the limit's end and keeps the claim. A move to closed with HELD writes the close and returns
-    the gate's refusal, or "" once it closed. A move from a held state to open or closed ends the claim and returns whether the release comment was posted. A move to stopped is the one stop function. It counts the story in the run's stopped
-    stories, writes the stopped row of REASON, NEXT and TEXT, comments NOTE or else TEXT, queues the owner with OWNER when the owner acts next, moves the card
-    (always to Backlog, since only a reader, the owner or the run puts a story back on Ready) and ends the claim unless the builder acts next, which keeps it for that round. It returns False, the story's closed value.
-    A move out of owner-waits with a REASON or a TEXT closes the story's open owner lines with them, and a move to closed there returns how many closed.
-    A move to open, settled or owner-waits from a stopped, settled, owner-waits or open story is the settle pass's, written by `settle_write`: it comments NOTE, queues LINE, writes BODY and sets CARD, and returns the refusal or ''."""
+    """Move STORY to state TO as WHO, or refuse and log a move MOVES does not list: claimed writes the claim, landing the queued row, close-waits files HELD in io.waiting and keeps the claim, and closed with HELD writes the close and returns the gate's refusal, or "" once it closed.
+    A move from a held state to open or closed ends the claim, a move to stopped is the one stop function (the stopped row, comment, owner line and card, always Backlog), and a move to open, settled or owner-waits from a stopped state is the settle pass's, written by `settle_write`."""
     io, n, was = story
     if (was, to) not in MOVES:
         agent_loop.log_stage(f"story-{n}", io.repo.name, "refused-move", reason=f"{who}: {was} to {to}")

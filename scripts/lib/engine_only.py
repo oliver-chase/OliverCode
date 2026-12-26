@@ -1,10 +1,5 @@
-"""An OliverCode clone is engine only: personal files are refused at commit and failed by validation.
-
-A personal file is one that belongs to a single owner: this machine's config,
-local memory, a story or queue item, or any file whose path or text names another of the owner's repos. All of
-those live in a private repo. The commit gate runs this module through docs/SUITE-CHECKS.json
-on the staged files, and on the whole checkout.
-"""
+"""An OliverCode clone is engine only: personal files (this machine's config, local memory, a story or queue item, or a file naming another of the owner's repos) are refused at commit and failed by validation.
+The commit gate runs this module through docs/SUITE-CHECKS.json on the staged files and on the whole checkout, and those files live in a private repo."""
 
 from __future__ import annotations
 

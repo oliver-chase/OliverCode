@@ -1,8 +1,5 @@
-"""Health checks of this install: skill and activation links, voice copies, the install's
-role, error epics, git identity, and the state and temp folders.
-
-cmd_health.py runs them in order. The other checks are in health_topology.py, health_standards.py, health_chat.py and health_machine.py.
-"""
+"""Health checks of this install: skill and activation links, voice copies, the install's role, error epics, git identity, and the state and temp folders, run in order by cmd_health.py.
+The other checks are in health_topology.py, health_standards.py, health_chat.py and health_machine.py."""
 
 from __future__ import annotations
 
@@ -41,12 +38,8 @@ def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> Problem
 
 
 def _check_voice_copies(oc_root: Path, skills_dir: Path) -> list[Problem]:
-    """A self-contained suite's docs/VOICE.md must start with this repo's shared text.
-
-    A suite may add its own sections after it. Any edit to the shared text fails, and a copy of an earlier release warns, since
-    every change here leaves each copy behind. A suite is found from its skills linked into ~/.claude/skills
-    (<suite>/skills/<name>), so no machine path is configured anywhere.
-    """
+    """A self-contained suite's docs/VOICE.md must start with this repo's shared text: any edit to the shared text fails, and a copy of an earlier release warns.
+    A suite may add its own sections after it and is found from its skills linked into ~/.claude/skills, so no machine path is configured anywhere."""
     canonical = oc_root / "docs" / "VOICE.md"
     if not canonical.is_file():
         return [row("FAIL", "docs/VOICE.md is missing. CLAUDE.md imports it through ~/.claude/VOICE.md."
@@ -69,11 +62,8 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> list[Problem]:
 
 
 def _check_activation_links(claude_dir: Path, oc_root: Path, skills_root: Path | None = None) -> list[Problem]:
-    """Every link install makes in ~/.claude must resolve and point where it should: CLAUDE.md, VOICE.md, DESIGN.md, each agent and each
-    skill link. The skills are OliverCode's own and each one under this machine's skills folder (nested family folders walked), and a
-    real folder or a link to another checkout fails. A link that points at a moved or deleted checkout loads nothing and says nothing,
-    so each failure prints the install command. A machine where install never ran, or a checkout it does not point at, is a warning.
-    """
+    """Every link install makes in ~/.claude must resolve and point where it should: CLAUDE.md, VOICE.md, DESIGN.md, each agent and each skill link; a link to a moved or deleted checkout loads nothing and says nothing, so each failure prints the install command.
+    A machine where install never ran, or a checkout it does not point at, is a warning."""
     fix = "Run `olivercode install` from the OliverCode checkout"
     links = [claude_dir / n for n in ("CLAUDE.md", "VOICE.md", "DESIGN.md", *launchd.AGENT_LINKS)]
     skills = claude_dir / "skills"
@@ -287,10 +277,8 @@ def _check_temp_folder(*bases: str) -> list[Problem]:
 
 
 def _check_git_identity() -> list[Problem]:
-    """The git user.name and user.email must be set, and the name should match GitHub. It only informs, and reads the OliverCode
-    checkout's identity alone.
-    shortcut: OliverCode identity only, upgrade to check managed repos if needed.
-    """
+    """The git user.name and user.email must be set, and the name should match GitHub; it only informs, and reads the OliverCode checkout's identity alone.
+    shortcut: OliverCode identity only, upgrade to check managed repos if needed."""
     git_name = gitfiles.out(OC_ROOT, "config", "user.name").strip()
     git_email = gitfiles.out(OC_ROOT, "config", "user.email").strip()
     if not git_name or not git_email:

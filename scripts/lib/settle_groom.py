@@ -1,6 +1,5 @@
-"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once when a run starts and files only the stages of
-each closed stage 0 whose table names them (#3079), with no reviewer. Its one owner question goes through `ask`, which moves the story to owner-waits.
-"""
+"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py: `groom` runs once when a run starts and files only the stages of each closed stage 0 whose table names them (#3079), with no reviewer.
+Its one owner question goes through `ask`, which moves the story to owner-waits."""
 
 from __future__ import annotations
 
@@ -27,9 +26,8 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
 
 
 def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: str, given: str, coverage: str, home: str = "") -> str:
-    """Stage 0 of a job over size M, the story template's "A job over size M": its only job is the impact table of each
-    file, function and test the job touches, which keeps its own size at most M regardless of the job's size.
-    `home` is the story's Home line, "" for a repo with no system map. `subject` names the job, `given` is the scenario's Given line and `coverage` the whole coverage paragraph."""
+    """Stage 0 of a job over size M, the story template's "A job over size M": its only job is the impact table of each file, function and test the job touches, which keeps its own size at most M.
+    `home` is the story's Home line ("" for a repo with no system map), `subject` names the job, `given` is the scenario's Given line and `coverage` the whole coverage paragraph."""
     changes = "".join(f"Change: edit {p}, list its impact in the table below\n" for p in files)
     joined = ", ".join(files)
     return (f"**As the owner**, I want stage 0 of {subject} to name the exact files, functions and tests it touches, "
@@ -53,9 +51,8 @@ PLAN_COLUMNS = {"stage": ("stage",), "file": ("file", "module", "entry"), "funct
 
 
 def plan_stages(body: str) -> dict[int, list[dict]]:
-    """The stages of a closed stage 0's table: its rows by the number each row's Stage cell starts with, or, in a table with no
-    Stage column, the nearest "Stage N" heading above it. Each row is a dict of file, function, change and test. {} when the body
-    holds no table with File and Change columns under such a stage, or a row is short."""
+    """The stages of a closed stage 0's table: its rows by the number each row's Stage cell starts with, or, in a table with no Stage column, the nearest "Stage N" heading above it.
+    Each row is a dict of file, function, change and test; {} when the body holds no table with File and Change columns under such a stage, or a row is short."""
     rows, cols, heading = [], None, ""
     for line in body.splitlines():
         if found := re.match(r"#+\s*Stage\s+(\d+)", line.strip(), re.I):
@@ -107,11 +104,7 @@ def plan_body(plan: dict, k: int, rows: list[dict], waits: int, home: str) -> st
 
 
 def groom_plans(io, repo: dict, say) -> None:
-    """File the stages of each closed stage 0 whose parent is open, whose table has stages and which no later story names, once each, in Backlog
-    under the stage 0's epic, each blocked by the stage before it (#3079). A closed parent ends its plan: it files nothing and asks no one (#3386).
-    A table it cannot read, or a stage whose body fails its format check,
-    files none and queues one owner line naming the plan. A stage whose "Stage k of #n:" title already exists is skipped, and the stage after
-    it is blocked by that one; a refused stage stops the plan, which the next groom files on from there. Nothing is made Ready: starting the spend is the owner's.
+    """File the stages of each closed stage 0 whose parent is open, whose table has stages and which no later story names, once each, in Backlog under the stage 0's epic, each blocked by the stage before it (#3079); a closed parent ends its plan (#3386); a table it cannot read, or a stage whose body fails its format check, files none and queues one owner line; nothing is made Ready, since starting the spend is the owner's.
     shortcut: one read of every issue each groom, upgrade to a `since` read when a repo's history grows large."""
     rows = outsiders.rest_rows(f"repos/{io.slug}/issues?state=all&per_page=100")
     if rows is None or io.write_refusal():

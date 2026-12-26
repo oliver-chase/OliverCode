@@ -1,15 +1,5 @@
-"""A repo's issues, comments and commit messages never name the owner's other repos.
-
-The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, which reads the main checkout's
-config file when this is a linked worktree, so no repo name is ever written
-in a tracked file. This module refuses a text that names one (a commit message, a story body, a comment) and
-lists the existing issues and comments that already do. It edits nothing on GitHub.
-
-Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME]
-           (exit 1 and the lines to reword when FILE names another repo; --repo spares its own name)
-       python3 -m lib.repo_name_guard --scan-issues [--repo OWNER/NAME]   (prints the numbers that name a repo)
-A machine with no other checkout and no private repo has no names, so it passes.
-"""
+"""A repo's issues, comments and commit messages never name the owner's other repos: this module refuses a text that names one and lists the existing issues and comments that already do, and it edits nothing on GitHub.
+Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME] (exit 1 and the lines to reword), or --scan-issues [--repo OWNER/NAME]; a machine with no other checkout and no private repo has no names, so it passes."""
 
 from __future__ import annotations
 

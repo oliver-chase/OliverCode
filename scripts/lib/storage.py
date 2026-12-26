@@ -1,10 +1,5 @@
-"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
-
-`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other
-large folders and removes none of them, bar the replaced and old backups in the OliverCode home, and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain_state.check_state calls all three, and a drain
-calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` serves maintain too, which imports this module.
-"""
+"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712): `prune` removes old land logs and base worktrees, `sizes` reports the other large folders and removes none, and `clear_tool_caches` runs a tool's own cleanup for each tool in `clearToolCaches` (#2153).
+maintain_state.check_state calls all three, a drain calls maintain_state.clear_leftovers, which clears no tool cache, and `sweep` serves maintain too, which imports this module."""
 
 from __future__ import annotations
 
@@ -203,8 +198,7 @@ def _remove_worktree(path: Path) -> None:
 
 def _remove_land_log(path: Path) -> None:
     """Remove a land log, and its lock file under flock, so a lock a land holds stays.
-    shortcut: a land that opened the lock just before the unlink locks a removed file,
-    check the inode in cmd_land._claim if two lands of a story ever run."""
+    shortcut: a land that opened the lock just before the unlink locks a removed file, check the inode in cmd_land._claim if two lands of a story ever run."""
     path.unlink()
     lock = path.with_suffix(".lock")
     try:
@@ -224,10 +218,8 @@ def _listed(repo: Path, *args: str) -> list[str]:
 
 
 def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> list[Problem]:
-    """The old land logs in `land` and the base worktrees in `worktrees` that no process holds.
-    The entries of each home folder whose `saved_state.FILES` row has an age and holds no work (restore, audit session and audit run) unchanged that long, and, only when the
-    `rescuedDays` setting is a number of days, the rescued patches unchanged that long. For each of `repos`, what its declared `retention`
-    (REFERENCE.md) allows, with the bytes."""
+    """The old land logs in `land` and the base worktrees in `worktrees` that no process holds, then the entries of each home folder whose `saved_state.FILES` row has an age and holds no work unchanged that long, and the rescued patches when `rescuedDays` is a number.
+    For each of `repos`, what its declared `retention` (REFERENCE.md) allows, with the bytes."""
     def size(paths: list[Path]) -> str:
         return f" ({readable(_size(paths))})"
 

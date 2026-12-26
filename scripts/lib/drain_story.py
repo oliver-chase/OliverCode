@@ -102,9 +102,8 @@ class CloseWaits(CloseRefused):
 
 
 def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
-    """The sequence after a passing builder: land the worktree's new commits, or accept an earlier landing when the worktree has none, then close
-    through complete_story.py with no model call. New commits land first, so an older commit on main that names the story never stands in for them.
-    Returns (landed, why or the blocker). A refused close comments the gate's message on the story and raises CloseRefused."""
+    """The sequence after a passing builder: land the worktree's new commits, or accept an earlier landing when the worktree has none, then close through complete_story.py with no model call; returns (landed, why or the blocker).
+    New commits land first, so an older commit on main that names the story never stands in for them, and a refused close comments the gate's message and raises CloseRefused."""
     if io.commits(worktree) > 0:
         if blocker := io.checkout_blocker():  # the checkout gained an edit since the run began, so nothing lands until the owner clears it
             return False, blocker
@@ -219,9 +218,8 @@ def policy_stop_comment(stop: dict) -> str:
 
 
 def policy_stopped(io, n: int, worktree: Path) -> bool:
-    """True when a policy ask stopped the builder, after commenting why and queuing the owner: the ask answers a headless builder with no one to
-    answer it, so a restart would hit the same ask. A builder that got past its ask and committed is not stopped by it: its commit lands,
-    or its landing failure is the reason."""
+    """True when a policy ask stopped the builder, after commenting why and queuing the owner: the ask answers a headless builder with no one to answer it, so a restart would hit the same ask.
+    A builder that got past its ask and committed is not stopped by it."""
     if io.commits(worktree) > 0:
         return False
     if stop := io.policy_stop(n, worktree):
@@ -240,10 +238,8 @@ def usage_stop(io, n: int, state: dict, out: dict) -> bool:
 
 
 def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
-    """Stop a story that is struggling: spending too much, held twice by the reader, out of turns twice, stuck or at the hard backstop. Saves what the
-    builder left uncommitted and names the files when there are any, else comments `plain`. Outside a heads down run, which rewrites a
-    split story itself, queues one owner item naming the story, the reason and what to ask for in chat to resume it, unless `ask` is False because the run's second reviewer settles the story.
-    REASON is the stop's, unless saved work makes it saved-work."""
+    """Stop a story that is struggling (spending too much, held twice by the reader, out of turns twice, stuck or at the hard backstop): save what the builder left uncommitted and name the files, else comment `plain`.
+    Outside a heads down run it queues one owner item naming the story, the reason and what to ask for in chat, unless `ask` is False; REASON is the stop's, unless saved work makes it saved-work."""
     saved = io.save_work(worktree, n)
     comment = f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}" if saved else plain
     next = "owner" if ask and io.agent != "headsdown" else "reader" if saved or not ask else "builder"  # a story that timed out has its card in Backlog for the drain's end to settle
@@ -400,10 +396,8 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
 
 
 def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict, str, str]]:
-    """Validate and land the committed stories of one batch, one batch at a time. Two or more first stack and pass one quick validation, which
-    each story's own land reuses. A batch that fails that validation lands each story on its own, so each is validated alone and only the failing one fails.
-    One story lands as it always did. Returns (issue, "closed" | "failed" | "refused" | "blameless" | "waits", note) per story, where a
-    blameless story's note is the NotTheStorys that says why and a waiting story's note is the CloseWaits held tuple (worktree, why, stage)."""
+    """Validate and land the committed stories of one batch: two or more first stack and pass one quick validation, and a batch that fails it lands each story on its own, so only the failing one fails.
+    Returns (issue, "closed" | "failed" | "refused" | "blameless" | "waits", note) per story, where a blameless story's note is the NotTheStorys that says why and a waiting story's note is the CloseWaits held tuple (worktree, why, stage)."""
     if len(batch) > 1:
         io.stack([(wt, issue["number"]) for issue, wt in batch])
     rows = []

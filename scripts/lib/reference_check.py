@@ -1,13 +1,5 @@
-"""Backtick repo-path reference integrity.
-
-The markdown-link half only sees inline `[text](path.md)` links.
-This repo's real cross-references are backtick-quoted repo paths. A link checker
-that only reads markdown link syntax cannot see a stale path in a backtick.
-
-A "reference" here is a backtick-quoted token whose first path segment is a tracked
-top-level directory. A JSON config's string values name paths and skills the same way, so a
-config that names a missing file or skill fails too. Anything else (prose, commands, identifiers) is ignored.
-"""
+"""Backtick repo-path reference integrity: a "reference" is a backtick-quoted token whose first path segment is a tracked top-level directory, and a markdown link checker cannot see a stale path in a backtick.
+A JSON config's string values name paths and skills the same way, so a config that names a missing file or skill fails too, and anything else (prose, commands, identifiers) is ignored."""
 
 from __future__ import annotations
 
@@ -134,12 +126,8 @@ def _json_candidates(text: str) -> list[tuple[int, str, bool]]:
 
 
 def check_references(repo_root: Path) -> tuple[int, list[str]]:
-    """Return (checked_count, [failure lines]).
-
-    A reference fails when it names a path under a tracked root that does not exist
-    on disk and is not exempt. Directory references (trailing slash) are checked as
-    directories; everything else must be a file or a directory.
-    """
+    """Return (checked_count, [failure lines]): a reference fails when it names a path under a tracked root that does not exist on disk and is not exempt.
+    Directory references (trailing slash) are checked as directories; everything else must be a file or a directory."""
     failures: list[str] = []
     checked = 0
 

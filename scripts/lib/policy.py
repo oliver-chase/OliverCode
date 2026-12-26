@@ -1,12 +1,5 @@
-"""A tracked permission policy per repo, enforced before an agent acts.
-
-`.olivercode/policy.json` lists the commands and paths an agent may use and the moments it must
-stop and ask. `scripts/hooks/policy_guard.py` calls `evaluate_bash` and `evaluate_path` on every
-Bash, Edit and Write call, and each deny or ask is written to the failure log. A repo with no
-policy file gets the headless download rule only, and `olivercode health` reports it.
-
-Standard library only: the hook runs on every tool call.
-"""
+"""A tracked permission policy per repo, enforced before an agent acts: `.olivercode/policy.json` lists the commands and paths an agent may use and the moments it must stop and ask.
+`scripts/hooks/policy_guard.py` calls `evaluate_bash` and `evaluate_path` on every Bash, Edit and Write call and writes each deny or ask to the failure log; standard library only, since the hook runs on every tool call."""
 
 from __future__ import annotations
 
@@ -99,9 +92,8 @@ KIND_TESTS_DEFAULT = {"skills": {"allow": []}, "files": {"allow": []}}
 
 
 def load(root: Path) -> dict | None:
-    """The repo's policy, or None when it has none. A policy file that does not parse gives the default policy,
-    so a broken file never lifts every rule. A declared "kind" (KINDS) fills in the keys the repo's own policy
-    does not set with that kind's default (KIND_TESTS_DEFAULT for "tests"), and the repo's own keys always win."""
+    """The repo's policy, or None when it has none; a policy file that does not parse gives the default policy, so a broken file never lifts every rule.
+    A declared "kind" (KINDS) fills in the keys the repo's own policy does not set with that kind's default, and the repo's own keys always win."""
     try:
         text = (root / POLICY_FILE).read_text(encoding="utf-8")
     except OSError:
@@ -123,11 +115,8 @@ def repo_kind(policy: dict | None) -> str:
 
 
 def _kind_validation_default(root: Path) -> list[str] | None:
-    """The validation command a repo's declared kind runs when the repo names none of its own: for "skills" with a
-    skills folder, the structure check (dangling references, the description word cap, the portability scan) over
-    it, the closest match since no exact skill-name-length check exists anywhere in the codebase to run; for
-    "files" with an installed hook, the repo's own secrets, PII and owner-identifier gates, through
-    `.githooks/pre-commit` run over the whole tree. None for "code" (unchanged) or when that prerequisite is missing."""
+    """The validation command a repo's declared kind runs when the repo names none of its own: for "skills" with a skills folder, the structure check over it; for "files" with an installed hook, `.githooks/pre-commit` run over the whole tree.
+    None for "code" (unchanged) or when that prerequisite is missing."""
     kind = repo_kind(load(root))
     if kind == "skills" and (root / "skills").is_dir():
         return [sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "check_skill_structure.py"), "--baseline", str(root)]
@@ -137,9 +126,8 @@ def _kind_validation_default(root: Path) -> list[str] | None:
 
 
 def validation_command(cwd: str | Path) -> list[str] | None:
-    """The repo's own validation command, or None when it has none this loop can run: scripts/validate.sh, then an
-    `npm run NAME` that CLAUDE.md names and package.json defines, then an npm validate or check script, then the
-    repo's declared kind's default (_kind_validation_default), which a repo's own command always overrides."""
+    """The repo's own validation command, or None when it has none this loop can run: scripts/validate.sh, then an `npm run NAME` that CLAUDE.md names and package.json defines, then an npm validate or check script.
+    The repo's declared kind's default (_kind_validation_default) comes last, and a repo's own command always overrides it."""
     root = Path(cwd)
     if (root / "scripts" / "validate.sh").is_file():
         return ["bash", "scripts/validate.sh"]
@@ -159,9 +147,8 @@ def validation_command(cwd: str | Path) -> list[str] | None:
 
 
 def tests_allow(policy: dict | None) -> set[str] | None:
-    """The repo's allow list of test files, when its policy sets `tests.allow`, else None for a repo with no such
-    setting, which holds its tests as every repo did before this key existed. `load` already fills this from the
-    repo's kind when it names one and sets no `tests` key of its own."""
+    """The repo's allow list of test files, when its policy sets `tests.allow`, else None, which holds its tests as every repo did before this key existed.
+    `load` already fills this from the repo's kind when it names one and sets no `tests` key of its own."""
     tests = (policy or {}).get("tests")
     return set(tests.get("allow") or []) if isinstance(tests, dict) and "allow" in tests else None
 
@@ -240,9 +227,8 @@ def _paren_end(text: str, i: int) -> int:
 
 
 def _double(text: str, i: int) -> tuple[int, list[tuple[int, int, str]]]:
-    """(the index past the double-quoted text that opens at `i`, the (start, end, body) of each substitution in it), or
-    (-1, []) when it never closes. An inner quote or bracket does not end it, as in the shell. shortcut: a `$(( ))`
-    arithmetic has no body, so a substitution inside it is not read; upgrade when a guard needs one."""
+    """(the index past the double-quoted text that opens at `i`, the (start, end, body) of each substitution in it), or (-1, []) when it never closes; an inner quote or bracket does not end it, as in the shell.
+    shortcut: a `$(( ))` arithmetic has no body, so a substitution inside it is not read; upgrade when a guard needs one."""
     spans, start = [], i
     i += 1
     while i < len(text):
@@ -436,14 +422,8 @@ def _mark_quoted(line: str) -> tuple[str, list[list[str]]]:
 
 
 def command_rows(command: str, depth: int = 0, spell: bool = False, redirects: bool = False, repeated: bool = False):
-    """(words, repeated) of each simple command in `command`: a command inside `eval`, `bash -c` or `xargs` right after
-    the one that runs it, a body of `$(...)` or backticks inside double quotes after its command, then each heredoc body a
-    shell reads. `repeated` marks a command in a loop, run by `xargs`, or inside one. A part an odd quote breaks is read
-    apart from the rest. `spell` reads backticks as spell_backticks does, at every depth. With `redirects`, `<` and `>` stand
-    as their own words, a line that starts with its redirect gets `:` as its command so the target is not read as the
-    command's name, and a heredoc body no shell runs is read too, as data after `:`, with its newlines inside the words,
-    since a `>` there may write through a pipe or a substitution. A quoted body fed to python, node, ruby or perl, with no
-    shell on its line, is code and is not read."""
+    """(words, repeated) of each simple command in `command`: a command inside `eval`, `bash -c` or `xargs` right after the one that runs it, a body of `$(...)` or backticks inside double quotes after its command, then each heredoc body a shell reads; `repeated` marks a command in a loop or run by `xargs`.
+    `spell` reads backticks as spell_backticks does, and with `redirects` `<` and `>` stand as their own words and a heredoc body no shell runs is read as data after `:`, since a `>` there may write through a pipe; a quoted body fed to python, node, ruby or perl is code and is not read."""
     punctuation = REDIRECT_CHARS if redirects else OPERATOR_CHARS
     line, quoted = _mark_quoted(read_line(spell_backticks(_cut_heredocs(command)) if spell else command))
     loops = 0
@@ -534,9 +514,8 @@ def commands_with_env(command: str, spell: bool = False):
 
 
 def _view(command: str) -> str:
-    """The command line as its parsed words, operators kept. A quoted word that holds a space or an operator has them
-    replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure
-    of the line, while an option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
+    """The command line as its parsed words, operators kept; a quoted word that holds a space or an operator has them replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure of the line.
+    An option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
     out = []
     for token in _tokens(_drop_fd(_cut_heredocs(command)), OPERATOR_CHARS):
         operator = bool(token) and set(token) <= set(OPERATOR_CHARS)
@@ -697,8 +676,7 @@ def after_git_options(rest: list[str]) -> list[str]:
 
 
 def commands_by_folder(command: str, here: str = "."):
-    """(folder, environment assignments, command name, words after it) for each simple command, with the folder it runs in:
-    each `cd` and `pushd` moves the folders after it, and `git -C DIR` moves its own command.
+    """(folder, environment assignments, command name, words after it) for each simple command, with the folder it runs in: each `cd` and `pushd` moves the folders after it, and `git -C DIR` moves its own command.
     shortcut: a `cd` inside a subshell or a branch stays in force for the rest of the line, which only refuses more, and a folder held in a variable is not followed; upgrade when a refusal of a legitimate line shows it."""
     for _, env, name, rest in commands_with_env(command):
         folder = here = after_cd(here, name, rest)
@@ -758,8 +736,7 @@ def _without_push_options(rest: list[str]) -> list[str]:
 
 
 def _pushed_branches(rest: list[str], folder: str = ".") -> list[str]:
-    """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so
-    `local:refs/heads/x` names x. A push with no refspec, such as a bare `git push`, updates the checked-out branch.
+    """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so `local:refs/heads/x` names x, and a push with no refspec updates the checked-out branch.
     A delete (`--delete`, `-d` or `:x`), a tag push with no refspec, `tag NAME` and a tag named in a refspec name none."""
     rest = _without_push_options(rest)
     if any(w in ("--delete", "-d") for w in rest):
@@ -942,9 +919,8 @@ def _download_addresses(name: str, rest: list[str]) -> tuple[list[str], str]:
 
 
 def headless_download(command: str) -> Decision | None:
-    """In a headless session, deny a curl or wget that names a host outside ALLOWED_HOSTS or whose host cannot be
-    read, so text that steers a build cannot make it fetch from anywhere. Only the process environment says the
-    session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
+    """In a headless session, deny a curl or wget that names a host outside ALLOWED_HOSTS or whose host cannot be read, so text that steers a build cannot make it fetch from anywhere.
+    Only the process environment says the session is headless, so a prefix on the command cannot lift the rule; the limits are in docs/GATES.md."""
     if not failure_log.headless():
         return None
     commands = list(commands_with_env(command, spell=True))
@@ -974,10 +950,8 @@ def headless_download(command: str) -> Decision | None:
 
 
 def evaluate_bash(policy: dict | None, command: str, repo: str = "", root: Path | None = None, where=None) -> Decision | None:
-    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy.
-    `repo` is the folder the line starts in. Each simple command is judged under `where(folder)`, the (policy, repo root)
-    of the folder it runs in, or under `policy` and `root` when `where` is None. DENY_COMMANDS and the headless download
-    rule apply to every line, whatever policy a folder holds."""
+    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy; each simple command is judged under `where(folder)`, or under `policy` and `root` when `where` is None.
+    `repo` is the folder the line starts in, and DENY_COMMANDS and the headless download rule apply to every line, whatever policy a folder holds."""
     here = repo or "."
     scope = where or (lambda _folder: (policy, root))
     located = [(folder, *scope(folder), env, name, rest) for folder, env, name, rest in commands_by_folder(command, here)]
@@ -1046,9 +1020,8 @@ def evaluate_bash(policy: dict | None, command: str, repo: str = "", root: Path 
 
 
 def _headless_worktree_rm(rest: list[str]) -> bool:
-    """True for `git rm` in a headless session whose paths all stay inside the working folder, since git restores
-    every tracked file it removes. -C or -c, an absolute, home or parent path and a variable keep the ask. Only the
-    process environment counts, so a prefix on the command cannot grant itself the exemption."""
+    """True for `git rm` in a headless session whose paths all stay inside the working folder, since git restores every tracked file it removes; -C or -c, an absolute, home or parent path and a variable keep the ask.
+    Only the process environment counts, so a prefix on the command cannot grant itself the exemption."""
     if not failure_log.headless() or any(w in GIT_VALUE_OPTIONS for w in rest):
         return False
     paths = [w for w in rest[rest.index("rm") + 1:] if not w.startswith("-")]

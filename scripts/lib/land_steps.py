@@ -23,9 +23,7 @@ def imports(text: str, names: set[str]) -> bool:
 
 
 def validate_tests(wt: Path, base: str) -> list[str]:
-    """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed
-    .py file. [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched. A run of them
-    records no pass, so the landing still runs the full suite once.
+    """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
     if agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
         return []
@@ -66,8 +64,7 @@ def link_venv(main: Path, wt: Path) -> bool:
 
 
 def _hooks_folder(main: Path, wt: Path) -> str:
-    """The folder the repo's core.hooksPath names, relative to the worktree, when it lies inside the repo and the worktree's branch holds a git
-    hook there. Else .githooks.
+    """The folder the repo's core.hooksPath names, relative to the worktree, when it lies inside the repo and the worktree's branch holds a git hook there, else .githooks.
     shortcut: an untracked hooks folder such as .husky/_ is not copied into a worktree, so .githooks is set, upgrade when a repo generates its hooks."""
     named = Path(gitfiles.run(main, "config", "--type=path", "--get", "core.hooksPath").stdout.strip())
     if named.is_absolute() and named.is_relative_to(main):
@@ -111,9 +108,8 @@ MERGE_NOTE = "Merge the landing branch in with `git merge {base}`, resolve the c
 
 
 def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str], str]:
-    """Make story/N's worktree for a builder. A fresh story gets a new branch from base. When the branch or worktree already exists
-    (an earlier session stopped), the branch is reused: the worktree is attached when missing, commits and uncommitted changes stay, and the
-    branch is rebased onto base when that is clean. Returns (problems, note for the builder's brief), the note empty for a fresh story."""
+    """Make story/N's worktree for a builder: a fresh story gets a new branch from base, and an existing branch or worktree (an earlier session stopped) is reused, with its commits and uncommitted changes kept and a clean rebase onto base.
+    Returns (problems, note for the builder's brief), the note empty for a fresh story."""
     branch, saved = f"story/{n}", f"origin/story/{n}"  # saved work starts a bare branch
     gitfiles.run(repo, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{saved}")
     def has(ref):
@@ -156,10 +152,8 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
 
 
 def squash(wt: Path, story: str, log) -> bool:
-    """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
-    story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
-    that ends in (#N), or else the first one, with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
-    when its subject ends in (#N), the form placement's landing_sha reads. Else the body joins the other commits' subjects and bodies, leaving out merges and saved partial work. Returns False when the squash failed."""
+    """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per story and a conflict a merge commit resolved stays resolved through the rebase.
+    Its message keeps the first non-merge commit's subject ending in (#N), the form placement's landing_sha reads, and passes over saved partial work so a finished branch never reads as unfinished; returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     log_out = gitfiles.run(wt, "log", "--reverse", "--format=%p%x1f%s%x1f%b%x1e", f"{upstream}..HEAD").stdout
     commits = [r.strip("\n").split("\x1f") for r in log_out.split("\x1e") if r.strip()]
@@ -234,12 +228,8 @@ def grew(wt: Path, base: str, title: str, body: str) -> str:
 
 
 def stack(items: list[tuple[Path, str]]) -> bool:
-    """Stack the commits of several finished stories on the landing branch in a scratch worktree, run the repo's quick validation once on the stack,
-    and record that pass for the tree after each story, so each story's own land reuses it and validates nothing again. The stories' worktrees are
-    never touched. A story whose commits conflict with the stack is left out and lands alone. Returns True when two or more stories stacked and the
-    stack passed. On False nothing is recorded, so each land validates its own story.
-    shortcut: a pass is recorded for each intermediate tree without running it, since the tip's pass covers them, and a story that breaks only a
-    middle tree lands anyway; upgrade when the landing branch must pass at every commit."""
+    """Stack the commits of several finished stories on the landing branch in a scratch worktree, run the repo's quick validation once, and record that pass for the tree after each story so each story's own land validates nothing again; a story whose commits conflict with the stack lands alone, and nothing is recorded when the stack fails.
+    shortcut: a pass is recorded for each intermediate tree without running it, since the tip's pass covers them; upgrade when the landing branch must pass at every commit."""
     main, base = main_checkout(items[0][0]), agent_loop.default_branch(items[0][0])
     if not main:
         return False

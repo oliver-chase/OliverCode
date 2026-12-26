@@ -1,10 +1,5 @@
-"""The run lock: one run per repo at a time, whichever thread or terminal starts it (#992).
-
-`olivercode drain REPO` takes the lock before it builds. A second one that finds the lock live starts no builder: it appends its
-stories to the holder's queue and says who holds the run. The record sits in `runs/OWNER__REPO.json` in the OliverCode home and holds the process, who started
-it, when, what it is building, the queued stories and the time of its last heartbeat. A holder whose process is gone, or whose heartbeat is older than
-STALL_MINUTES, is dead, and the next run takes the lock over. Different repos have different locks, so runs in two repos go side by side. No model call.
-"""
+"""The run lock: one run per repo at a time, whichever thread or terminal starts it (#992); `olivercode drain REPO` takes it before it builds, and a second run that finds it live appends its stories to the holder's queue and says who holds the run.
+The record sits in `runs/OWNER__REPO.json` in the OliverCode home, a holder whose process is gone or whose heartbeat is older than STALL_MINUTES is dead and the next run takes the lock over, and runs in two repos go side by side."""
 
 from __future__ import annotations
 

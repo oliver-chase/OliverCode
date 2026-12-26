@@ -1,10 +1,5 @@
-"""Whether GitHub has archived a repo, so no command or hook touches it.
-
-An archived repo accepts no push, so a commit made there can never leave the machine. `archived(path)` asks GitHub once per repo and remembers the answer for a day in
-~/.olivercode/repo-state.json (the saved state folder). A repo with no
-GitHub origin, and any failure to ask (offline, auth, rate limit), answers None and is not remembered, so
-the helper fails open and never blocks work on its own trouble. Standard library only.
-"""
+"""Whether GitHub has archived a repo, so no command or hook touches it, since an archived repo accepts no push and a commit made there can never leave the machine.
+`archived(path)` asks GitHub once per repo and remembers the answer for a day in ~/.olivercode/repo-state.json; any failure to ask answers None and is not remembered, so the helper fails open and never blocks work on its own trouble."""
 
 from __future__ import annotations
 
@@ -67,9 +62,8 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
 
 
 def read_archived(repo_path: Path | str, runner=None, clock=time.time) -> tuple[str | None, bool]:
-    """(state, unread): state as `archived` answers, and unread True only when the question could not be
-    answered this call (GitHub held, offline or the repo unresolvable), so a caller that must not guess
-    at an unread repo's state (`olivercode repos`) can tell that apart from a confirmed active one."""
+    """(state, unread): state as `archived` answers, and unread True only when the question could not be answered this call (GitHub held, offline or the repo unresolvable).
+    A caller that must not guess at an unread repo's state (`olivercode repos`) can then tell that apart from a confirmed active one."""
     if os.environ.get(OFF_ENV, "").lower() == "off":
         return None, False
     slug = origin(repo_path)
@@ -154,9 +148,8 @@ def repos(root: Path) -> list[Path]:
 
 
 def fleet_repos(root: Path) -> list[Path]:
-    """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an
-    archived repo or one the owner excluded with `olivercode repos`: that one is dropped with no GitHub call and no line
-    printed, since the owner already answered (#3315)."""
+    """The repos under `root` and the protected ones whose .git symlink broke, leaving only their nosync folder, without an archived repo or one the owner excluded with `olivercode repos`.
+    An excluded one is dropped with no GitHub call and no line printed, since the owner already answered (#3315)."""
     from lib import hygiene  # late: run as a script, this file has no `lib` package for hygiene to import gitfiles from
     found = repos(root)
     if root.is_dir():

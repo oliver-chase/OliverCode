@@ -24,12 +24,8 @@ MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-setting
 
 
 def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> list[Problem]:
-    """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
-
-    Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
-    A user cannot lift the lock, so this is a WARN that names the fix. No managed file, an unreadable
-    one or a lock that is off says nothing.
-    """
+    """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks: Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
+    A user cannot lift the lock, so this is a WARN that names the fix, and no managed file, an unreadable one or a lock that is off says nothing."""
     if saved_state.read(managed_path).get("allowManagedHooksOnly") is not True:
         return []
     lacking = _claude_settings.missing(managed_path)
@@ -120,8 +116,7 @@ COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
 
 
 def hook_drift(repo: Path, ref: str | None = None) -> list[str]:
-    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
-    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
+    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left different (#1753); the hook or its core/templates source is compared.
     A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
     ref = ref or install_base(repo)
 
@@ -166,9 +161,8 @@ def install_linked(oc_root: Path) -> bool:
 
 
 def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> list[Problem]:
-    """The Claude Code hooks, permissions, launcher and builder token. Only a machine where install linked this checkout is expected to carry them:
-    a fresh clone or CI runner has not installed, which is a warning, not a fail. A registered hook whose script is gone is
-    reported either way (#1270)."""
+    """The Claude Code hooks, permissions, launcher and builder token; only a machine where install linked this checkout is expected to carry them, so a fresh clone or CI runner is a warning, not a fail.
+    A registered hook whose script is gone is reported either way (#1270)."""
     settings = claude_dir / "settings.json"
     found = []
     if gone := _claude_settings.dead(settings):
@@ -371,14 +365,8 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
 
 
 def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
-    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
-
-    An adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos. A repo with
-    neither gets one information line, and one with only the config fails on its missing baseline
-    (a managed file). OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
-    as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
-    It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
-    """
+    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600); an adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos.
+    It reads only the files a repo holds now and changes no repo, and returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause."""
     from lib import gh_budget, placement
 
     linked = install_linked(oc_root)

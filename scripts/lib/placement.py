@@ -1,17 +1,5 @@
-"""One home for repos: every checkout, worktree and backup lives under repoRoot.
-
-`olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
-the folders the write guard watches (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents),
-the only folders outside it that are scanned for strays (`scanOutside`, default none)
-and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
-`<repoRoot>/_worktrees.noindex` and backups in `<repoRoot>/_archive`.
-Every file that is not part of a repo lives in the work folder (`workRoot`, default `_work` inside the repo root); an entry loose in a
-scanOutside folder is a finding. Sessions open in the work folder.
-Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
-
-`health`, `place` and the session-start hook read findings from here, placement_gate.py holds
-what `placement_guard.py` refuses, and `clean` removes what is reclaimable.
-"""
+"""One home for repos: every checkout, worktree and backup lives under repoRoot, whose layout `olivercode.local.json` names (`repoRoot`, `watchRoots`, `scanOutside`, `allowOutside`, `workRoot`).
+Worktrees live in `<repoRoot>/_worktrees.noindex`, backups in `<repoRoot>/_archive`, and `health`, `place` and the session-start hook read findings from here while placement_gate.py holds what `placement_guard.py` refuses."""
 
 from __future__ import annotations
 
@@ -231,10 +219,8 @@ def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
 
 
 def remove_checkout(path: Path) -> str:
-    """The one removal of a worktree, as one line: `REMOVE path`, `KEEP   path (why)` or `FAILED path: why`.
-    It stays when OliverCode runs from it or an ignored env, secrets or local file is there, which no patch holds. Its tracked and untracked changes are
-    saved as one patch under ~/.olivercode/rescued, named for its story, and it is removed only once the patch is written. The patch is git's bytes,
-    binary files included, so `git apply` restores them exactly. Whether its commits are landed or a builder is using it stays with the caller."""
+    """The one removal of a worktree, as one line: `REMOVE path`, `KEEP   path (why)` or `FAILED path: why`; it stays when OliverCode runs from it or an ignored env, secrets or local file is there, which no patch holds.
+    Its tracked and untracked changes are saved as one patch under ~/.olivercode/rescued, in git's bytes so `git apply` restores them exactly, and it is removed only once the patch is written."""
     if runs_olivercode(path):
         return f"KEEP   {path} (OliverCode runs from it)"
     common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
@@ -266,9 +252,8 @@ def remove_landed(path: Path) -> bool:
 
 
 def remove_branch(repo: Path, name: str, where: str, saved: bool = False) -> str:
-    """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s. It stays when git cannot list the worktrees,
-    the name is the default, `main`, `master`, `develop` or the engineBranch, a worktree has it checked out, the default branch lacks a commit of it
-    (unless `saved`: the caller wrote a bundle of its refs first), or, on origin, a pull request is open or GitHub cannot say. The origin delete carries a lease on the sha just read, so a branch that moved stays."""
+    """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s; it stays when git cannot list the worktrees, the name is the default, `main`, `master`, `develop` or the engineBranch, or a worktree has it checked out.
+    It also stays when the default branch lacks a commit of it (unless `saved`: a bundle of its refs was written first), and on origin when a pull request is open or GitHub cannot say; the origin delete carries a lease on the sha just read."""
     from lib import local_config  # local import: local_config imports modules that import this one
     default = _default_ref(repo)
     ref = f"origin/{name}" if where == "origin" else name

@@ -45,10 +45,8 @@ def command_backlog_setup(argv: list[str]) -> int:
 
 
 def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: tuple[str, ...] = ()) -> None:
-    """Commit the files sync changed in one repo, by explicit path, and print one line about it.
-
-    Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged. A path in KEPT is one sync
-    leaves as it is, such as an edited test runner, so uncommitted work there is the owner's and is never committed (#1645)."""
+    """Commit the files sync changed in one repo, by explicit path, and print one line about it; it never pushes and never skips the repo's own hooks (a refusal is reported and the paths unstaged).
+    A path in KEPT is one sync leaves as it is, such as an edited test runner, so uncommitted work there is the owner's and is never committed (#1645)."""
     def say(text: str) -> None:
         print(f"  [COMMIT] {name}: {text}")
 
@@ -87,23 +85,8 @@ def _hold(name: str, root: Path, why: str) -> None:
 
 
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None, repo: str | None = None) -> int:
-    """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
-
-    A repo that holds scripts/smoke_runner.py gets OliverCode's current copy when its copy is an earlier shipped version, and a copy
-    that matches no shipped version is left and named (#1645). A repo without the file is given none.
-
-    An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry. Every repo gets the PII scan
-    unless HEAD's docs/PII-GATE.json tags it private only with a reason and GitHub does not report it public (repo_gates.hook_variant).
-    When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
-
-    A repo where the sync would drop a check or a change made by hand, or write outside the repo, is kept: nothing in it is written
-    or committed (docs/GATES.md, "Kept hooks").
-
-    With commit=True each repo's changed files are then committed by path under `story`
-    (see _commit_synced). The default writes files and commits nothing.
-
-    With `repo` only that path is synced, and only it is committed. A path sync does not reach is named and nothing is written (#1784).
-    """
+    """Converge hooks + core.hooksPath in every private repo and every adopted one under repoRoot (OliverCode itself is not walked); a repo where the sync would drop a check or a hand change, or write outside the repo, is kept and nothing in it is written (docs/GATES.md, "Kept hooks").
+    With commit=True each repo's changed files are committed by path under `story` (see _commit_synced), with `repo` only that path is synced (#1784), and the default writes files and commits nothing."""
     if commit and not story:
         print("sync-hooks --commit needs --story REF, the story from your backlog that the commit cites.")
         return 1

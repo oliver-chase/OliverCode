@@ -1,11 +1,5 @@
-"""The local failure log that the commit hooks write, and repeated(), which finds the blockers it holds REPEAT or more times.
-
-One line per blocked commit or audit finding: time, repo, gate, reason, tab separated. The file sits in
-~/.olivercode (OLIVERCODE_HOME overrides it), outside every repo, so no commit can carry it.
-
-It also holds the private-home helpers that every state file uses: home() makes the folder mode 700, locked() takes
-a flock for one writer at a time, write_private() replaces a file at mode 600, and headless() reads the session flag.
-"""
+"""The local failure log that the commit hooks write, and repeated(), which finds the blockers it holds REPEAT or more times: one tab-separated line per blocked commit or audit finding (time, repo, gate, reason) in ~/.olivercode, outside every repo, so no commit can carry it.
+It also holds the private-home helpers every state file uses: home() makes the folder mode 700, locked() takes a flock for one writer at a time, write_private() replaces a file at mode 600, and headless() reads the session flag."""
 
 from __future__ import annotations
 
@@ -32,10 +26,8 @@ def home_path() -> Path:
 
 
 def home() -> Path:
-    """The OliverCode home. It holds the owner's words and repo names, so only its user can read it:
-    the folder is made mode 700. Only the folder's mode is enforced here, once, the first time it is
-    not yet 700: a file in it is private only where its own writer uses write_private or
-    append_private (both mode 600); a plain open() leaves a file at the OS default instead."""
+    """The OliverCode home. It holds the owner's words and repo names, so only its user can read it: the folder is made mode 700, once, the first time it is not yet 700.
+    A file in it is private only where its own writer uses write_private or append_private (both mode 600); a plain open() leaves the OS default."""
     path = home_path()
     try:
         if not path.is_dir() or (path.stat().st_mode & 0o777) != 0o700:  # a folder already private was walked on an earlier call
@@ -121,8 +113,7 @@ KEEP_LINES = 1000
 
 
 def cut(path: Path, kept: bytes, removed: bytes, in_place: bool = False, folder: Path | None = None) -> None:
-    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into a backups folder (beside the log unless `folder` names one) under a name no later cut overwrites (#1622).
-    With `in_place` the log's own file is rewritten, so a process that holds it open keeps its handle; otherwise a rename replaces it.
+    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into a backups folder (beside the log unless `folder` names one) under a name no later cut overwrites (#1622); `in_place` rewrites the log's own file so a holder keeps its handle.
     If either write fails, the log keeps every line and the saved copy is removed, so a line is never in both places or in neither."""
     folder = folder or path.parent / "backups"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -187,10 +178,8 @@ def log_cap(run_log: bool = False) -> int:
 
 
 def roll(path: Path, keep: bool = False) -> None:
-    """Move a log over log_cap() to its one backup `<name>.1`, so the next append starts a small live
-    log. The backup it replaces moves to `backups/<name>.<time>`, where maintain saves the run log's days
-    before it trims them. With `keep`, for the run log, the cap is log_cap(True). A log that cannot
-    be moved is left as it is."""
+    """Move a log over log_cap() to its one backup `<name>.1`, so the next append starts a small live log; the backup it replaces moves to `backups/<name>.<time>`, where maintain saves the run log's days before it trims them.
+    With `keep`, for the run log, the cap is log_cap(True), and a log that cannot be moved is left as it is."""
     try:
         if path.stat().st_size <= log_cap(keep):
             return

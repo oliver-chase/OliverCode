@@ -1,10 +1,5 @@
-"""The launchd job that replays queued gh commands at the GraphQL reset (#669).
-
-`olivercode gh-limit --schedule` installs a job that runs `olivercode gh-limit replay` every ten minutes. While GraphQL is
-held the replay does nothing, and after the reset it writes each queued command and saves what it wrote in
-~/.olivercode/gh-queue-report.txt. The
-job starts no Claude session.
-"""
+"""The launchd job that replays queued gh commands at the GraphQL reset (#669): `olivercode gh-limit --schedule` installs it to run `olivercode gh-limit replay` every ten minutes.
+While GraphQL is held it does nothing; after the reset it writes each queued command, saves the result in ~/.olivercode/gh-queue-report.txt and starts no Claude session."""
 
 from __future__ import annotations
 

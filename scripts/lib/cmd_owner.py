@@ -1,16 +1,5 @@
-"""Launcher command `owner`: the one queue of steps only the owner can take.
-
-~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder) holds one JSON line per change:
-
-    {"id": 1, "created": "...", "session": "SID", "step": "...", "command": "...", "error": "...", "status": "open"}
-
-A step is queued under the owner decision it needs (`--decision KIND`), with the command the session ran and the error it returned if it has them, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
-remain, what happens after submit and how to check the result. A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
-With `--allow-skip FILE` that line also names the story and FILE, so the weakened-test gate passes one skip the story adds to FILE.
-With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
-Daily maintenance closes its own lines once it no longer reports them.
-`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once.
-"""
+"""Launcher command `owner`: the one queue of steps only the owner can take, kept as one JSON line per change in ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder).
+A secret in any field is refused, `done ID` appends a line with the same id and status done so the latest line per id wins, `--allow-skip FILE` lets the weakened-test gate pass one skip, and `summary` prints the open steps by kind."""
 
 from __future__ import annotations
 

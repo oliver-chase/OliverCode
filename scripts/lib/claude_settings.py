@@ -1,19 +1,5 @@
-"""OliverCode's entries in Claude Code's user settings, merged in without touching anything else.
-
-`~/.claude/settings.json` belongs to the operator: permissions, theme, model and any hook
-they wrote. Install adds the hook entries in MANAGED, the ALLOW permission rules, the auto-memory switch
-(`autoMemoryEnabled: false`) and the AUTOMODE rules, and, unless the owner saved `statusBand` as false (#3343), this checkout's status band mod
-in `env.CLAUDE_CODE_PLUGIN_DIRS` (`remove` takes it out), and nothing else. It recognises its own entries by the command
-form `_command()` writes (or the older `python3 "<path>"`) for a `.py` script directly under a
-`scripts/hooks/` folder of an OliverCode checkout (see `_is_managed`), so a re-install replaces every
-one of them, also after the checkout moves or a script is cut, and never edits, duplicates or removes
-the operator's, even one that runs a script of the same name. `remove` takes out those hook
-entries by the same rule, and the ALLOW rules install added, the auto-memory switch and the AUTOMODE
-rules, for `olivercode uninstall`.
-
-The hooks point at the scripts in this checkout, so an edit here takes effect in the next
-session with no reinstall.
-"""
+"""OliverCode's entries in Claude Code's user settings, merged in without touching anything else in `~/.claude/settings.json`, which belongs to the operator.
+It recognises its own entries by the command form `_command()` writes for a `.py` script under `scripts/hooks/` of an OliverCode checkout (see `_is_managed`), so a re-install replaces them and never edits, duplicates or removes the operator's."""
 
 from __future__ import annotations
 
@@ -111,9 +97,7 @@ def _hook_parts(handler: dict) -> tuple[Path, str] | None:
 
 
 def _is_managed(handler: dict, oc_root: Path = OC_ROOT) -> bool:
-    """True for an entry that runs a script in an OliverCode checkout's scripts/hooks, whether or not this version ships it:
-    the checkout root is this one, or holds scripts/olivercode, or is gone from disk. An entry in install's exact command
-    form under a root that no longer exists can only fail, and the old form blocks the prompt when it does, so it goes.
+    """True for an entry that runs a script in an OliverCode checkout's scripts/hooks: the root is this one, holds scripts/olivercode, or is gone from disk (such an entry can only fail, and the old form blocks the prompt).
     A root that exists without scripts/olivercode is someone else's project, and a script outside scripts/hooks is never matched."""
     parts = _hook_parts(handler)
     if not parts:
@@ -191,9 +175,7 @@ def _write(settings_path: Path, settings: dict) -> None:
 
 
 def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True, auto_memory: bool = False) -> dict:
-    """Return settings with OliverCode's hooks current and every other key and hook unchanged.
-    `allow_rules` False adds no ALLOW entry (the owner's no, #1704).
-    `auto_memory` adds AUTO_MEMORY false when the checkout keeps its memory and the settings name no value for it (#1686).
+    """Return settings with OliverCode's hooks current and every other key and hook unchanged; `allow_rules` False adds no ALLOW entry (#1704) and `auto_memory` adds AUTO_MEMORY false when the settings name no value (#1686).
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))  # deep copy; the caller's dict stays as read
@@ -286,11 +268,8 @@ def managed_hooks(settings: dict) -> dict:
 
 
 def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False, allow: tuple | list = ()) -> dict:
-    """Return settings with every OliverCode hook entry taken out and everything else as it was.
-    An event, or the "hooks" key itself, that only OliverCode's entries filled is dropped.
-    `auto_memory` True also drops AUTO_MEMORY when it is false, the value install set (#1686); any other value stays.
-    `allow` names the ALLOW rules install added (its record), so a rule the owner had before install stays (#1859).
-    Raises ValueError for a settings shape it cannot read safely."""
+    """Return settings with every OliverCode hook entry taken out and everything else as it was; an event or the "hooks" key that only OliverCode's entries filled is dropped.
+    `auto_memory` True drops AUTO_MEMORY when false, `allow` names the ALLOW rules install added so an earlier owner rule stays (#1859), and a shape it cannot read safely raises ValueError."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))
     perms = out.get("permissions")
@@ -328,10 +307,8 @@ def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False, 
 
 
 def remove(settings_path: Path, oc_root: Path = OC_ROOT, auto_memory: bool = False, allow: tuple | list = ()) -> str:
-    """Take OliverCode's hook entries out of the settings file, the ALLOW rules and AUTO_MEMORY that install added (`allow`, `auto_memory`).
-    Returns "removed", "deleted" or "absent". When nothing but OliverCode's entries was in a plain file, the file itself
-    goes, since Claude Code reads an absent settings file and `{}` the same way.
-    Raises ValueError, leaving the file untouched, when it is not JSON or has a shape it refuses."""
+    """Take OliverCode's hook entries, and the ALLOW rules and AUTO_MEMORY that install added, out of the settings file; returns "removed", "deleted" or "absent".
+    A plain file holding only OliverCode's entries is deleted, and ValueError leaves the file untouched when it is not JSON or has a shape it refuses."""
     if not settings_path.is_file():
         return "absent"
     current = _read(settings_path)

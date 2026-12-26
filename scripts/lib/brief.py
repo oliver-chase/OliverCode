@@ -52,8 +52,7 @@ def stops_block(rows) -> str:
 
 def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None, stops=()) -> str:
     """The one brief a headless builder gets, for the drain (#877): the story, what it names, and rules that end at the commit.
-    `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped.
-    `repo` is the worktree the builder works in; a repo with docs/LAYERS.json gets the layer rule (#3078). `stops` are the story's stopped rows when it keeps stopping without progress."""
+    `extras` is text between the story and the rules, `note` says why an earlier builder stopped, `stops` are the story's stopped rows, and `repo` is the worktree (a docs/LAYERS.json repo gets the layer rule)."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story),
                                     intake.is_rewrite(story.get("body")))
@@ -163,10 +162,8 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
 
 
 def map_rows(body: str, repo, stories=None, product_facts: str = "", facts_file=None) -> list[str]:
-    """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS: a job's row names its places, an older
-    map's row its folder. [] when the repo has no map. With `facts_file`, also writes the map rows, the open `stories`
-    ({number: {body}}) whose Files area overlaps this ask, and `product_facts` (docs/PRODUCT.md's data-source command output) as one
-    facts file the role read's agents read, since they run no command themselves."""
+    """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS; [] when the repo has no map.
+    With `facts_file`, also writes the map rows, the open `stories` whose Files area overlaps this ask and `product_facts` as one facts file for the role read's agents."""
     try:
         text = (Path(repo) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
     except OSError:

@@ -1,9 +1,5 @@
-"""The checks `olivercode update` makes before it pulls, and the update command that runs them. Each refusal names the one command that fixes it.
-
-Only a change to a tracked file makes the checkout dirty. A per-user file the checkout keeps untracked or ignored,
-such as olivercode.local.json, never blocks an update unless the release adds a file at the
-same path. Every fix runs without write access to origin, so a user who cannot push is never told to push (#762).
-"""
+"""The checks `olivercode update` makes before it pulls, and the update command that runs them; each refusal names the one command that fixes it, and every fix runs without write access to origin, so a user who cannot push is never told to push (#762).
+Only a change to a tracked file makes the checkout dirty, so a per-user file such as olivercode.local.json never blocks an update unless the release adds a file at the same path."""
 
 from __future__ import annotations
 
@@ -47,8 +43,7 @@ def move_to_stable(root: Path) -> tuple[str, str] | None:
 
 
 def rewritten(root: Path) -> bool:
-    """True when the remote history was rewritten: the upstream holds a replaced copy of a commit this checkout holds, matched by subject (#1032).
-    A local commit beside an ordinary release shares no subject with it, so it is not a rewrite and stays refused (#785).
+    """True when the remote history was rewritten: the upstream holds a replaced copy of a commit this checkout holds, matched by subject (#1032); a local commit beside an ordinary release shares no subject with it, so it is not a rewrite and stays refused (#785).
     Reads refs already fetched, so the caller fetches first."""
     up = gitfiles.upstream(root)
     theirs = gitfiles.run(root, "log", "--format=%s", f"HEAD..{up}")
@@ -113,28 +108,8 @@ def problem(root: Path) -> tuple[str, str] | None:
 
 
 def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
-    """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
-
-    The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
-
-    A dirty, mid-rebase or diverged checkout, or a detached one whose commits no branch holds, is refused before anything changes (`problem`).
-
-    Install runs on every update because a pull can add a skill or a Claude Code hook,
-    and only install links those into ~/.claude; without it a second device kept the
-    files of a new skill with no link to them. Install and sync-hooks run as new
-    processes, so they use the code the pull just brought in, never the copy this
-    process loaded before it.
-
-    On a fork `origin` is the FORK, so this does not fetch upstream framework changes: a fork
-    pulls upstream by hand. That is a deliberate act with real merge consequences -- a fork carries
-    local edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
-    update does not automate it.
-
-    With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
-
-    Every end writes one `update` row to the run log with the exit code, the commit before and after and, on a failure,
-    the step: checkout, pull, install or sync-hooks (#1731).
-    """
+    """Pull this checkout's tracking branch, re-run install and sync the hooks of OliverCode's private repos, naming (and writing nothing in) each adopted repo outside privateRepos whose hooks or test runner differ; `story` makes the sync commit each repo's changed hooks under that story.
+    A dirty, mid-rebase or diverged checkout is refused before anything changes (`problem`), install and sync-hooks run as new processes so they use the pulled code, and on a fork `origin` is the fork, so upstream is pulled by hand; every end writes one `update` row to the run log (#1731)."""
     root = oc_root or OC_ROOT
     before = gitfiles.out(root, "rev-parse", "HEAD").strip()
     at = ["checkout"]  # the step in progress, or the one that failed

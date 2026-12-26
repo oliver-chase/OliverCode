@@ -1,7 +1,5 @@
 """The placement guard's gate: a clone, worktree or `gh repo create` made outside its home, and a scratch file in a guarded folder.
-
-placement.py holds where things live, and scripts/hooks/placement_guard.py calls these checks on each Bash command.
-"""
+placement.py holds where things live, and scripts/hooks/placement_guard.py calls these checks on each Bash command."""
 
 from __future__ import annotations
 
@@ -117,7 +115,6 @@ def violation(command_words: list[str], cwd: Path, cfg: Config | None = None) ->
 
 def repo_create_violation(command_words: list[str], cwd: Path) -> str:
     """The refusal text when `gh repo create` would publish a folder that has no origin, or ''.
-
     An agent never creates a GitHub repo for a folder: a folder without an origin is reported to the owner (#637)."""
     words = list(command_words)
     if "gh" not in words:

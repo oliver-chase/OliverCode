@@ -1,9 +1,5 @@
-"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json. It exits 0 whatever the count, and 1 on bad usage or outside a git repository.
-
-The ceiling is one number, the measured size the owner last accepted. It warns, never blocks,
-and changes only by hand, so two landings never conflict on it.
-Test files, the ceiling file and the generated changelog are free.
-"""
+"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json, exits 0 whatever the count, and 1 on bad usage or outside a git repository.
+The ceiling is one number, the measured size the owner last accepted; it warns, never blocks, changes only by hand so two landings never conflict on it, and leaves test files, the ceiling file and the generated changelog free."""
 
 from __future__ import annotations
 
@@ -126,9 +122,8 @@ def is_fixed(name: str) -> bool:
 
 
 def default_turns() -> int:
-    """The ceiling for validations at once: the smaller of the cores divided by 3
-    and the GB divided by 5, each rounded down, at least 1. A 10 core 16 GB Mac
-    gets 3, and the load, memory pressure and GitHub budget lower it below that."""
+    """The ceiling for validations at once: the smaller of the cores divided by 3 and the GB divided by 5, each rounded down, at least 1.
+    A 10 core 16 GB Mac gets 3, and the load, memory pressure and GitHub budget lower it below that."""
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn

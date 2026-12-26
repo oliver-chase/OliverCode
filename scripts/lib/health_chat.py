@@ -34,9 +34,8 @@ def auto_compact_record() -> dict:
 
 
 def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
-    """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
-    the managed settings and the environment. `user` is settings.json already read. Raises OSError or ValueError for user settings
-    that cannot be read."""
+    """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings (`user`, already read), the managed settings and the environment.
+    Raises OSError or ValueError for user settings that cannot be read."""
     user = _claude_settings._read(claude_dir / "settings.json") if user is None else user
     both = (user, saved_state.read(MANAGED_SETTINGS))
     found = []
@@ -86,9 +85,8 @@ def low_window_note(window: int) -> str:
 
 
 def _chat_calls(projects: Path, since: float):
-    """(path, cwd, kind, size, trigger, at) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
-    with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
-    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
+    """(path, cwd, kind, size, trigger, at) for each counted line of each local chat written after `since`; kind is "call" for an assistant reply (input and cache tokens as size) or "summary" for a compaction marker (tokens it summarized).
+    A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
     seen: set[str] = set()  # a resumed chat copies earlier lines into its own file, and one reply spans several lines: each id counts once
     for path in sorted(usage_sessions.recent(projects, since, [0.0], [])):
         if path.parent.parent != projects:
@@ -193,9 +191,7 @@ MEMORY_WORDS = 5000  # the budget for all memory files together, in words
 
 def _check_memory(oc_root: Path) -> list[Problem]:
     """The memory files stay within MEMORY_WORDS words, and an entry that names a gone path is stale.
-
-    Stale entries are listed and never deleted: the owner decides what to drop.
-    """
+    Stale entries are listed and never deleted: the owner decides what to drop."""
     folder = oc_root / ".claude-optimization" / "memory"
     files = sorted(folder.glob("*.md")) if folder.is_dir() else []
     if not files:

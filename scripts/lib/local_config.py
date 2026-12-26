@@ -1,13 +1,5 @@
-"""This machine's paths, kept out of every tracked file.
-
-Where the private repos, the personal skills folder and any repo outside the sibling layout
-live differs per machine. Tracked files that named them broke on every folder move,
-so they live in `olivercode.local.json` at the OliverCode root (gitignored; see
-`olivercode.local.example.json`) or in environment variables, which win.
-
-An unset value means that piece is not on this machine. The commands that need it
-say so once and move on; nothing guesses a location from the folder layout.
-"""
+"""This machine's paths, kept out of every tracked file in `olivercode.local.json` at the OliverCode root (gitignored; see `olivercode.local.example.json`) or in environment variables, which win.
+An unset value means that piece is not on this machine: the commands that need it say so once and move on, and nothing guesses a location from the folder layout."""
 
 from __future__ import annotations
 
@@ -104,10 +96,8 @@ def skills_root() -> Path | None:
 
 
 def other_device() -> tuple[set[str], set[str]]:
-    """(repo names, GitHub accounts) that belong to another of the owner's devices, lowercased.
-
-    `otherDeviceRepos` names repos that never belong on this machine and `otherDeviceOwners` names the GitHub
-    accounts or orgs whose repos stay off it. The clone guard and `health` refuse a checkout of either (#637)."""
+    """(repo names, GitHub accounts) that belong to another of the owner's devices, lowercased: `otherDeviceRepos` never belong on this machine and `otherDeviceOwners` names accounts or orgs whose repos stay off it.
+    The clone guard and `health` refuse a checkout of either (#637)."""
     local = load_local()
     return ({str(n).lower() for n in local.get("otherDeviceRepos", [])},
             {str(o).lower() for o in local.get("otherDeviceOwners", [])})
@@ -230,9 +220,8 @@ _zones: dict = {}  # one entry: the zone of the local file as it was when last r
 
 
 def zone():
-    """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386).
-    The value "local" gives None, which astimezone reads as this computer's own zone (#1486). The local file is read again only when it changes, so a loop
-    of local_time calls reads it once."""
+    """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386); the value "local" gives None, which astimezone reads as this computer's own zone (#1486).
+    The local file is read again only when it changes, so a loop of local_time calls reads it once."""
     path = local_path()
     try:
         st = path.stat()
@@ -269,9 +258,8 @@ def has_backlog_config(repo: Path) -> bool:
 
 
 def backlog_config(repo: Path) -> dict:
-    """The repo's backlog config: the tracked docs/backlog-config.json with the git-ignored
-    docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project
-    without editing a tracked file. Raises OSError or ValueError as reading one file would."""
+    """The repo's backlog config: the tracked docs/backlog-config.json with the git-ignored docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project without editing a tracked file.
+    Raises OSError or ValueError as reading one file would."""
     tracked, local = Path(repo) / BACKLOG_CONFIG, Path(repo) / LOCAL_BACKLOG_CONFIG
     base, branch = None, setting("engineBranch")
     if branch:  # OliverCode's own settings come from the engine branch's copy

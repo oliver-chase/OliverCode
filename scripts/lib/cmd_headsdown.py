@@ -1,35 +1,5 @@
-"""A heads down run: it works several repos' backlogs for a set time or until they are empty.
-
-`start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file, in the order
-the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing, but while buildable stories remain it is held and drained again, up to
-three holds, and waits instead while its board cannot be read or its card moves are unsent. A done repo is drained again when a buildable story the run has
-not seen or tried appears, or when a start names it. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
-A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
-at most. A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
-that only if it landed a story. The run waits for no reset after its end. A repo another run holds, or a drain still finishing a story in it, gets its drain once that run or drain ends, and such a drain counts for no empty drain. The record names each
-wait, its cause and its reset.
-Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
-a rewrite before it replaces a body. Before the first drain the groom (settle_groom.groom) files the stages of each closed stage 0 whose table names them, with no reviewer. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. Before the first drain, and after
-each drain that builds nothing, it moves each repo's Backlog stories a drain can build to Ready, and
-releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one
-reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of
-every repo to `headsdown/report.md` and prints its path, with that verdict.
-After that, `main` clears what closed stories left (`command_clean`).
-Between drains, once no drain of the run is live, a change on disk to an engine file this process loaded (a drain's landing) replaces the process
-with a fresh one on the new code, with the same pid, which resumes the record (`Io.restart`, `loaded_code`). An exec that fails ends the run with its reason.
-`start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
-whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
-(`held_seconds` is None).
-A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`,
-`--goal`, `--autonomous`, any or none, then `follow` in the background, which prints nothing until
-the run queues a question for the owner or ends. With no argument the module is the run's own
-process. `cap DOLLARS` raises the cap of the run in progress. With `--autonomous` the run answers
-each open owner item that has a recommendation with it, unless the item is owner-only.
-An item of a story with no recommendation, not owner-only, holds the story:
-the run comments why on it and closes the item, so no question waits on the owner.
-"""
+"""A heads down run: it works several repos' backlogs for a set time or until they are empty, started by `start` in its own process and followed through each drain's process, run lock and run log.
+It ends when every repo is done, its time or spending cap is reached, a usage limit cannot be waited out or `stop` is called; the record is `headsdown/run.json` and the report `headsdown/report.md` in the OliverCode home."""
 
 from __future__ import annotations
 
@@ -121,10 +91,8 @@ def write(record: dict) -> None:
 
 
 def take_written(record: dict) -> None:
-    """Take in what others wrote to the record: the cap and its changes as `cap_change` last wrote them, and each repo a later `start` added.
-    The run rewrites its record at each look, so either would be lost.
-    shortcut: a change written between this read and the run's next write is lost,
-    upgrade to a file only the run writes, as `stop` is."""
+    """Take in what others wrote to the record: the cap and its changes as `cap_change` last wrote them, and each repo a later `start` added, since the run rewrites its record at each look.
+    shortcut: a change written between this read and the run's next write is lost, upgrade to a file only the run writes, as `stop` is."""
     written = read()
     record.update({key: written[key] for key in ("cap", "caps") if key in written})
     held = {repo["slug"] for repo in record["repos"]}
@@ -383,9 +351,8 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
 
 
 def stop(io=None, now: bool = False, slug: str = "") -> int:
-    """Tell every drain to stop, a heads down run's or a plain one: no new story starts, and each drain ends after the work in progress.
-    A heads down run's end time is set too. With `now`, each live drain is ended at once, which releases the stories it was building.
-    With a SLUG only that repo's drain is told, and the run's record names the repo as stopped, so the run starts it no more and its end time stays."""
+    """Tell every drain to stop, a heads down run's or a plain one: no new story starts and each drain ends after the work in progress; `now` ends each live drain at once, which releases its stories.
+    With a SLUG only that repo's drain is told, and the run starts it no more."""
     io = io or Io()
     drains = [d for d in run_lock.live_locks(io.now()) if not slug or d[0] == slug]
     finishing = [f for f in run_lock.finishers(io.now()) if not slug or f[0] == slug]  # a run only finishing still ends after its work
@@ -435,9 +402,8 @@ def cap_change(amount: float, io=None) -> int:
 
 
 def check_end(io, record: dict, counted: set) -> None:
-    """Read the spend, then note why the run is ending once the cap, a stop or the time is met. The first of them stays the reason, and `cap_reached` records
-    the cap whenever it is reached. At the cap each drain's end time is set to now. Each look
-    also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
+    """Read the spend, then note why the run is ending once the cap, a stop or the time is met; the first reason stays, and at the cap each drain's end time is set to now.
+    Each look also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
     adopt_cap(record)
     answer_own(io, record)
     read_spend(record, counted)
@@ -572,9 +538,8 @@ def next_try(io, record: dict) -> None:
 
 
 def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> bool:
-    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit. A reset is usable when it is
-    after the drain's own start, and the latest one holds every repo's drain. With none, `limit` counts the tries and holds the time of the next. A try that
-    landed a story or ended for another reason lifts the wait."""
+    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit; the latest reset after the drain's own start holds every repo's drain.
+    With none, `limit` counts the tries and holds the time of the next, and a try that landed a story or ended for another reason lifts the wait."""
     limit, now = record["limit"], io.now()
     tried = bool(limit) and limit.get("try") == repo["slug"]
     if tried:
@@ -676,9 +641,8 @@ def reopen_new(io, record: dict) -> bool:
 
 
 def owner_verdict(record: dict, item: dict) -> str:
-    """How an autonomous run treats this open owner item: "answer" with its recommendation, "hold" its story (the item names one of this run's repos and
-    has no recommendation), or "" to leave it for the owner. Neither verdict is given for an owner-only item, and "answer" withholds a recommendation
-    that holds a secret."""
+    """How an autonomous run treats this open owner item: "answer" with its recommendation, "hold" its story (it names one of this run's repos and has no recommendation), or "" to leave it for the owner.
+    Neither verdict is given for an owner-only item, and "answer" withholds a recommendation that holds a secret."""
     if not record.get("autonomous") or OWNER_ONLY.search(str(item.get("step", ""))):
         return ""
     if item.get("recommend"):
@@ -687,8 +651,7 @@ def owner_verdict(record: dict, item: dict) -> str:
 
 
 def answer_own(io, record: dict) -> None:
-    """Close each open item `owner_verdict` says to answer with its recommendation, through the owner queue.
-    One it says to hold has its story commented on and closes, so the run queues no question for it.
+    """Close each open item `owner_verdict` says to answer with its recommendation, through the owner queue; one it says to hold has its story commented on and closes.
     An item whose comment is not posted stays open."""
     for item in owner_queue.open_items():
         verdict = owner_verdict(record, item)

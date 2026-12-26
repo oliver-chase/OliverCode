@@ -83,10 +83,8 @@ def _check_schedules() -> list[Problem]:
 
 
 def health_results(daily_run: bool = False, skip_settings: bool = False) -> list[Section]:
-    """Every check's results under its section title, in the order they print. The daily run passes `daily_run`:
-    maintain's own steps already report the memory pressure and the state folder, so health skips the pressure reading and names
-    no command for the state folder. `skip_settings` leaves out the install settings check while a run builds (its gates and tests
-    would take the builders' cores)."""
+    """Every check's results under its section title, in the order they print; the daily run passes `daily_run` because maintain's own steps already report the memory pressure and the state folder.
+    `skip_settings` leaves out the install settings check while a run builds, since its gates and tests would take the builders' cores."""
     private = _private_repos()
     repos = [(OC_ROOT.name, OC_ROOT), *private.items()]
     scanned = [(n, p) for n, p in private.items() if (p / ".git").exists() and not _repo_state.skipped(n, p)]

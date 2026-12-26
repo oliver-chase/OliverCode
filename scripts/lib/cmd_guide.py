@@ -1,10 +1,5 @@
-"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does,
-one plain line each, in COMMAND_SETS's own order and grouping.
-
-`olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives, read from the launcher's command table, docs/GATES.md,
-the hooks' own docstrings and the skills' own descriptions, so it cannot drift from them. `olivercode guide tour` lists all of
-them with each command's usage, each skill's phrases, each mode in MODE_LINES and every setting, and says which settings are saved without printing a value
-(#1674, #1747)."""
+"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does, one plain line each, in COMMAND_SETS's own order and grouping.
+`olivercode guide NAME` says what one command, gate, guard, job or skill does and where it lives, read from the command table, docs/GATES.md, the hooks' docstrings and the skills' descriptions so it cannot drift; `guide tour` lists all of them (#1674, #1747)."""
 
 from __future__ import annotations
 

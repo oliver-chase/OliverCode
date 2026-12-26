@@ -18,9 +18,8 @@ def _since(seconds: float) -> str:
 
 
 def run_pace(landed: int, began: float, slug: str, sessions: int = 1) -> dict:
-    """The landings per hour of the run of `slug` that began at `began`, and the median seconds and test
-    processes of its repo's full test runs (at least half the most tests any of them ran). A figure with
-    no run is left out, and {} when the run log cannot be read. A run that started no session and landed none is marked `idle`."""
+    """The landings per hour of the run of `slug` that began at `began`, and the median seconds and test processes of its repo's full test runs (at least half the most tests any of them ran).
+    A figure with no run is left out, {} when the run log cannot be read, and a run that started no session and landed none is marked `idle`."""
     seconds = max(time.time() - began, 60)
     try:
         start = _since(seconds)

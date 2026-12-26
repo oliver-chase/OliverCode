@@ -1,16 +1,5 @@
-"""One shared GitHub rate-limit budget for every agent on this machine.
-
-GitHub's limit belongs to the account, so several agents calling `gh` at once drain it together and
-all stop at once. This module keeps the state in ~/.olivercode (outside every repo):
-
-- gh-limit.json records when a limit was seen and the time to hold off until
-- a rolling cap on writes per hour and per minute, so a burst of board writes stops before GitHub throttles it, and the
-  drain is held to a share of the hourly cap, so queued board writes and the owner's sessions keep the rest. The runner's
-  comments and edits, the writes of landing and closing are recorded and never refused. A replayed write is counted first and held while a cap is full
-
-`scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a
-limit any agent hits, so one agent's failure protects all the others. Standard library only.
-"""
+"""One shared GitHub rate-limit budget for every agent on this machine, kept in ~/.olivercode (outside every repo), because GitHub's limit belongs to the account and several agents calling `gh` at once drain it together.
+It holds gh-limit.json (when a limit was seen and the time to hold off until) and rolling per-hour and per-minute write caps, of which the drain gets a share; `scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a limit any agent hits."""
 
 from __future__ import annotations
 
@@ -247,9 +236,8 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
 
 def run(args: list[str], lane: str | None = "", refuse: bool = False, timeout: int = GH_TIMEOUT, cwd: str | None = None,
         input: str | None = None, wait: bool = False) -> subprocess.CompletedProcess:
-    """The one runner of `gh ARGS`, with `input` on its stdin. A hung call or a missing gh returns a failed CompletedProcess. With `refuse` the call is refused first
-    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), or while the per-minute call cap is full, and nothing is recorded. With `wait` a full minute is waited out, CALL_WAIT seconds at most, and the call is then sent once.
-    Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
+    """The one runner of `gh ARGS`, with `input` on its stdin; a hung call or a missing gh returns a failed CompletedProcess.
+    With `refuse` the call is refused first while the GitHub hold is on for what it spends, or while the per-minute call cap is full, and nothing is recorded; with `wait` a full minute is waited out, CALL_WAIT seconds at most, else a write is recorded in `lane` and never refused."""
     if refuse:
         why = refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql")
         deadline = time.time() + CALL_WAIT
@@ -277,11 +265,8 @@ def sends_a_write(argv: list[str]) -> bool:
 
 
 def replay(run=None) -> str:
-    """Run the queued gh commands once GraphQL is free. A command that succeeds leaves the queue at once, so it is never sent
-    twice. One refused because its card is archived can never be sent, so it leaves the queue at once as dropped (#1810). Any other
-    failure stays queued and counted, and after OWNER_AFTER failures it moves to the failure log. A rate limit stops the run and
-    counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
-    in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs, and while REST is held no REST write does. An empty queue returns '' and makes no gh call."""
+    """Run the queued gh commands once GraphQL is free; a command that succeeds leaves the queue at once, so it is never sent twice, and one refused because its card is archived is dropped (#1810).
+    Any other failure stays queued and counted until OWNER_AFTER failures move it to the failure log, a rate limit stops the run with no failure, and the report is returned and saved in ~/.olivercode/gh-queue-report.txt ('' for an empty queue)."""
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -347,15 +332,8 @@ def _replay(run) -> str:
 
 def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count: int = 1,
              burst: int = 0) -> tuple[float, int, str]:
-    """Record `count` calls in a rolling window shared by every agent. Returns (0, 0, "") when they may go ahead. When
-    they would pass the cap it records nothing and returns the time enough old calls have left the window, the calls
-    made, and "cap". A `share` marks the drain's calls, which are also stopped at that many drain calls: then the time
-    and the number are the drain's, and the kind "share". A `burst` also stops the calls once that many are in the last
-    60 seconds, returning "minute" and the time that minute has room. When more than one of these stops the calls, the
-    one that clears last is returned, which is the first time the calls would fit. `count` is never above the cap, the
-    share or the burst.
-    shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
-    code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
+    """Record `count` calls in a rolling window shared by every agent; returns (0, 0, "") when they may go ahead, else records nothing and returns the time enough old calls have left the window, the calls made, and the kind ("cap", "share" for the drain's, or "minute" for a `burst`).
+    shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
     path = saved_state.path(name)
     with failure_log.locked(path):
         stamps = sorted(t for t in saved_list(path, "t") if now - t < window)
@@ -372,10 +350,8 @@ def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count
 
 
 def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> str:
-    """Count `count` GitHub writes against the rolling hourly cap and the per-minute cap shared by every agent. Returns ''
-    when they may all go ahead (and records them), or the text that stops them and records none, naming when enough old
-    writes fall out of the hour or the minute. The "drain" lane is also stopped at its share of the hourly cap; a
-    board-queue write or an owner session names no lane."""
+    """Count `count` GitHub writes against the rolling hourly cap and the per-minute cap shared by every agent; returns '' when they may all go ahead (and records them), else the text that stops them and records none.
+    The "drain" lane is also stopped at its share of the hourly cap, and a board-queue write or an owner session names no lane."""
     share = min(DRAIN_WRITES_PER_HOUR, WRITES_PER_HOUR) if lane == "drain" else 0
     limit = min(share or WRITES_PER_HOUR, WRITES_PER_MINUTE)
     if count > limit:
@@ -430,9 +406,7 @@ def _fetch_points() -> dict:
 
 
 def _floor() -> int:
-    """The GraphQL points floor. OLIVERCODE_GH_POINTS_FLOOR overrides it, 0 switches it off (so
-    _env_int, which treats 0 as invalid, cannot be reused here), and a value that fails to parse
-    falls back to POINTS_FLOOR."""
+    """The GraphQL points floor: OLIVERCODE_GH_POINTS_FLOOR overrides it, 0 switches it off (so _env_int, which treats 0 as invalid, cannot be reused here), and a value that fails to parse falls back to POINTS_FLOOR."""
     try:
         return int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
     except ValueError:
@@ -440,11 +414,8 @@ def _floor() -> int:
 
 
 def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:
-    """The GraphQL points and REST requests GitHub reports left, saved in ~/.olivercode/gh-points.json. A `fresh` reading asks
-    `gh api rate_limit` (which costs no points) and saves the answer. Without `fresh` the saved reading is used while it is under
-    POINTS_TTL old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
-    allows the call. OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all, so a test or offline run uses only the saved reading.
-    Fails open."""
+    """The GraphQL points and REST requests GitHub reports left, saved in ~/.olivercode/gh-points.json: a `fresh` reading asks `gh api rate_limit` (no points), else the saved one is used while under POINTS_TTL old.
+    A failed read falls back to the saved reading, with none it returns {} so the caller allows the call, and OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all. Fails open."""
     now = now or time.time()
     path = saved_state.path("gh-points.json")
     saved = saved_state.read(path)

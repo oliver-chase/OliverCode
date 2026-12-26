@@ -1,6 +1,5 @@
-"""Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot: docs that trail the code, a tracked document that names a
-file which changed long after the document did. `NOSYNC` names the git folder a repo moved out of a synced place keeps, which `repo_state.fleet_repos` reads.
-"""
+"""Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot: docs that trail the code, and a tracked document that names a file which changed long after the document did.
+`NOSYNC` names the git folder a repo moved out of a synced place keeps, which `repo_state.fleet_repos` reads."""
 
 from __future__ import annotations
 

@@ -1,10 +1,5 @@
-"""The owner queue: ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder), one JSON line per change.
-
-    {"id": 1, "created": "...", "session": "SID", "step": "...", "command": "...", "error": "...", "status": "open"}
-
-The latest line per id wins. `add` queues only a step that names an owner decision, refuses a secret in any field, `close` appends a done line, and `compact` drops long-closed rows.
-The command that reads and answers the queue is cmd_owner.
-"""
+"""The owner queue: ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder), one JSON line per change, the latest line per id winning.
+`add` queues only a step that names an owner decision and refuses a secret in any field, `close` appends a done line, `compact` drops long-closed rows, and cmd_owner reads and answers the queue."""
 
 from __future__ import annotations
 
@@ -58,9 +53,8 @@ _FIX = re.compile(r"Fix: `?([^`]+?)`?\.?\s*$")  # the command a step's trailing 
 
 
 def items() -> list[dict]:
-    """The latest line per id, in id order. A done line keeps the step, command and error of the
-    line it closes. A step with no recommendation takes the command its `Fix:` names as its
-    recommendation, so the owner and an autonomous run read the same fix."""
+    """The latest line per id, in id order; a done line keeps the step, command and error of the line it closes.
+    A step with no recommendation takes the command its `Fix:` names as its recommendation, so the owner and an autonomous run read the same fix."""
     latest: dict[int, dict] = {}
     for line in _lines():
         latest[line["id"]] = {**latest.get(line["id"], {}), **line}
@@ -109,9 +103,8 @@ def holds_secret(text: str) -> bool:
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
         extra: dict | None = None, key: str = "", *, decision: str | None) -> dict | None:
-    """Queue one step that names an owner decision (one of OWNER_DECISIONS), with the command tried and its error, or prepared to its final screen
-    (a tab, and what happens after submit). With no decision (None) nothing is queued: the text goes to the failure log, which the run report reads.
-    An unknown decision is refused."""
+    """Queue one step that names an owner decision (one of OWNER_DECISIONS), with the command tried and its error, or prepared to its final screen (a tab, and what happens after submit).
+    With no decision (None) nothing is queued and the text goes to the failure log, which the run report reads; an unknown decision is refused."""
     if not session.strip() or not step.strip():
         raise ValueError("a step needs the session and the step text")
     if any(holds_secret(v) for v in (step, command, error, tab, after, check)):
@@ -167,9 +160,8 @@ def mark_gone(item_id: int) -> None:
 
 
 def compact() -> int:
-    """Rewrite the queue with one line per id and without the rows closed over KEEP_CLOSED ago,
-    and return how many lines went. The highest id stays, so the next one still counts up from it,
-    and so does a maintain answer whose problem is still reported, so it is not asked again."""
+    """Rewrite the queue with one line per id and without the rows closed over KEEP_CLOSED ago, and return how many lines went.
+    The highest id stays, so the next one still counts up from it, and so does a maintain answer whose problem is still reported, so it is not asked again."""
     cutoff = (now() - KEEP_CLOSED).isoformat(timespec="seconds")
     with failure_log.locked(path()):
         (lines, unread), latest = _read(), {}

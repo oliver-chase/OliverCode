@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""The layer check of validate.sh: `layer_check.py DIR` reads docs/LAYERS.json and the imports of scripts/lib.
-
-The file lists the layers from lowest to highest, each with its modules, and `baseline`, the upward imports
-that exist today as "importer -> imported". A module may import its own layer and any lower one. It fails on
-a new upward import (at the top of a file or inside a function), a baseline entry whose import is gone, and a
-module in no layer. A repo with no docs/LAYERS.json is not checked.
-"""
+"""The layer check of validate.sh: `layer_check.py DIR` reads docs/LAYERS.json (layers from lowest to highest, each with its modules, and `baseline`, the upward imports that exist today as "importer -> imported") and the imports of scripts/lib.
+A module may import its own layer and any lower one; it fails on a new upward import, a baseline entry whose import is gone, and a module in no layer, and a repo with no docs/LAYERS.json is not checked."""
 
 from __future__ import annotations
 

@@ -1,9 +1,5 @@
 """OliverCode's own agent loop: Claude Code headless does the work, OliverCode owns the rounds around it.
-
-The builder session runs `claude -p` on the task and exits at its commit. The runner then runs the repo's own validation directly, outside any session. A pass goes to the commit gate, which runs before the reader. A failure starts one short fix session whose brief is the story, the diff and the last 60 lines of the gate. Each later failure that differs from the last round's earns another. The loop
-stops when validation passes, when a builder ends with no commit and no changed file, when two rounds in a row change nothing in the worktree or fail validation the same way, when the fresh reader returns findings a second time, when the story's spend reaches BACKSTOP, when `claude` exits with an error or when
-the caller's gate refuses the commit ahead of the reader, and a stopped loop leaves the working tree as it is. The model's tools run under the installed pretool guards, and the repo's commit gates run on every commit it makes.
-"""
+The runner runs the repo's own validation outside any session, and a stopped loop leaves the working tree as it is."""
 
 from __future__ import annotations
 
@@ -118,13 +114,7 @@ def builders() -> int:
 
 
 def _tune(calm, say=print):
-    """Move each limit one step from what the machine shows and return the state for the next call:
-    None at first, False after a load drop, "hard" after a memory or budget one, else the time room
-    began. GROW_AFTER seconds of room raise a limit, and outside_load() above the cores is no room.
-    It drops once per overload: memory pressure, under half the GitHub points (said once), or load
-    above the cores with none of OliverCode's processes among the three busiest, which never goes
-    under the pin. A pin moves for the run, unsaved, and a fixed pin never. Passing the state back
-    lets a drain's builder wait grow the limit too.
+    """Move each limit one step from what the machine shows and return the state for the next call (None at first, False after a load drop, "hard" after a memory or budget one, else the time room began).
     shortcut: two runs writing the level at once may lose a step, upgrade when the limit drifts."""
     from lib import gh_budget
     from lib.health_machine import LOW, memory_pressure
@@ -167,9 +157,8 @@ def _tune(calm, say=print):
 
 
 def _listed() -> list[tuple[int, str, float, str, bool]]:
-    """(pid, name, CPU percent, story number or "", whether it is OliverCode's own) for each process, busiest first, or [] when ps fails. Its own
-    descend from this run or name a story worktree (main checkout name and story number) in their command or environment, as a landing's validation
-    does through PWD. The story is the nearest one that its parents name."""
+    """(pid, name, CPU percent, story number or "", whether it is OliverCode's own) for each process, busiest first, or [] when ps fails.
+    Own means it descends from this run or names a story worktree in its command or environment; the story is the nearest one its parents name."""
     from lib import placement
     worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-(\d+)(?![^/\s])")
     listed = process_table.listing("-Ao", "pid=,ppid=,pcpu=,comm=").splitlines()
@@ -251,9 +240,8 @@ def ease(rows: list[tuple[str, float, bool]], cores: int) -> None:
 
 @contextlib.contextmanager
 def turn(say=print):
-    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs. Yields (the seconds it waited,
-    the environment the validation runs in). While every turn is held it says so once and tries each file again, without blocking, until one is free.
-    After HOLD_NOTICE seconds it adds one owner-queue line, closed when the turn comes free. The system frees a turn when its holder dies. A run inside another validation, or with no home to write, takes none."""
+    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs; yields (seconds waited, the validation's environment).
+    A run inside another validation, or with no home to write, takes none, and the system frees a turn when its holder dies."""
     held = began = calm = None
     told = False
     if TURN_MARK not in os.environ:
@@ -299,10 +287,8 @@ def holding(kind: str, fresh: bool = False):
 
 
 def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
-    """(exit code, the end of its output, both streams merged as land logs them, so two runs of one failure compare equal). A pass is recorded for the worktree's tree, so land reuses it and never runs the same validation again.
-    The run holds a validation turn, and its time limit and seconds count from there. `started` is called at that point.
-    Given `tests`, only those files run through smoke_runner and no pass is recorded, so the landing still runs the full suite.
-    A full validation of a clean tree with a recorded pass takes no turn and says so, unless `holding` asked for a fresh one. The run-log row names the holder `holding` set, else session."""
+    """(exit code, the end of its output, both streams merged as land logs them). A pass is recorded for the worktree's tree, so land never runs the same validation again.
+    Given `tests`, only those files run and no pass is recorded; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one."""
     holder, fresh = HOLDER.get()
     holder = holder or "session"
     command = validation_command(cwd)
@@ -501,10 +487,8 @@ def review_mode(size: str, labels=(), files=(), priority: str = "", rewrite: boo
 
 
 def route(size: str, labels=(), files=(), priority: str = "", rewrite: bool = False) -> tuple[str, str]:
-    """(model, reason) a story starts on. A rewrite takes the middle. Else only a story labeled design takes the largest. A story
-    labeled security, M and L take the middle. XS and S take the smallest unless their Files area
-    touches a risky path, which takes the middle. Priority never changes the route. The reason
-    names the rule."""
+    """(model, reason) a story starts on: a rewrite or a story labeled security, M or L takes the middle, design the largest, and XS or S the smallest unless its Files area touches a risky path.
+    Priority never changes the route, and the reason names the rule."""
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
     if rewrite:
         return LADDER[1], "a rewrite"
@@ -527,9 +511,8 @@ def escalate(model_name: str, failures: int) -> str:
 
 
 def restart_model(session: str, base: str) -> str:
-    """The model a story's next build starts on: one level above `base` when its last build reached RESTART_ROUND, which the run log keeps,
-    so an escalation survives a restart. `base` for a story whose last build did not get that far, or whose log cannot be read. A build the reader
-    failed on is left out, so the build before it still decides."""
+    """The model a story's next build starts on: one level above `base` when its last build reached RESTART_ROUND in the run log, else `base`.
+    A build the reader failed on is left out, and an unreadable log gives `base`."""
     reached = before = 0
     slug = STORY_SLUG.get(session)  # rows of another repo's same-numbered story are left out
     for row in run_log_rows():
@@ -643,10 +626,8 @@ PRINTED = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) (\d+)\b")  # a stat
 
 
 def named_checks(task: str) -> list[tuple[str, int | None, str | None]]:
-    """(command, wanted exit code, wanted printed value) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines
-    name, each once, in the order they first appear. The code is 0 for `test` and a grep on a line that expects a match, 1 for a grep on a line that
-    expects none, and None for a check that is evidence only. The printed value is the number a `grep -c`, `git grep -c` or `wc -l` line states with
-    "prints N" or "is N", read against the check's own last output line, and None when the line states none."""
+    """(command, wanted exit code, wanted printed value) for the backticked `git grep`, `grep`, `wc -l` or `test` commands a story's Then or And lines name, each once, in order.
+    The code is 0 for `test` or a grep expecting a match, 1 for a grep expecting none, else None; the value is the number a line states with "prints N" or "is N", else None."""
     found: dict[str, tuple[int | None, str | None]] = {}
     for line in CHECK_LINE.findall(task):
         for command in NAMED_CHECK.findall(line):
@@ -673,9 +654,8 @@ def plain_argv(command: str) -> list[str] | None:
 
 
 def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None, str | None]]) -> list[tuple[str, int | None, int | None, str]]:
-    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`, its wanted printed value dropped: story_checks reads
-    that from named_checks directly. A command with a shell operator or substitution is not run: it comes back with no wanted code and no code, left to
-    the reader. A command that ran past CHECK_TIMEOUT has no code and the timeout's own message."""
+    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`; a command with a shell operator or substitution is not run and is left to the reader.
+    A command past CHECK_TIMEOUT has no code and the timeout's own message."""
     results = []
     for command, want, _ in checks:
         argv = plain_argv(command)
@@ -691,9 +671,8 @@ def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None, str | 
 
 
 def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
-    """(finding, listing) from running the story's named checks in `cwd`: the finding names the first check whose exit code is not the one wanted, or
-    whose last output line differs from a stated printed value, naming both; '' when none failed. The listing shows each check's result for a reader,
-    and is '' when the story names none."""
+    """(finding, listing) from running the story's named checks in `cwd`: the finding names the first check whose exit code or last output line is not the one wanted, else ''.
+    The listing shows each check's result for a reader, and is '' when the story names none."""
     checks = named_checks(task)
     wanted_output = {command: value for command, _, value in checks}
     ran = run_named_checks(cwd, checks)
@@ -718,20 +697,8 @@ def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the def
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
            attempts: int = 2, brief: str = REVIEW_BRIEF, since: str = "", earlier: str = "", undone: str = "", listing: str | None = None) -> dict:
-    """One fresh headless reader on the diff, the story and the test output. A brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA,
-    and only its `pass` passes. Any other brief's reply is returned as text for its caller to read, under verdict 'findings'.
-    The reader gets the whole diff, and a prompt the system refuses is the reader's failure. On REVIEW_BRIEF, the diff's new test functions (added_tests) go in beside the story's own `Tests:`
-    line, so the reader checks each against the test rule.
-    A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
-    stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
-    A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
-    `brief` swaps the question: the plan and re-read briefs ask something other than the diff review. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
-    No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse, unless `undone`
-    holds the builder's lines that name work not done: those go in `tail` and the read is made again.
-    Before a commit read, the story's own named checks (named_checks) run in `cwd`, unless the caller ran them and passes their `listing`. A failing one holds the story as a finding, named with its command
-    and output, so the builder fixes it with no reader started and no model call spent. Passing checks are listed in `tail` as passing, so the reader
-    reads them and never reruns them. Only `test` and a grep are judged by exit status, a grep on a line that expects none as failed when it finds one; any other check's exit code and output go to the reader as evidence.
-    Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
+    """One fresh headless reader on the diff, the story and the test output; a brief that asks it to "Answer PASS" is answered in VERDICT_SCHEMA and only its `pass` passes.
+    Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and logs a row per attempt; a failing named check holds the story as a finding with no reader, and a second failed read gives 'none' so nothing is pushed."""
     run, tell = run or _run_cli, story_say(say, session)
     kind = "read" if brief in (REVIEW_BRIEF, REREAD_BRIEF) else "overhead"  # any other question is the drain's own, not a read of the story's commit
     if kind == "read":
@@ -828,7 +795,6 @@ def timed_out(exc: model.ModelTimeout, began: float) -> dict:
 def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
               kind: str = "overhead") -> None:
     """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time.
-    `kind` is 'build', 'read', or 'overhead' for every other call, and `session` is the call's Claude Code session id, left out when none is known, as on an older row.
     A log that cannot be written never stops a loop."""
     usage = reply.get("usage") or {}
     row = {"story": story, "round": n, "kind": kind, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
@@ -860,10 +826,8 @@ STAGE_START: dict[str, float] = {}  # story -> when its current stage began, so 
 
 
 def log_stage(story: str, repo: str, stage: str, started_at: float | None = None, reason: str = "", **extra) -> None:
-    """Append one stage row to the run log: claimed, building, validating, queued, landing, landed,
-    stopped or run-end (a drain's last row, with `extra` counts). `at` is when the stage began
-    and `seconds` is how long the
-    stage before it took, counted from `started_at` (default: when this story's previous stage began). Status reads these rows for what is building."""
+    """Append one stage row to the run log: claimed, building, validating, queued, landing, landed, stopped or run-end (a drain's last row, with `extra` counts).
+    `at` is when the stage began and `seconds` how long the stage before it took, counted from `started_at`."""
     now = time.time()
     began = now if stage == "claimed" else (started_at if started_at is not None else STAGE_START.get(story, now))
     STAGE_START[story] = now
@@ -894,11 +858,8 @@ def exit_reason(reply: dict, n: int, resumes: int = 0, unit: str = "round") -> s
 def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, claude_session: str,
                   why: str, tell, so_far: dict, turns: int = BUILD_TURNS,
                   system: str = SYSTEM, warn=None) -> dict:
-    """One round's builder call, resumed in the same session up to RESUME_LIMIT times when it stops
-    on a turn cap or a timeout. SO_FAR holds the loop's 'rounds' (this one), 'tokens' and 'summary'.
-    The story's second timeout in the run calls `warn()`, and its third returns 'stuck' with 'timed_out' and no resume.
-    A failed call returns the loop's result, with 'done'. A call that exited 0 returns
-    'claude_session', 'tokens' and 'summary'."""
+    """One round's builder call, resumed in the same session up to RESUME_LIMIT times when it stops on a turn cap or a timeout.
+    The story's second timeout calls `warn()`, its third returns 'stuck' with 'timed_out' and no resume, and a failed call returns the loop's result with 'done'."""
     n, tokens, summary = so_far["rounds"], so_far["tokens"], so_far["summary"]
     resumes, earlier = 0, 0.0  # `earlier` is the session's cost total at its last stopped row
 
@@ -953,9 +914,8 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
                review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False, held_at: str = "",
                returns: int = 0) -> dict:
-    """What follows a passed validation: no reader for a routine story, unless a risky path calls
-    for one, else a fresh reader of the commits. Returns the loop's result, with 'done', or
-    {'finding'} when a fix session is due."""
+    """What follows a passed validation: no reader for a routine story unless a risky path calls for one, else a fresh reader of the commits.
+    Returns the loop's result with 'done', or {'finding'} when a fix session is due."""
     finding, listing = story_checks(task, cwd)  # the story's own checks hold any story, with no model call and before a reader; the reader is handed the listing
     if finding:
         log_review(session, "findings", finding)
@@ -1002,9 +962,8 @@ def planned_before(session: str) -> bool:
 
 
 def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: str, why: str, turns: int, system: str, post, warn=None) -> dict:
-    """The plan step of an L or XL story, logged as round 0: the builder's model plans with read-only tools, `post` publishes the plan and a fresh
-    reader checks it against the story. Returns the loop's result, with 'done', when either call fails, else {'prompt', 'tokens'} for the first build
-    round, whose prompt holds the plan and any findings. `post` publishes the findings too, since a later build reads them there and plans nothing."""
+    """The plan step of an L or XL story, logged as round 0: the builder's model plans with read-only tools, `post` publishes the plan and a fresh reader checks it.
+    Returns the loop's result with 'done' when either call fails, else {'prompt', 'tokens'} for the first build round."""
     so_far = {"rounds": 0, "tokens": 0, "summary": ""}
     planned = build_attempt(functools.partial(run, allowed_tools=READER_TOOLS), PLAN_ASK.format(task=task), cwd, session, model_name, "", why,
                             tell, so_far, turns, system, warn)
@@ -1037,21 +996,8 @@ def halted(n: int, tokens: int, summary: str) -> dict:
 
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
              run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None, warn=None, stop=None) -> dict:
-    """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
-    changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. 'split' marks a struggling story that stops before the hard backstop: a reader
-    returned findings a second time, in any wording, which also adds 'held' with the latest finding and 'earlier' with the first. A reader that gave
-    no verdict twice adds 'reader_failed' with the cause. A named check that keeps failing, with any output, stops the build at its CHECK_REPEATS'th
-    round and adds 'check_repeats' with the command. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
-    with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read.
-    `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records.
-    `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
-    change a risky path.
-    `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
-    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds.
-    An L or XL story is planned and the plan read before its first code, once: a branch that holds a commit or a changed file, and a story whose plan
-    was already read, start with the build. `post(text)` publishes the plan. `warn()` is called at a builder call's second timeout of the story, and a third
-    ends the loop with 'stuck' and 'timed_out'.
-    `stop` is an event the drain sets when the story is closed or moved: the call in flight ends and no further round starts, and the result has 'stopped'."""
+    """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck', 'capped', 'split', 'reader_failed', 'check_repeats', 'refused', 'usage_limit' or 'stopped' for the way a loop ends without a pass; nothing is pushed then.
+    `review_mode` `full` sends every commit to a fresh reader and `none` only those that change a risky path, `gate(cwd)` runs before the reader, and `stop` ends the call in flight."""
     run, check, tell = run or _run_cli, check or (validate), story_say(say, session)
     if stop:
         run = functools.partial(run, stop=stop)

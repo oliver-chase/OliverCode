@@ -1,7 +1,5 @@
 """The one shape every health check reports in: a list of Problem rows, each with a level, returned in titled sections.
-
-A WARN row never fails the run, so a standalone clone that lacks local context still exits 0 (docs/SETUP.md). A healthy run prints nothing.
-"""
+A WARN row never fails the run, so a standalone clone that lacks local context still exits 0 (docs/SETUP.md), and a healthy run prints nothing."""
 
 from __future__ import annotations
 
