@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Close a story or epic: check its builder entry or sub-issues, then move it to Complete, comment the evidence and close it.
-
-Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]
-Exits 0 when all three writes succeeded or queued, 1 on a refusal or a failed call, 2 on a usage error.
-Each check is in references/project-fields.md ("Complete a story").
+Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]; exits 0 when all three writes succeeded or queued, 1 on a refusal or failed call, 2 on a usage error.
 """
 import argparse
 import io
@@ -195,9 +192,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
 
 
 def resolve_story(args, repo, root, runner, out):
-    """(bodies, body, subs, builder, None) read through REST, with any builder entry just landed
-    folded in; or (None, None, None, None, 1) once a printed line refuses a story with no builder
-    entry or an open sub-issue. Raises RuntimeError on a failed read, same as a bare `fetch`."""
+    """(bodies, body, subs, builder, None) read through REST, or (None, None, None, None, 1) once a printed line refuses a story with no builder entry or an open sub-issue. Raises RuntimeError on a failed read."""
     bodies, body = fetch(repo, args.story, runner)
     subs = sub_issues(repo, args.story, runner)
     builder = any(parse_action(b) == "builder" for b in bodies)
@@ -280,9 +275,7 @@ def close_story(args, cfg, repo, runner, out, err, pushed, live, oc):
 
 
 def close(cfg, number, name, evidence, runner, out, err):
-    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it (a story with no card yet is closed without that write). `name` is how each line
-    names the issue. A failed card write joins the shared gh queue, and an archived card is settled. Returns 0 when the issue closed,
-    else 1."""
+    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. Returns 0 when the issue closed, else 1; a failed card write joins the shared gh queue."""
     repo = repo_name_guard.own_repo(cfg)
     status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
@@ -358,10 +351,8 @@ def epic_evidence(repo, subs):
 
 
 def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None, allowed=False):
-    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers: docs/RULES.md, "The backlog"
-    states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
-    refused read or write: one line names it, and a later check tries again. Before its first close it asks write_refusal, unless the
-    caller already did and passes `allowed`."""
+    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers (docs/RULES.md, "The backlog"). `done` names issues just closed that GitHub's list may still show as open.
+    It never raises on a refused read or write, and asks write_refusal before its first close unless the caller passes `allowed`."""
     from lib.intake import is_epic  # local imports: only this check needs them
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr
@@ -447,10 +438,8 @@ def read_source(kind, source, root):
 
 
 def readback_due(repo, runner, listed=(), today=None):
-    """(number, body) of each closed story of `repo` whose Measure window has passed and that holds no `met` or `missed` readback
-    comment yet. Skips an issue whose own author is not the repo's own people (#3369: a self-closed issue never runs a shell
-    command), matching close_epics's own_people gate. A `command` readback runs only when its text is in `listed`, the config's
-    `measureCommands`; any other is reported and skipped. Raises RuntimeError on a failed search or comment read."""
+    """(number, body) of each closed story of `repo` whose Measure window has passed and that holds no `met` or `missed` readback comment yet, skipping an issue not by the repo's own people (#3369).
+    A `command` readback runs only when its text is in `listed`, the config's `measureCommands`. Raises RuntimeError on a failed search or comment read."""
     today = today or date.today().isoformat()
     q = f'repo:{repo} is:issue is:closed "Measure:" in:body'
     text = call(runner, ["--paginate", "-X", "GET", "search/issues", "--jq",

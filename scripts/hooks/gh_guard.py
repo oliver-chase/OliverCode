@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Bash): refuses a `gh` command while the shared GitHub limit holds.
-
-Any agent that hit the limit was recorded by gh_watch.py, so the others stop before they spend more of
-the account's budget. `gh api rate_limit` is free and always allowed. Each write a command holds is counted against
-the hourly cap, and a command whose number of writes cannot be read is refused. Fails open on anything it cannot parse.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `gh` command while the shared GitHub limit holds, and counts writes against the hourly cap.
+`gh api rate_limit` is always allowed. Fails open on anything it cannot parse.
 """
 
 from __future__ import annotations
@@ -29,8 +26,7 @@ def _script_word(words: list[str]) -> tuple[str, bool] | None:
 
 
 def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth: int) -> bool:
-    """A command that runs a shell script holding a gh write, where no git checkout tracks the script. A script the
-    same command writes through a heredoc is read from the heredoc, as its file is not written yet.
+    """A command that runs a shell script holding a gh write, where no git checkout tracks the script; a heredoc script is read from the heredoc.
     shortcut: a path built from a variable the command sets is not followed, resolve those if scripts slip through."""
     found = _script_word(words)
     if not found:
@@ -144,9 +140,8 @@ def top_level_steps(command: str) -> list[tuple[str, str]] | None:
 
 
 def hold_only_gh(command: str, why: str) -> str | None:
-    """A command with a git step and a gh step, rewritten so each gh step prints the refusal and fails while the git
-    steps run as written. None when the command holds no git step or cannot be split safely, which includes a loop or a
-    condition, and a command whose writes cannot be counted."""
+    """A command with a git step and a gh step, rewritten so each gh step prints the refusal and fails while the git steps run as written.
+    None when it holds no git step, cannot be split safely (a loop, a condition) or its writes cannot be counted."""
     steps = top_level_steps(command)
     if why == ONE_PER_COMMAND or not steps or any(COMPOUND_WORDS.intersection(s.split()[:1]) for s, _ in steps):
         return None

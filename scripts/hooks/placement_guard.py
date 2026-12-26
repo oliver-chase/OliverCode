@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Bash): refuses a clone, worktree or `gh repo create` made outside its home, and a scratch file (out-*, scratch-*, tmp-*, *-copy, *-backup*) written into the session folder, ~/Documents or the worktrees folder.
-The Write and Edit tools are checked by pretool_guard through placement_gate.write_violation.
-
-Repos live under repoRoot and worktrees under repoRoot/_worktrees.noindex (scripts/lib/placement_gate.py).
-The hook reads every simple command in the line and refuses `git clone` and `git worktree add`
-whose destination falls outside. A clone, worktree add or repo create it cannot read, or whose check raises a ValueError, is
-refused with the part named; any other fault is logged as a hook crash by pretool_guard and the command runs.
+"""Claude Code PreToolUse hook helper (Bash): refuses a clone, worktree or `gh repo create` outside its home, and a scratch file written into the session folder, ~/Documents or the worktrees folder.
+A command it cannot read, or whose check raises a ValueError, is refused with the part named; any other fault is logged as a hook crash by pretool_guard and the command runs.
 """
 
 from __future__ import annotations

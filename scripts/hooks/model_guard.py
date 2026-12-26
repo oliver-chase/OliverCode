@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Agent): keeps a subagent on Sonnet unless the owner named another model.
-
-Delegated work runs on Sonnet. The owner names another model in chat and that model then holds for the session, so the
-guard reads the owner's messages in the session transcript and allows the model they mention. An Agent call with
-Sonnet always passes. A general-purpose or untyped call with no model would inherit the thread's model, so it is given
-Sonnet unless the owner named Opus; any other subagent type keeps its definition's model. Fails open on any error and on
-an unreadable transcript.
+"""Claude Code PreToolUse hook helper (Agent): keeps a subagent on Sonnet unless the owner named another model in the session transcript.
+Fails open on any error and on an unreadable transcript.
 """
 
 from __future__ import annotations

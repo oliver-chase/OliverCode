@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
 """Check that an issue body follows references/story-template.md.
-
-Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new] [--config CONFIG]
-Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
-missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
-2 on a usage error. A story also lists each open story whose Files area shares a file or folder
-with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage, and that its named checks run and state a fixed value. `--config` names the repo the story
-changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
-change and a `Tests: none|add|change|new ...` line. A body with a Creates line, a size of M or more, an epic work type, or a
-recent repair also needs a `Discovery:` brief with a Measure, Options considered and, for a new file, Existing candidates.
+Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new] [--config CONFIG]; prints each missing part with its fix, exits 1 when any is missing, 2 on a usage error.
 """
 import argparse
 import json
@@ -308,10 +299,7 @@ def cited_files_missing(text, root, creates):
 
 
 def discovery_problems(body, root):
-    """(part, fix) for a body's decision brief. `discovery_required` names the trigger that makes a `Discovery:` line required;
-    once found, the brief needs `Measure`, `Options considered`, an `Existing candidates` line naming what was checked
-    before a `Creates:` line adds a file, cited files that exist in the repo, and a searched, recommended answer on every
-    `Open question` line. An epic's `Work type` line is itself a trigger, so its Measure line is required the same way."""
+    """(part, fix) for a body's decision brief: the `Measure`, `Options considered`, `Existing candidates` (before a `Creates:` line), cited existing files and a recommended answer on every `Open question`, once `discovery_required` names a trigger."""
     trigger = discovery_required(body, root)
     if trigger and not DISCOVERY_LINE.search(body):
         return [("Discovery line", f"add `Discovery: <the brief: what you searched, the options considered and your "
@@ -343,20 +331,7 @@ def discovery_problems(body, root):
 
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
-
-    A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
-    settle_stopped; the library default leaves it off so intake's scan and the generated bodies are judged as they were.
-    `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
-    `root` is the repo the story changes, so a Files area entry that is a folder there is named.
-    `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
-    line says it replaces or reworks something; the command and settle_stopped set it.
-    `home=True` requires a story's Home line where the repo has a system map; the command's `--new` and stage 0 set it.
-    `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; with `root`, each
-    named check must run there, a count check must state its value, no Change, When or Then line may ask for a long analysis, and no
-    step or Change line may ask for the whole suite to run or pass. It also
-    requires a `Discovery:` brief, with a Measure and the rest `discovery_problems` names, on any body `discovery_required` marks, story
-    or epic alike. Only the command's `--new` and the settle path set it, so a filed story is not judged.
-    """
+    `line_numbers`, `files`, `fit`, `home` and `new` switch on the checks the command and the settle path run; `root` is the repo the story changes."""
     problems = []
     wt = work_type_field(body)
     work_type = wt.group(1).capitalize() if wt else None

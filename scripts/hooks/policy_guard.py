@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Bash, Edit, Write): enforces the repo's .olivercode/policy.json
-and refuses a new code comment with contrast framing.
-
-A command or path outside the policy is denied with the rule that applies, and a trigger (a push,
-a mass delete) asks first. Each decision is written to the
-failure log. A repo with no policy, and a folder outside any repo, get the headless download rule and the comment check. Fails open on anything it cannot parse, because
-a guard that blocks a legitimate action on its own bug costs more than the case it misses.
+"""Claude Code PreToolUse hook helper (Bash, Edit, Write): enforces the repo's .olivercode/policy.json and refuses a new code comment with contrast framing.
+Fails open on anything it cannot parse, because a guard that blocks a legitimate action on its own bug costs more than the case it misses.
 """
 
 from __future__ import annotations

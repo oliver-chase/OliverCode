@@ -1,21 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code Stop hook: catches a turn that promises work without doing it.
-
-The hook is stdlib Python
-and uses a deterministic regex with no model call: it looks at only
-the closing sentence of the last assistant turn for future-intent language
-("I'll implement X", "let me build Y") with no tool call and no question to the
-user, and asks the session to continue. It also sends back a turn that hands the owner a step
-no tool call in the session ran and saw refused (HANDOFF_REASON), and a turn that tries to end
-while this session's audit is still open and has not reported "report: complete."
-(AUDIT_OPEN_REASON). Each of these allows a turn that ends by asking the owner a question.
-
-Speed rule: the Stop hook reads the transcript newest first, only to the owner's last message, and a change must
-keep it within 0.05 s of 0.04 s on a 21.6 MB transcript (30,000 assistant lines, 300 owner messages), measured with
-`time -p python3 scripts/hooks/early-stop-guard.py < INPUT.json`.
-
-Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
-because of its own bug is worse than a missed catch.
+"""Claude Code Stop hook: catches a turn that promises work without doing it, hands the owner a step, or ends with the audit open.
+Fails open on anything it cannot parse -- a hook that blocks a legitimate stop because of its own bug is worse than a missed catch.
 """
 
 from __future__ import annotations
@@ -81,10 +66,7 @@ def _asks_by_tool(block: dict) -> bool:
 
 
 def _current_turn(transcript_path: Path) -> list[dict] | None:
-    """The transcript entries since the owner's last message, last first.
-
-    Only the current turn matters, so the transcript is read from the end back to the owner's
-    last message. Reading it from the start cost over a second on a long session."""
+    """The transcript entries since the owner's last message, last first, read from the end back because reading from the start cost over a second."""
     turn: list[dict] = []
     try:
         for obj in usage_sessions.rows(transcript_path, newest_first=True):
@@ -180,9 +162,7 @@ def _written_owner_lists(turn: list[dict]) -> str:
 
 
 def _handoff_without_attempt(text: str, transcript_path: Path) -> bool:
-    """True when `text` hands the owner a step and no tool call in this session ran it and was refused.
-
-    Refusal words in the text do not count: a step copied from an older list carries them with no attempt behind it (#622)."""
+    """True when `text` hands the owner a step and no tool call in this session ran it and was refused (#622)."""
     if not OWNER_STEP_RE.search(text):
         return False
     refused = _refused_calls(transcript_path)

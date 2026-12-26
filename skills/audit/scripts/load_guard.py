@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """How much work the machine can take right now: readers to start and whether mutation checks may run.
-
-Usage:
-    load_guard.py   # prints `readers: N` and `mutations: yes|no`; exit 2 and `wait:` when overloaded
-The audit runs it before it starts readers. Readers only read. Test runs and mutation checks belong to the
-lead, one at a time, and only while this prints `mutations: yes`. Tests: python3 -m unittest test_load_guard
+Usage: load_guard.py prints `readers: N` and `mutations: yes|no`; exit 2 and `wait:` when overloaded. Tests: python3 -m unittest test_load_guard
 """
 
 import os

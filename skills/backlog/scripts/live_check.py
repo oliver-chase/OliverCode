@@ -1,5 +1,4 @@
 """Done means live: the installed OliverCode checkout holds a story's commits and what they change is loaded.
-
 complete_story.py calls live_check before it closes an OliverCode story.
 """
 import os
@@ -20,9 +19,7 @@ DEFINES = re.compile(r"""launchd\.job\(\s*([\w"'.-]+)|launchd\.schedule\(\s*[^,(
 
 
 def job_labels(text):
-    """The com.olivercode.* labels a file defines or schedules: the label of each launchd.job or launchd.schedule
-    call, plist "Label" key, or LaunchAgent <key>Label</key>, read literally or through a NAME = "label" constant.
-    A label that only appears as data is not a job this file runs."""
+    """The com.olivercode.* labels a file defines or schedules, read literally or through a NAME = "label" constant; a label that only appears as data is not one."""
     consts = dict(LABEL_CONST.findall(text))
     found = set()
     for groups in DEFINES.findall(text):
@@ -66,10 +63,7 @@ def job_scheduled(label):
 
 
 def live_check(commits, oc, update=run_update, loaded=launchd.loaded, settings=None, scheduled=job_scheduled):
-    """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded.
-
-    An installed checkout that is behind is updated once with `olivercode update`, then checked again. Proof names the
-    installed commit, plus each hook entry or launchd job label the commits touch that is confirmed active."""
+    """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded; a checkout that is behind is updated once and checked again."""
     if oc is None or not is_olivercode(oc):
         return "the installed OliverCode checkout ($OC) was not found; run `olivercode install` from it", None
     ahead = main_checkout.ahead_refusal(Path(oc)) or main_checkout.stale_refusal(Path(oc))  # an ahead checkout is refused before any update runs, so nothing changes

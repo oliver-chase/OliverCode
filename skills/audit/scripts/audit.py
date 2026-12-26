@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
-"""The audit's steps, in the order SKILL.md's procedure runs them, and the chat's pointer to them.
-
-No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `due`, `missing` and
-`close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the session driver's
-order, which the hooks nag from: map, read, file, report. `map` is the purpose, journeys, history and measures
-`references/system.md` describes, and `read` includes verification. LEDGER_STEPS is the one statement of the full
-order: map, outcome, read, cut, plan, file, report. The whole-target route alone runs outcome, cut and plan
-(`route_steps`). The plan step records itself only through `findings.py`'s `plan_record`, never the bare
-`step` command, so it is never marked done with no plan behind it. The ledger holds the
-steps that were recorded, and `require` checks them
-before any filing or report, so a resumed chat with no open audit is gated too. `steps_line` is the line the full
-report prints first.
-Tests: python3 -m unittest test_audit
+"""The audit's steps, in the order SKILL.md's procedure runs them, and the chat's pointer to them. No command line.
+STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report. Tests: python3 -m unittest test_audit
 """
 import re
 import sys

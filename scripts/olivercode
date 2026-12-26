@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
-"""OliverCode terminal launcher.
-
-The Python CLI behind `olivercode <command>` (`olivercode help` lists them).
-Self-locating from __file__: every path derives from this file's location, so there
-are no hardcoded vault/home/container paths and it runs identically from cron, a
-container, or any working directory.
-
-This file parses arguments and calls one function per command. The command bodies live in
-scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
+"""OliverCode terminal launcher: the Python CLI behind `olivercode <command>` (`olivercode help` lists them).
+It parses arguments and calls one function per command; the bodies live in scripts/lib/cmd_*.py and every path derives from this file's location.
 """
 from __future__ import annotations
 

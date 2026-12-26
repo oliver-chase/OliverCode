@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Bash, Monitor): refuses a watch that wakes a session on every event of a drain (#1490, #3146), and a wait that can
-never end (#1614).
-
-A Monitor, or a background Bash command, that follows the run or drain log or runs plain `olivercode watch` spends tokens on every landing. A session
-waits with `olivercode watch REPO --until-exit`, which prints once, or `python3 -m lib.cmd_headsdown follow`, which prints once a question or the run's
-end: as a background Bash command, since a Monitor expires at most every 30 minutes and wakes the session to restart it for nothing. A foreground
-command and a one-off read pass. It matches the command's text, so it narrows the habit and does not seal it: a follower hidden in a script file passes.
-Fails open on anything it cannot parse.
-
-A `while` or `until` loop that runs `pgrep` and `sleep` is refused, foreground or background, unless it counts its attempts, reads a clock or runs in a shell under `timeout`.
+"""Claude Code PreToolUse hook helper (Bash, Monitor): refuses a watch that wakes a session on every event of a drain (#1490, #3146), and a wait that can never end (#1614).
+It matches the command's text, so a follower hidden in a script file passes. Fails open on anything it cannot parse.
 """
 
 from __future__ import annotations
@@ -93,9 +85,7 @@ def _resolved(name: str, args: list[str]) -> tuple[str, list[str]]:
 
 
 def reason(data: dict) -> str:
-    """The refusal for a Bash or Monitor call that waits with no end, for a Monitor that waits on a command which already returns by itself (the heads
-    down follow, or the watch that prints once), or for a Monitor or background Bash call that follows the run or drain log or runs plain
-    `olivercode watch`, or an empty string."""
+    """The refusal for a Bash or Monitor call that waits with no end or follows the run or drain log, or an empty string."""
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     command = str(tool_input.get("command") or "")
     if tool in ("Bash", "Monitor") and _endless(command):

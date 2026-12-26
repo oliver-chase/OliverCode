@@ -88,9 +88,7 @@ def scan_root(argv, default=FLEET_ROOT):
 
 
 def find_skills(root):
-    """Every skill folder under `root`, sorted: `root` itself when it holds a SKILL.md, a folder
-    directly in it, or a folder one level inside a family folder. Nothing deeper counts, so a
-    skill's own sub-folders never read as skills."""
+    """Every skill folder under `root`, sorted: `root` itself with a SKILL.md, a folder directly in it, or one level inside a family folder."""
     root = Path(root)
     if (root / "SKILL.md").is_file():
         return [root]
