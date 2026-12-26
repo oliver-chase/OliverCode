@@ -41,12 +41,17 @@ class Repo(unittest.TestCase):
 class TestWarning(Repo):
     def test_a_large_growth_diff_warns_and_still_exits_0(self):
         write(self.root, "scripts/lib/big.py", 400)
+        write(self.root, "scripts/lib/code.py", 50)
+        write(self.root, "config.toml", 15)
+        write(self.root, "tests/test_code.py", 20)
+        write(self.root, "data.csv", 10)
         commit_paths(self.root, "Grow a lot (#2)")
         code, out = self.run_cmd("check")
         self.assertEqual(0, code)
-        self.assertIn("520 tracked lines against a ceiling of 120", out)
-        self.assertIn("400 over. This is a warning and blocks nothing", out)
-        self.assertIn("By kind: code 400, docs 120, config 0, tests 0", out)
+        self.assertIn("595 tracked lines against a ceiling of 120", out)
+        self.assertIn("475 over. This is a warning and blocks nothing", out)
+        self.assertIn("By kind: code 460, docs 120, config 15, tests 20", out)
+        self.assertIn("Test files hold 20 lines", out)
 
     def test_a_missing_or_broken_ceiling_file_still_exits_0(self):
         write(self.root, "tests/test_big.py", 30)
@@ -86,17 +91,6 @@ class TestWarning(Repo):
                     self.assertIn(want, line)
                     self.assertNotIn("None", line)
                     self.assertEqual(over, "It is over" in line)
-
-    def test_all_four_kinds_and_an_unnamed_type(self):
-        write(self.root, "scripts/lib/code.py", 50)
-        write(self.root, "config.toml", 15)
-        write(self.root, "tests/test_code.py", 20)
-        write(self.root, "data.csv", 10)
-        commit_paths(self.root, "All kinds (#2)")
-        code, out = self.run_cmd("check")
-        self.assertEqual(0, code)
-        self.assertIn("By kind: code 60, docs 120, config 15, tests 20", out)
-        self.assertIn("Test files hold 20 lines", out)
 
 
 class TestUsage(unittest.TestCase):

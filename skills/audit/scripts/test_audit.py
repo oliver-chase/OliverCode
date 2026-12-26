@@ -16,13 +16,6 @@ class AuditDriver(unittest.TestCase):
         self.assertEqual(audit.missing("s1"), [])
         self.assertFalse(audit.is_open("s1"))
 
-    def test_opening_starts_at_map_and_is_idempotent(self):
-        audit.open_audit("s1")
-        self.assertEqual(audit.due("s1"), "map")
-        audit.mark("s1", "map")
-        audit.open_audit("s1")  # a second trigger does not reset progress
-        self.assertEqual(audit.due("s1"), "read")
-
     def test_each_step_runs_in_order_and_an_out_of_order_or_unknown_step_is_refused(self):
         audit.open_audit("s1")
         self.assertEqual(audit.STEPS, ("map", "read", "file", "report"))
@@ -32,6 +25,7 @@ class AuditDriver(unittest.TestCase):
         for step in audit.STEPS:
             self.assertEqual(audit.due("s1"), step)
             audit.mark("s1", step)
+            audit.open_audit("s1")  # a second trigger does not reset progress
         self.assertIsNone(audit.due("s1"))
         with self.assertRaises(audit.Refused):
             audit.mark("s1", "map")

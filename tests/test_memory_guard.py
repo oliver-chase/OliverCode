@@ -25,6 +25,10 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertIn("puts a rule into memory", guard.reason(write(MEM, "Always run the tests first.")))
         self.assertIn("puts a rule into memory", guard.reason(write(MEM, "Always run the tests first (#547).")))
         self.assertIn("puts a rule into memory", guard.reason(write(MEM, "Never skip it, see skills/audit and scripts/validate.sh.")))
+        edit = {"tool_input": {"file_path": MEM, "new_string": "Always do X."}}
+        multi = {"tool_input": {"file_path": MEM, "edits": [{"new_string": "Do X (#12). Never Y."}]}}
+        self.assertNotEqual("", guard.reason(edit))
+        self.assertNotEqual("", guard.reason(multi))
 
     def test_auto_memory_is_never_written(self):
         self.assertIn("never written", guard.reason(write(AUTO, "The owner prefers short replies.")))
@@ -44,12 +48,6 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertIn("never written", guard.reason(auto_pointer))
         prose = write("/repo/.claude-optimization/memory/MEMORY.md", "Always do X.")
         self.assertNotEqual("", guard.reason(prose))
-
-    def test_edit_and_multiedit_are_checked(self):
-        edit = {"tool_input": {"file_path": MEM, "new_string": "Always do X."}}
-        multi = {"tool_input": {"file_path": MEM, "edits": [{"new_string": "Do X (#12). Never Y."}]}}
-        self.assertNotEqual("", guard.reason(edit))
-        self.assertNotEqual("", guard.reason(multi))
 
     def test_a_shell_redirect_or_tee_into_memory_is_refused_and_quoted_text_is_not(self):
         for cmd in (f"echo 'Always X' >> {MEM}", f"echo hi | tee -a {AUTO}", "echo hi > ~/.claude/projects/p/memory/a.md",

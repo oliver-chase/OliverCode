@@ -24,10 +24,6 @@ class TestModelGuard(unittest.TestCase):
     def check(self, model, owner_says=None):
         return guard.reason(call(self, model, owner_says))
 
-    def test_the_model_the_owner_names_in_chat_is_allowed(self):
-        self.assertEqual("", self.check("opus", ["Use Opus for the review please"]))
-        self.assertEqual("", self.check("claude-haiku-4-5", ["run it on haiku"]))
-
     def test_another_model_with_no_owner_instruction_is_refused_naming_sonnet(self):
         for model in ("haiku", "opus"):
             why = self.check(model, ["audit the repo"])
@@ -48,10 +44,11 @@ class TestModelGuard(unittest.TestCase):
         Path(data["transcript_path"]).write_text("\n".join(json.dumps(r) for r in rows))
         self.assertTrue(guard._owner_named(data, "opus"))
 
-    def test_sonnet_and_no_model_pass(self):
-        self.assertEqual("", self.check("sonnet"))
-        self.assertEqual("", self.check("claude-sonnet-5-5"))
-        self.assertEqual("", self.check(None))
+    def test_sonnet_no_model_and_a_model_the_owner_names_in_chat_pass(self):
+        for model, owner_says in (("sonnet", None), ("claude-sonnet-5-5", None), (None, None),
+                                  ("opus", ["Use Opus for the review please"]), ("claude-haiku-4-5", ["run it on haiku"])):
+            with self.subTest(model=model):
+                self.assertEqual("", self.check(model, owner_says))
 
     def test_the_haiku_brief_lets_model_guard_pass_a_haiku_subagent(self):
         small = brief.headless_brief(9, {"title": "t", "body": "Size: S"})

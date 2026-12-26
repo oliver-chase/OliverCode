@@ -32,6 +32,7 @@ class FindSkills(unittest.TestCase):
             root = self.make(tmp, ["solo", "fam/a", "fam/b"])
             found = [p.relative_to(root).as_posix() for p in _fleet.find_skills(root)]
         self.assertEqual(found, ["fam/a", "fam/b", "solo"])
+        self.assertEqual(_fleet.find_skills(Path("/nonexistent-fleet-root")), [])
 
     def test_skips_docs_hidden_dirs_and_anything_deeper(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,9 +44,6 @@ class FindSkills(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.make(tmp, ["fam/a"])
             self.assertEqual(_fleet.find_skills(root / "fam" / "a"), [root / "fam" / "a"])
-
-    def test_a_missing_root_has_no_skills(self):
-        self.assertEqual(_fleet.find_skills(Path("/nonexistent-fleet-root")), [])
 
 
 class Tracked(unittest.TestCase):

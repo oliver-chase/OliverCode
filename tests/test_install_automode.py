@@ -32,6 +32,7 @@ class TestAutoModeSettings(unittest.TestCase):
         for key, rules in cs.AUTOMODE.items():
             for rule in rules:
                 self.assertIn(rule, now["autoMode"][key])
+        self.assertIn(str(cs.OC_ROOT), " ".join(r for group in cs.AUTOMODE.values() for r in group))
 
     def test_second_run_changes_nothing(self):
         cs.install_automode(self.path)
@@ -57,10 +58,6 @@ class TestAutoModeSettings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cs.install_automode(self.path)
                 self.assertEqual(json.loads(self.path.read_text()), bad)
-
-    def test_the_rules_name_the_checkout(self):
-        text = " ".join(r for group in cs.AUTOMODE.values() for r in group)
-        self.assertIn(str(cs.OC_ROOT), text)
 
 
 class TestInstallCommand(unittest.TestCase):

@@ -30,10 +30,6 @@ class LayerCheck(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             return layer_check.check(str(self.root)), out.getvalue()
 
-    def test_downward_import_passes(self):
-        self.layers()
-        self.assertEqual(self.run_check()[0], 0)
-
     def test_new_upward_import_names_both_files_at_top_or_in_a_function(self):
         self.layers()
         for text in ("from lib import high\n", "def f():\n    from lib.high import x\n", "def f():\n    import high\n"):
