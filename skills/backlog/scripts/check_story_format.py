@@ -463,7 +463,7 @@ def name_problems(body, slug, root):
     """(part, fix) when the body names a repo other than the one it is filed in."""
     origin = (slug,) if slug else backlog_setup.origin_owner_name(Path(root or "."))
     names = repo_name_guard.others("/".join(origin)) if origin else []
-    reason = repo_name_guard.refusal(body, names)
+    reason = repo_name_guard.refusal(body, names, root)
     return [("Another repo's name in the body", reason)] if reason else []
 
 

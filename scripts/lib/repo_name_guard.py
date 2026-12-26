@@ -27,7 +27,7 @@ from lib import cli  # noqa: E402
 if __name__ == "__main__":
     cli.use_newer_python(["-m", "lib.repo_name_guard", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
 
-from lib import gh_budget, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
+from lib import gh_budget, gitfiles, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
 
 
@@ -75,8 +75,14 @@ def scrub(text: str, names: list[str]) -> str:
     return scrub_count(text, names)[0]
 
 
-def refusal(text: str, names: list[str] | None = None) -> str:
-    """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found."""
+def refusal(text: str, names: list[str] | None = None, root: Path | str | None = None) -> str:
+    """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found.
+    A path tracked in `root` is real, so it is set aside before the names are matched."""
+    if root and names:
+        pattern = _pattern(names)
+        for path in sorted(gitfiles.tracked_files(Path(root)), key=len, reverse=True):
+            if pattern.search(path):
+                text = text.replace(path, "")
     found = hits(text, names)
     if not found:
         return ""
