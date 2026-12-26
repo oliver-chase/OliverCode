@@ -69,6 +69,24 @@ class RemotesResolve(HealthBase):
         self.assertEqual((0, 0, 0, 1), self.check([("local", self.repo("local")), ("plain", plain)]))
 
 
+class MissingStartFolder(HealthBase):
+    def test_an_enabled_recurring_task_whose_start_folder_is_gone_fails(self):
+        tmp = temp_dir(self)
+        folder = tmp / "sessions" / "a" / "b"
+        folder.mkdir(parents=True)
+        gone, here = tmp / "gone", tmp / "work"
+        here.mkdir()
+        tasks = [{"id": "stuck", "displayName": "Stuck task", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "fine", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(here)},
+                 {"id": "off", "enabled": False, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "once", "enabled": True, "cronExpression": None, "cwd": str(gone)}]
+        (folder / "scheduled-tasks.json").write_text(json.dumps({"scheduledTasks": tasks}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_SESSIONS_DIR": str(tmp / "sessions")}):
+            self.assertEqual([("FAIL", "Stuck task")], [(r.level, r.text.split(":")[0]) for r in cmd_health._check_schedules()])
+            (folder / "scheduled-tasks.json").unlink()
+            self.assertEqual(["OK"], [r.level for r in cmd_health._check_schedules()])
+
+
 class ClaudeAuth(unittest.TestCase):
     def check(self, status=None, missing=False):
         """(counts, text) of the Claude login check, with `claude auth status --json` faked to print `status`, or to be missing."""

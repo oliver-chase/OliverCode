@@ -83,7 +83,6 @@ SETTING_LINES = {
     "repairIncluded": "Whether the owner said, in `olivercode repos`, to bring every included repo to a working state",
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
-    "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
     "scanOutside": "The only folders outside the repo root that `olivercode place` reads for strays; none by default",
     "skillsRoot": "Your personal skills folder, which health checks",
     "statusBand": "False keeps install and update from adding the status band mod to env.CLAUDE_CODE_PLUGIN_DIRS; on by default",

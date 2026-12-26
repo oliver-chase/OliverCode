@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 from lib.health_checks import (
@@ -56,13 +58,28 @@ def _check_policy_and_budget() -> list[Problem]:
     return found + [row("OK", text.splitlines()[0]) if within else row("FAIL", text)]  # a failure names the largest files and the trim
 
 
+def sessions_dir() -> Path:
+    return Path(os.environ.get("OLIVERCODE_SESSIONS_DIR") or Path.home() / "Library" / "Application Support" / "Claude" / "claude-code-sessions")
+
+
+def _missing_starts() -> list[Problem]:
+    """A FAIL for each enabled recurring task whose start folder (`cwd`) is not a folder. The app keeps scheduled-tasks.json beside the session files (#3521)."""
+    out: list[Problem] = []
+    for f in sessions_dir().glob("*/*/scheduled-tasks.json"):
+        try:
+            tasks = json.loads(f.read_text(encoding="utf-8")).get("scheduledTasks", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for t in tasks:
+            cwd = t.get("cwd") or ""
+            if t.get("enabled") and t.get("cronExpression") and cwd and not Path(cwd).is_dir():
+                out.append(row("FAIL", f"{t.get('displayName') or t.get('id', '?')}: its start folder {cwd} is missing; choose a folder with Edit on the task's page"))
+    return out
+
+
 def _check_schedules() -> list[Problem]:
-    """Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py)."""
-    from lib import schedules
-    found, count = schedules.check()
-    if not found:
-        return [row("OK", f"{count} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")]
-    return [row("FAIL" if f.level == "FAIL" else "WARN", f"{f.task}: {f.text}") for f in found]
+    """Each enabled recurring scheduled task must start in a folder that exists."""
+    return _missing_starts() or [row("OK", "every recurring scheduled task has a start folder")]
 
 
 def health_results(daily_run: bool = False, skip_settings: bool = False) -> list[Section]:

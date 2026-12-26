@@ -13,8 +13,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `privateRepos`: private repos outside `repoRoot` that get a hook check and the hook sync
 - `skillsRoot`: the folder for personal skills, which the skill checks read
 - `repoRoot`: the one folder that holds every repo. The example leaves it unset (`null`), and unset it is the folder that holds OliverCode. Any folder outside the synced ones works, such as `~/Developer/Repos`. Worktrees go in `_worktrees.noindex`, which Spotlight skips, and backups in `_archive` under it. It must sit outside every synced folder
-- `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
-- `schedules.labelPrefixes`: the launchd label prefixes that `olivercode health` treats as yours
 - `timeZone`: the zone times print in, such as `Europe/London`. Unset, or `local`, times show this computer's zone
 - `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo from a folder that has no origin: it reports the folder to the owner, and [Step 4](SETUP.md#step-4-set-up-each-repo) creates one by name only after their yes
 - `includedRepos`, `excludedRepos` and `repairIncluded`: the owner's answer from `olivercode repos`, which excludes an archived repo with no question and asks about every other once. `update` and `maintain` read `excludedRepos` and leave those repos unmentioned, and never ask; only `olivercode repos` or a first `install` run from a terminal ever asks
