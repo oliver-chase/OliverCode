@@ -69,6 +69,13 @@ def audit_trigger_note(data: dict) -> str:
     return "Load the audit skill and send its opening message first, exactly as SKILL.md gives it, in one turn with no other line."
 
 
+def heads_down_note(data: dict) -> str:
+    """Tells the chat, for an owner-typed message holding "heads down" or "drain to 0", to start or join the run, follow it and end its turn."""
+    if owner_typed(data) and re.search(r"\bheads[- ]down\b|\bdrain to (0|zero)\b", str(data.get("prompt") or ""), re.I):
+        return "If this asks for a heads down run, load the backlog skill's references/heads-down.md, start or join the run, follow it and end your turn."
+    return ""
+
+
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
     """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A story whose repo a live run holds is left for that run, and stays unmarked. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
     if failure_log.headless() or not from_owner(str(data.get("prompt") or "")):
@@ -227,7 +234,7 @@ def main() -> int:
     now = time.time()
     if (typed := re.match(r"\s*/([\w-]+)", str(data.get("prompt") or ""))) and not failure_log.headless():
         saved_state.mark_used(f"skill:{typed[1]}")
-    notes = [audit_trigger_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
+    notes = [audit_trigger_note(data), heads_down_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
     if text:

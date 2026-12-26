@@ -325,6 +325,9 @@ class AuditTrigger(unittest.TestCase):
     def test_a_prompt_that_is_not_one_of_the_five_wordings_opens_nothing(self):
         self.assertEqual("", self.added("audit my skills"))
         self.assertFalse(audit.is_open("s1"))
+        for prompt in ("ok, heads down on this repo", "Drain to 0 please", "drain to zero"):  # the run note, in any message
+            self.assertIn("end your turn", self.added(prompt, "s2"))
+        self.assertEqual("", self.added("my head is down", "s3"))
 
     def test_a_second_trigger_for_an_already_open_audit_keeps_its_progress(self):
         self.added("audit")
