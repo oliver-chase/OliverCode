@@ -19,6 +19,6 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 
 **Only the owner answers** a release, a permission, spending, deleting unproven work (a stash, branch or worktree not proven landed; maintenance bundles and removes a proven one), a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files stage 0 of an open L or XL story with no `Unsplittable:` line (`references/story-template.md`, "A job over size M") and the stages of each closed stage 0 whose table names them, without asking; every other sweep still asks.
 
-When a drain stops a story because its builder shows a named file, caller or claim is false, the session rewrites that story at once through "Work an item" (the rewrite hold, then set it to Ready), with no question to the owner. A rewrite is not on the owner-only list above.
+When a drain stops a story, the chat rewrites nothing: the run judges and rewrites it.
 
 A question asked in chat is one plain sentence under 40 words that ends in a question mark, with the recommendation after it.

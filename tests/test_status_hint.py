@@ -260,6 +260,12 @@ class HandedBack(unittest.TestCase):
         self.assertEqual("", self.added(session="s2"))
         owner_queue.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
+        self.hand_back(10)  # a live run holding the repo keeps the notice back, unmarked, until it ends
+        with mock.patch.object(hint.cmd_status, "live_run", return_value={"pid": 1}) as live:
+            self.assertEqual("", self.added())
+            self.assertEqual("o/r", live.call_args.args[0])
+        with mock.patch.object(hint.cmd_status, "live_run", return_value={}):
+            self.assertEqual(self.line(10), self.added())
 
     def test_two_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
         self.hand_back(7)

@@ -70,10 +70,12 @@ def audit_trigger_note(data: dict) -> str:
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
-    """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
+    """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A story whose repo a live run holds is left for that run, and stays unmarked. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
     if failure_log.headless() or not from_owner(str(data.get("prompt") or "")):
         return []
-    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story"))
+    now = time.time()
+    held = lambda item: (m := re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))) and cmd_status.live_run(m[1], now)
+    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story") and not held(item))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     return new[:STOPS_PER_PROMPT]
 
