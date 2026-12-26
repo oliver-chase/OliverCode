@@ -61,7 +61,6 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions has `findings.py` do this when it files, as "A chunked audit" in `SKILL.md` describes
-- Run the cut pass in `cut.md` on the whole target in the same run, and put every cut it confirms in its job's story. Each confirmed cut appears in the report's "Removed and cut" section
 - A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `read` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
 
 ## The target design

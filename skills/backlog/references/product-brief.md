@@ -39,15 +39,7 @@ Teams with ≥1 successful pipeline run in production: counted from the pipeline
 
 ## Data sources
 
-```bash
-# Active teams with successful pipelines
-psql -h db.prod -c "SELECT COUNT(DISTINCT team_id) FROM pipeline_runs WHERE status = 'success' AND created_at >= '2026-01-01';"
-```
-
-```bash
-# Pipeline success rate (last 7 days)
-psql -h db.prod -c "SELECT ROUND(100.0 * COUNT(*) FILTER(WHERE status = 'success') / COUNT(*), 1) FROM pipeline_runs WHERE created_at >= CURRENT_DATE - INTERVAL '7 days';"
-```
+Name each source the metric reads and who can query it.
 
 ## Constraints
 
