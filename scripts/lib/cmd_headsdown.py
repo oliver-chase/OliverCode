@@ -10,7 +10,7 @@ at most. A drain that ended while `gh_budget` reports GitHub held, or its points
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds, or a drain still finishing a story in it, gets its drain once that run or drain ends, and such a drain counts for no empty drain. The record names each
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
-a rewrite before it replaces a body. Before the first drain the groom (settle_groom.groom) files finished plans' stages and stage 0 of oversized stories, with no reviewer. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+a rewrite before it replaces a body. Before the first drain the groom (settle_groom.groom) files the stages of each closed stage 0 whose table names them, with no reviewer. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
 reached, the usage limit cannot be waited out or `stop` is called. Before the first drain, and after
 each drain that builds nothing, it moves each repo's Backlog stories a drain can build to Ready, and
 releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one

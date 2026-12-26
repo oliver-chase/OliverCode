@@ -569,12 +569,12 @@ class TestGroom(unittest.TestCase):
         stage0 = {**_drain_case.OWN, "number": 50, "state": "closed", "title": "Stage 0 of #1: Big job", "body": body}
         parent = {**_drain_case.OWN, "number": 1, "state": "open", "title": "Big job", "body": "Blocked by: #50."}
         self.history = [parent, stage0, *later]
+        return GroomIo(_drain_case.issue(7, "Priority: P1."))
 
     def test_a_closed_plan_files_each_stage_once_in_backlog_and_never_twice(self):  # #3079
-        self.plan("| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n"
-                  "| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |\n"
-                  "| 2 Docs | scripts/lib/intake.py | file_story | add two | tests/test_settle_stopped.py |")
-        io = GroomIo(_drain_case.issue(7, "Priority: P1."))
+        io = self.plan("| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n"
+                       "| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |\n"
+                       "| 2 Docs | scripts/lib/intake.py | file_story | add two | tests/test_settle_stopped.py |")
         filed, refuse = [], [True]
 
         def file_story(slug, root, title, body, gh, **kw):
@@ -606,8 +606,7 @@ class TestGroom(unittest.TestCase):
 
 
     def test_a_closed_plan_with_no_readable_table_files_nothing_and_asks_the_owner_once(self):  # #3079, #3551
-        self.plan("No table here.")
-        io = GroomIo(_drain_case.issue(7, "Priority: P1."))
+        io = self.plan("No table here.")
         with mock.patch.object(settle_groom.board_api, "file_story") as filed:
             self.groom(io)
             self.groom(io)
@@ -618,83 +617,23 @@ class TestGroom(unittest.TestCase):
         table = "| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |"
         filed = mock.patch.object(settle_groom.board_api, "file_story").start()  # stopped by setUp's stopall
         for body in (table, "No table here."):
-            self.plan(body)
+            io = self.plan(body)
             self.history[0] = {**self.history[0], "state": "closed"}
-            self.groom(GroomIo(_drain_case.issue(7, "Priority: P1.")))
+            self.groom(io)
         self.assertFalse(filed.called)
         self.assertEqual([], self.queued(50))
 
     def test_a_repo_oliver_code_may_not_write_in_is_not_groomed_and_a_later_call_grooms_it(self):  # #1744
-        body = "Epic: #9\nBlocked by: none.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
-        io = GroomIo(_drain_case.issue(1, body))
+        io = self.plan("| Stage | File | Function | Change | Test |\n|---|---|---|---|---|\n| 1 Core | scripts/lib/settle_groom.py | groom | add one | tests/test_settle_stopped.py |")
         io.write_refusal = lambda: "this account cannot push to o/r"
-        with mock.patch.object(settle_groom.board_api, "file_story", return_value=50) as filed:
+        with mock.patch.object(settle_groom.board_api, "file_story", return_value=50) as filed, \
+                mock.patch.object(settle_groom, "check_body", return_value=[]), mock.patch.object(settle_groom, "home_for", return_value=""):
             self.groom(io)
             filed.assert_not_called()
             self.assertEqual(["The backlog of o/r is not groomed: this account cannot push to o/r."], self.said)
             io.write_refusal = lambda: ""
             self.groom(io)
             filed.assert_called_once()
-
-    def test_a_claimed_story_or_one_changed_since_the_board_was_read_is_not_staged(self):
-        body = "Epic: #9\nBlocked by: none.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
-        io = GroomIo(_drain_case.issue(1, body))
-        io.claims.add(1)
-        with mock.patch.object(settle_groom.board_api, "file_story") as filed:
-            self.groom(io)
-            self.assertIn("left alone", settle_groom.groom_stage(io, self.repo, {1: io.by(1)}, {1: "other"}, 1))
-        filed.assert_not_called()
-        self.assertEqual([], io.writes)
-
-    def test_an_oversized_story_in_a_repos_first_groom_gets_a_stage_0_and_is_blocked_behind_it(self):  # #2966
-        body = "Epic: #9\nBlocked by: none.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py, scripts/b.py"
-        io = GroomIo(_drain_case.issue(1, body))
-        filed = []
-
-        def file_story(slug, root, title, stage_body, gh, **kw):
-            filed.append((slug, title, stage_body))
-            return 50
-
-        with mock.patch.object(settle_groom.board_api, "file_story", side_effect=file_story):
-            self.groom(io)
-        ((slug, title, stage_body),) = filed
-        self.assertEqual("o/r", slug)
-        self.assertIn("Epic: #9", stage_body)
-        self.assertIn("Size: S.", stage_body)
-        self.assertIn("Change: edit scripts/a.py", stage_body)
-        self.assertIn("Change: edit scripts/b.py", stage_body)
-        self.assertEqual("Epic: #9\nBlocked by: #50.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py, scripts/b.py", io.body(1))
-        self.assertEqual([(1, {"status": "Backlog"})], io.cards)
-        self.assertEqual([{"story": 1, "field": "Blocked by", "old": "none.", "new": "#50."},
-                          {"story": 1, "field": "Status", "old": "Ready", "new": "Backlog"}], self.repo["changes"])
-        self.assertEqual({1, 50}, {n for n, _ in io.comments})
-
-    def test_a_story_already_waiting_on_its_open_stage_0_is_not_staged_again(self):  # #2966
-        body = "Epic: #9\nBlocked by: #50.\nPriority: P1. Size: L. Work type: Story.\nFiles area: scripts/a.py"
-        io = GroomIo(_drain_case.issue(1, body), _drain_case.issue(50, "Epic: #9\nBlocked by: none.", title="Stage 0 of #1: Story 1"))
-        with mock.patch.object(settle_groom.board_api, "file_story") as filed:
-            self.groom(io)
-        filed.assert_not_called()
-        self.assertEqual([], io.writes)
-        self.assertEqual([], io.cards)
-        self.assertEqual([], self.said)
-
-    def test_a_story_that_fits_or_is_marked_unsplittable_gets_no_stage_0(self):  # #2966
-        head, files = "Epic: #9\n", "\nFiles area: scripts/a.py"
-        cases = {"XS": (f"{head}Blocked by: none.\nPriority: P1. Size: XS. Work type: Story.{files}", 1),
-                 "S": (f"{head}Blocked by: none.\nPriority: P1. Size: S. Work type: Story.{files}", 1),
-                 "M": (f"{head}Blocked by: none.\nPriority: P1. Size: M. Work type: Story.{files}", 1),
-                 "unsplittable": (f"{head}Blocked by: none.\nPriority: P1. Size: XL. Work type: Story.\nUnsplittable: one builder must hold the whole migration.{files}", 1),
-                 "no Blocked by line": (f"{head}Priority: P1. Size: L. Work type: Story.{files}", 2)}  # the probe finds no line to hold stage 0 behind
-        for label, (body, reads_wanted) in cases.items():
-            with self.subTest(label):
-                io = GroomIo(_drain_case.issue(1, body))
-                with mock.patch.object(settle_groom.board_api, "file_story") as filed, \
-                        mock.patch.object(settle_groom, "read_open", wraps=settle_groom.read_open) as reads:
-                    self.groom(io)
-                filed.assert_not_called()
-                self.assertEqual(([], []), (io.writes, io.cards))
-                self.assertEqual(reads_wanted, reads.call_count, "the board is read again only for a story that passes the first read")
 
     def test_a_table_under_stage_headings_with_no_stage_column_files_each_stage(self):  # #3115
         stages = settle_groom.plan_stages("## Stage 1\n| File | Function | Change | Test |\n|---|---|---|---|\n| a.py | f | one | t.py |\n"

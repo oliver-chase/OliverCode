@@ -2,7 +2,7 @@
 
 **Offer it once** when the owner says they will be away, or asks to finish all the open work, in a repo whose CLAUDE.md names a backlog config. Offer only when no run is in progress, the owner has not said no to heads down in this chat, and the session is not headless. A message that says neither gets no offer. The offer is one chat question that gives these four facts:
 
-- **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, files the stages of oversized stories without asking and asks only the questions that are the owner's to answer
+- **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, files the stages of each closed stage 0 without asking and asks only the questions that are the owner's to answer
 - **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left
 - **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress
 - **What it spends:** builds and reviews use the signed-in Claude subscription's limits. It stops new work at 100 US dollars at API prices unless a cap is named, and work in progress can pass that figure. Chat turns do not count against it
@@ -17,7 +17,7 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
 5. **On stop**, when the owner says stop while a run is in progress, run `olivercode drain --stop` and say the run ends after the work in progress.
 
-**Only the owner answers** a release, a permission, spending, deleting unproven work (a stash, branch or worktree not proven landed; maintenance bundles and removes a proven one), a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files stage 0 of an open L or XL story with no `Unsplittable:` line (`references/story-template.md`, "A job over size M") and the stages of each closed stage 0 whose table names them, without asking; every other sweep still asks.
+**Only the owner answers** a release, a permission, spending, deleting unproven work (a stash, branch or worktree not proven landed; maintenance bundles and removes a proven one), a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files the stages of each closed stage 0 whose table names them, without asking; it files no stage 0 itself, and every other sweep still asks.
 
 When a drain stops a story, the chat rewrites nothing: the run judges and rewrites it.
 

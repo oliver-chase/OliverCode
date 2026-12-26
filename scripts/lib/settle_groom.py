@@ -1,32 +1,20 @@
-"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once when a run starts and files only stages, with no reviewer:
-the stages of each closed stage 0 whose table names them (#3079), and stage 0 of each of the repo's own open stories sized L or XL with exact files, an
-epic and no `Unsplittable:` line (#2966). It reads each story and its claim again before a write, and changes no priority. A card or Blocked by change is a move on an open story (story_state.move).
+"""The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once when a run starts and files only the stages of
+each closed stage 0 whose table names them (#3079), with no reviewer. Its one owner question goes through `ask`, which moves the story to owner-waits.
 """
 
 from __future__ import annotations
 
 import re
 
-from lib import board_api, claims, gh_budget, intake, outsiders
-from lib.open_issues import priority, size_match
-from lib.settle_stopped import card_check, read_open, record_change, unsafe
+from lib import board_api, claims, gh_budget, outsiders
+from lib.open_issues import priority
+from lib.settle_stopped import read_open, unsafe
 from lib.story_state import Story, move
 
-from check_story_format import STAGE_SIZES, check_body, home_for, UNSPLITTABLE_LINE  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
+from check_story_format import check_body, home_for  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 
-EPIC_NUMBER = re.compile(r"^\s*Epic:\s*#(\d+)\s*$", re.M)  # a story's own same-repo Epic line; stage 0 files under the same epic (#2966)
-
-
-def groomable(io, issue: dict, snapshot: str | None) -> str:
-    """Why a groom may not write to the story now, or ''. `snapshot` is its body when the run read the board, which the groom checks again before each write."""
-    if why := card_check(io, issue):
-        return why
-    if intake.is_epic(issue):
-        return "it is an epic"
-    if snapshot is None or (issue.get("body") or "") != snapshot:
-        return "it changed since it was read"
-    return io.claimed(issue)
+EPIC_NUMBER = re.compile(r"^\s*Epic:\s*#(\d+)\s*$", re.M)  # a story's own same-repo Epic line; a plan's stages file under the same epic (#2966)
 
 
 def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
@@ -58,68 +46,6 @@ def stage0_body(epic: str, subject: str, feature: str, files: list[str], pri: st
             f"Left out: the job itself, because that is stage 1 and up, filed from this stage's table once it closes.\n\n"
             f"{changes}Tests: none, because this stage writes a table, not a code change\n"
             f"Files area: {joined}\n")
-
-
-def unstaged(body: str) -> str:
-    """Why no stage 0 may be filed for a story with this body, or ''. The groom checks it on the first read, before the board is read again."""
-    size = size_match({"body": body})
-    if not size or size.group(1).upper() not in STAGE_SIZES:
-        return "is not sized L or XL"
-    if UNSPLITTABLE_LINE.search(body):
-        return "names Unsplittable, so it is accepted whole"
-    if not EPIC_NUMBER.search(body):
-        return "names no same-repo Epic line"
-    if not intake.files_area(body):
-        return "has no Files area to table"
-    return ""
-
-
-def groom_stage(io, repo: dict, fresh: dict, snapshot: dict, n: int) -> str:
-    """File stage 0 of #n, an open story sized L or XL with no Unsplittable line, and hold #n behind it in Backlog (#2966). The size, the
-    Unsplittable line, the Epic line and the Files area are checked here before anything is filed or written. An open story titled
-    "Stage 0 of #n:" is the existing stage 0 and stops a second one, whether or not #n's Blocked by line names it yet."""
-    issue = fresh.get(n)
-    if issue is None:
-        return f"Not staged: #{n} is not open."
-    if why := groomable(io, issue, snapshot.get(n)):
-        return f"#{n} is left alone, since {why}."
-    body = issue.get("body") or ""
-    stage_title = f"Stage 0 of #{n}:"
-    if any(i.get("title", "").startswith(stage_title) for i in fresh.values()):
-        return f"Not staged: #{n} already waits on an open stage 0."
-    if why := unstaged(body):
-        return f"Not staged: #{n} {why}."
-    epic = EPIC_NUMBER.search(body)
-    files = intake.files_area(body)
-    title = f"Stage 0 of #{n}: {issue.get('title', '')}"[:80]
-    joined = ", ".join(files)
-    coverage = (f"Existing coverage checked: #{n} already names {joined} in its own Files area; the backlog groom's own "
-                f"size and Unsplittable check is the second reading. Second opinion skipped: that check is the second reading.\n\n")
-    stage_body = stage0_body(epic.group(1), f"#{n}", title, files, priority(issue) or "P2",
-                             f"#{n} is sized L or XL with no Unsplittable line", coverage, home_for(files[0], io.repo))
-    if problems := check_body(stage_body, line_numbers=True, root=io.repo, files=True, fit=True, new=True, home=True):
-        return f"Not staged: stage 0's own body fails its format check: {'; '.join(part for part, _ in problems)}."
-    if not intake.blocker_edit(body, io.slug, add=n)[0]:  # a probe; #n stands in for the stage 0's number, unknown until it is filed
-        return f"Not staged: #{n} has no Blocked by line to add its stage 0 to."
-    number = board_api.file_story(io.slug, io.repo, title, stage_body, gh=lambda args: io.write(["api", *args]))
-    if number is None:
-        return f"Not staged: GitHub refused to file #{n}'s stage 0."
-    new_body, old, new = intake.blocker_edit(body, io.slug, add=number)
-    if not new_body:
-        return f"#{number} is filed as #{n}'s stage 0, but #{n} has no Blocked by line to add it to."
-    if move(Story(io, n, "open"), "open", "the backlog groom", body=new_body, card="Backlog") == "body":
-        return f"GitHub refused #{n}'s body, so it is not blocked by its new stage 0 #{number}."
-    record_change(repo, n, "Blocked by", old, new)
-    if (old_status := issue.get("status")) != "Backlog":
-        record_change(repo, n, "Status", old_status, "Backlog")
-    why = "it is sized L or XL with no Unsplittable line"
-    io.comment(n, f"The backlog groom filed #{number} as its stage 0, since {why}. This story now waits on #{number} "
-                  f"and its card is in Backlog; the later stages are filed from #{number}'s table once it closes, and "
-                  f"this story then closes as split.")
-    io.comment(number, f"Stage 0 of #{n}, filed by the backlog groom since {why}. Its only job is the impact table of "
-                        f"each file, function and test #{n} touches; the later stages are filed from that table once "
-                        f"this one closes.")
-    return f"Filed #{number} as stage 0 of #{n}, which now waits on it in Backlog."
 
 
 STAGE_ZERO = re.compile(r"^Stage 0 of #(\d+): (.*)", re.S)
@@ -233,23 +159,10 @@ def groom_plans(io, repo: dict, say) -> None:
 
 
 def groom(repo: dict, io, say=print) -> None:
-    """File the finished plans' stages, then stage 0 of each of the repo's own open stories that groom_stage accepts, once when the run starts (#1667). Each
-    story is read again with its claim before a write. Where OliverCode may write nothing, one line says why and a later call tries again (#1744)."""
-    if gh_budget.refusal() or (issues := read_open(io)) is None:
+    """File the finished plans' stages, once when the run starts (#1667). Where OliverCode may write nothing, one line says why and a later call tries again (#1744)."""
+    if gh_budget.refusal() or read_open(io) is None:
         return
     if why := io.write_refusal():
         say(f"The backlog of {io.slug} is not groomed: {why}.")
         return
     groom_plans(io, repo, say)
-    snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
-    changes = len(repo.get("changes", []))
-    for n in sorted(n for n, issue in issues.items()
-                    if not intake.is_epic(issue) and claims.own_people(issue) and not unstaged(issue.get("body") or "")):
-        if (fresh := read_open(io)) is None:
-            say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
-            break
-        result = groom_stage(io, repo, fresh, snapshot, n)
-        if result.startswith(("Filed", "GitHub refused")) or "filed as" in result or "format check" in result or "refused to file" in result:
-            say(result)
-    if len(repo.get("changes", [])) > changes:
-        io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
