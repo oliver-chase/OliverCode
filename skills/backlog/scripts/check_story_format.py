@@ -276,7 +276,7 @@ CITED_FILE = re.compile(rf"[\w./-]+\.(?:{FILE_EXT})\b", re.I)
 
 def discovery_required(body, root=None):
     """The trigger phrase when BODY needs a `Discovery:` brief: a Creates line, a size of M or more, an epic work type, or
-    a repair of a function that recent_repairs finds repaired in the last REPAIR_DAYS days. "" when none apply."""
+    a repair of a function that recent_repairs finds repaired in the last 30 days. "" when none apply."""
     if intake.creates(body):
         return "a Creates line"
     s = size_field(body)

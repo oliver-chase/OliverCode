@@ -7,13 +7,9 @@ description: "Use when the user says 'make a plan', 'write this up as a plan fir
 
 ## Process
 
-1. Read the repo first: use the product and architecture roles to understand what exists today
-2. Understand what the user is asking for
-3. List options and state the recommended route. Editing what exists is the first option to consider
-4. Break the work into sequential steps
-5. For each step, say what it does and why. Put risks under Risks
-6. State how success is measured
-7. Write it to a markdown file and stop there
+1. Read the code and docs first: what exists today
+2. List the options with a recommendation. Editing what exists is the first option to consider
+3. Write the plan file and stop there
 
 ## Questions
 
@@ -38,7 +34,7 @@ Date: YYYY-MM-DD
 Related: <links to relevant docs, issues, or prior plans>
 
 ## What exists today
-<The read's answer: what the product and architecture roles found in the code and docs>
+<What reading the code and docs found>
 
 ## Options
 - <Option 1>: <trade-off>
@@ -66,6 +62,6 @@ How success is judged: <metric or test>
 
 ## After approval
 
-1. An approved plan's steps are filed through the `backlog` skill as stories. The backlog filing check requires a Measure line on a story that adds a file, sizes M or more, is an epic, or repairs a function in the last REPAIR_DAYS days
+1. An approved plan's steps are filed through the `backlog` skill as stories. The backlog filing check requires a Measure line on a story that adds a file, sizes M or more, is an epic, or repairs a function in the last 30 days
 2. Run `olivercode drain REPO` to build the stories
 3. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main

@@ -11,7 +11,7 @@ Rules live in the skill, check or story that carries them, and a rule with no ho
 It applies to every reply and file, and skill messages and drafted documents go out word for word.
 ## Rules
 - Something broken, failing or slow: run the `diagnosing-bugs` loop before changing code
-- Asked to update OliverCode: run `olivercode update`, `olivercode health`, `olivercode place` and `bash scripts/validate.sh`, and report each result
+- Asked to update OliverCode: run `olivercode update`, `olivercode health` and `olivercode place`, and on an install whose settings name an `engineBranch`, also `bash scripts/validate.sh`; report each result
 - Write the least code that does the job: reuse what exists, add nothing unasked, keep tests and documents lean, and never remove working features to shrink it
 - Report the `olivercode limits check` line totals and their change; growth is not refused
 - Before committing, run the repo's own validation per its `CLAUDE.md`, never OliverCode's

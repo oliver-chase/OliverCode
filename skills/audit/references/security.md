@@ -38,7 +38,7 @@ Each candidate passes this gate before it is a finding:
 2. **Boundary.** The boundary crossed is named, with the `file:line` of the entry point and the sink
 3. **Effect.** The effect was observed: a reproduced request, a run of the code, or a traced path where each hop is read in the code. Reading a pattern that looks dangerous is not an observation
 
-A candidate that fails the gate is a hardening note. A missing header, an absent rate limit, an outdated dependency with no reachable path and any best practice with no named principal, boundary or effect are hardening notes. They are listed once under "Read and unknown" with no priority and no issue, and no story is filed for them.
+A candidate that fails the gate is a hardening note. A missing header, an absent rate limit, an outdated dependency with no reachable path and any best practice with no named principal, boundary or effect are hardening notes. They are listed once in the reply, with no priority and no issue, and no story is filed for them.
 
 ## 4. Severity
 

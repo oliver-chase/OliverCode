@@ -59,10 +59,7 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 
 ## Close a story or epic
 
-1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. A refused check closes nothing and moves no card, and each check is listed in `references/project-fields.md` ("Complete a story"):
-   - It needs a builder entry on the story, except on an epic (an issue with sub-issues), which closes once every sub-issue is closed, at least one as completed, and `--evidence` names each sub-issue closed any other way
-   - An open sub-issue refuses the close, and so does a run output line starting `FAILED (`
-   - Every commit the builder entries name must already be on origin/main, or on the owner's `engineBranch` for an OliverCode checkout. Push first
+1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. A refused check closes nothing and moves no card, and `references/project-fields.md` ("Complete a story") lists each check:
    - A story at or above `closeGateFromIssue` also needs `--evidence` to hold a `Run output:` line with the output of a live run of its own Gherkin scenario
    - The close posts the evidence, closes the issue through REST, sets Status to `Complete` and archives the card. The issue body is never rewritten, so the comment trail stays the record
 2. **An owner action stays open.** An existing story only the owner can do (an account sign-in, a device in hand, a purchase) carries the `owner-action` label and a comment with the exact steps. No new one is filed (step 2 of "File a story or epic"). The audit's done check names it for the owner and counts every other open issue as unfinished.

@@ -14,49 +14,6 @@ A repo's docs/PRODUCT.md holds these sections in this order:
 6. **Constraints**: Limits on what we can do (time, budget, tech, compliance, dependencies).
 7. **Decision rights**: Who makes each kind of decision (feature, priority, tech choice, roadmap).
 
-## Worked example
-
-```markdown
-# Product Brief
-
-## Purpose
-
-A platform for teams to design and deploy data pipelines without code.
-
-## Goal
-
-Enable 50 teams to run their first production pipeline by end of Q2.
-
-## Metric
-
-Teams with ≥1 successful pipeline run in production: counted from the pipeline_runs table where status = 'success' and created_at >= '2026-01-01'. Target: 50 by 2026-06-30.
-
-## Users
-
-- **Data analysts**: Use the UI to design pipelines.
-- **Data engineers**: Review and approve designs before deployment.
-- **Ops**: Monitor production pipelines.
-
-## Data sources
-
-Name each source the metric reads and who can query it.
-
-## Constraints
-
-- Pipeline step execution is limited to 60 seconds per step.
-- No data can be materialized beyond 10GB per pipeline run.
-- Must comply with SOC2 audit requirements.
-- Deployment window is 2 hours per week (Sunday 2-4 AM UTC).
-
-## Decision rights
-
-- **Product roadmap and priorities**: Product owner, with input from top 3 customers.
-- **Tech choices (libraries, DB, cloud)**: Tech lead + 2 engineers, via design doc review.
-- **Data model changes**: Data owner, proposed 1 week before launch.
-- **Breaking API changes**: Product owner + all current customers.
-- **On-call escalations**: Ops lead during business hours, tech lead after hours.
-```
-
 ## How the roles use this
 
 1. **Product owner role**: The session drafts this brief from the repo code, its data, and the ask, and writes docs/PRODUCT.md. The owner decides each section the repo cannot answer (goal, metric target, decision rights), asked as "When a field is unknown" below says.
