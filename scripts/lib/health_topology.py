@@ -20,8 +20,6 @@ from lib.health_report import row
 from lib.repo_state import Problem
 from lib.local_config import claude_dir as _claude_dir
 
-GITHUB_FILE_LIMIT = 100 * 1024 * 1024
-
 
 def _gh_auth_status() -> subprocess.CompletedProcess:
     return gh_budget.run(["auth", "status"], lane=None, timeout=30)
@@ -105,39 +103,6 @@ def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
             break
     if passed and not found:
         found.append(row("OK", f"{passed} repo(s) protect the default branch on GitHub"))
-    return found
-
-
-def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """No tracked file may exceed GitHub's 100MB per-file limit: the push is rejected, and once the file is in history, deleting it
-    from the tree does not fix the push."""
-    found: list[Problem] = []
-    passed = 0
-    for name, path in repos:
-        if not (path / ".git").exists():
-            continue
-        r = gitfiles.run(path, "-c", "core.quotepath=false", "ls-files", "-z")  # run, not tracked_files: a failed ls-files is a WARN row
-        if r.returncode != 0:
-            found.append(row("WARN", f"{name}: git ls-files failed, so file sizes were not checked"))
-            continue
-        over = []
-        unreadable = False
-        for rel in filter(None, r.stdout.split("\0")):
-            f = path / rel
-            try:
-                if f.is_file() and f.stat().st_size > GITHUB_FILE_LIMIT:
-                    over.append((rel, f.stat().st_size))
-            except OSError:
-                found.append(row("WARN", f"{name}: cannot stat {rel}, so it is not in the size check"))
-                unreadable = True
-        if over:
-            found += [row("FAIL", f"{name}: {rel} is {size // (1024*1024)}MB — GitHub rejects over 100MB") for rel, size in over[:5]]
-        elif not unreadable:
-            passed += 1
-    if passed and not any(p.level == "FAIL" for p in found):
-        found.append(row("OK", f"{passed} repo(s) under the limit"))
-    elif not found and not passed:
-        found.append(row("WARN", "no git repo to check — skipping"))
     return found
 
 

@@ -5,17 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from lib.health_checks import (
-    _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_state_folder, _check_owner_files,
-    _check_temp_folder, _check_error_epic, _check_undeclared_kind, _check_git_identity, role_line,
+    _check_activation_links, _check_voice_copies, _check_state_folder, _check_owner_files,
+    _check_temp_folder, _check_error_epic, _check_git_identity, role_line,
 )
-from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
-from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
+from lib.health_checks import _check_install_settings
+from lib.health_chat import _check_auto_compact, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_report import Section, print_report, row
 from lib.repo_state import Problem
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
-    _check_branch_rules, _check_claude_auth, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
+    _check_branch_rules, _check_claude_auth, _check_gh_auth, _check_gh_version,
     _check_path_checkout, _check_python, _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -85,11 +85,8 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("Claude Code hooks", _check_claude_hooks(_claude_dir())),
         ("Managed hooks lock", _check_managed_hooks_only()),
         ("Chat summaries", _check_auto_compact(_claude_dir())),
-        ("Chat starts", _check_chat_start(_claude_dir())),
         ("Scheduled jobs", _check_scheduled_jobs()),
         ("Checkouts and queues", _check_checkouts([OC_ROOT, *private.values()])),
-        # Reads outside OC_ROOT warn and never fail when that context is absent, so a standalone clone stays healthy.
-        ("Placement drift (docs/RULES.md)", _check_placement_drift(OC_ROOT)),
         ("Placement (repoRoot)", _check_placement()),
         ("Worktree hooks", _check_worktree_hooks()),
         ("Release", _check_release_age()),
@@ -98,17 +95,15 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("Install settings", [] if skip_settings else _check_install_settings()),
         ("Git identity", _check_git_identity()),
         ("Backlog error epics", _check_error_epic(repos)),
-        ("Repo kind", _check_undeclared_kind(repos)),
         ("Repo standards (docs/CONTRACT.md)", _check_standards(OC_ROOT, private)),
         ("State folder", _check_state_folder(hint=not daily_run) + _check_owner_files()),
         ("Temp folders", _check_temp_folder()),
-        ("Activation links", _check_activation_links(_claude_dir())),
-        ("Skill links", _check_vault_skill_links(_skills_root(), OC_ROOT / "skills")),
+        # Reads outside OC_ROOT warn and never fail when that context is absent, so a standalone clone stays healthy.
+        ("Activation and skill links", _check_activation_links(_claude_dir(), OC_ROOT, _skills_root())),
         ("Voice copies", _check_voice_copies(OC_ROOT, _claude_dir() / "skills")),
         ("Schedules", _check_schedules()),
         ("Claude processes", _check_long_claude()),
         ("Computer memory", [] if daily_run else _check_pressure()),  # check_memory reads the same pressure in the daily run, once
-        ("Tracked file sizes", _check_oversized_tracked(scanned)),
         ("Remote reachability", _check_remotes_resolve(scanned)),
         ("Branch rules on GitHub", _check_branch_rules(scanned)),
     ]

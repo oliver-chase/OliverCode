@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import statistics
 import time
 from datetime import date
 from pathlib import Path
@@ -23,9 +22,6 @@ AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context 
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 COMPACT_BUFFER = 33_000  # tokens Claude Code keeps free: a chat is summarized near the window minus this
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
-START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
-START_SHARE = 0.4  # a median first call past this share of the compact point means a chat starts heavy (#1756)
-EARLY_CALLS = 20  # a summary by this many calls in is an early one (#1756)
 
 
 def auto_compact_record() -> dict:
@@ -89,16 +85,14 @@ def low_window_note(window: int) -> str:
             f"are summarized more often. To fix it, delete the {AUTO_COMPACT_KEY} line from ~/.claude/settings.json, then run olivercode install")
 
 
-def _chat_calls(projects: Path, since: float, cap: int | None = None):
+def _chat_calls(projects: Path, since: float):
     """(path, cwd, kind, size, trigger, at) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
     with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
-    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts.
-    `cap` stops each chat's read after that many calls (#1886)."""
+    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
     seen: set[str] = set()  # a resumed chat copies earlier lines into its own file, and one reply spans several lines: each id counts once
     for path in sorted(usage_sessions.recent(projects, since, [0.0], [])):
         if path.parent.parent != projects:
             continue
-        calls = 0
         try:
             with path.open(encoding="utf-8", errors="replace") as fh:
                 for line in fh:
@@ -125,10 +119,6 @@ def _chat_calls(projects: Path, since: float, cap: int | None = None):
                     if key:
                         seen.add(key)
                     yield path, cwd or None, kind, size, trigger, at
-                    if kind == "call":
-                        calls += 1
-                        if cap and calls >= cap:
-                            break
         except OSError:
             continue
 
@@ -151,58 +141,6 @@ def _chat_summaries(projects: Path, since: float, window: int) -> tuple[int, int
                 old[path] = min(size, old.get(path, size))
     over -= summarized  # a chat that was summarized has no missing summary (#1886)
     return len(early - old.keys()), len(over), len(old), min(old.values(), default=0)
-
-
-def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | None]], int]:
-    """([(first call's tokens, cwd)] for each chat with a call after `since`, chats summarized automatically within EARLY_CALLS calls)."""
-    first: dict[Path, tuple[int, str | None]] = {}
-    calls: dict[Path, int] = {}
-    early = set()
-    for path, cwd, kind, size, trigger, _ in _chat_calls(projects, since, EARLY_CALLS + 1):  # a later call or summary changes nothing here (#1886)
-        if kind == "call":
-            calls[path] = calls.get(path, 0) + 1
-            first.setdefault(path, (size, cwd))
-        elif trigger == "auto" and calls.get(path, 0) <= EARLY_CALLS:
-            early.add(path)
-    return list(first.values()), len(early)
-
-
-def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
-    """Names of the tool servers a chat in these folders connects: user-level ones and each folder's own in ~/.claude.json, and each
-    folder's .mcp.json. Reads only, and returns names only."""
-    def servers(data) -> dict:
-        found = data.get("mcpServers") if isinstance(data, dict) else None
-        return found if isinstance(found, dict) else {}
-
-    config = saved_state.read(claude_dir.parent / ".claude.json")
-    projects = config.get("projects") if isinstance(config.get("projects"), dict) else {}
-    names = set(servers(config))
-    for cwd in cwds:
-        names |= set(servers(projects.get(cwd)))
-        names |= set(servers(saved_state.read(Path(cwd) / ".mcp.json")))
-    return sorted(names)
-
-
-def _check_chat_start(claude_dir: Path, since: float | None = None) -> list[Problem]:
-    """The median tokens a recent chat starts at, and a warning when it passes START_SHARE of the compact point, with the tool servers
-    that load with it (#1756). Prints counts and server names, never chat text."""
-    starts, early = _chat_starts(claude_dir / "projects", time.time() - START_WINDOW if since is None else since)
-    if not starts:
-        return [row("INFO", f"no starting size is measured yet: no local chat in the last {START_WINDOW // 86400} days")]
-    median = int(statistics.median(size for size, _ in starts))
-    found = [row("INFO", f"the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")]
-    if early:
-        found.append(row("INFO", f"{early} chat(s) summarized within their first {EARLY_CALLS} calls"))
-    set_now = saved_state.read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)  # the window that applies, else the one install set
-    point = set_now if isinstance(set_now, int) and set_now > 0 else auto_compact_record().get("window")
-    if point is None:
-        return found
-    if median <= START_SHARE * point:
-        return found + [row("OK", f"the median start is under {START_SHARE:.0%} of the {point:,}-token auto-compact point")]
-    servers = _tool_servers(claude_dir, {cwd for _, cwd in starts if cwd})
-    return found + [row("WARN", f"the median chat starts at {median:,} tokens, past {START_SHARE:.0%} of the {point:,}-token auto-compact point, "
-                        f"so it is summarized soon after it starts. Tool servers it connects: {', '.join(servers) or 'none found'}. "
-                        "To turn one off for a chat, run `/mcp` in that chat and disable it there")]
 
 
 def _check_auto_compact(claude_dir: Path) -> list[Problem]:

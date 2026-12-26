@@ -33,44 +33,6 @@ class HealthBase(unittest.TestCase):
         self.root = temp_dir(self, resolve=True)
 
 
-class VaultSkillLinks(HealthBase):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.root / "skills-folder"
-        self.linked = self.root / "home" / ".claude" / "skills"
-        env = mock.patch.dict(os.environ, {"HOME": str(self.root / "home")})
-        env.start()
-        self.addCleanup(env.stop)
-
-    def skill(self, rel):
-        folder = self.skills / rel
-        folder.mkdir(parents=True)
-        (folder / "SKILL.md").write_text("---\nname: x\n---\n")
-        return folder
-
-    def check(self):
-        return looked(health._check_vault_skill_links, self.skills)[0]
-
-    def test_a_missing_folder_or_link_dir_warns_linked_skills_pass_and_a_bad_link_fails(self):
-        self.assertEqual((0, 0, 0, 1), self.check())  # no skills folder yet
-        self.skill("alpha")
-        self.assertEqual((0, 0, 0, 1), self.check())  # folder exists, but ~/.claude/skills/ does not
-
-        self.linked.mkdir(parents=True)
-        for folder in (self.root / "skills-folder" / "alpha", self.skill("family/beta")):
-            (self.linked / folder.name).symlink_to(folder)
-        self.assertEqual((1, 0, 0, 0), self.check())
-
-        self.skill("unlinked")
-        broken = self.skill("broken")
-        (self.linked / "broken").symlink_to(self.root / "nowhere")
-        misdirected = self.skill("misdirected")
-        (self.linked / "misdirected").symlink_to(broken)
-        self.skill("folder")
-        (self.linked / "folder").mkdir()
-        self.assertEqual((0, 4, 0, 0), self.check())
-
-
 class RemotesResolve(HealthBase):
     def repo(self, name, origin=None):
         path = self.root / name
@@ -165,39 +127,6 @@ class BranchRules(HealthBase):
         result, out = self.check([("local", self.repo("local")), ("one", one), ("two", two)], [], code=1)
         self.assertEqual((0, 0, 0, 1), result)
         self.assertEqual(1, out.count("not checked"))
-
-
-class OversizedTracked(HealthBase):
-    def repo(self, name, files):
-        path = self.root / name
-        scratch_repo(path)
-        for rel, size in files.items():
-            (path / rel).write_bytes(b"x" * size)
-        git(path, "add", ".")
-        return path
-
-    def check(self, repos):
-        with mock.patch.object(health_topology, "GITHUB_FILE_LIMIT", 100):
-            return looked(health_topology._check_oversized_tracked, repos)
-
-    def test_a_tracked_file_over_the_limit_fails_its_repo(self):
-        big = self.repo("big", {"small.txt": 10, "huge.bin": 101})
-        ok = self.repo("ok", {"small.txt": 100})
-        (result, out) = self.check([("big", big), ("ok", ok)])
-        self.assertEqual((0, 1, 0, 0), result)
-        self.assertIn("big: huge.bin", out)
-
-        real_stat = Path.stat
-
-        def stat(p, *args, **kwargs):
-            if p.name == "small.txt":
-                raise OSError("unreadable")
-            return real_stat(p, *args, **kwargs)
-
-        with mock.patch.object(Path, "stat", stat):
-            (result, out) = self.check([("ok", ok)])
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("cannot stat small.txt", out)
 
 
 class GitHubStandards(HealthBase):
@@ -748,22 +677,9 @@ class AutoCompact(Transcripts):
         result, out = self.check()
         self.assertEqual((1, 0, 0, 0), result)
         self.assertNotIn("secret", out)
+        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply on two lines is one call
+        self.assertEqual(2, len([c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]))
 
-
-class ChatStart(Transcripts):
-    """Health reports the median tokens a recent chat starts at, warns past 40% of the compact point and names the tool servers, and
-    counts a summary within a chat's first calls (#1756)."""
-
-    def check(self):
-        return looked(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
-
-    def test_a_summary_within_the_first_calls_is_counted(self):
-        self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
-        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
-        _, out = self.check()
-        self.assertIn("1 chat(s) summarized within their first 20 calls", out)
-        calls = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
-        self.assertEqual(2, len(calls))
 
 
 class TempFolder(HealthBase):
@@ -868,43 +784,6 @@ class InstallSettings(HealthBase):
         self.assertNotIn("maintainer", text.lower())
 
 
-class UndeclaredKind(HealthBase):
-    def repo_of(self, name, *tracked):
-        repo = self.root / name
-        scratch_repo(repo)
-        for rel in tracked:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-m", "x", "--quiet")
-        return repo
-
-    def test_a_mostly_skill_or_document_repo_with_no_declared_kind_is_named_and_changes_nothing(self):  # #2948
-        skills_repo = self.repo_of("skills-repo", "skills/a/SKILL.md", "skills/b/SKILL.md", "skills/c/SKILL.md", "README.md")
-        before = (skills_repo / "skills" / "a" / "SKILL.md").read_bytes()
-        out = looked(health._check_undeclared_kind, [("skills-repo", skills_repo)])[1]
-        self.assertIn("skills-repo looks like a skills repo", out)
-        self.assertIn("kind not declared", out)
-        self.assertIn('"kind": "skills"', out)
-        self.assertEqual(before, (skills_repo / "skills" / "a" / "SKILL.md").read_bytes())  # nothing changed
-
-        files_repo = self.repo_of("files-repo", "one.md", "two.md", "three.md", "code.py")
-        out = looked(health._check_undeclared_kind, [("files-repo", files_repo)])[1]
-        self.assertIn("files-repo looks like a files repo", out)
-        self.assertIn('"kind": "files"', out)
-
-        (files_repo / ".olivercode").mkdir()
-        (files_repo / ".olivercode" / "policy.json").write_text(json.dumps({"kind": "files"}))
-        code_repo = self.repo_of("code-repo", "a.py", "b.py", "c.py", "README.md")
-        # A declared kind and a repo that looks like code are each passed over with no line naming it.
-        for label, repo in (("files-repo", files_repo), ("code-repo", code_repo)):
-            result, out = looked(health._check_undeclared_kind, [(label, repo)])
-            self.assertNotIn(label, out)
-            self.assertEqual((1, 0, 0, 0), result)
-        self.assertEqual((0, 0, 0, 0), looked(health._check_undeclared_kind, [])[0])
-
-
 class BudgetLine(ScratchHome):
     def health(self, within, text):
         still = ("_check_remotes_resolve", "_check_branch_rules","_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep", "_check_gh_version")  # live machine readings
@@ -997,59 +876,3 @@ class SpentWorktrees(unittest.TestCase):
         self.assertIn("`olivercode clean --apply`", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
-
-
-class PlacementDrift(ScratchHome):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.home / ".claude" / "skills"
-        self.add_skill("alpha")
-        self.add_skill("beta")
-
-    def drift(self):
-        return looked(cmd_health._check_placement_drift, self.oc)
-
-    def link(self, name, target=None):
-        self.skills.mkdir(parents=True, exist_ok=True)
-        (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-    def test_every_skill_linked_here_is_clean_and_a_missing_one_fails_naming_it(self):
-        self.link("alpha")
-        self.link("beta")
-        counts, out = self.drift()
-        self.assertEqual((1, 0, 0, 0), counts)
-        self.assertIn("all 2 OliverCode skills correctly symlinked", out)
-        (self.skills / "beta").unlink()
-        counts, out = self.drift()
-        self.assertEqual((0, 1, 0, 0), counts)
-        self.assertIn("not symlinked at ~/.claude/skills/: beta", out)
-
-    def test_a_drifted_link_fails_once_and_is_named(self):
-        # (case, links, the name the output must carry, whether the all-linked line must stay off)
-        rows = (
-            ("no link", [("alpha", None)], "beta", True),
-            ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
-        )
-        for case, links, named, must_stay_off in rows:
-            with self.subTest(case):
-                for old in self.skills.glob("*"):
-                    old.unlink()
-                for name, target in links:
-                    self.link(name, target)
-                (_, failed, _, _), out = self.drift()
-                self.assertEqual(1, failed)
-                self.assertEqual(1, out.count("[FAIL]"))
-                self.assertIn(named, out)
-                if must_stay_off:
-                    self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_once_in_the_activation_check_and_not_here(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        self.assertEqual(0, self.drift()[0][1])
-        (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
-        (self.home / ".claude" / "agents").mkdir()
-        for agent in ("audit-reader.md", "read-roles.md"):
-            (self.home / ".claude" / "agents" / agent).write_text("x")
-        failed, out = looked(health._check_activation_links, self.home / ".claude")
-        self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
-        self.assertIn("olivercode install", out)
