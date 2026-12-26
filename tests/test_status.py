@@ -155,6 +155,19 @@ class TestWhere(unittest.TestCase):
         row = {**queue([[n, f"#{n}"] for n in range(10)]), "waiting": 24}
         self.assertIn("24 left", cmd_status.where_banner(since + 60, {}, [row], "o/r", since))
         self.assertIn("10 left", cmd_status.where_banner(since + 60, {}, [queue([[n, f"#{n}"] for n in range(10)])], "o/r", since))
+        now = time.time()  # the strip's answer is shared: 25 seconds, unless --fresh
+        with mock.patch.object(cmd_status.time, "time", return_value=now):
+            _, [first] = self.where(["--json"], problem="Problem: first")
+        with mock.patch.object(cmd_status.time, "time", return_value=now + 10), \
+                mock.patch.object(cmd_status.failure_log, "run_log_rows", side_effect=AssertionError("the run log was read")):
+            _, [again] = self.where(["--json"], problem="Problem: second")
+        self.assertEqual(first, again)
+        with mock.patch.object(cmd_status.time, "time", return_value=now + 10):
+            _, [fresh] = self.where(["--json", "--fresh"], problem="Problem: second")
+        self.assertIn("Problem: second", fresh)
+        with mock.patch.object(cmd_status.time, "time", return_value=now + 36):  # 26 seconds after the fresh answer was saved
+            _, [late] = self.where(["--json"], problem="Problem: third")
+        self.assertIn("Problem: third", late)
 
     def test_a_landed_story_whose_claim_is_still_held_is_not_building(self):  # #3554
         log = [stage("story-5", "claimed", "09:00"), stage("story-5", "landed", "09:10")]
@@ -257,6 +270,18 @@ class TestWhere(unittest.TestCase):
                 self.assertEqual(landed, [line.split(" at ")[0].split(": ")[-1] for line in text.split("\n") if "landed" in line.lower()])
                 self.assertEqual(warned, "the last run on story-7 stopped with usage limit" in text)
                 self.assertNotRegex(text, r"#\d+ in %s\b" % ("b" if slug == "o/a" else "a"))
+
+        def reads_for(stories: int) -> int:  # the landed list reads the log a fixed number of times, however many stories landed
+            counted = []
+
+            class Counted(list):
+                def __iter__(self):
+                    counted.append(1)
+                    return super().__iter__()
+            rows = Counted(row for n in range(stories) for row in (stage(f"story-{n}", "claimed", "09:00"), stage(f"story-{n}", "landed", "09:10")))
+            self.assertEqual(stories, len(cmd_status.landings(rows)))
+            return len(counted)
+        self.assertEqual(reads_for(20), reads_for(200))
 
     def test_status_names_each_holders_share_of_the_last_hours_turns_and_the_longest_wait(self):  # #2585
         now = time.time()

@@ -31,7 +31,8 @@ describe('the strip on the mobile surface', () => {
   test('two runs are named and listed, and Stop on one repo asks twice before it stops only that repo', async ($, on) => {
     const calls = cli(on, WHERE)
     mock.clock(on)
-    await $.session.start(SESSION)
+    await Promise.all([$.session.start(SESSION), $.session.start(SESSION)]) // the second start's refresh falls due while the first request is out
+    expect(calls.filter(argv => argv[1] === 'where')).toHaveLength(1)
     const text = await drawn($)
     for (const part of ['2 runs: OliverCode, SecondRepo', '3 landed today in every repo', '$1.20', '1 waiting on you', 'last updated 4:15 p.m. EST']) {
       expect(text).toContain(part)
@@ -46,6 +47,7 @@ describe('the strip on the mobile surface', () => {
     await drawn($)
     await press($, 'stop-SecondRepo')
     expect(calls.filter(argv => argv[1] === 'drain')).toEqual([['olivercode', 'drain', 'SecondRepo', '--stop']])
+    expect(calls.at(-1)).toEqual(['olivercode', 'where', '--json', '--fresh'])
   })
 
   test('Stop all stops every run, and a waiting or died run is never called no run', async ($, on) => {
