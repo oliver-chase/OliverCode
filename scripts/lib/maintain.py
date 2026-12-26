@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
+import json
 import os
 import platform
 import re
@@ -17,7 +18,7 @@ import sys
 import time
 import types
 from functools import partial
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from lib import gh_budget
@@ -778,57 +779,18 @@ def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-# shortcut: a longer undo counts as failed, upgrade to a limit per record when one needs more
-UNDO_SECONDS = 600
-
-
-def _drop_temporary(record: dict) -> None:
-    """Remove `record` from the saved temporary changes. Read again before dropping, since the undo may itself have edited the local file."""
-    kept = [r for r in local_config.temporary() if r != record]
-    local_config.save_local({"temporary": kept})
-
-
 def check_temporary(fix: bool) -> list[Problem]:
-    """With --fix, runs the undo of each temporary change whose condition is met and drops its
-    record. A failed undo keeps the record. An issue closed as not planned keeps the record's fix
-    for good: it is dropped with --fix, but never undone, and the report names it as kept."""
-    found, today = [], local_config.local_time(time.time(), "%Y-%m-%d")
-    for record in local_config.temporary():
-        change, undo, until = (str(record.get(key, "")) for key in ("change", "undo", "until"))
-        issue = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", until)
-        try:
-            if issue:
-                if int(issue[2]) in intake.open_stories(issue[1]):
-                    continue
-                if intake.api_json(board_api.gh_api, f"repos/{issue[1]}/issues/{issue[2]}").get("state_reason") == "not_planned":
-                    found.append(problem := Problem("temporary", f"{change}: {until} closed as not planned, so {change} is a gap you keep", fixable=True))
-                    if fix:
-                        _drop_temporary(record)
-                        problem.fixed = True
-                    continue
-            elif str(date.fromisoformat(until)) >= today:
-                continue
-        except (ValueError, RuntimeError) as error:
-            text = f"{change}: its condition {until!r} could not be checked: {error}"
-            found.append(Problem("temporary", text, unread=True))
-            continue
-        text = f"{change}: its condition {until} is met, undo with `{undo}`"
-        found.append(problem := Problem("temporary", text, fixable=True))
-        if not fix:
-            continue
-        try:
-            ran = subprocess.run(undo, shell=True, cwd=OC_ROOT, stdin=subprocess.DEVNULL,
-                                 capture_output=True, text=True, timeout=UNDO_SECONDS)
-            said = " ".join((ran.stderr or ran.stdout).split())[-200:]
-            error = f"exit {ran.returncode}: {said}" if ran.returncode else ""
-        except subprocess.TimeoutExpired:
-            error = f"still running after {UNDO_SECONDS} seconds"
-        if error:
-            problem.text, problem.fixable = f"{change}: undo `{undo}` failed with {error}", False
-            continue
-        _drop_temporary(record)
-        problem.fixed = True
-        problem.text = f"restored {change} with `{undo}`, since {until} was met"
+    """A `temporary` record saved by the removed gap command is named with its undo command, and --fix then drops the key."""
+    path, data = local_config.local_path(), local_config.load_local()
+    if "temporary" not in data:
+        return []
+    records = [r for r in data["temporary"] if isinstance(r, dict)] if isinstance(data["temporary"], list) else []
+    found = [Problem("temporary", f"{r.get('change')}: no longer tracked, so undo it yourself with `{r.get('undo')}` when {r.get('until')} is met", fixable=True) for r in records]
+    if fix:
+        del data["temporary"]
+        failure_log.write_private(path, json.dumps(data, indent=2) + "\n")
+        for problem in found:
+            problem.fixed = True
     return found
 
 
@@ -952,7 +914,7 @@ LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list
 RESTART_STEP = "maintain restart:"
 DECISION = {"pull requests": "public change", "dead weight": "deleting"}  # the steps whose answer is an owner decision, by name; every other step is logged only
 OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
-USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
+USER_ADVICE = "run `olivercode update`, and if the line stays, file an issue in the OliverCode repo, since a user's install never edits OliverCode"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",

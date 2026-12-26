@@ -152,7 +152,7 @@ An epic closes itself. An open epic closes when it has at least one sub-issue, e
 
 Every change works for the person who uses it and for the person who maintains its code. Using is the baseline every install gets. An install is a maintainer only when its settings name an `engineBranch`, and maintaining adds to using for the repo that person maintains. A story that changes code, a skill or a scheduled job says in its Fit line what changes for each of the two, names anything that runs only for the maintainer and says how the person it affects learns of a failure, as `skills/backlog/references/story-template.md` sets out. `docs/GATES.md` lists what runs only for a maintainer.
 
-A check that fails because OliverCode lacks support for the user's setup prints through `cmd_gap.gap_line`, so every such gap reaches the user the same way: what failed, the local fix, and that `olivercode gap` sends a request to fix it for good. The text never names an install mode or a role.
+A check that fails because OliverCode lacks support for the user's setup prints through `cli.gap_line`, so every such gap reaches the user the same way: what failed, the local fix, and that an issue in the OliverCode repo fixes it for good. The text never names an install mode or a role.
 
 ### CLAUDE.md
 

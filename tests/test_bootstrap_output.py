@@ -117,7 +117,7 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("no test runner was found for this repo", done.stdout)
         self.assertIn("This is a gap in OliverCode.", done.stdout)
         self.assertIn("list this repo's test commands under tests.commands in .olivercode/policy.json", done.stdout)
-        self.assertIn("Run `olivercode gap` to send a request to fix it for good.", done.stdout)
+        self.assertIn("File an issue in the OliverCode repo to fix it for good.", done.stdout)
 
     def test_validate_says_no_tests_ran_for_a_skills_or_files_repo_with_no_test_runner(self):
         for kind in ("skills", "files"):

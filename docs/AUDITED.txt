@@ -94,7 +94,6 @@ d48ed4bbf9c8f38788825e4a5c797af5f1d7a8eb scripts/lib/claude_settings.py
 cf8a67936f2eaa7672d20f0e65c2909e26701651 scripts/lib/cmd_dispatch.py
 f96d5d3f24c4d7fa16368c128545367d2130c9b8 scripts/lib/cmd_drain.py
 8feddfd70e5d73313997fed14fff4c2bd63f3610 scripts/lib/cmd_fleet.py
-7da91672145ccf3274708c1880fb3886ce4c6fe2 scripts/lib/cmd_gap.py
 0d78f576aec92e7a83bf51ad6fbf1a922f246452 scripts/lib/cmd_ghreplay.py
 8e2c26bbb9c474a2c323d0131a67434fe6a5b822 scripts/lib/cmd_guide.py
 9ace377695d1e801b47601ce08cbc3107cf1cb4a scripts/lib/cmd_headsdown.py

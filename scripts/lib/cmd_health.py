@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lib.health_checks import (
     _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_state_folder, _check_owner_files,
-    _check_temp_folder, _check_temporary_changes, _check_error_epic, _check_undeclared_kind, _check_git_identity, role_line,
+    _check_temp_folder, _check_error_epic, _check_undeclared_kind, _check_git_identity, role_line,
 )
 from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
@@ -102,7 +102,6 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("Repo standards (docs/CONTRACT.md)", _check_standards(OC_ROOT, private)),
         ("State folder", _check_state_folder(hint=not daily_run) + _check_owner_files()),
         ("Temp folders", _check_temp_folder()),
-        ("Temporary changes", _check_temporary_changes()),
         ("Activation links", _check_activation_links(_claude_dir())),
         ("Skill links", _check_vault_skill_links(_skills_root(), OC_ROOT / "skills")),
         ("Voice copies", _check_voice_copies(OC_ROOT, _claude_dir() / "skills")),

@@ -18,7 +18,7 @@ from pathlib import Path
 from lib import failure_log, gh_budget, gitfiles, launchd, placement, run_scope, saved_state
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS, ceiling, is_fixed, limit_note, pin_of, state_limits
-from lib.local_config import OC_ROOT, is_maintainer, setting, temporary
+from lib.local_config import OC_ROOT, is_maintainer, setting
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
 from lib.local_config import has_backlog_config, backlog_config
 
@@ -384,12 +384,6 @@ def _check_owner_files() -> list[Problem]:
     """The files the owner writes in the home: a repo-profiles.json or a skill the code cannot read is named, and nothing moves or repairs it."""
     bad = saved_state.unreadable()
     return [row("FAIL", f"{path} cannot be read. It is yours, so fix or remove it; nothing repairs it") for path in bad] or [row("OK", "the owner files in the home can be read")]
-
-
-def _check_temporary_changes() -> list[Problem]:
-    """Each recorded temporary change and the condition that undoes it (olivercode.local.json's `temporary`).
-    The daily `maintain --fix` runs the undo once the condition is met."""
-    return [row("INFO", f"{record.get('change')}: until {record.get('until')}") for record in temporary()] or [row("OK", "no temporary change is recorded")]
 
 
 # shortcut: 3 s may miss a slow index, upgrade to an mdutil check if clean runs are wrong

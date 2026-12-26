@@ -125,7 +125,6 @@ COMMANDS = [
     ("olivercode resume [REPO]", "Let runs start again after `olivercode stop`, and load the scheduled jobs that stop unloaded. With a REPO, lift only your stop of that repo (a stop holds 8 hours)"),
     ("olivercode watch REPO --until-exit", "Print nothing while the repo's drain runs and one line when it ends, with its landed and stopped counts and why. A session runs it in the background to learn that a run ended"),
     ("olivercode owner add --session SID --step TEXT --decision KIND [--command CMD --error ERROR | --tab URL --after TEXT [--check TEXT]] | list | done ID|KIND [--answer TEXT] [--allow-skip FILE] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and --decision, one of release, permission, spending, deleting, public change, account change or outside write (a line with none is not queued), and done keeps the words --answer gives, and neither changes a session's title or pin. done --allow-skip FILE also approves one test skip the story adds to FILE, for that story only, and is refused in a headless session. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
-    ("olivercode gap WHAT_FAILED --fix LOCAL_FIX --undo UNDO_COMMAND [--issue OWNER/REPO#N]", "Draft a request for OliverCode to fix a gap in its support for this setup, the gap a failing check names with its local fix, and post nothing. Once you post it, rerun with --issue and its number, and the daily job undoes the local fix when that issue closes as completed, or keeps it when it closes as not planned"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
      " for the last N days (7 unset), catching up any day not yet saved"),
@@ -187,6 +186,11 @@ def take_root_flag(argv: list[str]) -> tuple[Path | None, list[str]]:
 def take_flag(argv: list[str], flag: str) -> tuple[bool, list[str]]:
     """Pull a bare flag such as `--dry-run` out of argv. Returns (whether it was there, the remaining args)."""
     return flag in argv, [a for a in argv if a != flag]
+
+
+def gap_line(what: str, fix: str) -> str:
+    """The one message a check prints when it fails for lack of OliverCode's support for the user's setup: what failed, the local fix now in place, and that an issue in the OliverCode repo fixes it for good."""
+    return f"{what}. This is a gap in OliverCode. Local fix: {fix}. File an issue in the OliverCode repo to fix it for good."
 
 
 def take_value(argv: list[str], flag: str) -> tuple[str | None, list[str]]:

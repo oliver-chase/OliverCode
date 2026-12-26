@@ -14,13 +14,14 @@ import time
 from pathlib import Path
 
 from lib import launchd
+from lib.cli import gap_line
 from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
 from lib.local_config import from_update as _from_update
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_gap, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
+from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (COMPACT_BUFFER, AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
@@ -241,7 +242,7 @@ def _schedule_jobs() -> bool:
     ok = True
     if not launchd.supported():
         lines = " and ".join(f"`{launchd.cron_line(modules[job.command].plist())}`" for job in launchd.install_jobs())
-        print("  [JOB] " + cmd_gap.gap_line("No job was scheduled, because scheduling uses launchd, which only macOS has",
+        print("  [JOB] " + gap_line("No job was scheduled, because scheduling uses launchd, which only macOS has",
                                             f"add these lines with `crontab -e`: {lines}"))
     elif launchd.real_home():
         for job in launchd.install_jobs():

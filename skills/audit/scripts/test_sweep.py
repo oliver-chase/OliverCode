@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from _support import scratch_repo, temp_dir
 
 import sweep
-from lib import cmd_gap
+from lib.cli import gap_line
 
 
 P1 = "The rule is that every story is filed before any code is written, and the builder reads the story, checks the gate and stops when a gate refuses the change.\n"
@@ -168,7 +168,7 @@ class SweepTest(unittest.TestCase):
         java = scratch_repo(temp_dir(self), files={"src/A.java": "class A {}\n", "src/B.java": "class B {}\n", "lib/x.rb": "x\n",
                                                    "lib/m.mjs": "export const m = 1;\n", "lib/n.cjs": "module.exports = 1;\n"})
         python = scratch_repo(temp_dir(self), files={"src/a.py": "x = 1\n", "lib/x.tsx": "x\n"})
-        for root, expected in [(java, [cmd_gap.gap_line(f"architecture: skipped, {n} {ext} files not parsed", f"read the {ext} files by hand") for n, ext in ((2, ".java"), (1, ".rb"))]), (python, [])]:
+        for root, expected in [(java, [gap_line(f"architecture: skipped, {n} {ext} files not parsed", f"read the {ext} files by hand") for n, ext in ((2, ".java"), (1, ".rb"))]), (python, [])]:
             out = io.StringIO()
             with redirect_stdout(out):
                 sweep.main(["sweep.py", str(root)])

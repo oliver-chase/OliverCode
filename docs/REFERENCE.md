@@ -40,8 +40,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 
 `olivercode owner` lists the steps only you can take, and `olivercode owner done ID --answer "TEXT"` closes one. With `--allow-skip FILE` the close also approves one test skip the story adds to FILE, for that story only. The weakened-test gate passes that skip and refuses any other, and the owner types the step's number at a terminal to confirm it, so a headless session or a run with no terminal is refused. See [GATES.md](GATES.md).
 
-`olivercode gap WHAT_FAILED --fix LOCAL_FIX --undo UNDO_COMMAND [--issue OWNER/REPO#N]` is the request that a failing check names when OliverCode lacks support for your setup. It drafts an issue for the OliverCode repo, or a story for the board on an install that owns it, and posts nothing. Once you post it, rerun with `--issue` and its number: the daily job then undoes the local fix when that issue closes as completed, and keeps it when the issue closes as not planned.
-
 ## What daily maintenance repairs
 
 `olivercode maintain --fix` makes these repairs. Without `--fix` it names what it would change and changes nothing.

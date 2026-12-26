@@ -46,7 +46,7 @@ DEFAULTS: dict = {
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
     "repoRoot": None, "rescuedDays": None,
     "scanOutside": [], "schedules": {},
-    "skillsRoot": None, "statusBand": True, "temporary": [], "timeZone": "local",
+    "skillsRoot": None, "statusBand": True, "timeZone": "local",
     "validationTurns": None, "voiceFile": None, "watchRoots": None, "workRoot": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
@@ -165,13 +165,6 @@ def setting(key: str):
 def is_maintainer() -> bool:
     """True when this install's settings name an engineBranch: the one test of who may change, test and file faults in OliverCode."""
     return bool(setting("engineBranch"))
-
-
-def temporary() -> list[dict]:
-    """The recorded temporary changes, each {"change", "undo", "until"}: what was changed, the shell
-    command that undoes it, and a date (YYYY-MM-DD) to pass or an issue (owner/repo#N) to close."""
-    saved = setting("temporary")
-    return [r for r in saved if isinstance(r, dict)] if isinstance(saved, list) else []
 
 
 def add_allow_rules() -> bool:

@@ -276,35 +276,18 @@ class TestPullRequests(Base):
         self.assertEqual([], self.lines())
 
 class TestTemporary(Base):
-    """A temporary change is undone once its date passes or its issue closes, and
-    `olivercode status` lists each one."""
-
-    def record(self, *changes):
+    def test_a_saved_record_is_named_with_its_undo_and_a_fixing_run_drops_the_key(self):
         path = self.home / "local.json"
-        saved = [{"change": c, "undo": u, "until": t} for c, u, t in changes]
-        path.write_text(json.dumps({"temporary": saved}))
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}))
+        path.write_text(json.dumps({"timeZone": "UTC", "temporary": [{"change": "pin", "undo": "unpin it", "until": "o/r#7"}]}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}):
+            [problem] = maintain.check_temporary(False)
+            self.assertIn("`unpin it`", problem.text)
+            self.assertIn("temporary", json.loads(path.read_text()))
+            [problem] = maintain.check_temporary(True)
+            self.assertTrue(problem.fixed)
+            self.assertEqual({"timeZone": "UTC"}, json.loads(path.read_text()))
+            self.assertEqual([], maintain.check_temporary(True))
 
-    def daily(self):
-        """A fixing daily run and its report, with only the temporary check and one open issue, number 8."""
-        with mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
-            super().daily(real=("temporary",))
-
-    def test_a_failed_undo_keeps_the_record_and_queues_no_owner_line(self):
-        self.record(("pin", "echo broke >&2; exit 3", "2000-01-01"))
-        self.daily()
-        self.daily()
-        self.assertEqual(["pin"], [r["change"] for r in local_config.temporary()])
-        self.assertEqual([], owner_queue.open_items())  # a failed undo is no owner decision
-
-    def test_a_met_condition_runs_the_undo_and_drops_the_record_and_an_unmet_one_stays(self):
-        done = self.home / "done"
-        until = {"pin": "o/r#7", "pause": "2000-01-01", "hook": "o/r#8", "later": "2999-01-01"}
-        self.record(*((c, f"echo {c} >> {done}", t) for c, t in until.items()))
-        self.daily()
-        self.assertEqual("pin\npause\n", done.read_text())
-        self.assertEqual(["hook", "later"], [r["change"] for r in local_config.temporary()])
-        self.assertIn("restored pin", (self.home / "maintenance.log").read_text())
 
 class TestWorktrees(Base):
     def make(self):

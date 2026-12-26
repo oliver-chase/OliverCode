@@ -90,7 +90,7 @@ elif grep -qs '^test:' Makefile; then
 elif [[ "$kind" == "skills" || "$kind" == "files" ]]; then
   echo "=== validate: no test runner was found, so no tests ran ==="
 else
-  echo "=== validate: no test runner was found for this repo. This is a gap in OliverCode. Local fix: list this repo's test commands under tests.commands in .olivercode/policy.json. Run \`olivercode gap\` to send a request to fix it for good. ==="
+  echo "=== validate: no test runner was found for this repo. This is a gap in OliverCode. Local fix: list this repo's test commands under tests.commands in .olivercode/policy.json. File an issue in the OliverCode repo to fix it for good. ==="
   exit 1
 fi
 

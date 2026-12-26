@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib, for the gap line
-from lib import cmd_gap  # noqa: E402
+from lib.cli import gap_line  # noqa: E402
 from _fleet import LISTED, is_test, quoted, read, tracked as git_tracked
 from change_check import CODE as LANGUAGES
 from cut_measure import alike, functions
@@ -620,7 +620,7 @@ def main(argv):
     if not any(Path(f).suffix == ".py" for f in names):  # a Python repo prints nothing more than it did
         unread = collections.Counter(Path(f).suffix for f in names if Path(f).suffix in LANGUAGES and Path(f).suffix not in CODE)
         for suffix, n in sorted(unread.items()):
-            print(cmd_gap.gap_line(f"architecture: skipped, {n} {suffix} files not parsed", f"read the {suffix} files by hand"))
+            print(gap_line(f"architecture: skipped, {n} {suffix} files not parsed", f"read the {suffix} files by hand"))
     for listed in LISTED:
         mine = [r for r in rows if r[0] == listed]
         if mine:

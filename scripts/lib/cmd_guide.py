@@ -55,7 +55,7 @@ COMMAND_SETS = (
     ("Build and deliver work",
      "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "owner · report · gap"),
+    ("Keep track of work", "owner · report"),
     ("Releases and documentation", "commit-check · guide"),
 )
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
@@ -87,7 +87,6 @@ SETTING_LINES = {
     "scanOutside": "The only folders outside the repo root that `olivercode place` reads for strays; none by default",
     "skillsRoot": "Your personal skills folder, which health checks",
     "statusBand": "False keeps install and update from adding the status band mod to env.CLAUDE_CODE_PLUGIN_DIRS; on by default",
-    "temporary": "Changes the daily job undoes once their date passes or issue closes",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
