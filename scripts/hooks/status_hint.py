@@ -136,7 +136,8 @@ def spend_line(data: dict) -> str:
     if not first_shown(mark_path(shown)):
         return ""
     money = figures.dollar_words
-    return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
+    left = ", ".join(str(m) for m in state["unpriced"])
+    return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total' + (f", leaving out {left}, which has no price" if left else "") + ')' if partial else ''}, past the daily cap of "
             f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
             "and nothing is stopped.")
 

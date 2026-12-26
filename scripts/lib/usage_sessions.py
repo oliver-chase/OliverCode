@@ -22,10 +22,10 @@ def transcript(cli_id: str, projects: Path | None = None) -> Path | None:
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 
 
-RATES_DATE = "2026-11-29"  # when RATES was last checked. Check it against the published prices, since it goes stale when they change
+RATES_DATE = "2026-12-25"  # when RATES was last checked. Check it against the published prices, since it goes stale when they change
 # US dollars per million tokens: (input, output, cache read). Taken from Claude Code's changelog and, except Fable's, matched to the costs the CLI reported,
 # as was the 1 hour cache write multiple. No reported cost has covered the 5 minute one.
-RATES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-sonnet-5-5": (2, 10, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
+RATES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-opus-5-6": (4, 20, 0.20), "claude-sonnet-5-5": (2, 10, 0.10), "claude-sonnet-5-6": (2, 10, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
 LONG_RATES = {"claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05))}  # model -> (prompt tokens, the rates of a call with a longer prompt)
 WRITE_5M, WRITE_1H = 1.25, 2  # a cache write costs this many times the input rate, by how long the cache keeps it
 IDLE_SECONDS = 600  # a longer gap between two replies is waiting, not work: no foreground command runs longer
@@ -264,10 +264,12 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
 def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
     """(state, partial): STATE with the API-price dollars of each session's replies written at SINCE or later, under "sessions" (#1815). It reads only what each
     transcript gained since the call that made STATE, counts a message id once, and stops after SECONDS of reading, so the next call goes on from there. A STATE of
-    another SINCE starts empty. Partial when it stopped early, a file or folder cannot be read or a reply has no rate."""
+    another SINCE starts empty. Partial when it stopped early, a file or folder cannot be read or a reply has no rate, whose model STATE lists under "unpriced"."""
     projects = claude_dir() / "projects"
     if state.get("since") != since:
-        state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
+        state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": []}
+    if not isinstance(state["unpriced"], list):  # a state saved before models were named
+        state["unpriced"] = []
     failed, late = [], False
     found_recent = list(recent(projects, since, [since], failed))
     deadline = time.monotonic() + seconds
@@ -292,7 +294,8 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
                     if not any(message["usage"].get(field) for field in TOKENS.values()):  # a reply with no token is one the CLI wrote itself
                         continue
                     dollars = price(message)
-                    state["unpriced"] |= dollars is None
+                    if dollars is None and message.get("model") not in state["unpriced"]:
+                        state["unpriced"].append(message.get("model"))
                     session = session_of(path)
                     state["sessions"][session] = state["sessions"].get(session, 0) + (dollars or 0)
         except OSError as err:

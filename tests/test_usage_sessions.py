@@ -58,6 +58,8 @@ class TestPrice(unittest.TestCase):  # #1661
 
     def test_a_model_or_speed_with_no_rate_has_no_price(self):
         self.assertIsNone(self.price("claude-unknown-1", input_tokens=5))
+        for model, dollars in (("claude-opus-5-6", 4), ("claude-sonnet-5-6", 2)):
+            self.assertAlmostEqual(dollars, self.price(model, input_tokens=1_000_000))
         self.assertIsNone(self.price(input_tokens=5, speed="fast"))
 
 

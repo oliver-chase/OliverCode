@@ -90,7 +90,8 @@ class DailySpend(unittest.TestCase):
                 else:
                     other.unlink()
                     other.symlink_to(self.tmp / "gone")  # a transcript that cannot be read
-                self.assertIn("$6.00 (a partial total), past the daily cap of $5.00", self.added())
+                named = ", leaving out unknown-model, which has no price" if case == "unpriced" else ""
+                self.assertIn(f"$6.00 (a partial total{named}), past the daily cap of $5.00", self.added())
 
     def test_a_prompt_stops_reading_at_its_time_limit_and_the_next_reads_only_what_is_new(self):
         path = self.reply("chat", "a", 101)
