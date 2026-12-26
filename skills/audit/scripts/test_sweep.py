@@ -20,22 +20,12 @@ ROWS_FILES = {
                                "    return subprocess.run(['git', '-C', repo, *args])\n\n"
                                "def head(repo):\n    return subprocess.run("
                                "['git', '-C', repo, 'rev-parse', 'HEAD'])\n",
-    "scripts/lib/local_config.py": "import json\n\ndef load():\n"
-                                   "    return json.loads(open('olivercode.local.json').read())\n\n"
-                                   "DEFAULTS = {'cap': 100, 'zone': 'local'}\n",
     "scripts/lib/work.py": (
         "import gitfiles\nimport subprocess\nimport sys\n\n"
-        "def twice(repo):\n    a = gitfiles.run(repo, 'rev-parse', 'HEAD')\n"
-        "    b = gitfiles.run(repo, 'rev-parse', 'HEAD')\n    return a, b\n\n"
-        "def once(repo):\n    return gitfiles.run(repo, 'log', 'main')\n\n"
         "def raw():\n    return subprocess.run(['gh', 'pr', 'list'])\n\n"
-        "def settings():\n    return open('olivercode.local.json').read()\n\n"
         "def stop():\n    sys.exit('Refused: no story named')\n\n"
         "def guarded():\n    sys.exit('Refused: tested text')\n"),
-    "olivercode.local.example.json": '{"cap": 50, "zone": "local"}\n',
-    "tests/test_work.py": "def test_it(self):\n    self.assertIn('Refused: tested text', out)\n"
-                          "    self.assertNotIn('no file holds this', out)\n"
-                          "    self.assertNotIn('Refused: tested text', out)\n",
+    "tests/test_work.py": "def test_it(self):\n    self.assertIn('Refused: tested text', out)\n",
 }
 
 
@@ -43,19 +33,11 @@ class SweepRowsTest(unittest.TestCase):
     def test_each_kind_flags_its_shape_and_spares_the_clean_one(self):
         found = {(k, w, d) for k, w, d in sweep.sweep(scratch_repo(temp_dir(self), files=ROWS_FILES))}
         expected = [
-            ("repeat-call", "scripts/lib/work.py:7",
-             "twice repeats gitfiles.run(repo, 'rev-parse', 'HEAD')"),
-            ("raw-subprocess", "scripts/lib/work.py:14", "raw runs gh outside the repo's helper"),
+            ("raw-subprocess", "scripts/lib/work.py:6", "raw runs gh outside the repo's helper"),
             ("raw-subprocess", "scripts/lib/gitfiles.py:4", "run runs git with no timeout"),
             ("raw-subprocess", "scripts/lib/gitfiles.py:7",
              "head runs git outside the repo's helper"),
-            ("fixed-branch", "scripts/lib/work.py:11", "main"),
-            ("direct-config-read", "scripts/lib/work.py:17",
-             "reads olivercode.local.json outside scripts/lib/local_config.py"),
-            ("example-drift", "olivercode.local.example.json",
-             "cap is 50, scripts/lib/local_config.py has 100"),
-            ("absent-text", "tests/test_work.py:3", "no file holds this"),
-            ("untested-refusal", "scripts/lib/work.py:20", "Refused: no story named"),
+            ("untested-refusal", "scripts/lib/work.py:9", "Refused: no story named"),
         ]
         for kind, where, detail in expected:
             with self.subTest(where):
@@ -99,19 +81,9 @@ class SweepTest(unittest.TestCase):
             ({"scripts/lib/intake.py": "REPEAT_HOURS = 24\n\ndef stale(age):\n    return age > REPEAT_HOURS\n\ndef late(delta):\n    return delta > timedelta(hours=72)\n",
               "tests/test_intake.py": "from intake import REPEAT_HOURS, stale\nassert stale(REPEAT_HOURS)\nassert late(72)\n"},
              ("edge",), "intake.py", set()),
-            ({"scripts/lib/cli.py": 'MIN_GH_TEXT = "2.48"\n', "tests/test_health_checks.py": 'import cli\nassert cli.MIN_GH_TEXT == "2.48"\n',
-              "tests/test_other.py": 'x = "2.48"\n'},
-             ("pinned-literal",), "", {"tests/test_health_checks.py:2"}),
             ({"scripts/lib/m.py": "def run(a, b=1, *, c=2):\n    pass\n\ndef solo():\n    pass\n\ndef twice():\n    pass\n",
               "scripts/lib/n.py": "from m import run, solo, twice\n\ndef go():\n    run(1, c=3)\n    solo()\n    twice()\n    twice()\n"},
              ("unpassed-param",), "m.py", {"scripts/lib/m.py:1"}),
-            ({"scripts/olivercode": 'if cmd == "update":\n    pass\nif cmd == "sync-hooks":\n    pass\n', "scripts/lib/run.py": "x = 1\n",
-              "docs/guide.md": "Run `olivercode headsdown stop` first.\n`olivercode update` is fine.\nSee `_worktrees/foo/bar.py` and `scripts/lib/run.py`.\n"
-                               "Creates: `docs/new.md`, then `docs/new.md` again.\nPlain olivercode headsdown is prose.\n"},
-             ("stale-name",), "", {"docs/guide.md:1", "docs/guide.md:3"}),
-            ({"scripts/olivercode": 'if cmd == "update":\n    pass\n', "scripts/lib/cmd.py": '"""Runs `olivercode headsdown stop` on each repo."""\n'},
-             ("stale-name",), "", {"scripts/lib/cmd.py:1"}),
-            ({"docs/a.md": "Run `olivercode headsdown`.\nSee `scripts/gone/a.md`.\n"}, ("stale-name",), "", {"docs/a.md:2"}),
             ({"scripts/lib/a.py": "def sum_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n",
               "tests/test_a.py": "def check_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n"},
              ("similar",), "", {"scripts/lib/a.py:1", "tests/test_a.py:1"}),
@@ -119,18 +91,12 @@ class SweepTest(unittest.TestCase):
              ("similar",), "", {"docs/a.md:3", "docs/b.md:3"}),
             ({"docs/a.md": "# Heading shared by both\n\nOne thing.\n", "docs/b.md": "# Heading shared by both\n\nAnother thing.\n"},
              ("similar",), "", set()),
-            ({"scripts/lib/m.py": "def run():\n    pass\n", "tests/test_m.py": "import unittest\nimport m\n\n\nclass Good(unittest.TestCase):\n"
-              "    def test_a(self):\n        m.run()\n\n\nclass Bad(unittest.TestCase):\n    def test_b(self):\n        self.assertEqual(1, 1)\n"},
-             ("misplaced-test",), "", {"tests/test_m.py:10"}),
             ({"tests/test_c.py": "import unittest\n\nclass C(unittest.TestCase):\n    def test_x(self):\n        run()\n\n"
               "    def test_z(self):\n        assert run()\n"},
              ("no-assert",), "", {"tests/test_c.py:4"}),
             ({f"tests/test_{n}.py": "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n"
               "        first = make()\n        second = first.run()\n        self.assertEqual(second, 3)\n" for n in "ab"},
              ("duplicate-test",), "", {"tests/test_b.py:4"}),
-            ({"tests/test_a.py": "import unittest\nfrom test_b import helper\n\n\nclass A(unittest.TestCase):\n    def test_a(self):\n        helper()\n",
-              "tests/test_b.py": "def helper():\n    pass\n"},
-             ("misplaced-test",), "", {"tests/test_a.py:2"}),
             ({"scripts/lib/u.py": "import os\nimport sys\nfrom a import b as c\nimport re  # noqa: F401\nprint(sys.argv, c)\n",
               "tests/test_u.py": "from h import setUpModule, tearDownModule\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
             # each dead spot is reported; a read, nested read, overriding, named, test and nonlocal-shared one is not

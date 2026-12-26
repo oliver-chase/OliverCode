@@ -73,7 +73,7 @@ SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "Run affected unittest files together, in parallel, from the repo root: "
           f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. "
           "Commit by explicit path and stop: the runner runs the repo's validation and lands the commit, so run neither. A refused call says why: "
-          "change your approach and never look for a way around a gate. When the sweep refuses a near-copy outside the Files area, quote its row in the commit message that removes it. "
+          "change your approach and never look for a way around a gate. "
           "A scenario only a file outside the Files area can meet: edit it, name it "
           "and the scenario in your commit message. "
           "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it.")

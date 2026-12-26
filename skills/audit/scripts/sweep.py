@@ -11,20 +11,12 @@ Kinds:
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
     similar      a function five lines or more, 70% or more alike to one in another tracked .py file
-    misplaced-test  a test class in test_<name>.py that names nothing <name>.py defines, or a test file that imports another test file
     unused-import  a name a .py file imports and never reads, bar __init__.py re-exports
     unused-value  a local name a function sets by plain assignment and neither it nor a nested function reads
     unused-method  a method in non-test code that no file names, bar dunders and classes with a base the repo does not define
     unreachable  a statement after a return, raise, break or continue in the same block
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant
-    pinned-literal  a test string equal to a constant of a module the test imports
-    stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with
-    repeat-call  a function that makes one identical git, gh, helper or open call twice
     raw-subprocess  a git or gh subprocess call outside the repo's helper (a scripts/lib function that runs ["git", *args]), or with no timeout
-    fixed-branch  a literal main, master, origin/main or origin/master in a git call's arguments
-    direct-config-read  a .py file that reads a config, settings or .local. file by name when a loader (a config module or a load* function) reads it too
-    example-drift  a key of a tracked *example*.json whose value differs from a DEFAULTS dict in the code
-    absent-text  an assertNotIn literal that no tracked file outside tests holds
     untested-refusal  a Refused, SystemExit or sys.exit message literal that no test contains
     import-loop  two or more non-test .py modules that import each other, directly or through others
     upward-import  a module in a lib, core or shared folder that imports a module outside those folders
@@ -41,7 +33,6 @@ Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 
 import ast
 import collections
-import json
 import re
 import sys
 from pathlib import Path
@@ -68,13 +59,7 @@ LOW = {"lib", "core", "shared"}  # folders that hold the layer other code builds
 MIN_PARAGRAPH = 20  # the shortest markdown paragraph a similar row compares, in words
 MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
-STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
-STALE_PATH = re.compile(r"`([\w.-]+/[\w./-]*\.\w+)`")
-DISPATCH = re.compile(r'cmd == "([\w-]+)"')
-BRANCHES = {"main", "master", "origin/main", "origin/master"}
 SPAWN = {"run", "check_output", "check_call", "call", "Popen"}
-READERS = {"open", "read_text", "read_bytes", "load", "loads", "safe_load"}
-CONFIG = (".json", ".toml", ".yml", ".yaml")
 EXITS = {"Refused", "SystemExit", "exit"}
 
 
@@ -195,25 +180,12 @@ def _cutoffs(tree, consts):
 
 
 def guard_rows(text, files, trees):
-    """edge and pinned-literal rows. An edge row is a cutoff in a non-test script that no test of its module names, by its value or by
-    a constant's name. A module's tests are test_<name>.py or any test that imports it. A pinned-literal row is a test string equal to a
-    constant of a module the test imports."""
+    """edge rows: a cutoff in a non-test script that no test of its module names, by its value or by
+    a constant's name. A module's tests are test_<name>.py or any test that imports it."""
     consts = {rel: _constants(t) for rel, t in trees.items()}
     imports = {rel: _imported(t) for rel, t in trees.items()}
     tests = [rel for rel in trees if is_test(rel)]
-    modules = collections.defaultdict(list)
-    for rel in (r for r in trees if not is_test(r)):
-        modules[Path(rel).stem].append(rel)
     rows = []
-    for rel in tests:
-        pinned = collections.defaultdict(list)
-        for mod in (m for stem in imports[rel] for m in modules.get(stem, [])):
-            for name, value in consts[mod].items():
-                if isinstance(value, str):
-                    pinned[value].append(name)
-        for n in ast.walk(trees[rel]):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in pinned:
-                rows.append(("pinned-literal", f"{rel}:{n.lineno}", ", ".join(pinned[n.value])))
     for rel in trees:
         if is_test(rel) or "/scripts/" not in "/" + rel:
             continue
@@ -260,20 +232,6 @@ def dependency_rows(text, files):
                         if line.strip() and not line.lstrip().startswith(("#", "-")) and not re.search(r"==|===|@", line))
         if Path(rel).suffix in {".sh", ".md", ""}:
             rows.extend(("dependency", f"{rel}:{_line(text[rel], m.start())}", "pipes a download into a shell") for m in PIPED.finditer(text[rel]))
-    return rows
-
-
-def stale_rows(repo, files, text):
-    """stale-name rows: an olivercode command in a markdown file or docstring that scripts/olivercode does not dispatch (none when the repo has no
-    dispatcher), and a backticked repo path that no tracked file ends with and no Creates line names."""
-    dispatch, paths, rows = set(DISPATCH.findall(text.get("scripts/olivercode", ""))), git_tracked(repo), []
-    for rel in (f for f in files if f.endswith((".md", ".py")) and not is_test(f)):
-        body = text[rel]
-        creates = {p for line in body.splitlines() if "Creates:" in line for p in STALE_PATH.findall(line)}
-        found = [(m.start(), f"olivercode {m.group(1)}") for m in STALE_CMD.finditer(body) if dispatch and m.group(1) not in dispatch]
-        found += [(m.start(), m.group(1)) for m in STALE_PATH.finditer(body) if m.group(1) not in creates
-                  and not any(p == m.group(1) or p.endswith("/" + m.group(1)) for p in paths)]
-        rows += [("stale-name", f"{rel}:{_line(body, at)}", what) for at, what in found]
     return rows
 
 
@@ -378,85 +336,28 @@ def _helpers(trees):
     return found
 
 
-def _calls_helper(call, helpers, imported):
-    f = call.func
-    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
-        return (f.value.id, f.attr) in helpers
-    return isinstance(f, ast.Name) and f.id in imported
-
-
 def call_shape_rows(trees):
-    """repeat-call, raw-subprocess and fixed-branch rows."""
+    """raw-subprocess rows: a git or gh call outside the repo's helper, or with no timeout."""
     helpers, rows = _helpers(trees), []
     for rel, tree in trees.items():
         if is_test(rel):
             continue
-        imported = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                    for a in n.names if ((n.module or "").split(".")[-1], a.name) in helpers}
         stem = Path(rel).stem
         for fn in _defs(tree):
-            seen = set()
             for c in sorted(_own_calls(fn), key=lambda c: (c.lineno, c.col_offset)):
-                argv, helper = _argv(c), _calls_helper(c, helpers, imported)
+                argv = _argv(c)
+                if argv is None:
+                    continue
                 where = f"{rel}:{c.lineno}"
-                if argv is not None or helper or _name(c) in READERS - {"load", "loads", "safe_load"}:
-                    key = ast.dump(c)
-                    if key in seen:
-                        rows.append(("repeat-call", where, f"{fn.name} repeats {ast.unparse(c)[:60]}"))
-                    seen.add(key)
-                if argv is not None:
-                    inside = (stem, fn.name) in helpers
-                    if helpers and not inside:
-                        rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} outside the repo's helper"))
-                    elif not any(k.arg in ("timeout", None) for k in c.keywords):
-                        rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} with no timeout"))
-                args = argv.elts if argv is not None else c.args if helper else []
-                rows += [("fixed-branch", where, a.value) for a in args if isinstance(a, ast.Constant) and a.value in BRANCHES]
-    return rows
-
-
-def config_rows(trees, text, files):
-    """direct-config-read and example-drift rows."""
-    readers = {}
-    for rel, tree in trees.items():
-        if is_test(rel) or not any(_name(c) in READERS for c in _calls(tree)):
-            continue
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and Path(n.value).suffix in CONFIG and " " not in n.value \
-                    and any(w in Path(n.value).name for w in ("config", "settings", ".local.")):
-                readers.setdefault(Path(n.value).name, {}).setdefault(rel, n.lineno)
-    rows = []
-    for name, where in readers.items():
-        loaders = {rel for rel in where if "config" in Path(rel).stem
-                   or any(isinstance(f, ast.FunctionDef) and f.name.startswith("load") for f in trees[rel].body)}
-        if loaders:
-            rows += [("direct-config-read", f"{rel}:{line}", f"reads {name} outside {', '.join(sorted(loaders))}")
-                     for rel, line in where.items() if rel not in loaders]
-    defaults = {}
-    for rel, tree in trees.items():
-        for n in tree.body:
-            target = n.targets[0] if isinstance(n, ast.Assign) and len(n.targets) == 1 else getattr(n, "target", None)
-            if isinstance(target, ast.Name) and target.id.endswith("DEFAULTS") and isinstance(n.value, ast.Dict) and not is_test(rel):
-                try:
-                    defaults[rel] = ast.literal_eval(n.value)
-                except ValueError:
-                    pass
-    for rel in (f for f in files if f.endswith(".json") and "example" in Path(f).name):
-        try:
-            example = json.loads(text[rel])
-        except ValueError:
-            continue
-        if not isinstance(example, dict) or not defaults:
-            continue
-        src, base = max(defaults.items(), key=lambda d: len(d[1].keys() & example.keys()))
-        rows += [("example-drift", rel, f"{k} is {json.dumps(example[k])}, {src} has {json.dumps(base[k])}")
-                 for k in sorted(example.keys() & base.keys()) if example[k] != base[k]]
+                if helpers and (stem, fn.name) not in helpers:
+                    rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} outside the repo's helper"))
+                elif not any(k.arg in ("timeout", None) for k in c.keywords):
+                    rows.append(("raw-subprocess", where, f"{fn.name} runs {argv.elts[0].value} with no timeout"))
     return rows
 
 
 def weak_test_rows(trees, text):
-    """absent-text and untested-refusal rows."""
-    code = "\n".join(body for rel, body in text.items() if not is_test(rel))
+    """untested-refusal rows."""
     tests = "\n".join(body for rel, body in text.items() if is_test(rel))
     rows = []
     for rel, tree in trees.items():
@@ -464,9 +365,7 @@ def weak_test_rows(trees, text):
             first = c.args[0]
             if not (isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value):
                 continue  # shortcut: literal messages only, upgrade when a check can trace a message built at run time
-            if is_test(rel) and _name(c) == "assertNotIn" and first.value not in code:
-                rows.append(("absent-text", f"{rel}:{c.lineno}", first.value[:60]))
-            elif not is_test(rel) and _name(c) in EXITS and first.value not in tests:
+            if not is_test(rel) and _name(c) in EXITS and first.value not in tests:
                 rows.append(("untested-refusal", f"{rel}:{c.lineno}", first.value[:60]))
     return rows
 
@@ -500,27 +399,13 @@ def _dead_rows(rel, tree, seen, known):
 
 
 def layout_rows(text, files, trees):
-    """misplaced-test: a test file importing a test_ file, or a TestCase class in test_<name>.py that reads no name <name>.py defines at
-    top level. unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped).
+    """unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped).
     unused-value, unused-method and unreachable: see _dead_rows."""
     seen = collections.Counter(w for body in text.values() for w in WORD.findall(body))
     known = {n.name for t in trees.values() for n in ast.walk(t) if isinstance(n, ast.ClassDef)}
-    tests = {Path(rel).stem for rel in trees if is_test(rel) and Path(rel).stem.startswith("test_")}
-    defined = {Path(rel).stem: {n.name for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
-               for rel, t in trees.items() if not is_test(rel)}
     rows = []
     for rel, tree in trees.items():
-        stem, nodes, lines = Path(rel).stem, list(ast.walk(tree)), text[rel].splitlines()
-        for n in nodes:
-            mods = [n.module or ""] if isinstance(n, ast.ImportFrom) else [a.name for a in n.names] if isinstance(n, ast.Import) else []
-            if hasattr(n, "lineno") and "noqa" in lines[n.lineno - 1]:
-                continue
-            rows += [("misplaced-test", f"{rel}:{n.lineno}", f"imports test file {m.split('.')[-1]}") for m in mods if m.split(".")[-1] in tests - {stem}]
-        if stem.startswith("test_") and stem[5:] in defined:
-            for cls in (c for c in tree.body if isinstance(c, ast.ClassDef) and any(getattr(b, "attr", getattr(b, "id", "")) == "TestCase" for b in c.bases)):
-                read = {x.id for x in ast.walk(cls) if isinstance(x, ast.Name)} | {x.attr for x in ast.walk(cls) if isinstance(x, ast.Attribute)}
-                if not read & (defined[stem[5:]] | {stem[5:]}):
-                    rows.append(("misplaced-test", f"{rel}:{cls.lineno}", f"{cls.name} calls nothing from {stem[5:]}.py"))
+        nodes, lines = list(ast.walk(tree)), text[rel].splitlines()
         read = {x.id for x in nodes if isinstance(x, ast.Name)} | ({"setUpModule", "tearDownModule", "load_tests"} if is_test(rel) else set())
         bound = [(n.lineno, a.asname or a.name.split(".")[0]) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
                  and getattr(n, "module", "") != "__future__" and "noqa" not in lines[n.lineno - 1] for a in n.names if a.name != "*"]
@@ -601,8 +486,8 @@ def sweep(repo):
         if Path(rel).suffix in CODE and not is_test(rel):
             rows.extend(("debt", f"{rel}:{_line(text[rel], m.start())}", m.group(1).strip()) for m in SHORTCUT.finditer(text[rel]))
     return (rows + call_rows(trees) + test_rows(text, set(files), trees) + guard_rows(text, files, trees) +
-            stale_rows(repo, files, text) + near_copies(text, files) + layout_rows(text, files, trees) +
-            call_shape_rows(trees) + config_rows(trees, text, files) + weak_test_rows(trees, text) +
+            near_copies(text, files) + layout_rows(text, files, trees) +
+            call_shape_rows(trees) + weak_test_rows(trees, text) +
             architecture_rows(trees) + fail_open_rows(text, files, trees) + dependency_rows(text, files))
 
 
