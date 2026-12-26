@@ -382,20 +382,25 @@ def sweeps(wt: Worktree, swept: set[Path]) -> bool:
     return bool(CLOSED_BRANCH.fullmatch(wt.branch or "")) and wt.common in swept
 
 
+def keep_reason(wt: Worktree) -> tuple[str, bool]:
+    """Why a worktree stays and whether the owner must decide: (reason, True) for uncommitted or unlanded work, (reason, False) for a live run or a hold, ("", False) when it may go."""
+    if runs_olivercode(wt.path):
+        return "OliverCode runs from it", False
+    if wt.dirty:
+        return "uncommitted changes", True
+    if not wt.merged:
+        return f"finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on {_default_ref(wt.path)}", True
+    return held_reason(wt), False
+
+
 def clean(swept: set[Path], cfg: Config | None = None, apply: bool = False) -> list[str]:
     """What happens to each worktree `sweeps` leaves, in the repos outside `swept`, and why, then the merged origin branches."""
     cfg, lines = cfg or config(), []
     for wt in list(worktrees(cfg)):
         if sweeps(wt, swept):
             continue
-        if runs_olivercode(wt.path):
-            lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
-        elif wt.dirty:
-            lines.append(f"KEEP   {wt.path} (uncommitted changes)")
-        elif not wt.merged:
-            lines.append(f"KEEP   {wt.path} (finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on {_default_ref(wt.path)})")
-        elif held := held_reason(wt):
-            lines.append(f"KEEP   {wt.path} ({held})")
+        if why := keep_reason(wt)[0]:
+            lines.append(f"KEEP   {wt.path} ({why})")
         elif apply:
             lines.append(removed := remove_checkout(wt.path))
             if removed.startswith("REMOVE"):

@@ -165,11 +165,9 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             text = f"{len(mergeable)} merged local branch(es) ({', '.join(mergeable[:4])})"
             problem = Problem("branches", f"{repo.name}: {text}", fixable=True)
             if fix:
-                for name in mergeable:
-                    placement.remove_branch(repo, name, "local")
-                after = set(gitfiles.run(repo, "branch", "--format=%(refname:short)", timeout=60).stdout.split())
-                problem.fixed = not (set(mergeable) & after)
-                if deleted := [name for name in mergeable if name not in after]:
+                deleted = [n for n in mergeable if placement.remove_branch(repo, n, "local").startswith("REMOVE")]
+                problem.fixed = len(deleted) == len(mergeable)
+                if deleted:
                     problem.removed = f"{repo.name}: {len(deleted)} merged local branch(es): {', '.join(deleted[:4])}"
             found.append(problem)
         stale = {}  # name -> commit time
@@ -389,7 +387,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
                 _save_bundle(wt.common, head, base, "worktrees")  # no bundle when base holds every commit: nothing to save
         lines = placement.clean(swept_repos(cfg), cfg, apply=True)  # a branch whose changes main holds loses nothing
         removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
-        if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
+        if branches := [l.partition(": ")[2].partition(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
             found.append(Problem("tidy", f"deleted {len(branches)} origin branch(es) whose changes main holds: " + "; ".join(branches), fixable=True, fixed=True, removed=f"{len(branches)} origin branch(es)"))
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
@@ -406,12 +404,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
             continue
         if key in stranded:
             unlanded[key] = wt
-        if wt.dirty:
-            why, owner = "uncommitted changes", True
-        elif not wt.merged:
-            why, owner = f"commits not on the default branch ({wt.branch or 'detached'})", True
-        else:
-            why, owner = placement.held_reason(wt), False
+        why, owner = placement.keep_reason(wt)
         if why:
             stamp, _, age = gitfiles.run(wt.path, "log", "-1", "--format=%ct %cr", timeout=60).stdout.strip().partition(" ")
             if owner:
