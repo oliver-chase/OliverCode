@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static scan for dangling skill and file references, plus the weight table.
+"""Static scan for dangling skill and file references.
 
 Two dangling-reference checks run by default. A repo of skills runs it as its validation; elsewhere the audit's skills route runs it by hand. It exits 2 when it finds no skill:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
@@ -14,25 +14,9 @@ description loads in every session. Writing quality is judged against the voice 
 Trigger phrases (SKILL-TRIGGER-1): the quoted phrases after "Trigger on" in a description load that skill, so two skills
 listing one phrase (case-insensitive, trimmed) fail, and the finding names both skills and the phrase.
 
-Weight pass (SKILL-WEIGHT-1): `--weight` prints one ranked table of every skill with the
-counts that suggest excess. It makes no judgment. It is the candidate list for a read of
-each skill. The columns are:
-  files, KB          every file in the skill folder, and their total size
-  skill-lines        lines in SKILL.md
-  desc-words         words in the `description`
-  unref              files no other file in the skill names
-  uncalled           scripts no other file in the skill names
-  untested           scripts no test file in `<family>/tests/<skill>/` or beside the script names
-  unloaded           references/*.md files no other file in the skill names
-A file counts as named when another file holds its file name, its module stem for a script, or
-a `<folder>/<placeholder>` pattern for its folder. The table sorts by `unref`, then size. A README,
-DECISIONS.md and test files never count as unreferenced.
-
 Usage:
     check_skill_structure.py                 # scan every skill under the fleet root
     check_skill_structure.py <path-or-dir>   # scan one folder
-    check_skill_structure.py --weight        # print the ranked weight table, then exit
-    check_skill_structure.py --routes        # route rows that load more than 2,000 words for one task
     check_skill_structure.py --with=dir <path-or-dir>  # also compare trigger phrases with the skills in dir (a copy of a scanned skill counts once)
     check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 13, 16 and 17,
                                              # rule 13 through portability.py, with every skill finding of it, opted out or accepted
@@ -173,7 +157,14 @@ def file_ref_scan(skill_dirs):
     return dangling
 
 
-from skill_weight import print_route_report, print_weight_table, skill_files, weight_table
+WEIGHT_SKIP_DIRS = {"__pycache__", "node_modules", ".git", "dist"}
+
+
+def skill_files(skill_dir):
+    return [p for p in sorted(skill_dir.rglob("*"))
+            if p.is_file() and not (WEIGHT_SKIP_DIRS & set(p.relative_to(skill_dir).parts))
+            and p.suffix != ".pyc"]
+
 
 # Baseline rules (skill-creation "Baseline"), checked only with --baseline. Each finding reads `file:line note`.
 # The names under which --baseline reports portability.py's skill rules; any other kind reads `baseline-<kind>`.
@@ -272,12 +263,6 @@ def main(argv=None):
     if not skill_dirs:
         print(f"No skill found under {SKILLS_ROOT}. Fix: pass a skills folder or a skill folder holding SKILL.md")
         sys.exit(2)
-    if "--weight" in argv:
-        print_weight_table(weight_table(skill_dirs))
-        sys.exit(0)
-    if "--routes" in argv:
-        print_route_report(skill_dirs)
-        sys.exit(0)
 
     dangling = skill_ref_scan(skill_dirs)
     findings = {

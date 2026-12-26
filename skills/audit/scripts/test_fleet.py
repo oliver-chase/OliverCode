@@ -15,7 +15,7 @@ import _fleet  # noqa: E402
 
 class ScanRoot(unittest.TestCase):
     def test_no_path_argument_returns_the_default(self):
-        self.assertEqual(_fleet.scan_root(["--weight"]), _fleet.FLEET_ROOT)
+        self.assertEqual(_fleet.scan_root(["--baseline"]), _fleet.FLEET_ROOT)
         self.assertEqual(_fleet.scan_root([], Path("fallback")), Path("fallback"))
 
 

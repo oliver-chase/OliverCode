@@ -8,8 +8,6 @@ Run these before reading. Each scans every skill under `SKILL_FLEET_ROOT`, or th
 
 ```bash
 python3 $OC/skills/audit/scripts/check_skill_structure.py <path>            # a cited skill or file that does not exist
-python3 $OC/skills/audit/scripts/check_skill_structure.py --weight <path>   # files, size, description words, unreferenced and uncalled files per skill
-python3 $OC/skills/audit/scripts/check_skill_structure.py --routes <path>   # route rows that load more than 2,000 words for one task
 python3 $OC/skills/audit/scripts/check_skill_structure.py --baseline <path>  # also the mechanical baseline rules and every portability skill finding
 python3 $OC/skills/audit/scripts/check_skill_structure.py --with=<dir> <path>  # also compare trigger phrases with the skills in <dir>
 python3 $OC/skills/audit/scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
@@ -41,7 +39,6 @@ When the request is about a task this session just ran, list its real tool calls
 Record these before the first fix and again after the last, in the story's comments:
 
 ```bash
-python3 $OC/skills/audit/scripts/check_skill_structure.py --weight <path>
 find <path> -name '*.md' | xargs wc -w | tail -1
 find <path> -type f \( -name '*.py' -o -name '*.js' -o -name '*.sh' \) -not -name 'test_*' -print0 | xargs -0 cat | wc -l
 ```
