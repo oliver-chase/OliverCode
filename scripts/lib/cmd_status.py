@@ -154,9 +154,11 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}; a stage's time is the `seconds` of the row after it, summed over repeats.
     A story is keyed by its repo as well, so a number two repos reuse is two stories."""
-    found, tagged = [], tag_repos(log)
+    found, tagged, mine = [], tag_repos(log), {}
+    for repo, r in tagged:  # one pass: a scan of the log for each landing grew with the square of the log
+        mine.setdefault((repo, str(r.get("story")).removesuffix("-review")), []).append(r)
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
-        rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
+        rows = _story_rows(mine[repo, story.removesuffix("-review")], story, upto="landed")
         done = rows[-1]
         took = {**dict.fromkeys(figures.STAGES, 0), **figures.stage_seconds(rows)}
         at = figures.epoch(done.get("at"))
