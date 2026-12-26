@@ -213,7 +213,7 @@ The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/b
 
 ## Writes in your own repo
 
-Bug intake, the daily repair story, `olivercode land`, `drain`, the heads down run's backlog groom and stopped-story judging, `log_action.py`, `complete_story.py` and the daily epic check post an issue or a comment only in a repo the checkout's origin names and your account can push to. Otherwise one line says why and nothing is sent, and the same holds while that access cannot be read. `log_action.py --repo` with no `--config` checks push access only. An issue or comment written by hand or with `gh` is not checked.
+The daily repair story, the daily failed-CI story, `olivercode land`, `drain`, the heads down run's backlog groom and stopped-story judging, `log_action.py`, `complete_story.py` and the daily epic check post an issue or a comment only in a repo the checkout's origin names and your account can push to. Otherwise one line says why and nothing is sent, and the same holds while that access cannot be read. `log_action.py --repo` with no `--config` checks push access only. An issue or comment written by hand or with `gh` is not checked.
 
 ## Engine-only check
 

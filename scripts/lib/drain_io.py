@@ -13,10 +13,9 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 
-from lib import (agent_loop, board_api, bug_intake, brief, claims, failure_log, figures,
+from lib import (agent_loop, board_api, brief, claims, failure_log, figures,
                  gh_budget, gitfiles, intake, land_gate, land_steps, limits, local_config, maintain_state, owner_queue,
                  model, policy, repo_state, run_lock, saved_state, spend_record, standard, storage, validated)
 from lib.open_issues import BODY_PRIORITY, fetch as fetch_open, owner_gated
@@ -1026,11 +1025,6 @@ class Io:
     def staged(self) -> bool:
         """True when this repo is OliverCode's own and lands on the owner's engineBranch, where a story closes on staging and main is a label."""
         return local_config.is_maintainer() and agent_loop.is_engine_repo(self.repo)
-
-    def find_bugs(self) -> None:
-        """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code.
-        Its writes count in the drain's share."""
-        bug_intake.bugs(self.repo, gh=partial(board_api.gh_api, lane="drain"))
 
     def stopped(self, n: int, stop: Stop) -> None:
         """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""

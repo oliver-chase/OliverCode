@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
+from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
 from lib import story_state  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
@@ -807,14 +807,6 @@ class RunnerWrites(unittest.TestCase):
         self.assertTrue(io.claimed_at.released)
         self.assertEqual((3, 3), (len(recorded_writes(self.home)), len(self.sent)))
         self.assertNotIn("o/r#7", (self.home / "dispatch-claims.json").read_text())
-
-    def test_the_drains_bug_intake_records_its_writes_in_the_drains_share(self):  # #1693
-        def intake_run(repo, gh):
-            gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
-
-        with mock.patch.object(bug_intake, "bugs", intake_run), mock.patch.object(drain_io.subprocess, "run") as run:
-            self.io.find_bugs()
-        self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
 
     def test_the_landing_the_log_entry_and_the_close_are_told_their_writes_are_the_drains(self):
         scratch_repo(self.repo, branch="main")

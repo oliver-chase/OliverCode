@@ -59,7 +59,6 @@ FILES: dict[str, Row] = {
     **_rows("object", "agent_loop, cmd_drain through limits.state_file", "none", "limits.json"),
     **_rows("folder", "agent_loop", "none", "validate-turns/*"),
     **_rows("object", "report_days, maintain_state, context_budget, maintain", "none", "report-days.json", "context-words.json", "clean-clone-suite.json", "unlanded-retried.json"),
-    **_rows("object", "bug_intake", "SEEN_DAYS", "bug-seen.json"),
     **_rows("object", "pretool_guard, wip_save", "24 hours, none", "helpers.json", "wip-last.json"),
     **_rows("text", "session_check", "none", "update-fetch-attempt"),
     **_rows("object", "cmd_install, health_chat", "none", "auto-compact.json", "auto-memory.json"),

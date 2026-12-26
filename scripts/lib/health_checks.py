@@ -308,7 +308,7 @@ def _advise_validation_turns() -> list[Problem]:
 
 
 def _check_error_epic(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs. A failing result names
+    """A repo with a backlog config must have an errorEpic that is not deleted, so a failed-CI story can be filed. A failing result names
     the repo, the epic number and the config file to fix."""
     from lib.board_api import epic_of  # noqa: PLC0415
 

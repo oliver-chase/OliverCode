@@ -349,8 +349,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
-    line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
-    `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
+    line says it replaces or reworks something; the command and settle_stopped set it.
+    `home=True` requires a story's Home line where the repo has a system map; the command's `--new` and stage 0 set it.
     `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; with `root`, each
     named check must run there, a count check must state its value, no Change, When or Then line may ask for a long analysis, and no
     step or Change line may ask for the whole suite to run or pass. It also
@@ -489,7 +489,7 @@ def recent_repairs(root, path, name):
 
 def needs_rewrite(root, path, name, body=""):
     """The count of recent repairs of the function when it is at the limit and the BODY gives no way past it: a `Rewrite:` line, or a P0
-    with a `Temporary:` line naming the rewrite story. Else 0. The bug intake's reader is asked for a rewrite on the same count."""
+    with a `Temporary:` line naming the rewrite story. Else 0."""
     if intake.is_rewrite(body):
         return 0
     urgent = (field(PRIORITY, body + " ") or [None, ""])[1].upper() == "P0" and TEMPORARY_LINE.search(body)

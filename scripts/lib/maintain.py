@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import types
+from functools import partial
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -39,7 +40,7 @@ HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no f
 TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
-REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
+REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
 STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "tidy", "synced",
          "placement", "docs", "hooks")
@@ -729,7 +730,7 @@ def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
+    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
     returns no problem, since each close and failed check prints its own line and the next run tries again."""
     if not fix:
@@ -748,7 +749,7 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
     """With --fix, read back each closed story's Measure whose window has passed (complete_story.readback_due, complete_story.readback)
-    of each repo with a backlog config that bug intake covers and each adopted private repo, only where the config names the checkout's
+    of each repo with a backlog config and each adopted private repo, only where the config names the checkout's
     origin. A miss queues one owner item naming the story and its gap; a source that could not be read is reported and tried again the
     next day. It returns no problem, since each post and failed check prints its own line."""
     if not fix:
@@ -877,6 +878,33 @@ def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None
     return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or result.get('note') or 'no module was named'}")]
 
 
+def check_engine_failures(fix: bool) -> list[Problem]:
+    """A hook crash of the last 24 hours is one owner line. On a maintainer's install, CI that failed on the engine branch with no open story
+    carrying its failing line gets one P0 through intake.file_base_story, with that line."""
+    if not fix:
+        return []
+    found = []
+    since = failure_log.stamp(time.time() - 86400)
+    crashes = [reason for when, _, gate, reason in failure_log.entries() if gate == "hook-crash" and when >= since]
+    if crashes:
+        found.append(Problem("hook-crash", f"{len(crashes)} guard(s) raised and failed open in the last day, the latest: {intake.public_text(crashes[-1], 300)}", fixable=False))
+    if not (local_config.is_maintainer() and local_config.has_backlog_config(OC_ROOT)):
+        return found
+    cfg = local_config.backlog_config(OC_ROOT)
+    slug, gh = f"{cfg['repoOwner']}/{cfg['repoName']}", partial(board_api.gh_api, lane="maintain")
+    run = intake.failed_ci_run(slug, gh, agent_loop.default_branch(OC_ROOT))
+    jobs = intake.api_json(gh, f"repos/{slug}/actions/runs/{run['id']}/jobs").get("jobs") or [] if run else []
+    bad = next((j for j in jobs if j.get("conclusion") == "failure" and j.get("id")), None)
+    log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs", "--allow-escape-sequences"]) if bad else None
+    out = log.stdout if log and log.returncode == 0 else ""
+    line = next((x for x in out.splitlines() if re.search(r"\bFAIL|\bAssertionError", x)), "") or (f"CI run {run.get('html_url', '')} failed" if run else "")
+    issues = intake.open_issues.fetch(slug) if line else None
+    if issues is not None and not intake.covering_base(line, issues):
+        number, why = intake.file_base_story(OC_ROOT, line, out, gh, gh, "")
+        found.append(Problem("ci", f"filed #{number} for CI failing on the engine branch: {intake.public_text(line, 200)}" if number else f"no story was filed for CI failing on the engine branch: {why}", fixable=False))
+    return found
+
+
 def check_failure_gaps(fix: bool) -> list[Problem]:
     """A gate blocked 3 or more times, latest within 24 hours, is reported with its reason and latest time. It files no story and writes no list. A stale worktree's
     hooks are the hooks step's alone (check_worktree_hooks), so this step does not repeat them. A read that fails is reported."""
@@ -911,7 +939,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
-               *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
+               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:

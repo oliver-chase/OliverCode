@@ -1546,14 +1546,14 @@ class DiskAndLeftovers(DrainStubs):
                           exit_now=lambda code: None, spawn=lambda cmd, **kw: self.spawned.append(cmd))
         return code, out, self.rows()[-1]
 
-    def test_a_restart_reads_no_bugs_and_removes_nothing_and_the_drain_that_ends_does_both(self):
+    def test_a_restart_reads_no_bugs_and_removes_nothing_and_the_drain_that_ends_does(self):
         first = FakeIo([issue(1)])
         first.moves_on_land = True
         self.command(first)
-        self.assertEqual((1, 0, 0), (len(self.spawned), first.intakes, getattr(first, "cleared", 0)))
+        self.assertEqual((1, 0), (len(self.spawned), getattr(first, "cleared", 0)))
         last = FakeIo([])
         self.command(last)
-        self.assertEqual((1, 1, 1), (len(self.spawned), last.intakes, last.cleared))
+        self.assertEqual((1, 1), (len(self.spawned), last.cleared))
 
     def test_a_stopped_or_crashed_drain_removes_nothing(self):
         for stop, code in ((KeyboardInterrupt, 130), (RuntimeError, None)):

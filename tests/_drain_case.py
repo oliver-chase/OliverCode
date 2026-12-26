@@ -106,8 +106,6 @@ class FakeIo:
     def clear_leftovers(self):
         self.cleared = getattr(self, "cleared", 0) + 1
         return []
-    intakes = 0
-    def find_bugs(self): self.intakes += 1
     moves_on_land = False  # True makes each landed story move OliverCode's head (#1480)
     def code_head(self): return f"head{len(self.on_main) if self.moves_on_land else 0}"
     clock = 0.0  # the fake time an end time is compared with (#1650)

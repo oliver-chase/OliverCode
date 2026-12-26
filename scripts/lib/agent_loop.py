@@ -587,7 +587,7 @@ def verdict_line(text: str, answers: str) -> tuple[str, str]:
 
 
 def story_say(say, session: str):
-    """`say` with each line of a story's message starting `HH:MM:SS #N`, so builds side by side stay apart in one log. A session that is no story's, such as bug intake's, is said as it is."""
+    """`say` with each line of a story's message starting `HH:MM:SS #N`, so builds side by side stay apart in one log. A session that is no story's is said as it is."""
     if not (story := re.fullmatch(r"story-(\d+)", session)):
         return say
     return lambda text: say("\n".join(f"{time.strftime('%H:%M:%S')} #{story[1]} {line}" for line in text.splitlines()))
@@ -725,7 +725,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     A diff over DIFF_LIMIT doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
     A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it.
-    `brief` swaps the question: bug intake asks about a failure, not a diff. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
+    `brief` swaps the question: the plan and re-read briefs ask something other than the diff review. `since` and `earlier` make the read a second one: the diff after that commit and the findings it held on.
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse, unless `undone`
     holds the builder's lines that name work not done: those go in `tail` and the read is made again.
     Before a commit read, the story's own named checks (named_checks) run in `cwd`, unless the caller ran them and passes their `listing`. A failing one holds the story as a finding, named with its command

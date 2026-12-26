@@ -795,10 +795,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
             # the new drain claims at once, and the drain that ends without a restart runs both
             if not restart and not state.get("handed"):
-                try:
-                    io.find_bugs()
-                except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
-                    print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
                 if code != 130 and not sys.exc_info()[0]:  # a stopped or crashed run leaves it to the daily job
                     clear_leftovers(io)
             landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(blamed(state)) + len(state.get("base", ()))

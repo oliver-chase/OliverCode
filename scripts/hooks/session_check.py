@@ -96,7 +96,7 @@ def old_changes(root: Path) -> list[str]:
 
 
 def failed_open(what: str, exc: Exception) -> None:
-    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which bug intake reads (#1731)."""
+    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which maintain reports (#1731)."""
     print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
         failure_log.record("hook-crash", f"{what}: {exc!r}")

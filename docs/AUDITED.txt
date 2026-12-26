@@ -87,7 +87,6 @@ aabfec2d6b1b9ca003b0eb64fbb2bb978af20ea8 scripts/lib/backlog_setup.py
 3d6875d8f9a75d7711d01ce1281daa29070f65dd scripts/lib/board_api.py
 2a3ef9cb3cb531bdc604b50f216728f8cdcc6c02 scripts/lib/board_mirror.py
 39c8c0a76feac92974150511902355991d36b964 scripts/lib/brief.py
-fa1e2318eb608c6d3553f9219ead27331b04545e scripts/lib/bug_intake.py
 e1e66ba1def81d485ae67b007adb2730ec52f69f scripts/lib/claims.py
 d48ed4bbf9c8f38788825e4a5c797af5f1d7a8eb scripts/lib/claude_settings.py
 02e27ebf9080830e2ba62422b9dc866e1e630ec4 scripts/lib/cli.py

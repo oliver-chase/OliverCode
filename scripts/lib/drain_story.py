@@ -137,7 +137,7 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed", was: str
         if blocker := io.checkout_blocker():  # an update that changed nothing means an edit: ask the owner once and name the file
             reason, repeat, io.checkout_held = blocker, getattr(io, "checkout_held", False), True  # a repeat adds no second "left open" line
     if not repeat:
-        move(Story(io, n, was), "stopped", "the drain", code, "none", f"Close refused: {reason}", f"Close refused by complete_story.py: {reason}")  # the row's text is the reason status shows, and bug intake reads its prefix
+        move(Story(io, n, was), "stopped", "the drain", code, "none", f"Close refused: {reason}", f"Close refused by complete_story.py: {reason}")  # the row's text is the reason status shows
     # no notification: the gate's message stays in the comment and the stopped row
     raise CloseRefused(reason)
 
