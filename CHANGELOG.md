@@ -2,6 +2,30 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.0 - 2026-12-26
+
+This release removes commands, checks and report parts that nothing needed, and `olivercode promote` no longer waits for an audit. It is a MAJOR-level release by `docs/VERSIONING.md`, numbered 3.2.0 by the owner's choice. Each removal below says what to do instead.
+
+### Release without an audit
+
+`olivercode promote` no longer refuses for files the audit has not read, and prints no audit line. Every other refusal stays. The audit skill and its ledger are unchanged. Upgrade: none; run promote when the other checks pass.
+
+### Removed commands
+
+`olivercode discover` is gone: `olivercode repos` now warns about `AGENTS.md` and `.cursorrules` files in a repo it includes. `olivercode gap` is gone: its line now points to an issue in the OliverCode repo, and a saved temporary record is named with its undo command. The `--weight` and `--routes` flags of `check_skill_structure.py` are gone with the skill weight report. Upgrade: drop any script that calls them.
+
+### Removed checks and report parts
+
+`olivercode report --days N` keeps the day figures but no longer prints each repo's speed and cost block or the "Last used" section, and the `used.json` file is no longer written. Maintenance no longer checks for synced folders, old stashes or dead weight, and the daily clean-clone test run is gone. Health no longer prints chat-start telemetry, validation-turn advice, the repo-kind guess or the oversized-file check. Upgrade: delete `used.json` if you want; a leftover owner line of a removed step still closes.
+
+### Bug filing and audit output
+
+Model-drafted bug filing is replaced by two lines: `maintain --fix` files one P0 story for red CI on the engine branch that no open story carries, and reports hook crashes of the last day as one owner line. The audit's `report --brief` and the dated run records under `audits/<owner>__<repo>/runs/` are gone, and the verifier's rules now sit in the audit skill's Read step. Upgrade: read the audit report itself.
+
+### Smaller changes
+
+A heads down run no longer files stage 0 of old oversized stories, scheduled tasks keep only the missing start folder check, and the code audit reads `.mjs` and `.cjs` files. Many duplicate tests and long docstrings were cut.
+
 ## 3.1.0 - 2026-12-16
 
 This release adds a read of goal-level asks before their stories are written, gives files outside any repo one Work folder, tightens what a story and a build must prove, and makes the test suite faster. It is a MINOR release: no command, skill, gate or config key is removed or renamed. One change acts on your files: `olivercode maintain --fix` now moves old Work folder entries to the Trash.

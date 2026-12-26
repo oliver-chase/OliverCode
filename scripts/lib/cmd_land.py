@@ -12,14 +12,12 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, limits, local_config, maintain, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
-from lib.local_config import OC_ROOT
 from lib import gitfiles
 
 TRIES = 4
@@ -457,26 +455,6 @@ def _p0_refusal(issues: list | None) -> str:
     return f"Refused: P0 stories are open ({', '.join(p0)}), so nothing was promoted." if p0 else ""
 
 
-def _unread(wt: Path) -> int | None:
-    """How many files the audit ledger has not marked since they changed. None when the ledger cannot be read."""
-    try:
-        out = subprocess.run([sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "audit_ledger.py"), str(wt), "--pending"], capture_output=True, text=True, timeout=120).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    m = re.search(r"^pending: (\d+) of", out, re.M)
-    return int(m.group(1)) if m else None
-
-
-def _audit_coverage(wt: Path) -> str:
-    """The refusal when the audit has not read every changed file, else a line with the tracked line count."""
-    unread = _unread(wt)
-    if unread is None:
-        return "Refused: the audit ledger could not be read, so nothing was promoted."
-    if unread:
-        return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
-    return f"No file is unread since it changed, and the tracked files hold {limits.line_totals(wt)[0]} lines."
-
-
 def _release_refusal(repo: Path) -> str:
     """Why this checkout cannot move main, else "" with origin fetched."""
     if not local_config.is_maintainer() or not agent_loop.is_engine_repo(repo):
@@ -503,7 +481,7 @@ def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
 
 def promote(repo: Path) -> int:
     """Put one commit of staging's files on main's head after CI, the upgrade rehearsal and one validation, tag the released staging head, merge main into staging with the ours strategy, and label each story since the last release `on-main`.
-    It refuses on an open P0 story or files the audit has not read since they changed, and a refusal before the main push leaves main, staging and every label as they were, while one after it leaves main released and says what to run."""
+    It refuses on an open P0 story, and a refusal before the main push leaves main, staging and every label as they were, while one after it leaves main released and says what to run."""
     staging, slug = local_config.setting("engineBranch") or "", land_steps.story_slug(repo)
     if slug and run_lock.active(slug):
         print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
@@ -538,10 +516,6 @@ def promote(repo: Path) -> int:
     with _detached(repo, head) as wt:
         if wt is None:
             print("Refused: a worktree for the promotion could not be made.")
-            return 1
-        audited = _audit_coverage(wt)
-        print(audited)
-        if audited.startswith("Refused"):
             return 1
         rehearsed, said = _rehearse_upgrade(repo, wt, head)
         if not rehearsed:

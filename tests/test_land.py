@@ -59,7 +59,6 @@ class Plain(unittest.TestCase):
         p = mock.patch.object(run_scope, "BASE", str(self.root)); p.start(); self.addCleanup(p.stop)  # keeps a validation's run folder under this test's own root
         p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
         self.main, self.wt = self.root / "main", self.root / "wt"
-        p = mock.patch.object(cmd_land, "OC_ROOT", self.main); p.start(); self.addCleanup(p.stop)
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
         p = mock.patch.object(land_steps, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
         self.title = ""
@@ -1397,7 +1396,6 @@ class PromoteBase(Base):
         git(self.main, "push", "-q", "origin", "stg:staging")
         self.results, self.labels, self.runs, self.refused = [True], [], [], set()
         self.open = []  # the open stories (#2184)
-        self.unread = 0  # the audit ledger's unread count (#2089)
 
         def validate(wt, started=None):
             if started:
@@ -1421,7 +1419,6 @@ class PromoteBase(Base):
                   mock.patch.object(cmd_land.run_lock, "active", return_value={}),
                   mock.patch.object(land_steps, "story_slug", return_value="o/r"),
                   mock.patch.object(cmd_land.open_issues, "fetch", side_effect=lambda slug: self.open),
-                  mock.patch.object(cmd_land, "_unread", side_effect=lambda wt: self.unread),
                   mock.patch.object(cmd_land, "_rehearse_upgrade", side_effect=lambda *a: self.rehearsal(*a)),
                   mock.patch.object(cmd_land.subprocess, "run", side_effect=run)):
             p.start(); self.addCleanup(p.stop)
@@ -1519,13 +1516,6 @@ class TestPromote(PromoteBase):
         self.assertIn(said, out)
         self.assertEqual((main, validations, []), (self.sha("origin/main"), len(self.runs), self.labels))
 
-    def test_a_running_drain_or_an_unread_or_unreadable_audit_refuses_before_any_validation(self):
-        for name, unread, drain, said in (("drain", 0, {"pid": 1}, "a drain is running"), ("unread", 3, {}, "3 files changed since the audit read them"),
-                                          ("unreadable", None, {}, "audit ledger could not be read")):
-            with self.subTest(name), mock.patch.object(cmd_land.run_lock, "active", return_value=drain):
-                self.unread = unread
-                self.assert_refused(said)
-
     def test_ci_that_is_running_failed_or_absent_pushes_nothing_and_names_why(self):
         for name, ci, said in (("running", [{"name": "unit", "status": "in_progress", "conclusion": None}], "unit is in_progress"),
                                ("failed", [{"name": "unit", "status": "completed", "conclusion": "failure"}], "unit is failure"),
@@ -1537,7 +1527,9 @@ class TestPromote(PromoteBase):
     def test_both_archive_tags_failing_or_a_repo_that_is_not_the_engine_moves_nothing(self):
         tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1))
         engine = mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=False)
-        for name, patch, said in (("tags", tags, "could not be pushed at main's old head"), ("engine", engine, "settings name none for this repo")):
+        drain = mock.patch.object(cmd_land.run_lock, "active", return_value={"pid": 1})
+        for name, patch, said in (("tags", tags, "could not be pushed at main's old head"), ("engine", engine, "settings name none for this repo"),
+                                  ("drain", drain, "a drain is running")):
             with self.subTest(name), patch:
                 self.assert_refused(said, validations=int(name == "tags"))  # the tag push comes after the validation
 
@@ -1585,18 +1577,6 @@ class TestPromote(PromoteBase):
         self.assertIn(f"{day}-{old[:8]}", out)
         self.assertIn("could not be pushed", out)
         self.assertEqual(old, git(self.root / "origin.git", "rev-parse", f"{day}-{old[:8]}^{{commit}}").stdout.strip())
-
-    def test_promote_reports_audit_coverage(self):
-        main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
-        for unread, code, said in ((3, 1, "audit_ledger.py --pending"), (None, 1, "the audit ledger could not be read"),
-                                   (0, 0, f"hold {lines} lines")):  # the last row moves main, so it runs last
-            with self.subTest(unread=unread):
-                self.unread, self.results = unread, [True]
-                got, out = self.promote()
-                self.assertEqual(code, got, out)
-                self.assertIn(said, out)
-                if code:
-                    self.assertEqual(main, self.sha("origin/main"))
 
     def test_a_wait_for_a_turn_is_not_timed(self):
         now = [0]
@@ -1650,7 +1630,7 @@ class TestLandsOnAnyDefaultBranch(Base):
         git(self.wt, "add", "."); git(self.wt, "commit", "-qm", "Use npm (#9)")
         shutil.copytree(self.main, engine, symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
         engine_head = git(engine, "rev-parse", "HEAD").stdout
-        with mock.patch.object(cmd_land, "OC_ROOT", engine), mock.patch.object(cmd_land, "_validates", return_value=True) as ran:
+        with mock.patch.object(cmd_land, "_validates", return_value=True) as ran:
             out = self.landed()
         self.assertEqual(git(origin, "rev-parse", "master").stdout, git(self.main, "rev-parse", "HEAD").stdout, out)
         ran.assert_called()
