@@ -41,7 +41,7 @@ class Isolated(unittest.TestCase):
         return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
     def seed(self, stamps):
-        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
+        (self.home / "gh-writes.json").write_text(json.dumps({"v": 1, "t": stamps}))
 
 
 class TestLimitHold(Isolated):

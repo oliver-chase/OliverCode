@@ -11,6 +11,7 @@ from pathlib import Path
 
 from lib import agent_loop, backlog_setup, board_api, gitfiles, intake, local_config, maintain, repo_gates, standard, validated
 from lib.limits import TEST_FILE
+from lib.repo_state import main_checkout
 
 PENDING = "After-landing step pending"  # how the line starts that the drain reads from a land's output (#1566)
 
@@ -152,11 +153,6 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
             note += (f" Uncommitted changes did not reapply, so they are saved on branch {kept} "
                      "and the conflicted files hold both sides.")
     return problems, note
-
-
-def main_checkout(wt: Path) -> Path | None:
-    common = gitfiles.run(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
-    return Path(common).parent if common else None
 
 
 def squash(wt: Path, story: str, log) -> bool:

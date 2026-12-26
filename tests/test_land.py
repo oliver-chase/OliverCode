@@ -1376,7 +1376,7 @@ class TestLandingWritesAreCounted(Base):
     def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
         for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
             with self.subTest(lane=lane), mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": lane}):
-                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                (self.home / "gh-writes.json").write_text(json.dumps({"v": 1, "t": seeded}))
                 self.sent.reset_mock()
                 REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
                 self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))

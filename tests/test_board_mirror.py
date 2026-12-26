@@ -35,11 +35,6 @@ class TestBoardMirror(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_a_copy_from_before_the_version_still_reads(self):
-        path = board_mirror._path("o", 1)
-        path.write_text('[{"id": 7}]')
-        self.assertEqual([{"id": 7}], board_mirror.read("o", 1, mock.Mock()))
-
     def test_a_fresh_copy_is_read_without_fetching(self):
         fetch = mock.Mock(return_value=[{"id": 1}])
         board_mirror.read("o", 1, fetch)

@@ -753,7 +753,7 @@ class RunnerWrites(unittest.TestCase):
     def test_at_the_share_or_the_cap_the_runners_writes_are_sent_and_recorded(self):
         for name, seeded in (("share", [int(time.time()) - 120] * 150), ("cap", [time.time() - 120] * 250)):
             with self.subTest(name):
-                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                (self.home / "gh-writes.json").write_text(json.dumps({"v": 1, "t": seeded}))
                 del self.sent[:]
                 self.assertTrue(self.io.comment(7, "x"))
                 self.keep_open()

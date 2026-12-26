@@ -414,7 +414,7 @@ def command_worktree(argv: list[str]) -> int:
     from lib import land_steps, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
-        repo = land_steps.main_checkout(Path.cwd())
+        repo = land_steps.main_checkout(Path.cwd()) or (Path.cwd() if (Path.cwd() / ".git").exists() else None)
         if repo is None:
             print("Error: this folder is not in a git repo, so no worktree is made.")
             return 1

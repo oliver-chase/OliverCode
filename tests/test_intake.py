@@ -234,7 +234,7 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
         self.assertEqual(3, len(recorded_writes(self.home)))
 
     def test_a_write_is_recorded_in_the_lane_the_environment_names(self):
-        (self.home / "gh-writes.json").write_text(json.dumps([int(time.time()) - 120] * 150))  # the drain's share is spent, and the write is still sent
+        (self.home / "gh-writes.json").write_text(json.dumps({"v": 1, "t": [int(time.time()) - 120] * 150}))  # the drain's share is spent, and the write is still sent
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": "drain"}):
             board_api.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"])
         self.assertEqual((1, [int] * 151), (self.sent.call_count, [type(t) for t in recorded_writes(self.home)]))

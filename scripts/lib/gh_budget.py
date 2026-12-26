@@ -72,12 +72,8 @@ LIMIT_TEXT = re.compile(
 
 
 def saved_list(path: Path, key: str) -> list:
-    """The list a window file or board copy holds under KEY. A file from before the version is a bare list and reads as it is."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    return data if isinstance(data, list) else saved_state.read(path).get(key, [])
+    """The list a window file or board copy holds under KEY."""
+    return saved_state.read(path).get(key, [])
 
 
 def _state() -> dict:
