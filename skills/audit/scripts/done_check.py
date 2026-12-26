@@ -3,11 +3,11 @@
 
 Usage:
     done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
-Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt, edge, untested-refusal and fail-open rows are listed, never counted); a sharing verdict is recorded ("Sharing:
+Checks: the repo's validation passes (agent_loop.validation_command, the drain's own rule: scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, else its declared kind's default, which fails when none exists); fleet_check.py reports no voice violation; sweep.py finds no candidate (its debt, edge, untested-refusal and fail-open rows are listed, never counted); a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters (a note is none); and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled
-owner-action (an issue labeled program, which a fleet program tracks on its own epic, is skipped and listed by number), and the backlog skill's board hygiene check is clean when the repo has docs/backlog-config.json. A row the owner decided to keep is listed in docs/AUDIT-ACCEPTED.md as
+owner-action (an issue labeled program, which a fleet program tracks on its own epic, is skipped and listed by number), and, when the repo has docs/backlog-config.json, the backlog skill's board hygiene check is clean and the board's fields match shared/kanban-baseline.json (`check_board_hygiene.py --verify-baseline`). A row the owner decided to keep is listed in docs/AUDIT-ACCEPTED.md as
 `Accepted: <kind> <where> - <reason>` and is not counted. A portability row names a count (`2-addresses`,
 `2-commits`), so a new address or commit changes the row and shows again. Tests: python3 -m unittest test_done_check
 """
@@ -71,9 +71,8 @@ def checks(repo, epics=(), run=sh):
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)
     bad = crashed(text, rc) + [l for l in text.splitlines()
-           if (l.startswith("voice:") and "no violations" not in l and "skipped" not in l)
-           or "difference(s)" in l or l.startswith("board: not checked (")]
-    out.append(("voice and board", not bad, "; ".join(bad)[:200]))
+           if l.startswith("voice:") and "no violations" not in l and "skipped" not in l]
+    out.append(("voice", not bad, "; ".join(bad)[:200]))
     rc, text = run([sys.executable, str(HERE / "sweep.py"), str(repo)], repo)
     # A sweep row names `file:line`, and an accepted row holds while the file keeps the def, so the line number is not compared.
     kept = {(k, re.sub(r":\d+$", "", w)) for k, w in skip}
@@ -121,7 +120,9 @@ def backlog(repo, run):
     if not HYGIENE.is_file():
         return out + [("board hygiene", False, "board hygiene could not run: the backlog skill is missing from this checkout")]
     rc, text = run([sys.executable, str(HYGIENE), "--config", str(config)], repo)
-    first = next((line.strip(" -") for line in text.splitlines() if line.strip().startswith("- [")), text.strip()[-100:])
+    if rc == 0:  # the baseline is read with the same config, so the fork and placeholder refusals apply to it too
+        rc, text = run([sys.executable, str(HYGIENE), "--config", str(config), "--verify-baseline"], repo)
+    first = next((line.strip(" -") for line in text.splitlines() if line.strip().startswith("- ")), text.strip()[-100:])
     return out + [("board hygiene", rc == 0, "" if rc == 0 else first[:120])]
 
 

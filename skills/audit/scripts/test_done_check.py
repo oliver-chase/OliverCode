@@ -47,7 +47,7 @@ class DoneCheckTest(unittest.TestCase):
         return {n for n, ok, _ in results if not ok}
 
     def test_all_clear_with_a_recorded_verdict_is_done(self):
-        clean_voice = {"fleet_check": (0, "== Voice\nvoice: no violations found\n== Board\nboard: matches the baseline\n")}
+        clean_voice = {"fleet_check": (0, "== Voice\nvoice: no violations found\n")}
         debt_only = {"sweep.py": (0, "debt        scripts/lib/a.py:3  600 s wait limit, raise it when a drain runs longer\n")}
         no_voice_file = {"fleet_check": (0, "voice: skipped, no voice file is configured\n")}
         untested = {"sweep.py": (0, "edge:\nedge        a.py:3  600\nuntested-refusal:\nuntested-refusal a.py:4  Refused: x\n")}
@@ -66,15 +66,15 @@ class DoneCheckTest(unittest.TestCase):
     def test_voice_and_sweep_rows_fail(self):
         out = {"fleet_check": (0, "voice: 2 contrast framing\n"),
                "sweep.py": (0, "unused-def  a.py:3  dead\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), {"voice and board", "sweep"})
+        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), {"voice", "sweep"})
 
     def test_a_crashed_missing_or_traceback_helper_fails_its_check(self):
         trace = "Traceback (most recent call last):\n  File x\nKeyError: 'k'\n"
         gone = (2, "python3: can't open file 'x.py'\n")
         cases = (
-            ({"fleet_check": (1, "board: not checked (gh failed)\n"), "sweep.py": (1, trace), "portability.py": (1, trace)},
-             {"voice and board", "sweep", "portability"}),
-            ({"fleet_check": gone, "sweep.py": gone, "portability.py": gone}, {"voice and board", "sweep", "portability"}),
+            ({"fleet_check": (1, trace), "sweep.py": (1, trace), "portability.py": (1, trace)},
+             {"voice", "sweep", "portability"}),
+            ({"fleet_check": gone, "sweep.py": gone, "portability.py": gone}, {"voice", "sweep", "portability"}),
             ({"sweep.py": (0, "Traceback (most recent call last):\n  File x\nStopIteration\n")}, {"sweep"}),
         )
         for out, failing in cases:
@@ -120,7 +120,7 @@ class DoneCheckTest(unittest.TestCase):
                 if hidden:
                     self.assertNotIn(hidden, detail)
 
-    def test_the_tests_run_once_through_the_validation_and_fleet_check_skips_them(self):
+    def test_the_tests_run_once_through_the_validation(self):
         calls = []
         def run(cmd, cwd):
             calls.append(cmd)
@@ -129,7 +129,6 @@ class DoneCheckTest(unittest.TestCase):
         (root / "package.json").write_text('{"scripts": {"validate": "x"}}')
         done_check.checks(root, run=run)
         self.assertEqual(1, sum("validate" in str(c) for c in calls))
-        self.assertTrue(all("--time" not in c for c in calls if isinstance(c, list)))
 
     def test_a_skills_repo_with_no_command_of_its_own_runs_the_drain_default(self):
         root = repo("Sharing: portable\n")
@@ -171,10 +170,17 @@ class DoneCheckTest(unittest.TestCase):
         self.assertEqual({cwd for _, cwd in self.gh_calls}, {root})  # every gh read runs in the repo
         self.assertEqual(self.names(results), {"epic #5 closed", "no open story under epic #5"})
 
-    def test_a_board_hygiene_finding_fails_when_the_repo_has_a_backlog_config(self):
+    def test_a_board_hygiene_finding_or_a_baseline_difference_fails_when_the_repo_has_a_backlog_config(self):
         root = repo("Sharing: portable\n")
         (root / "docs/backlog-config.json").write_text("{}")
-        out = {"check_board_hygiene": (1, "1 finding(s):\n  - [required-fields] #7 has no Size\n")}
-        results = done_check.checks(root, run=fake(out))
-        self.assertEqual(self.names(results), {"board hygiene"})
-        self.assertIn("#7 has no Size", dict((n, d) for n, _, d in results)["board hygiene"])
+        differs = ("kanban baseline: 1 difference(s) from shared/kanban-baseline.json:\n"
+                   "  - Status: missing option In Progress. Fix: add In Progress to the Status field.\n")
+        cases = (
+            ({"check_board_hygiene": (1, "1 finding(s):\n  - [required-fields] #7 has no Size\n")}, "#7 has no Size"),
+            ({"--verify-baseline": (1, differs), "check_board_hygiene": (0, "")}, "missing option In Progress"),
+        )
+        for out, shown in cases:
+            with self.subTest(shown=shown):
+                results = done_check.checks(root, run=fake(out))
+                self.assertEqual(self.names(results), {"board hygiene"})
+                self.assertIn(shown, dict((n, d) for n, _, d in results)["board hygiene"])
