@@ -2,13 +2,11 @@
 
 import os
 import signal
-import sys
 import time
 from unittest import mock
 
-from _support import REPO_ROOT, HomeCase, quiet
+from _support import HomeCase, quiet
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_headsdown, cmd_stop, launchd, run_lock  # noqa: E402
 
 JOBS = ["com.olivercode.maintain", "com.olivercode.gh-replay"]

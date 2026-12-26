@@ -1,10 +1,8 @@
 import json
-import sys
 import unittest
 
-from _support import REPO_ROOT, temp_dir
+from _support import temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import usage_sessions  # noqa: E402
 
 
@@ -150,7 +148,3 @@ class TestRowShape(unittest.TestCase):  # #3074: each kind of row is read in one
         self.assertEqual(1767225605, usage_sessions.epoch(ROWS["reply"]))
         self.assertIsNone(usage_sessions.epoch(ROWS["isMeta row"]))
         self.assertIsNone(usage_sessions.epoch({"timestamp": "soon"}))
-
-
-if __name__ == "__main__":
-    unittest.main()

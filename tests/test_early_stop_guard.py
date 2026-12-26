@@ -210,7 +210,3 @@ class EarlyStopGuard(unittest.TestCase):
         audit.open_audit("sess-1")
         audit.close("sess-1")
         self.assertFalse(self.blocks(user("x"), text("Everything is done; here is the summary of the work.")))
-
-
-if __name__ == "__main__":
-    unittest.main()

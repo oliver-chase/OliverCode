@@ -12,7 +12,3 @@ class TestExternalToolGuard(unittest.TestCase):
             result = subprocess.run(argv, capture_output=True, text=True)
             self.assertEqual(_support.GUARD_STATUS, result.returncode, argv[0])
             self.assertIn(f"unexpected call to {' '.join(argv)}", result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

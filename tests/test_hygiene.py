@@ -1,7 +1,6 @@
 """hygiene.stale_docs."""
 
 import subprocess
-import unittest
 
 from _maintain_case import Base
 from _support import git, git_env, scratch_repo
@@ -29,7 +28,3 @@ class TestStaleDocs(Base):
         found = hygiene.stale_docs(repo)
         self.assertEqual(len(found), 1)
         self.assertIn("docs/A.md names run.sh", found[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -5,13 +5,11 @@ import os
 import shutil
 import sys
 import time
-import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, quiet, temp_dir
+from _support import load_script, quiet, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
                  drain_story, failure_log, figures, owner_queue, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
@@ -1036,7 +1034,3 @@ class TestAutonomous(HeadsDownCase):
         item = ask(recommend="Use password: hunter2hunter2")
         cmd_headsdown.answer_own(FakeDrains(), cmd_headsdown.read())
         self.assertEqual([item["id"]], [i["id"] for i in owner_queue.open_items()])
-
-
-if __name__ == "__main__":
-    unittest.main()

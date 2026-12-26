@@ -14,7 +14,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, git_env, load_script, quiet, scratch_repo, run_hook, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import wip  # noqa: E402
 
 HOOK = REPO_ROOT / "scripts" / "hooks" / "wip_save.py"
@@ -227,7 +226,3 @@ class TestHook(WipCase):
         raised = self.run_hook()
         self.assertEqual(raised.returncode, 0)
         self.assertRegex(raised.stderr, r"^wip_save failed open: \w+: .*\n$")
-
-
-if __name__ == "__main__":
-    unittest.main()

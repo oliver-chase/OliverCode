@@ -62,7 +62,3 @@ class HitlLoop(unittest.TestCase):
         code, _, err = run("# nothing here\n\n", "")
         self.assertEqual(code, 2)
         self.assertIn("no steps", err)
-
-
-if __name__ == "__main__":
-    unittest.main()

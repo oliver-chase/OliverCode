@@ -17,7 +17,3 @@ class TestSkillDirs(unittest.TestCase):
         (root / "empty").mkdir()
         (root / "note.md").write_text("x", encoding="utf-8")
         self.assertEqual([p.name for p in skill_dirs(root)], ["alpha", "zeta"])
-
-
-if __name__ == "__main__":
-    unittest.main()

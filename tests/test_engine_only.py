@@ -62,7 +62,3 @@ class StagedGate(unittest.TestCase):
     def test_the_commit_gate_lists_the_check(self):
         checks = json.loads((REPO_ROOT / "docs" / "SUITE-CHECKS.json").read_text())["checks"]
         self.assertIn("lib.engine_only", " ".join(c["command"] for c in checks if "*" in c["files"]))
-
-
-if __name__ == "__main__":
-    unittest.main()

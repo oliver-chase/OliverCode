@@ -1,12 +1,9 @@
 """Open stories: priority and owner-gate parsing, ranking and the REST read, with no network."""
 
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import _support  # noqa: F401  (puts scripts/ on the path)
 from lib import open_issues, outsiders  # noqa: E402
 from log_action import gh_budget  # noqa: E402  the module the one gh runner reads its hold from
 
@@ -83,7 +80,3 @@ class TestOpenIssues(unittest.TestCase):
                 mock.patch.object(gh_budget.time, "sleep") as slept, mock.patch.object(gh_budget.subprocess, "run", return_value=reply):
             self.assertEqual([{"number": 1}], open_issues.fetch("o/a"))
         slept.assert_called_once_with(3)
-
-
-if __name__ == "__main__":
-    unittest.main()

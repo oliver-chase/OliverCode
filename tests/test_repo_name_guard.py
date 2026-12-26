@@ -4,14 +4,12 @@ import io
 import json
 import os
 import subprocess
-import sys
 import unittest
 from unittest import mock
 
 from _support import REPO_ROOT, scratch_repo, temp_dir
 from test_fleet_name_check import make_worktree, worktree_env
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import repo_name_guard as guard  # noqa: E402
 
 NAMES = ["zz-example-repo"]
@@ -106,7 +104,3 @@ class CommitMsgHookTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("names another repo", refused.stdout)
         self.assertNotIn("notes-vault", refused.stdout + refused.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

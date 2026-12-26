@@ -11,7 +11,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, load_script, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 from lib import failure_log, policy  # noqa: E402

@@ -16,7 +16,3 @@ class TestDocsAccuracy(unittest.TestCase):
         misses = docs_check.check_named_commands(root)
         self.assertEqual(1, len(misses))
         self.assertIn("frobnicate-widget", misses[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -508,7 +508,3 @@ class DailyRun(Case):
         prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees", [])
         clear.assert_called_once_with(True)
         sizes.assert_called_once_with(self.tmp, True)
-
-
-if __name__ == "__main__":
-    unittest.main()

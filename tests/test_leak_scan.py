@@ -95,7 +95,3 @@ class TestLeakScan(unittest.TestCase):
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
         hits = [n for n in leak_scan.tracked_hits(REPO_ROOT, leak_scan._pattern(ids)) if n not in leak_scan.BOARD_FILES]
         self.assertEqual(hits, [], "an owner identifier sits in a tracked file; remove it or derive it from docs/backlog-config.json")
-
-
-if __name__ == "__main__":
-    unittest.main()

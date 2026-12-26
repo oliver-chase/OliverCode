@@ -14,7 +14,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
 from lib import story_state  # noqa: E402
 from lib.story_state import Stop  # noqa: E402

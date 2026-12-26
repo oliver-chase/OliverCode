@@ -240,7 +240,3 @@ class DrainCanaryCase(unittest.TestCase):
         self.assertIn("stopped at landing", problem)
         self.assertIn("RESULT weakened-test", problem)
         self.assertIn("tests/test_a.py", problem)
-
-
-if __name__ == "__main__":
-    unittest.main()

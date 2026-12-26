@@ -312,7 +312,3 @@ class TestOwnRepoOnly(unittest.TestCase):
             with self.subTest(push=push), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
                 self.assertEqual(expected, board_api.epic_of(self.root, self.root, gh, asked={}))
                 self.assertEqual(not push, "cannot push" in err.getvalue())
-
-
-if __name__ == "__main__":
-    unittest.main()

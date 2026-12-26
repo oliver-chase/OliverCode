@@ -54,7 +54,3 @@ class TestSchedulingOffMac(unittest.TestCase):
     def test_a_calendar_job_becomes_a_daily_cron_line(self):
         line = launchd.cron_line({"ProgramArguments": ["py", "oc", "x"], "StartCalendarInterval": {"Hour": 3, "Minute": 30}, "StandardOutPath": "/l/x.out"})
         self.assertEqual("30 3 * * * py oc x >> /l/x.out 2>&1", line)
-
-
-if __name__ == "__main__":
-    unittest.main()

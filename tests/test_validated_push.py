@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -12,7 +11,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import validated  # noqa: E402
 
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
@@ -263,7 +261,3 @@ class Record(unittest.TestCase):
         self.assertNotEqual(stamped, validated.working_tree(self.repo))
         self.assertTrue(validated.is_validated(before))
         self.assertFalse(validated.is_validated(validated.working_tree(self.repo)))
-
-
-if __name__ == "__main__":
-    unittest.main()

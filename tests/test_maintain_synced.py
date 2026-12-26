@@ -1,6 +1,5 @@
 """olivercode maintain: slow repos and the synced roots."""
 
-import unittest
 from unittest import mock
 
 from _maintain_case import Base
@@ -41,7 +40,3 @@ class TestSynced(Base):
         problems = self.problems_for("Documents/notes", lambda p: p == self.home / "Documents")
         self.assertEqual(len(problems), 1)
         self.assertIn("iCloud Drive (~/Documents)", problems[0].text)
-
-
-if __name__ == "__main__":
-    unittest.main()

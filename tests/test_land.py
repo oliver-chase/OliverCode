@@ -1815,9 +1815,3 @@ class TestWeakenedTests(unittest.TestCase):
                 ("a test file deleted whole", deleted, {}, [])):
             with self.subTest(name):
                 self.assertEqual(expected, land_gate.weakened(land_gate._changed_lines(diff), **kwargs))
-
-
-
-
-if __name__ == "__main__":
-    unittest.main()

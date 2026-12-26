@@ -334,7 +334,3 @@ class TestClosedStoryLines(HomeCase):
         with mock.patch.object(board_api, "epic_state", return_value="closed"):
             self.assertEqual(0, maintain.close_resolved())
         self.assertEqual(1, len(owner_queue.open_items()))
-
-
-if __name__ == "__main__":
-    unittest.main()

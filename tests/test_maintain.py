@@ -1555,7 +1555,3 @@ class TestQueues(Base):
         gh.assert_not_called()
         self.assertEqual(("queues", True), (problem.step, problem.unread))
         self.assertIn("disk full", problem.text)
-
-
-if __name__ == "__main__":
-    unittest.main()

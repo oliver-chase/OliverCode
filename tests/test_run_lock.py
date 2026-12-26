@@ -1,15 +1,13 @@
 """#992: one run per repo, whichever thread starts it. The lock, the joined queue, the takeover, the session line."""
 
 import os
-import sys
 import threading
 import time
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
+from _support import HomeCase, load_script, quiet, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, run_lock  # noqa: E402
 from _drain_case import FakeIo, issue  # noqa: E402
 

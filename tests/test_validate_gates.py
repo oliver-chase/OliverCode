@@ -459,7 +459,3 @@ class FreedProcessesAreUsed(unittest.TestCase):
             for _ in range(4):
                 mine.fill(10)
             self.assertEqual(3, len(mine.slots))  # the 2 GB free and the one process it already runs
-
-
-if __name__ == "__main__":
-    unittest.main()

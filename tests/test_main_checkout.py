@@ -4,7 +4,6 @@ Installed checkout stays level with origin (#785): an ahead checkout names its c
 """
 
 import subprocess
-import unittest
 from unittest import mock
 
 from _maintain_case import Base
@@ -182,7 +181,3 @@ class TestMainCheckout(Base):
         (work / "a.txt").write_text("<" * 7 + " HEAD\nx\n" + "=" * 7 + "\ny\n" + ">" * 7 + " b\n")
         found = main_checkout.drift(work)
         self.assertIn("conflict markers in a.txt", found[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

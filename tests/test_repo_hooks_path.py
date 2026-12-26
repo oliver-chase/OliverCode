@@ -56,7 +56,3 @@ class ValidateTemplateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("npm is not installed", result.stdout)
         self.assertNotIn("=== validate: passed ===", result.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

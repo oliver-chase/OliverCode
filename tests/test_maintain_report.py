@@ -3,7 +3,6 @@
 import os
 import plistlib
 import time
-import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -370,7 +369,3 @@ class TestMainCheckout(Base):
         self.assertIn("1 commit(s) behind origin/main and clean", maintain.check_main_checkout(False, mine)[0].text)
         self.assertTrue(maintain.check_main_checkout(True, mine)[0].fixed)
         self.assertEqual([], maintain.check_main_checkout(False, mine))
-
-
-if __name__ == "__main__":
-    unittest.main()

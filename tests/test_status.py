@@ -5,7 +5,6 @@ import io
 import json
 import os
 import re
-import sys
 import tempfile
 import time
 import unittest
@@ -13,9 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import HomeCase, REPO_ROOT, temp_dir
+from _support import HomeCase, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock  # noqa: E402
 
 
@@ -498,7 +496,3 @@ class TestReportDays(HomeCase):
             self.assertEqual(0, report_days.command_report(["--days", "3"]))
         self.assertEqual("Today: drain $2.00, chats $0.50, total $2.50 (API-price dollars).", out.getvalue().splitlines()[2])
         self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the day saved before it ended and the one saved while GitHub was unreadable
-
-
-if __name__ == "__main__":
-    unittest.main()

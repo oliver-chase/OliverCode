@@ -13,7 +13,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_ghreplay, cmd_repo, failure_log, gh_budget, gh_cost, policy  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))

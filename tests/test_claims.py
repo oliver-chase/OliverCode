@@ -5,14 +5,12 @@ import os
 import subprocess
 import sys
 import threading
-import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, HomeCase
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from lib import claims, gh_budget, owner_queue
@@ -141,7 +139,3 @@ class ClaimAuthors(StateCase):
     def test_a_claim_past_the_first_page_is_read(self):
         for holder in self.holders([self.row("hello")] * 30, [self.claim()]):
             self.assertTrue(holder.startswith("claimed by b1 at "), holder)
-
-
-if __name__ == "__main__":
-    unittest.main()

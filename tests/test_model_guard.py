@@ -79,7 +79,3 @@ class TestModelGuard(unittest.TestCase):
         self.assertEqual("", guard.reason({"tool_name": "Bash", "tool_input": {"model": "opus"}}))
         with self.assertRaises(OSError):
             guard.reason({"tool_name": "Agent", "tool_input": {"model": "opus"}, "transcript_path": "/no/such/file"})
-
-
-if __name__ == "__main__":
-    unittest.main()

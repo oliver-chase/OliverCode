@@ -8,14 +8,14 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: E402,F401  (puts scripts/ on the path)
 import audit
 import audit_ledger
 import findings
 
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
-
-sys.path.insert(0, str(findings.ROOT / "scripts"))
 from lib import gh_budget  # noqa: E402
 
 
@@ -883,7 +883,3 @@ class Pipeline(Base):
                 self.assertEqual(got, code, out)
                 self.assertIn(text, out)
                 self.assertEqual("report: complete." in out, code == 0)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import sys
 import time
 import unittest
 from datetime import datetime, timezone
@@ -11,7 +10,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, load_script, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, policy  # noqa: E402
 
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_helpers")
@@ -141,7 +139,3 @@ class TestHelperGuard(unittest.TestCase):
         self.assertTrue(any("Agent" in g["matcher"].split("|") and "pretool_guard.py" in g["hooks"][0]["command"] for g in groups))
         guard = (REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py").read_text(encoding="utf-8")
         self.assertLessEqual(set(re.findall(r'_(?:deny|found)\(found, "(\w+)"', guard)), policy.NON_COMMIT_GATES)
-
-
-if __name__ == "__main__":
-    unittest.main()

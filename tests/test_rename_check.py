@@ -8,7 +8,6 @@ import unittest
 
 from _support import REPO_ROOT, access, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from lib import rename_check  # noqa: E402
 import complete_story  # noqa: E402
@@ -78,7 +77,3 @@ class TestRenameCheck(unittest.TestCase):
         self.assertEqual("", rename_check.refusal(STORY, root))
         code, text = close(STORY, root)
         self.assertEqual(0, code, text)
-
-
-if __name__ == "__main__":
-    unittest.main()

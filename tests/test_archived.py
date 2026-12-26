@@ -210,7 +210,3 @@ class TestTheGuard(FakeGh):
         self.assertIn("archived on GitHub", out["permissionDecisionReason"])
         payload["tool_input"]["command"] = f"git -C {self.live} push"
         self.assertEqual("", run_hook(hook, payload).stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

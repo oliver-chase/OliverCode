@@ -10,7 +10,6 @@ from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_commit_check  # noqa: E402
 
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "commit-msg"

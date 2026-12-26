@@ -14,7 +14,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_land, model, process_table, run_scope  # noqa: E402
 from _drain_case import FakeIo, issue  # noqa: E402
 
@@ -446,7 +445,3 @@ class TestHolders(unittest.TestCase):
             with self.subTest(outcome=outcome), mock.patch.object(run_scope.subprocess, "run", side_effect=[outcome]):
                 with self.assertRaises(OSError):
                     run_scope.held([Path("/tmp/x")])
-
-
-if __name__ == "__main__":
-    unittest.main()

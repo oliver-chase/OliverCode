@@ -7,7 +7,6 @@ git reads no machine config (tests/_support.py).
 import json
 import os
 import shutil
-import unittest
 from unittest import mock
 
 from _fleet_case import ScratchHome
@@ -801,7 +800,3 @@ class TestSyncHooksAdopted(FleetCase):
         reads = ("api repos/acme/history --jq .visibility", "repo view acme/history --json isArchived",
                  "api users/acme --jq .type")  # the last is the commit gate asking whether the owner is a person
         self.assertEqual([], [call for call in calls if call not in reads])
-
-
-if __name__ == "__main__":
-    unittest.main()

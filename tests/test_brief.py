@@ -6,7 +6,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 from lib import brief, claims, cmd_dispatch  # noqa: E402
 
@@ -236,7 +235,3 @@ class TestBriefRules(unittest.TestCase):
         (repo / "docs").mkdir()
         (repo / "docs" / "LAYERS.json").write_text("{}", encoding="utf-8")
         self.assertIn(layer_line, brief.headless_brief(77, STORY, repo=repo))
-
-
-if __name__ == "__main__":
-    unittest.main()

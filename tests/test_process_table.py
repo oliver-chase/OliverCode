@@ -16,7 +16,3 @@ class Work(unittest.TestCase):
                                  ("/usr/bin/make", "/usr/bin/make check"), ("claude", "claude -p build"),
                                  ("/opt/Python", "/opt/Python tests/test_a.py"), ("/bin/sh", "/bin/sh ./scripts/run-tests.sh")):
             self.assertTrue(process_table.work(program, command), command)
-
-
-if __name__ == "__main__":
-    unittest.main()

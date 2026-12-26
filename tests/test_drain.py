@@ -6,7 +6,6 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 import unittest
@@ -17,7 +16,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, claims, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, figures, run_lock, storage  # noqa: E402
 from lib import limits, saved_state, settle_stopped, slowdowns  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
@@ -1817,6 +1815,3 @@ class NotTheStorysFailure(DrainStubs):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
         self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again. Run under a minute: 0 landed, 0 stopped, 0 left."), self.notify.call_args)
         self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)
-
-if __name__ == "__main__":
-    unittest.main()

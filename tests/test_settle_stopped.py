@@ -4,7 +4,6 @@ import functools
 import json
 import os
 import subprocess
-import sys
 import time
 import unittest
 from datetime import datetime
@@ -12,13 +11,13 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from _support import REPO_ROOT, temp_dir  # noqa: E402
+from _support import temp_dir  # noqa: E402
+
 import _drain_case  # noqa: E402  its fake drain and the helpers of the judging tests
 from _drain_case import FakeIo, issue, said  # noqa: E402
 from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude Code and its reply
 from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, drain_io, drain_story, failure_log, owner_queue, settle_groom, settle_stopped  # noqa: E402
 
 
@@ -963,8 +962,3 @@ class SettleStopped(SettleStoppedCase):
         self.stop(1)
         self.assertEqual([], self.settle(io))
         self.assertEqual((3, 3, (1, {"status": "Backlog"})), (len(self.asked), len(io.cards), io.cards[-1]))  # the second stop is parked, not sent back to Ready (#3484)
-
-
-
-if __name__ == "__main__":
-    unittest.main()

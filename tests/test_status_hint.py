@@ -325,7 +325,3 @@ class AuditTrigger(unittest.TestCase):
         audit.mark("s1", "map")
         self.added("audit")
         self.assertEqual(audit.due("s1"), "read")
-
-
-if __name__ == "__main__":
-    unittest.main()

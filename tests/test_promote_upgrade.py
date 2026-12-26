@@ -3,7 +3,6 @@
 import os
 import subprocess
 import time
-import unittest
 
 from _support import REPO_ROOT, git, temp_dir
 import test_land
@@ -73,7 +72,3 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertIn("Upgrade rehearsal passed", ran.stdout)
         self.assertIn("the adopted repo is named by update, left unchanged", ran.stdout)  # the adopted repo was checked (#1729)
-
-
-if __name__ == "__main__":
-    unittest.main()

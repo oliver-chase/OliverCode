@@ -2,7 +2,6 @@
 
 import json
 import sys
-import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -141,7 +140,3 @@ class TestOutsideWarnings(Base):
         for args in self.calls:
             self.assertEqual(["gh", "api"], args[:2])
             self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args))
-
-
-if __name__ == "__main__":
-    unittest.main()

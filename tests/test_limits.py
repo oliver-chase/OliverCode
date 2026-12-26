@@ -2,14 +2,12 @@
 
 import json
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT, commit_paths, quiet, scratch_repo, temp_dir
+from _support import commit_paths, quiet, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import limits  # noqa: E402
 
 
@@ -106,7 +104,3 @@ class TestUsage(unittest.TestCase):
         self.assertEqual(1, quiet(limits.command_limits, [])[0])
         outside = str(temp_dir(self))
         self.assertEqual(1, quiet(limits.command_limits, ["check", "--root", outside])[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

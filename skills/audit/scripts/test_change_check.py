@@ -22,7 +22,3 @@ class ChangeCheckTest(unittest.TestCase):
         for row in (("duplicate", "mean", "a.py", "b.py"), ("still called", "old", "b.py"),
                     ("duplicate", "_hid", "a.py", "c.py"), ("repeated", "n.py", line.strip()), ("comment", "n.py", "3 lines")):
             self.assertIn(row, rows)
-
-
-if __name__ == "__main__":
-    unittest.main()

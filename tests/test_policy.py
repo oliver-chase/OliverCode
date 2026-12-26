@@ -10,7 +10,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import policy  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"

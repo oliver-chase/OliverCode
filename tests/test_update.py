@@ -6,14 +6,12 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_install, cmd_repo, local_config, update_state  # noqa: E402
 
 USER_FILES = ("olivercode.local.json", "shared/repo-profiles.local.json", "docs/backlog-config.local.json")
@@ -491,7 +489,3 @@ class TrackedConfigIsNotUserConfig(unittest.TestCase):
     def test_the_shared_backlog_example_keeps_the_placeholder_owner(self):
         backlog = json.loads((REPO_ROOT / "shared" / "backlog-config.example.json").read_text())
         self.assertEqual(backlog["repoOwner"], "your-github-org-or-user")
-
-
-if __name__ == "__main__":
-    unittest.main()

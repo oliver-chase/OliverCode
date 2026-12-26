@@ -63,7 +63,3 @@ class LayerCheck(unittest.TestCase):
     def test_repo_with_no_layer_file_is_not_checked(self):
         self.module("low", "import high\n")
         self.assertEqual(self.run_check(), (0, ""))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -6,7 +6,6 @@ git reads no machine config (tests/_support.py).
 
 import json
 import os
-import unittest
 from unittest import mock
 
 from _fleet_case import ScratchHome
@@ -109,7 +108,3 @@ class TestCommandRepos(ScratchHome):
             self.repos()
         asked.assert_called_once_with("flaky-app", True)
         self.assertEqual(["flaky-app"], self.read_config()["includedRepos"], "GitHub answers now, so the next run asks and saves it")
-
-
-if __name__ == "__main__":
-    unittest.main()

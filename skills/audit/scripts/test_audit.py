@@ -69,7 +69,3 @@ class AuditDriver(unittest.TestCase):
         with self.assertRaises(audit.Refused):
             audit.mark("s1", "map")
         self.assertEqual(audit.missing("s1"), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

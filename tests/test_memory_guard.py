@@ -72,7 +72,3 @@ class TestMemoryGuard(unittest.TestCase):
         decision = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual("deny", decision["permissionDecision"])
         self.assertIn("rule into memory", decision["permissionDecisionReason"])
-
-
-if __name__ == "__main__":
-    unittest.main()

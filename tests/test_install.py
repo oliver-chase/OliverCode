@@ -13,7 +13,6 @@ import json
 import os
 import plistlib
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +20,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology  # noqa: E402
 from _fleet_case import CheckoutHomeCase  # noqa: E402
 
@@ -772,7 +770,3 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
                 code, _ = run_install(claude, **{patch[0]: patch[1]})
                 self.assertEqual(1, code)
                 self.assertNotIn("stamp", json.loads((claude / cmd_install.INSTALL_RECORD).read_text()))
-
-
-if __name__ == "__main__":
-    unittest.main()

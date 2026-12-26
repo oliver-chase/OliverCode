@@ -9,7 +9,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import board_mirror  # noqa: E402
 
