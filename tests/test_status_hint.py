@@ -108,16 +108,6 @@ class DailySpend(unittest.TestCase):
         self.assertIn("$102.00, past", self.added())
 
 
-class SkillUse(unittest.TestCase):
-    def test_a_typed_skill_is_counted_and_a_slash_command_that_is_no_skill_is_not(self):
-        home = temp_dir(self)
-        for prompt in ("/audit now", "/clear", "audit"):
-            run_in_process(self, {"session_id": "s1", "prompt": prompt}, OLIVERCODE_HOME=str(home), OLIVERCODE_HEADLESS="0")
-        used = json.loads((home / "used.json").read_text())
-        self.assertEqual(1, used["skill:audit"]["n"])
-        self.assertEqual({"v", "since", "skill:audit"}, set(used))
-
-
 class LongChat(unittest.TestCase):
     """#2577: a long chat and a long uptime are named on the user's prompt until they act."""
 

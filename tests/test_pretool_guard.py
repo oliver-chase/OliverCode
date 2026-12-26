@@ -133,17 +133,6 @@ class TestDispatch(unittest.TestCase):
 AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type": "general-purpose"}, "cwd": "/tmp"}
 
 
-class TestSkillUse(unittest.TestCase):
-    def test_a_skill_call_is_counted_by_name_and_another_name_is_not_kept(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), quiet_guards():
-            for skill in ("audit", "audit", "some-other-skill"):
-                self.assertIsNone(run_main({"tool_name": "Skill", "tool_input": {"skill": skill, "args": "secret"}, "cwd": "/tmp"}))
-            used = json.loads((home / "used.json").read_text())
-        self.assertEqual(2, used["skill:audit"]["n"])
-        self.assertEqual({"v", "since", "skill:audit"}, set(used))
-
-
 class TestAgentDefaultModel(unittest.TestCase):
     def test_an_agent_call_with_no_model_is_allowed_on_sonnet(self):
         with quiet_guards():

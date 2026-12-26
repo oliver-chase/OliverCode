@@ -9,14 +9,14 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from _support import HomeCase, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock, saved_state  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -26,25 +26,6 @@ def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -
 def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
     repo = slug.rsplit("/", 1)[-1]
     return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
-
-
-class SpeedCommand(unittest.TestCase):
-    def test_a_repo_with_nothing_landed_says_so(self):
-        with mock.patch.object(report_days.status_rows, "kept_rows", return_value=[]):
-            self.assertEqual(["No story landed in o/r in the last 7 day(s)."],
-                             report_days.speed_lines("o/r", 7, 1_800_000_000.0))
-
-
-class LastUsed(unittest.TestCase):
-    def test_the_report_lists_each_use_and_names_what_was_never_used(self):
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
-            self.assertEqual("Nothing is recorded yet.", report_days.used_lines()[2])
-            saved_state.mark_used("command:report")
-            saved_state.mark_used("command:report")
-            lines = report_days.used_lines()
-        self.assertIn(f"- command:report: last {date.today()}, 2 time(s).", lines)
-        self.assertRegex(lines[-1], r"^Never used since then: .*skill:audit")
-        self.assertNotIn("command:report", lines[-1])
 
 
 class TestRunLog(unittest.TestCase):
@@ -435,44 +416,6 @@ class TestRunReport(unittest.TestCase):  # #1662
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
 
 
-class TestRework(unittest.TestCase):  # #3028
-    AT = 1_800_000_000.0  # 2027-01-15
-    LATER = "2027-02-01"
-
-    def stories(self, *numbers):
-        return [{"story": f"story-{n}", "at": self.AT, "cost": 1.0} for n in numbers]
-
-    def answered(self, *bodies):
-        """What repair_issues reads from GitHub for issues made after the story, one per BODIES."""
-        lines = [json.dumps([100 + n, self.LATER, body]) for n, body in enumerate(bodies)]
-        with mock.patch.object(report_days.claims, "gh", return_value=mock.Mock(returncode=0, stdout="\n".join(lines))):
-            return report_days.repair_issues("o/r", "2027-01-01")
-
-    def test_a_later_story_whose_repairs_line_names_a_story_counts_it_as_repaired(self):
-        fixed, clean = report_days.rework(self.answered("Repairs: #5\n\nDo a thing."), self.stories(5))
-        self.assertEqual(["story-5"], [s["story"] for s in fixed])
-        self.assertEqual([], clean)
-
-    def test_a_later_story_that_only_mentions_a_story_is_no_repair(self):
-        fixed, clean = report_days.rework(self.answered("Blocked by: #5\n\nSee #5 and Repairs of an older story."), self.stories(5))
-        self.assertEqual([], fixed)
-        self.assertEqual(["story-5"], [s["story"] for s in clean])
-
-    def test_a_story_that_names_none_found_and_an_unanswered_read_are_not_repairs(self):
-        fixed, clean = report_days.rework(self.answered("Repairs: none found, because no commit changed the line"), self.stories(5))
-        self.assertEqual(([], ["story-5"]), ([s["story"] for s in fixed], [s["story"] for s in clean]))
-        self.assertEqual(([], []), report_days.rework(None, self.stories(5)))  # gh could not answer
-
-    def test_the_figure_sets_this_week_against_the_week_before_and_waits_a_week_for_a_trend(self):
-        fixed, clean = self.stories(1), self.stories(2, 3, 4, 7)
-        before = (self.stories(5), self.stories(6, 8))
-        lines = figures.rework_lines(fixed, clean, before, True)
-        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%), the week before: 1 of 3 (33%).", lines)
-        lines = figures.rework_lines(fixed, clean, before, False)
-        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%).", lines)
-        self.assertIn("- The trend is not measurable yet: fewer than 7 days of Repairs lines.", lines)
-
-
 class TestReportDays(HomeCase):
     DAY = "2026-12-07"
 
@@ -544,7 +487,7 @@ class TestReportDays(HomeCase):
         now = 1_765_000_000.0
         days = [figures.day(now - 86400 * n) for n in (1, 2, 3)]
         known = {"completed": 9, "added": 1, "not_planned": 0}
-        report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: {**known, "saved_at": now}, days[1]: {**known, "saved_at": now - 86400 * 2}, days[2]: {**known, "added": None, "saved_at": now}}))
+        report_days.failure_log.write_private(report_days.path(), json.dumps({days[0]: {**known, "saved_at": now}, days[1]: {**known, "saved_at": now - 86400 * 2}, days[2]: {**known, "added": None, "saved_at": now}}))
         at = datetime.fromtimestamp(now - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # a round of today, a dollar cost of 2.00
         (report_days.failure_log.home() / "run-log.jsonl").write_text(json.dumps({"story": "story-1", "round": 1, "cost_usd": 2.0, "at": at}) + "\n")
         out = io.StringIO()

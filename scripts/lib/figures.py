@@ -341,30 +341,6 @@ def dollar_words(dollars: float) -> str:
     return "under $0.01" if 0 < dollars < 0.005 else f"${dollars:.2f}"
 
 
-MIN_COMPARE = 5  # shortcut: five answered stories before a share prints, as fewer swing on one story, upgrade if the share proves noisy at this size
-TREND_DAYS = 7  # shortcut: a week of Repairs lines before the week's share is set against the week before, upgrade if a month is wanted
-
-
-def _share(fixed: list, clean: list) -> str:
-    total = len(fixed) + len(clean)
-    return f"{len(fixed)} of {total} ({round(100 * len(fixed) / total)}%)" if total else "none landed"
-
-
-def rework_lines(fixed: list[dict], clean: list[dict], before: tuple[list[dict], list[dict]], measurable: bool) -> list[str]:
-    """How often a window's landed stories needed a repair (FIXED, against CLEAN), the same for the week before (BEFORE), and what a story that stayed fixed cost.
-    The comparison prints once MEASURABLE, which needs TREND_DAYS of Repairs lines."""
-    if len(fixed) + len(clean) < MIN_COMPARE:
-        return ["## Rework", f"Too little history to compare: fewer than {MIN_COMPARE} landed "
-                "stories have an answer."]
-    known = [s["cost"] for s in clean if s["cost"] is not None]
-    cost = f"{cost_words(sum(known) / len(known))}, over {len(known)}" if known else "unknown"
-    lines = ["## Rework", f"- Landed stories that needed a repair: {_share(fixed, clean)}"
-             + (f", the week before: {_share(*before)}." if measurable else ".")]
-    if not measurable:
-        lines.append(f"- The trend is not measurable yet: fewer than {TREND_DAYS} days of Repairs lines.")
-    return lines + [f"- Cost per story that did not: {cost}."]
-
-
 def split_lines(parts: dict, why: str) -> list[str]:
     """One line for each of PARTS, then their sum, whose time leaves out keep-awake's. WHY says why chats are unknown, or is ''."""
     # held time is the run's own clock, which overlaps the sessions' working time, and it records no tokens or dollars, so the sum leaves it out

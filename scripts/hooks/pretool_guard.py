@@ -198,8 +198,6 @@ def main() -> int:
             return 0
     except json.JSONDecodeError:
         return 0
-    if data.get("tool_name") == "Skill":
-        saved_state.mark_used(f"skill:{(data.get('tool_input') or {}).get('skill')}")
     found = verdicts(data)
     if found:
         kind, reason = next((v for v in found if v[0] == "deny"), found[0])

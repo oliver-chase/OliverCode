@@ -73,7 +73,6 @@ flowchart LR
 | Health and maintenance | Checks the machine and each adopted repo and repairs setup gaps. `olivercode health`, `olivercode maintain --fix` |
 | Audit | Reads a repo end to end and files one rewrite for each scattered job. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route |
 | Status | Shows what is building, what landed, what needs you and the spend. Say "where are we" or run `olivercode where` |
-| Last used | Records each command and skill's last use date and count on this computer only, and names what was never used. `olivercode report` |
 | Setup | Installs OliverCode and adopts a repo. `olivercode install`, `olivercode bootstrap REPO` |
 
 ## Saved state
@@ -85,5 +84,4 @@ This table is partial: it names three saved files. `saved_state.FILES` in `scrip
 | File | Form | Writers | Readers | Limit | Loses work |
 |---|---|---|---|---|---|
 | `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file), `findings` records | `findings`, `audit_ledger`, `done_check` | `runs/` 30 days | Yes |
-| `used.json` | object | `saved_state.mark_used` (from the launcher, the tool guard and the prompt hook) | `report_days.used_lines` (`olivercode report`) | one entry per command and skill, names, dates and counts only | No |
 | `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |

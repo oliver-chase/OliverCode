@@ -128,10 +128,7 @@ COMMANDS = [
     ("olivercode gap WHAT_FAILED --fix LOCAL_FIX --undo UNDO_COMMAND [--issue OWNER/REPO#N]", "Draft a request for OliverCode to fix a gap in its support for this setup, the gap a failing check names with its local fix, and post nothing. Once you post it, rerun with --issue and its number, and the daily job undoes the local fix when that issue closes as completed, or keeps it when it closes as not planned"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
-     " for the last N days (7 unset), catching up any day not yet saved. With --days named,"
-     " also print each tracked repo's speed and cost for that window: stories closed on"
-     " GitHub, this machine's active time and cost, rework and chat session spend, the same"
-     " figures `where` reads"),
+     " for the last N days (7 unset), catching up any day not yet saved"),
     ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),

@@ -233,8 +233,6 @@ def main() -> int:
     if not isinstance(data, dict):
         return 0
     now = time.time()
-    if (typed := re.match(r"\s*/([\w-]+)", str(data.get("prompt") or ""))) and not failure_log.headless():
-        saved_state.mark_used(f"skill:{typed[1]}")
     notes = [audit_trigger_note(data), heads_down_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
