@@ -425,18 +425,22 @@ def command_land(argv: list[str]) -> int:
     if result != "pushed":
         print(f"No branch was pushed. The work stays in {wt}.")
         return 1
+    slug = land_steps.story_slug(wt)
+    failed = _failed_checks(slug, sha) if slug and sha else []
     root, branch = land_steps.main_checkout(wt), agent_loop.default_branch(wt)  # read before cleanup removes the worktree
     for line in cleanup(wt):
         print(line)
+    if failed:
+        print(f"Deploy check failed: {slug} {sha[:8]} check {', '.join(failed)}. Story #{story} stays open, and the fix is not live.")
     if root is None:
         print("Main checkout not found, so its fast-forward is skipped.")
-        return 0
+        return 1 if failed else 0
     behind, state, moved = maintain.fast_forward(root, fetch=True, branch=branch)  # the story's own repo, never OliverCode's checkout (#1012)
     if moved:
         print(f"Main checkout fast-forwarded {behind} commit(s).")
     elif behind:
         print(f"Main checkout left alone: {behind} commit(s) behind origin/{branch} and {state}.")
-    return 0
+    return 1 if failed else 0
 
 
 def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
@@ -448,13 +452,23 @@ def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
     return ran.returncode == 0, (ran.stdout + ran.stderr).strip()
 
 
-def _ci_refusal(slug: str, sha: str) -> str:
-    """The check and its state when CI has not passed on sha, else ""."""
+def _check_runs(slug: str, sha: str) -> list[dict] | None:
+    """The check runs of a commit over REST, or None when they could not be read."""
     try:
         out = land_steps.gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
-        runs = None if out is None else [json.loads(line) for line in out.splitlines()]
+        return None if out is None else [json.loads(line) for line in out.splitlines()]
     except ValueError:
-        runs = None
+        return None
+
+
+def _failed_checks(slug: str, sha: str) -> list[str]:
+    """The names of the checks that finished badly on a landed commit. A check still running or unread is not a failure here."""
+    return [str(r.get("name")) for r in _check_runs(slug, sha) or [] if r.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required")]
+
+
+def _ci_refusal(slug: str, sha: str) -> str:
+    """The check and its state when CI has not passed on sha, else ""."""
+    runs = _check_runs(slug, sha)
     if runs is None:
         return f"Refused: CI on {sha[:8]} could not be read, so nothing was promoted."
     for r in runs:

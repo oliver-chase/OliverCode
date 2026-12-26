@@ -938,6 +938,9 @@ class Io:
             self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
+            if word == "pushed":  # the push landed and only its deploy check failed: no refusal, no rebuild, and the story stays open
+                self.claim_start.pop(n, None)
+                return False, next((line for line in out.stdout.splitlines() if line.startswith("Deploy check failed")), "Deploy check failed")[:300]
             parked = ("weakened-test", "rebase-conflict", "unplanned-file", "grew")
             text = ""
             if log := re.search(r"\(log: (.+?)\)", out.stdout):

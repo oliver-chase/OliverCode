@@ -1622,6 +1622,15 @@ class StaleCode(DrainStubs):
                 quiet(io.build, issue(5), repo, "")
         self.assertEqual(1, len(sessions))
 
+    def test_a_pushed_landing_whose_deploy_check_failed_stays_open_with_no_refusal(self):
+        io, _ = self.real_io()
+        out = "RESULT pushed abc (log: /l)\nDeploy check failed: o/r abc12345 check Pages. Story #5 stays open, and the fix is not live.\nMain checkout fast-forwarded 1 commit(s).\n"
+        with mock.patch.object(cmd_drain.agent_loop, "log_stage") as log_stage, mock.patch.object(cmd_drain.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, out, "")):
+            ok, why = io.land(Path("/wt/5"), 5)
+        self.assertFalse(ok)
+        self.assertTrue(why.startswith("Deploy check failed: o/r abc12345 check Pages"), why)
+        self.assertNotIn("stopped", [c.args[2] for c in log_stage.call_args_list])
+
     def test_a_failed_landing_reads_the_gone_command_from_the_land_log(self):
         io, _ = self.real_io()
         log = self.home / "land-r-5.log"

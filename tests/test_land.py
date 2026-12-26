@@ -319,9 +319,18 @@ class TestLand(Base):
         self.assertFalse((wt / "other" / "node_modules").exists())
         self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
 
-    def test_a_landing_that_cannot_find_the_main_checkout_skips_its_fast_forward(self):
-        with mock.patch.object(land_steps, "main_checkout", return_value=None), mock.patch.object(cmd_land.maintain, "fast_forward") as ff:
+    def test_a_landing_whose_checks_pass_reports_no_deploy_failure(self):
+        with mock.patch.object(land_steps, "story_slug", return_value="o/r"), mock.patch.object(cmd_land, "_check_runs", return_value=[{"name": "Pages", "conclusion": "success"}]):
             out = self.landed()
+        self.assertNotIn("Deploy check", out)
+
+    def test_a_landing_that_cannot_find_the_main_checkout_skips_its_fast_forward(self):
+        with mock.patch.object(land_steps, "main_checkout", return_value=None), mock.patch.object(cmd_land.maintain, "fast_forward") as ff, \
+                mock.patch.object(land_steps, "story_slug", return_value="o/r"), mock.patch.object(cmd_land, "_check_runs", return_value=[{"name": "Pages", "conclusion": "failure"}]):
+            code, out = self.land()
+        self.assertEqual(1, code, out)  # the failed deploy check is named and the story stays open
+        self.assertIn("Deploy check failed: o/r", out)
+        self.assertIn("check Pages", out)
         self.assertIn("fast-forward is skipped", out)
         ff.assert_not_called()
 
@@ -1310,6 +1319,7 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         slug = "/".join(land_steps.backlog_setup.origin_owner_name(self.main)).lower()
         self.read = f"repos/{slug}"
         p = mock.patch.object(land_steps, "gh"); self.sent = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(cmd_land, "_failed_checks", return_value=[]); p.start(); self.addCleanup(p.stop)  # these count the calls that comment
 
     def land_with(self, push):
         with mock.patch.object(cmd_land.board_api, "gh_api", side_effect=lambda args: access(args, push)) as gh:
