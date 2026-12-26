@@ -693,8 +693,23 @@ def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
     return [Problem(HELD_STEP, f"{p.text.removesuffix(' (run with --fix)')}. {TURN_ON}") for p in repo_repair.check(cfg, False)]
 
 
+def readme_summary(path) -> str:
+    """The first sentence of the README's first plain paragraph, or empty."""
+    from lib.cli import first_sentence
+    try:
+        text = (Path(path) / "README.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for block in re.split(r"\n\s*\n", text):
+        block = " ".join(block.split())
+        if block and not block.startswith(("#", "<", "![", "[![", "|", "```", ">", "-", "*")):
+            return first_sentence(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", block))[:350]
+    return ""
+
+
 def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855).
+    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855),
+    and fill an empty repository description from the README (#3584).
     Without it, name each one and write nothing."""
     from lib import board_api, health_standards
     found = []
@@ -703,7 +718,7 @@ def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
         if not slug or "delete-on-merge" in health_standards.contract_exceptions(path):
             continue
         try:
-            if board_api.delete_on_merge(*slug.split("/"), apply=fix) is False:
+            if board_api.delete_on_merge(*slug.split("/"), apply=fix, description=readme_summary(path) if fix else "") is False:
                 said = "turned on delete branch after merge" if fix else "delete branch after merge is off (run with --fix)"
                 found.append(Problem("delete-on-merge", f"{slug}: {said}", fixable=True, fixed=fix))
         except ValueError as error:

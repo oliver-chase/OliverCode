@@ -101,9 +101,9 @@ def create_labels(api: Api, slug: str, labels) -> None:
             raise SetupError(f"gh could not create the label {name} in {slug}: {(err or out).strip() or 'no output'}")
 
 
-def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> bool | None:
+def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None, description: str = "") -> bool | None:
     """Whether GitHub already deletes a merged pull request's branch, turning that on first with `apply` (#2855). None when this account
-    cannot see the setting. Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
+    cannot see the setting. With `apply` and a `description`, an empty repository description is set to it first and a written one is left alone (#3584). Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
     def call(*args) -> str:
         if why := gh_budget.refusal("rest") or ("-X" in args and gh_budget.reserve_write()):
             raise ValueError(why)
@@ -114,6 +114,8 @@ def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> 
             raise ValueError(err.strip() or "gh api gave no setting")
         return out.strip()
 
+    if apply and description and not call("--jq", ".description // empty"):
+        call("-X", "PATCH", "-f", f"description={description[:350]}")
     state = call("--jq", ".delete_branch_on_merge")
     if state == "null":
         return None

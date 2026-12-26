@@ -149,16 +149,24 @@ class TestMemory(Base):
 
     def test_the_merge_setting_is_written_only_with_fix(self):  # #2855
         calls = []
+        description = [""]
 
         def gh(args, stdin=None):
             calls.append(args)
-            return 0, "false\n", ""
+            return 0, ("false" if ".delete_branch_on_merge" in args else description[0]) + "\n", ""
 
+        (self.root / "README.md").write_text("# Widgets\n\n[![ci](x)](y)\n\nWidgets make [gadgets](u) fast. More text.\n", encoding="utf-8")
         with mock.patch.object(maintain.repo_repair, "adopted", return_value=[self.root]), \
                 mock.patch.object(maintain.repo_state, "origin", return_value="acme/widgets"), mock.patch("lib.board_api.default_runner", gh):
             self.assertFalse(maintain.check_merge_setting(self.cfg, False)[0].fixed)
             self.assertFalse([a for a in calls if "PATCH" in a])
             self.assertTrue(maintain.check_merge_setting(self.cfg, True)[0].fixed)
+            written = [a for a in calls if "PATCH" in a]
+            self.assertEqual(2, len(written))  # the setting and the empty description (#3584)
+            self.assertIn("description=Widgets make gadgets fast.", written[0])
+            calls.clear()
+            description[0] = "mine"  # a written description is kept
+            maintain.check_merge_setting(self.cfg, True)
         self.assertEqual(1, len([a for a in calls if "PATCH" in a]))
 
     def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
