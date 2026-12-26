@@ -654,7 +654,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
                 repo["waited"].append(f"{NO_PROGRESS} with {len(left)} buildable stories left ({', '.join('#' + str(n) for n in left[:5])})")
                 print(f"{repo['slug']} is held, not done: {len(left)} buildable stories remain, so its drain goes again.")
             else:
-                repo["seen"] = sorted({*repo.get("seen", []), *left})  # what a later look must not take for new
+                repo["left"] = sorted({*repo.get("left", []), *left})  # the buildable stories left when done, which a later look must not take for new (#3586)
                 repo_outcome(repo, NO_PROGRESS, final=True)
         # the stories this drain stopped that the run judged to be left, or to wait on a Blocked by story (#2568), not yet put back on Ready once
         elif again := [n for n, rows in settle_stopped.stopped_stories(repo, drain["started"]).items()
@@ -670,7 +670,7 @@ def reopen_new(io, record: dict) -> bool:
     for repo in record["repos"]:
         if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
             tried = settle_stopped.stopped_stories(repo, record["start"])
-            if [n for n in buildable(io, repo) or [] if n not in repo.get("seen", []) and n not in tried]:
+            if [n for n in buildable(io, repo) or [] if n not in repo.get("left", []) and n not in tried]:
                 reopen_repo(repo)
     return any(repo["state"] != "done" for repo in record["repos"])
 

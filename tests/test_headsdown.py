@@ -549,7 +549,17 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         io = Late({"b": [(0, 0)] * 6}, ticks=[passes(1), passes(1), passes(1), file_it])
         a = self.run_it(io)["repos"][0]
         self.assertGreater(io.started().count("a"), 2)
-        self.assertEqual(([8], cmd_headsdown.NO_PROGRESS), (a["seen"], a["why"]))
+        self.assertEqual(([8], cmd_headsdown.NO_PROGRESS), (a["left"], a["why"]))
+
+    def test_a_repo_whose_seen_is_settle_stopped_dict_runs_out_of_passes_and_is_done(self):  # #3586
+        def seed(io):
+            record = cmd_headsdown.read()
+            record["repos"][0]["seen"] = {"172": "2026-12-24T00:00:00"}  # the dict settle_stopped keeps
+            cmd_headsdown.write(record)
+            return False
+
+        a = self.run_it(WithStory9(ticks=[seed]), repos=self.repos[:1])["repos"][0]
+        self.assertEqual((cmd_headsdown.NO_PROGRESS, [9]), (a["why"], a["left"]))
 
     def test_an_empty_drain_with_a_story_under_the_backstop_holds_the_repo_and_tries_again(self):  # #3325
         io, a = self.run_story9()
