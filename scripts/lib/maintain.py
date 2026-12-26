@@ -34,7 +34,6 @@ from lib.storage import STORAGE_STEP
 from lib.maintain_state import _free_lock, _gone, check_plans, check_run_folders, check_state, stray_worktree_files
 
 LABEL = launchd.MAINTAIN_LABEL
-DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it
 HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP
 TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
@@ -42,8 +41,9 @@ IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides health, which counts when it ran, and suite, which no longer runs, so a leftover line of it closes.
-STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "tidy", "synced",
-         "placement", "docs", "hooks")
+# The last five no longer run either, so a leftover line of each closes too.
+STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced",
+         "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update")
@@ -51,14 +51,8 @@ MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull 
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
                      r"|, and origin has \d+ more"
                      r"|(?<=oldest )\d+(?= hours old)|(?<=\. )(?:\d+|under 1) MB(?=\. Recommended)")
-KEEP_ONLY = {"tidy", "branches", "stashes"}  # steps whose one answer is keep: the log holds them and the owner queue none
+KEEP_ONLY = {"tidy", "branches"}  # steps whose one answer is keep: the log holds them and the owner queue none
 GONE_REASON = "the daily job no longer reports it"
-
-
-def dataless_files(repo: Path) -> list[Path]:
-    """Files in the repo's .git that iCloud evicted: they read as empty until downloaded, and git hangs on them."""
-    ran = subprocess.run(["find", str((repo / ".git").resolve()), "-type", "f", "-flags", "+dataless"], capture_output=True, text=True)
-    return [Path(line) for line in ran.stdout.splitlines() if line]
 
 
 def check_links(fix: bool, install) -> list[Problem]:
@@ -216,57 +210,6 @@ def drop_stash(repo: Path, sha: str) -> bool:
                                         f"stash@{{{held.index(sha)}}}", timeout=60).returncode == 0
 
 
-def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A stash that adds nothing to the base branch, or whose story is closed with its landing commit there, is clutter, and with --fix it is
-    saved to a bundle and dropped. One that holds other work is named for the owner and stays.
-    shortcut: merge-tree --merge-base needs git 2.40, so an older git keeps every stash;
-    upgrade when a machine on an older git piles them up."""
-    found, now = [], time.time()
-    for repo in repo_state.fleet_repos(cfg.root):
-        if (base := _base_ref(repo)) is None:
-            continue
-        tree = gitfiles.out(repo, "rev-parse", f"{base}^{{tree}}", timeout=60).split() or [None]
-        held = set(gitfiles.out(repo, "ls-tree", "-r", base, timeout=60).splitlines())
-        listed = gitfiles.out(repo, "stash", "list", "--format=%H %gs", timeout=60).splitlines()
-        open_now, holding = None, []
-        for sha, _, subject in (line.partition(" ") for line in listed):
-            name = f"{repo.name}: stash {sha[:8]} ({subject})"
-            # the working and staged changes each merge into base, and ^3 holds the untracked files
-            merged = [gitfiles.out(repo, "merge-tree", "--write-tree", f"--merge-base={sha}^1",
-                                   base, side, timeout=60).split()[:1]
-                      for side in (sha, f"{sha}^2")]
-            untracked = gitfiles.out(repo, "ls-tree", "-r", f"{sha}^3", timeout=60).splitlines()
-            nothing = merged == [tree, tree] and held.issuperset(untracked)
-            if not nothing and placement.STORY_BRANCH.search(subject):
-                open_now = open_now if open_now is not None else _open_story_numbers(repo)
-            landed = not nothing and _story_landed(repo, base, subject, open_now)
-            if not (nothing or landed):
-                holding.append((sha, int(gitfiles.out(repo, "log", "-1", "--format=%ct", sha, timeout=60).strip() or now)))
-                continue
-            problem = Problem("stashes", f"{name} {'adds nothing to' if nothing else 'is of a story landed on'} {base}", fixable=True)
-            if fix:
-                bundle = _save_bundle(repo, sha, base, "stashes")
-                problem.fixed = bool(bundle) and drop_stash(repo, sha)
-                problem.removed = f"{name}, saved to {bundle}" if problem.fixed else ""
-            found.append(problem)
-        if holding:  # one line per repo
-            found.append(Problem("stashes", f"{repo.name}: {len(holding)} unproven stash(es) hold changes not on {base}, oldest {_oldest(now, dict(holding), [s for s, _ in holding])} ({', '.join(s[:8] for s, _ in holding[:4])})"))
-    return found
-
-
-def check_icloud(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Evicted .git files make git hang. Reading them downloads them."""
-    found = []
-    for repo in repo_state.fleet_repos(cfg.root):
-        if not (files := dataless_files(repo)):
-            continue
-        found.append(problem := Problem("icloud", f"{repo.name}: {len(files)} git file(s) evicted by iCloud", fixable=True))
-        if fix:
-            hygiene.download(files, DOWNLOAD_SECONDS)
-            problem.fixed = not dataless_files(repo)
-    return found
-
-
 def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
     """An absolute core.hooksPath in a repo that ships .githooks breaks worktree commits, and resetting it to `.githooks` loses nothing."""
     found = []
@@ -297,39 +240,6 @@ def check_placement(cfg: placement.Config) -> list[Problem]:
     return [Problem("placement", f"{f.kind} out of place: {f.path}. {f.fix}") for f in placement.findings(cfg)]
 
 
-def check_copies(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Numbered sync-conflict copies: identical ones are deleted, older ones archived, newer ones left for the owner."""
-    found = []
-    for repo in repo_state.fleet_repos(cfg.root):
-        if not (copies := hygiene.stray_copies(repo, fetch=hygiene.download if fix else None)):
-            continue
-        keep = [c for c in copies if c.verdict == "newer"]
-        found.append(problem := Problem("copies", f"{repo.name}: {len(copies)} numbered sync copy(ies), {len(keep)} newer than the original", fixable=not keep))
-        if fix:
-            hygiene.clear_copies(repo, cfg.archive, copies)
-            problem.fixed = not keep and not hygiene.stray_copies(repo)
-            cleared = [c.verdict for c in copies if c.verdict != "newer" and not c.path.exists()]
-            if cleared:
-                problem.removed = (f"{repo.name}: {cleared.count('identical')} identical sync copy(ies) deleted and "
-                                   f"{cleared.count('older')} older one(s) moved to the archive")
-    return found
-
-
-def check_git_sync(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Under a synced repoRoot, a plain .git folder can be evicted, duplicated or half-synced. Moving it out of the sync is safe."""
-    found, marker = [], placement.synced_place(cfg.root)
-    for repo in repo_state.fleet_repos(cfg.root) if marker else []:
-        if hygiene.git_protected(repo):
-            continue
-        found.append(problem := Problem("gitsync", f"{repo.name}: .git is inside {marker}", fixable=True))
-        if fix:
-            copies = list(repo.glob(".git [0-9]*"))
-            problem.fixed = not (why := hygiene.protect_git(repo, cfg.archive))
-            problem.removed = _gone(copies, f"sync copy(ies) of .git in {repo.name}")[1]
-            problem.text += f" ({why})" if why else ""
-    return found
-
-
 def check_synced(cfg: placement.Config, fleet: list[Path] | None = None, home: Path | None = None) -> list[Problem]:
     """A repo inside a synced folder loses working files whenever the sync service evicts them, so it is reported with the move."""
     if fleet is None:
@@ -358,17 +268,13 @@ def check_docs(cfg: placement.Config) -> list[Problem]:
 MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to upgrade: a last-asked stamp
 
 
-def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
-    """On the monthly day of a --fix run, one owner question per repo that names its blank CSV columns, unread files and replaced v1 twins with a
-    recommendation each. A repo whose test lines pass twice its other lines gets one more line naming the ratio and asking for a cut.
-    Nothing is removed."""
+def check_test_growth(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
+    """On the monthly day of a --fix run, one owner line per repo whose test lines pass twice its other lines, naming the ratio and asking for a cut."""
     now = now or datetime.now()
     if not fix or now.day != MONTHLY_DAY:
         return []
     found = []
     for repo in repo_state.fleet_repos(cfg.root):
-        if lines := hygiene.dead_weight(repo, now.timestamp()):
-            found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
         code, tests = limits.line_totals(repo)
         if tests > 2 * code:
             found.append(Problem("test growth", f"{repo.name}: {tests} test lines against {code} code lines, {tests / max(code, 1):.1f} times; run \"do a cut\"", fixable=False))
@@ -849,9 +755,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if fix and fleet is None:
         start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
-              *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix),
-              *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
+              *check_run_folders(fix), *check_hooks_path(cfg, fix),
+              *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_test_growth(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix),
@@ -868,7 +773,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("dead weight", "test growth") if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 
@@ -912,14 +817,13 @@ def _is_loose(p: Problem) -> bool:
 
 LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
-DECISION = {"pull requests": "public change", "dead weight": "deleting"}  # the steps whose answer is an owner decision, by name; every other step is logged only
-OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
+DECISION = {"pull requests": "public change"}  # the steps whose answer is an owner decision, by name; every other step is logged only
+OWN_CODE_STEPS = ("docs",)  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, file an issue in the OliverCode repo, since a user's install never edits OliverCode"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
     "docs": "update the document to match the code, since the code is what runs",
-    "dead weight": "archive them, since an archive can be undone and a delete cannot",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",
     "sync-hooks": "commit or stash the edit, then the next update syncs and commits the hooks; update never discards it",

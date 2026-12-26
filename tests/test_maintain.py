@@ -16,7 +16,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
-from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, hygiene, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -385,28 +385,6 @@ class TestBranches(Base):
         self.assertEqual(1, len(list((home / "backups" / "branches").glob("app-*.bundle"))))  # bundled before the removal
         self.assertEqual(1, len([p for p in found if "landed local" in p.removed]))
 
-    def test_a_stash_is_kept_with_one_line_until_main_holds_it_then_bundled_and_dropped(self):
-        repo = self.make()
-        (repo / "a.txt").write_text("changed")
-        git(repo, "stash", "push", "-q", "-m", "wip")
-        found = maintain.check_stashes(self.cfg, True)
-        self.assertEqual(1, len(found))
-        self.assertIn("1 unproven stash(es)", found[0].text)
-        self.assertEqual(1, len(git(repo, "stash", "list").stdout.splitlines()))
-        (repo / "a.txt").write_text("changed")
-        git(repo, "commit", "-q", "-am", "same change")
-        git(repo, "push", "-q", "origin", "main")
-        with mock.patch.object(maintain, "_save_bundle", return_value=None):  # a failed bundle keeps the stash
-            found = maintain.check_stashes(self.cfg, True)
-        self.assertEqual([False], [p.fixed for p in found])
-        self.assertEqual(1, len(git(repo, "stash", "list").stdout.splitlines()))
-        home = temp_dir(self)
-        with mock.patch.object(failure_log, "home", return_value=home):
-            found = maintain.check_stashes(self.cfg, True)
-        self.assertEqual([True], [p.fixed for p in found])
-        self.assertEqual("", git(repo, "stash", "list").stdout)
-        self.assertEqual(1, len(list((home / "backups" / "stashes").glob("app-*.bundle"))))
-
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()
         git(repo, "worktree", "add", "-q", str(temp_dir(self) / "wt"), "done")
@@ -636,105 +614,6 @@ class TestHooksPath(Base):
         self.assertEqual([("hookspath", False)], [(p.step, p.fixed) for p in found])
         maintain.check_hooks_path(self.cfg, fix=True)
         self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
-
-
-class TestStashes(Base):
-    def test_a_landed_stash_is_bundled_and_dropped_and_one_with_other_work_is_named_once(self):
-        repo = scratch_repo(self.root / "app", files={"a.txt": "a"})
-        git(repo, "branch", "-M", "main")
-        (repo / "a.txt").write_text("landed")
-        git(repo, "stash", "push", "-q", "-m", "done")
-        (repo / "a.txt").write_text("landed")
-        git(repo, "commit", "-q", "-am", "the same change")
-        (repo / "new.txt").write_text("only here")
-        git(repo, "stash", "push", "-q", "-u", "-m", "open")
-        git(repo, "update-ref", "refs/remotes/origin/main", "main")
-        kept, landed = git(repo, "stash", "list", "--format=%H").stdout.split()
-        found = maintain.check_stashes(self.cfg, False)
-        self.assertEqual([True, False], [p.fixable for p in found])  # the landed stash, then the one line naming the repo's others
-        real = maintain.gitfiles.run
-        failing = subprocess.CompletedProcess([], 1, "", "disk full")
-        with mock.patch.object(maintain.gitfiles, "run", side_effect=lambda r, *a, **k: failing if a[0] == "bundle" else real(r, *a, **k)):
-            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
-        self.assertEqual([kept, landed], git(repo, "stash", "list", "--format=%H").stdout.split())  # a failed bundle drops nothing
-        (repo / "a.txt").write_text("edits that never landed")
-        git(repo, "stash", "push", "-q", "-m", "edits")
-        third = git(repo, "rev-parse", "stash@{0}").stdout.strip()
-        for _ in range(2):
-            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
-        self.assertEqual([third, kept], git(repo, "stash", "list", "--format=%H").stdout.split())
-        bundle = self.home / "backups" / "stashes" / f"app-{landed[:12]}.bundle"
-        self.assertIn(landed, git(repo, "bundle", "list-heads", str(bundle)).stdout)
-        self.assertEqual([], owner_queue.open_items())  # a keep-only stash is named in the log, not the owner queue
-        lines = (self.home / "maintenance.log").read_text()
-        for part in ("app", kept[:8], third[:8]):
-            self.assertIn(part, lines)
-
-
-class TestIcloud(Base):
-    def test_evicted_git_files_are_downloaded(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        state = {"left": [repo / ".git" / "HEAD"]}
-        def fake_dataless(_repo):
-            return list(state["left"])
-        def fake_download(paths, seconds=0):
-            state["left"] = []
-            return len(paths)
-        with mock.patch.object(maintain, "dataless_files", fake_dataless), mock.patch.object(maintain.hygiene, "download", fake_download):
-            self.assertTrue(maintain.check_icloud(self.cfg, True)[0].fixed)
-
-
-class TestCopies(Base):
-    def make(self):
-        return scratch_repo(self.root / "app", files={"a.txt": "a"})
-
-    def test_identical_copy_is_deleted_and_older_copy_is_archived_and_checking_only_changes_nothing(self):
-        repo = self.make()
-        (repo / "Chapter 2.txt").write_text("x")  # a number with no original is not a copy
-        self.assertEqual(maintain.check_copies(self.cfg, False), [])
-        (repo / "a 2.txt").write_text("a")
-        (repo / "b.txt").write_text("new"); (repo / "b 2.txt").write_text("old")
-        os.utime(repo / "b 2.txt", (1, 1))
-        self.assertTrue(maintain.check_copies(self.cfg, False)[0].fixable)
-        self.assertTrue((repo / "a 2.txt").exists())  # checking only: nothing is touched yet
-        found = maintain.check_copies(self.cfg, True)
-        self.assertTrue(found[0].fixed)
-        self.assertFalse((repo / "a 2.txt").exists())
-        self.assertEqual((self.cfg.archive / "stray-copies" / "app" / "b 2.txt").read_text(), "old")
-
-    def test_a_newer_differing_copy_is_kept_for_the_owner(self):
-        repo = self.make()
-        (repo / "a 2.txt").write_text("changed")
-        os.utime(repo / "a.txt", (1, 1))
-        found = maintain.check_copies(self.cfg, True)
-        self.assertFalse(found[0].fixed)
-        self.assertEqual((repo / "a 2.txt").read_text(), "changed")
-
-    def test_an_evicted_pair_is_downloaded_then_compared_and_a_dry_run_downloads_nothing(self):
-        repo = self.make()
-        (repo / "a 2.txt").write_text("a")
-        state = {"evicted": True}
-        fetched = []
-        def fake_fetch(paths):
-            fetched.extend(paths)
-            state["evicted"] = False
-        with mock.patch.object(hygiene, "evicted", side_effect=lambda p: state["evicted"]), \
-                mock.patch.object(hygiene, "download", fake_fetch):
-            self.assertEqual("newer", hygiene.stray_copies(repo)[0].verdict)  # no fetch given: left alone
-            self.assertEqual([], fetched)
-            problem = maintain.check_copies(self.cfg, True)[0]
-        self.assertTrue(problem.fixed)
-        self.assertEqual(2, len(fetched))
-        self.assertFalse((repo / "a 2.txt").exists())
-
-    def test_an_evicted_copy_is_never_read_and_one_that_stays_evicted_after_the_download_is_kept(self):
-        repo = self.make()
-        (repo / "a 2.txt").write_text("a")
-        for download in (hygiene.download, lambda paths: None):
-            with self.subTest(download=download), mock.patch.object(hygiene, "evicted", return_value=True), mock.patch.object(hygiene, "download", download):
-                self.assertFalse(maintain.check_copies(self.cfg, True)[0].fixed)
-                self.assertTrue((repo / "a 2.txt").exists())
 
 
 class TestDailyRow(unittest.TestCase):

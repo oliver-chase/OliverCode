@@ -47,11 +47,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **links**: a dangling `~/.claude` rule or skill link is re-pointed by `install`
 - **worktrees**: the record of a worktree with no folder is pruned, and an idle worktree in the older `_worktrees` folder moves to `_worktrees.noindex`
 - **branches**: a merged local branch is deleted with `git branch -d`. In a repo whose backlog config names its origin, a story or backup branch is left to the tidy
-- **stashes**: a stash that adds nothing to the base branch is saved to a bundle in `backups/stashes` of the OliverCode home and dropped. One with other work stays, and your owner queue names its files once
 - **tidy**: the worktree, local branch and origin branch of a closed story are saved to a bundle in `~/.olivercode/backups` and removed, and the story gets a comment. Its uncommitted changes are saved first as a patch in `~/.olivercode/rescued`, and `git apply` restores them. A worktree with an ignored env, secrets or local file stays, whatever its story. Another merged or landed clean worktree is removed. Of the origin branches, only a merged story or refresh branch with no open pull request, whose changes main holds, is deleted. Any other worktree with uncommitted changes stays for you
-- **icloud**: git files that iCloud evicted are downloaded
-- **copies**: a byte-identical numbered sync copy is deleted, and an older one moves to `_archive/stray-copies`. A newer copy stays for you
-- **gitsync**: a plain `.git` folder inside a synced `repoRoot` moves to `.git.nosync`, with `.git` linked back to it
 - **hookspath**: an absolute `core.hooksPath` is reset to `.githooks`
 - **state**: lock files that no process holds are removed, and logs over the size limit are cut
 - **run folders**: folders a crashed run left are removed, and the programs each one marks are ended first and named in the run log
@@ -62,7 +58,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **epics**: with `--fix`, a finished epic of each repo with a backlog config naming its origin is closed
 - **outsiders**: an issue or comment from the last 7 days by an author outside the repo's own people is listed with whether it holds a link, and queues no owner line
 - **queues**: an owner question whose story closed is closed
-- **dead weight**: on the monthly day, one owner question per repo names its blank CSV columns, unread files and replaced v1 twins
+- **test growth**: on the monthly day, one owner line per repo whose test lines pass twice its other lines asks for a cut
 - **update**: when the branch the OliverCode checkout tracks has new commits and no drain or landing runs, `olivercode update` pulls and installs them. A refused update is one owner queue line with the computer and the fix
 
 ## What daily maintenance removes and reports

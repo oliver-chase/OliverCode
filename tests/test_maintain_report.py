@@ -20,11 +20,11 @@ class TestReport(Base):
         kept = maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")
         self.assertEqual("", quiet(maintain.report, [kept], False)[1])  # a check only run asks nothing (#1840)
         self.assertEqual([], owner_queue.open_items())
-        for step in ("tidy", "branches", "stashes"):
+        for step in ("tidy", "branches"):
             owner_queue.add("maintain", f"maintain {step}: old line", decision="permission")
-        self.daily(**{s: [maintain.Problem(s, "unproven")] for s in ("tidy", "branches", "stashes")})
+        self.daily(**{s: [maintain.Problem(s, "unproven")] for s in ("tidy", "branches")})
         self.assertEqual([], owner_queue.open_items())  # a keep-only leftover is logged, and its old line closes
-        self.assertEqual(3, (self.home / "maintenance.log").read_text().count(": unproven"))
+        self.assertEqual(2, (self.home / "maintenance.log").read_text().count(": unproven"))
         key, queued = "unlanded:app:story/1", []
         owner_queue.add("maintain", "unlanded work: old", key=key, decision="permission")
         owner_queue.add("settle", "question", key="settle:o/app#2", decision="permission")
