@@ -133,6 +133,15 @@ class TestOldPython(unittest.TestCase):
             cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"], required=True)
         execv.assert_called_once_with("/new/python3", ["/new/python3", "-m", "lib.cmd_headsdown", "start"])
 
+    def test_a_current_interpreter_clears_the_flag_so_a_child_under_an_old_python_switches_too(self):
+        os.environ["OLIVERCODE_REEXEC"] = "1"  # inherited from the run's launcher
+        with mock.patch.object(cli.sys, "version_info", (3, 12, 4)):
+            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"])
+        self.assertNotIn("OLIVERCODE_REEXEC", os.environ)
+        with mock.patch.object(cli, "newer_python", return_value="/new/python3"), mock.patch.object(cli.os, "execv", side_effect=SystemExit(0)) as execv, self.assertRaises(SystemExit):
+            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"], required=True)  # the child, now under 3.9 with no flag
+        execv.assert_called_once()
+
     def test_no_newer_interpreter_names_the_version_the_minimum_and_the_fix_for_a_command_and_not_for_the_launcher(self):
         with mock.patch.object(cli, "newer_python", return_value=None):
             cli.use_newer_python(["x"])

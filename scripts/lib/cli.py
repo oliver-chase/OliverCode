@@ -67,7 +67,10 @@ def use_newer_python(args: list[str], required: bool = False) -> None:
     With none installed the launcher (required False) keeps going, so `olivercode health` can report the old version; a command module
     (required True) prints the version, the minimum and the fix, and exits 1.
     """
-    if sys.version_info[:2] >= MIN_PYTHON or os.environ.get("OLIVERCODE_REEXEC"):
+    if MIN_PYTHON <= sys.version_info[:2]:
+        os.environ.pop("OLIVERCODE_REEXEC", None)  # a child started from here (a hook, a gate) decides its own interpreter (#3588)
+        return
+    if os.environ.get("OLIVERCODE_REEXEC"):  # already re-run once and still old: stop here, no loop
         return
     if exe := newer_python():
         os.environ["OLIVERCODE_REEXEC"] = "1"
