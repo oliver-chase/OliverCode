@@ -1,29 +1,5 @@
-"""A second reviewer judges the stories a heads down run's drains stopped (#1655), and a rewrite it recommends is checked and applied (#1657).
-
-Between drains the run calls `settle`. Each story a drain of the run stopped and left in Backlog or Ready gets one fresh reader (`agent_loop.review`)
-with its own brief, once in the run, and its recommended option and reason are commented on the story, which marks it judged. No reviewer reads a story
-that is owner-gated, held by an open blocker, claimed or written by an outside account, and none starts once the story or the run has no spend left. A
-reply with no verdict, or one that holds a secret, writes nothing to GitHub, and the run record says so. Another repo's name in a reply is replaced
-by "another repo" before anything reads the reply, so its verdict is still acted on (#2554). A question only the
-owner can answer, which every policy ask is, joins the owner queue under `settle:OWNER/NAME#N`, and a judged story that stops again queues one line
-under `settle-again:OWNER/NAME#N`. A story's card goes to Ready for a `retry` verdict that names what changed since the stop, or with an applied rewrite.
-A `rewrite` verdict carries the new body, which replaces the old one only when it passes `loosened`, a second fresh reviewer agrees and the body did not
-change meanwhile. A `security` story's rewrite goes to the owner, as does one the second reviewer does not agree to. Neither change is made to a story
-whose stop only the owner may lift. A label is never changed. A `leave` verdict that names an open story it waits on adds that number to the story's
-Blocked by line and puts its card on Ready, so the drain builds it once that story closes (#2568).
-
-A question the owner answers (`owner done ID --answer`) gives its story one more judgement, which reads the answer (#1659). The answer lifts the hold of
-a policy ask and closes the drain's own line for it. Saved partial work, a weakened-test refusal and a `security` label hold as before. The run in progress
-judges it between drains, also while ending but never past its cap, and with no run to do it `owner done` judges it itself. A groom question's answer
-is judged the same way, and an answer that leaves a Ready story a drain can build restarts its repo; with none the repo stays done and says why (#1788).
-
-When a heads down run ends, `goal_check` has one fresh reviewer judge the run's stated goal against the commits that landed during the run and the
-open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
-
-A stop whose report says `n of m items` done, with some left, is split instead of judged (#2042): the story's finished part is commented on it, and each
-batch of at most 20 remaining scenarios is filed as a story of its own, and one owner line names the story and its parts (#3186). No reviewer starts for it.
-A split that files nothing queues one owner line with its reason, and no reviewer starts for it either.
-"""
+"""A second reviewer judges the stories a heads down run's drains stopped (#1655), and a rewrite it recommends is checked and applied (#1657); between drains the run calls `settle`, and each such story left in Backlog or Ready gets one fresh reader (`agent_loop.review`), once in the run.
+No reviewer reads a story that is owner-gated, blocked, claimed or written by an outside account, a reply with no verdict or holding a secret writes nothing to GitHub, a `rewrite` replaces a body only when `loosened` passes and a second reviewer agrees, and a `security` story's rewrite goes to the owner (see `settle`, `act`, `goal_check` and `split_stopped` for the rest)."""
 
 from __future__ import annotations
 
@@ -39,7 +15,7 @@ from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_lo
 from lib.open_issues import owner_gated, priority
 from lib.story_state import Story, close_lines, move
 
-from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
+from check_story_format import check_body, suite_problems  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
 
@@ -62,13 +38,13 @@ NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
 KEPT_LINES = ("Epic", "Blocked by", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
 FIELD_VALUE = re.compile(r"\b(Priority|Size|Work type):[ \t*]*(\w+)", re.I)
 SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.*?)\s*$", re.M)
-OWNER_CATEGORIES = "release, permission, spending, deleting, public change, account change or outside write"
+OWNER_CATEGORIES = f"{', '.join(owner_queue.OWNER_DECISIONS[:-1])} or {owner_queue.OWNER_DECISIONS[-1]}"
 JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down run stopped without landing it. You get the story, the comments of the repo's own "
                "people and why it stopped, and you may read and search the repo to settle a point they leave open. Change nothing. Recommend one next step. The verdict "
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path "
+               "and Renames lines and every Creates line, which it may add to, and the Check before landing section as they are, every scenario name and Files area path "
                "and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
@@ -128,14 +104,6 @@ CAUSE_TOKENS = re.compile(r"\.git/(?:config|hooks)|operation not permitted|permi
 def causes(row: dict) -> set[tuple[str, str]]:
     """A stop's causes: its stop code with each token of CAUSE_TOKENS its reason names, or with none. Its free text counts for nothing else."""
     return {(row.get("code") or "", t.lower()) for t in CAUSE_TOKENS.findall(row.get("reason") or "")} or {(row.get("code") or "", "")}
-
-
-OWNER_LACK = {".git/config", ".git/hooks", "operation not permitted", "permission denied", "read-only", "not logged in", "credential", "token"}  # the causes only the owner can grant, a permission or a credential
-
-
-def owner_lack(row: dict) -> bool:
-    """True when the stop's cause is a permission or a credential, which no rewrite of the story grants."""
-    return any(t in OWNER_LACK for _, t in causes(row))
 
 
 def unedited(rows: list[dict], mark: str) -> list[dict]:
@@ -221,18 +189,22 @@ def frozen(body: str) -> dict[str, list[str]]:
                                                  for section in claims.CHECK_SECTION.findall(body)]
     return parts
 
+def problem_reason(problems: list) -> str:
+    """Each failed part with its fix, as a refusal reason gives them to the owner."""
+    return "; ".join(f"{part} ({fix})" for part, fix in problems)
+
 def loosened(issue: dict, new: str, root) -> str:
     """Why the new body may not replace the story's, judged by code against the old one, or ''."""
     old = (issue.get("body") or "").replace("\r\n", "\n")
     was, now = frozen(old), frozen(new)
-    if changed := [name for name in was if was[name] != now[name]]:
+    if changed := [name for name in was if (Counter(was[name]) - Counter(now[name]) if name == "Creates" else was[name] != now[name])]:  # a rewrite may add a Creates line
         return f"the rewrite changes {', '.join(changed)}"
     if gone := Counter(SCENARIO.findall(old)) - Counter(SCENARIO.findall(new)):
         return f"the rewrite drops the scenario {', '.join(gone)}"
     if gone := set(intake.files_area(old)) - set(intake.files_area(new)):
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
-    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True)
-    return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
+    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True) + suite_problems(new)
+    return f"the rewrite fails the format check: {problem_reason(problems)}" if problems else ""
 
 def record_change(repo: dict, story: int, field: str, old, new) -> None:
     """Keep one write to a story for the run report."""
@@ -293,9 +265,8 @@ def check_rewrite(repo: dict, io, issue: dict, found: dict, lifted: str, second)
     return {"held": "", "reason": said["reason"]}
 
 def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], reply: dict, second, answer: str = "") -> tuple[str, bool]:
-    """Comment the judgement on the story, as the reviewer read it, then queue the owner's question, replace the body or return the card to Ready as it
-    calls for. `answer` is the owner's, which lifts a policy ask's hold and is quoted for the next builder. Returns (the outcome the run record keeps, True
-    when the comment was posted or queued)."""
+    """Comment the judgement on the story, as the reviewer read it, then queue the owner's question, replace the body or return the card to Ready as it calls for.
+    `answer` is the owner's, which lifts a policy ask's hold and is quoted for the next builder; returns (the outcome the run record keeps, True when the comment was posted or queued)."""
     n = story["number"]
     found = None if reply["verdict"] == "none" else parse(reply["text"])
     if not found:
@@ -354,6 +325,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
         line = {"kind": "settle", "n": n, "step": f"Story #{n} waits on your answer ({category}): {question}{also}",
+                "decision": category if category in owner_queue.OWNER_DECISIONS else "permission",
                 "recommend": found["recommended"], "waits": ", ".join(f"#{i}" for i in [n, *held])}
     card = "Ready" if retry or applied or blocker else ""
     body = f"{found['body']}\n" if applied else edit[0] if blocker else ""
@@ -377,8 +349,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     return "rewrite" if applied else "retry" if retry else "waits" if blocker else "owner" if ask else "leave", True
 
 def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | None:
-    """(finished, total, bodies) when a stop reports `n of m items` with 0 < n < m, m is the story's scenario count, and the story has its scenario fence:
-    each body is the story with the scenarios its builder did not finish, in batches of SPLIT_BATCH. None otherwise (#2042).
+    """(finished, total, bodies) when a stop reports `n of m items` with 0 < n < m, m is the story's scenario count, and the story has its scenario fence: each body is the story with the scenarios its builder did not finish, in batches of SPLIT_BATCH (#2042); None otherwise.
     shortcut: the first n scenarios are the finished ones, since a builder works down the story; a report that does not match the count is left as before."""
     body = (issue.get("body") or "").replace("\r\n", "\n")
     report = PROGRESS.search(" ".join(row.get("reason") or "" for row in rows))
@@ -394,18 +365,18 @@ def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | No
     return done, total, bodies
 
 def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int, int, list[str]]) -> tuple[str, bool]:
-    """File each batch of the remaining scenarios as a story, `part k of K` of the title, then comment on the story what was finished and which stories hold
-    the rest (#2042). The story stays open in Backlog, and one owner line names it and its parts, since no drain lands its finished work (#3186). Nothing is
-    filed when a part fails the format check, the report cannot be posted or GitHub refuses part 1: the owner gets one line with the reason instead.
-    Returns what the run says of it and whether parts were filed."""
+    """File each batch of the remaining scenarios as a story, `part k of K` of the title, then comment on the story what was finished and which stories hold the rest (#2042); the story stays open in Backlog, since no drain lands its finished work (#3186).
+    Nothing is filed when a part fails the format check, the report cannot be posted or GitHub refuses part 1: the story's comment gives the reason instead (#3484); returns what the run says of it and whether parts were filed."""
     n, title = issue["number"], issue.get("title") or ""
     done, total, bodies = plan
     report = "\n".join(f"> {row.get('reason') or 'no reason recorded'}" for row in rows)[:FIELD_CHARS * 3]
     if why := unsafe(report, repo):
         return refused_split(io, n, why), False
     parts = [(f"{title} (part {k} of {len(bodies)})"[:120], body) for k, body in enumerate(bodies, 1)]
-    if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) for _, body in parts):
-        return refused_split(io, n, "a part fails the format check"), False
+    flagged = [f"{part}: {problem_reason(problems)}" for part, body in parts
+               if (problems := check_body(body, line_numbers=True, root=io.repo, files=True, fit=True) + suite_problems(body))]
+    if flagged:
+        return refused_split(io, n, "a part fails the format check, " + "; ".join(flagged)), False
     filed = []
     for part, body in parts:
         if (number := board_api.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
@@ -416,9 +387,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     io.send_cards()
     nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
-    owner = {"kind": "settle-split", "n": n, "step": f"Story #{n} was split into {nums}. Its finished work is on story/{n}, which no drain lands: land that branch, "
-                                                  f"then close #{n}, since the parts hold the rest."}
-    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog", line=owner)  # a drain builds a Ready story again from the start, which the split replaces
+    move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog")  # a drain builds a Ready story again from the start, which the split replaces
     if (old := issue["status"]) != "Backlog":
         record_change(repo, n, "Status", old, "Backlog")
     record_change(repo, n, "Split into", "nothing", nums)
@@ -428,9 +397,9 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     return f"#{n} is split into {nums}", True
 
 def refused_split(io, n: int, why: str) -> str:
-    """Queue the owner one line that says why a stop was not split, which names no part of the report, and return what the run says of it (#3186)."""
-    move(Story(io, n, "stopped"), "open", "the settle pass", line={"kind": "settle-split", "n": n,
-         "step": f"Story #{n} stopped with work to split, and was not split, since {why}. Its next step is yours."})
+    """Comment on the story why a stop was not split, which names no part of the report, and return what the run says of it (#3186, #3484)."""
+    move(Story(io, n, "stopped"), "open", "the settle pass", note=f"Not split: the stop had work to split, and it was not, since {why}. "
+         "The story stays in Backlog, and a later stop with work to split is tried again.")
     return f"#{n} is not split, since {why}"
 
 def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments: list,
@@ -469,12 +438,8 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
     return outcome, posted, limited
 
 def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, say=print, only: dict | None = None) -> list[int]:
-    """Judge each story the run's drains stopped in one repo and has not recorded, and each one with a new answer from the owner, and return the numbers put
-    back on Ready. `may_review` is asked before each reviewer, a rewrite's second one included, and says whether the run has the time and money for one.
-    For an answered story it is asked with True, since a run that is ending still judges that one. `only` is one answered
-    question, whose story alone is judged. `repo` is the run record's entry: `seen` holds the time of each story's last recorded stop, `judgements` each
-    story's newest try in the run, and `answers` the answered questions already judged on. Where OliverCode may write nothing, no reviewer starts and
-    nothing is written: the reason is said, or kept as `refused` for the caller that passed `only` (#1744)."""
+    """Judge each story the run's drains stopped in one repo and has not recorded, and each one with a new answer from the owner, and return the numbers put back on Ready; `may_review` is asked before each reviewer and `only` is one answered question, whose story alone is judged.
+    `repo` is the run record's entry (`seen`, `judgements`, `answers`), and where OliverCode may write nothing no reviewer starts and nothing is written: the reason is said, or kept as `refused` for the caller that passed `only` (#1744)."""
     seen, judgements = repo.setdefault("seen", {}), repo.setdefault("judgements", {})
     answered = {int(QUESTION_KEY.fullmatch(only["key"])[2]): only} if only else answers(repo, record["start"])
     found = stopped_stories(repo, record["start"])
@@ -512,7 +477,8 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if unread:
             continue
         if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(drain_io.JUDGED) for c in comments)):
-            move(Story(io, n, "stopped"), "owner-waits", "the settle pass", line={"kind": "settle-again", "n": n, "step": f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours."})
+            move(Story(io, n, "stopped"), "open", "the settle pass", card="Backlog", note="Parked in Backlog: a second reviewer has judged this story and it has stopped again. "
+                 "A drain builds it only once its card is set to Ready.")  # no owner line: the owner decides only what a reader cannot (#3484)
             seen[key] = at
             continue
         if not question and key in judgements:
@@ -585,10 +551,8 @@ def landed_subjects(repo: dict, since: float) -> list[str] | None:
     return ran.stdout.splitlines() if ran.returncode == 0 else None
 
 def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dict:
-    """Judge the run's stated goal as it ends (#1658): one fresh reviewer, never below Sonnet, reads the goal, the commits that landed during the run and
-    the open stories the repo's own people wrote, in a throwaway checkout, and says met, not met or unknown with its evidence. `opened` reads a repo's open
-    stories as `cmd_status.board_open` does. Returns {'verdict', 'evidence'}, the verdict '' when no goal was stated. No reviewer starts without a goal, or
-    once the spending cap, a usage limit or a GitHub hold stands. A not met verdict is queued for the owner, and nothing else changes."""
+    """Judge the run's stated goal as it ends (#1658): one fresh reviewer, never below Sonnet, reads the goal, the commits that landed during the run and the open stories the repo's own people wrote, in a throwaway checkout, and says met, not met or unknown with its evidence.
+    Returns {'verdict', 'evidence'}, the verdict '' when no goal was stated; no reviewer starts without a goal or once the spending cap, a usage limit or a GitHub hold stands, and a not met verdict is queued for the owner."""
     goal = " ".join((record.get("goal") or "").split())
     if not goal:
         return {"verdict": "", "evidence": "No goal was stated."}
@@ -627,6 +591,6 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
     verdict = found.group(1)
     if verdict == "not met":
         owner_queue.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
-                      key=f"goal:{int(record['start'])}")
+                      key=f"goal:{int(record['start'])}", decision=None)
     say(f"The goal was checked: {verdict}.")
     return {"verdict": verdict, "evidence": evidence}

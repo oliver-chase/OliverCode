@@ -1,9 +1,5 @@
-"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json. It exits 0 whatever the count, and 1 on bad usage or outside a git repository.
-
-The ceiling is one number, the measured size the owner last accepted. It warns, never blocks,
-and changes only by hand, so two landings never conflict on it.
-Test files, the ceiling file and the generated changelog are free.
-"""
+"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json, exits 0 whatever the count, and 1 on bad usage or outside a git repository.
+The ceiling is one number, the measured size the owner last accepted; it warns, never blocks, changes only by hand so two landings never conflict on it, and leaves test files, the ceiling file and the generated changelog free."""
 
 from __future__ import annotations
 
@@ -12,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, saved_state
+from lib import failure_log, gitfiles, local_config, repo_state, saved_state
 from lib.local_config import setting
 
 LIMITS_FILE = "docs/LIMITS.json"
@@ -83,6 +79,20 @@ def check(root: Path) -> list[str]:
     return [line, test_line, kind_line]
 
 
+def work_line(root: Path) -> str:
+    """The work folder's entries and size against workEntries and workBytes in docs/LIMITS.json, with a warning when over; '' when it does not exist.
+    A ceiling the file lacks is left out of the line and not compared."""
+    work, data = repo_state.config().work, read_limits(root)
+    if not work.is_dir():
+        return ""
+    entries, size = len(list(work.iterdir())), sum(f.lstat().st_size for f in work.rglob("*") if f.is_file() and not f.is_symlink())
+    max_entries, max_bytes = (data.get(k) if isinstance(data.get(k), int) else None for k in ("workEntries", "workBytes"))
+    against = ([f"{max_entries} entries"] if max_entries is not None else []) + ([f"{max_bytes / 2**20:.0f} MB"] if max_bytes is not None else [])
+    line = f"The work folder {work} holds {entries} entries and {size / 2**20:.1f} MB" + (f", against {' and '.join(against)}." if against else ".")
+    over = (max_entries is not None and entries > max_entries) or (max_bytes is not None and size > max_bytes)
+    return line + (" It is over: move or delete what is done." if over else "")
+
+
 def command_limits(argv: list[str]) -> int:
     if argv[:1] != ["check"] or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--root"):
         print(USAGE)
@@ -91,7 +101,8 @@ def command_limits(argv: list[str]) -> int:
     if top.returncode != 0:
         print("limits runs inside a git repository.")
         return 1
-    print("\n".join(check(Path(top.stdout.strip()))))
+    repo = Path(top.stdout.strip())
+    print("\n".join([*check(repo), *filter(None, [work_line(repo)])]))
     return 0
 
 
@@ -111,9 +122,8 @@ def is_fixed(name: str) -> bool:
 
 
 def default_turns() -> int:
-    """The ceiling for validations at once: the smaller of the cores divided by 3
-    and the GB divided by 5, each rounded down, at least 1. A 10 core 16 GB Mac
-    gets 3, and the load, memory pressure and GitHub budget lower it below that."""
+    """The ceiling for validations at once: the smaller of the cores divided by 3 and the GB divided by 5, each rounded down, at least 1.
+    A 10 core 16 GB Mac gets 3, and the load, memory pressure and GitHub budget lower it below that."""
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn

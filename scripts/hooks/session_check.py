@@ -1,25 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code SessionStart hook: tells the session what would silently fail here.
-
-`olivercode health` only sees OliverCode and the adopted repos under repoRoot or in privateRepos, and only when someone runs it.
-This runs in every session, in whatever folder it starts, and names these gaps:
-
-- the repo ships commit gates but git is not pointed at them (commits will be refused
-  by commit_guard until it is fixed, so the session learns the fix up front)
-- the repo is a git repo with no commit gates of its own
-- a main checkout holds uncommitted changes whose oldest edit is over two days old (#2005)
-- a link that loads OliverCode's rules into ~/.claude is broken
-- a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
-- the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
-- the checkout trails its upstream: `N OliverCode updates are available`
-- the checkout's install code, hook registrations or shipped skills changed since install last finished, in a session that is not headless (#1824)
-- a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
-- GitHub's shared rate-limit hold is on
-
-A run in this repo that is active adds one line naming its story, since a request is filed as a story and joins the queue (#992).
-The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
-
-It prints nothing else when nothing is wrong, so a healthy session pays no context for it.
+"""Claude Code SessionStart hook: tells the session what would silently fail here, in whatever folder it starts.
+It prints nothing when nothing is wrong, so a healthy session pays no context for it.
 """
 
 from __future__ import annotations
@@ -96,7 +77,7 @@ def old_changes(root: Path) -> list[str]:
 
 
 def failed_open(what: str, exc: Exception) -> None:
-    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which bug intake reads (#1731)."""
+    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which maintain reports (#1731)."""
     print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
         failure_log.record("hook-crash", f"{what}: {exc!r}")
@@ -257,9 +238,7 @@ def main() -> int:
 
 
 def payload(parts: list[str], found: list[str], report: str = "") -> dict:
-    """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a
-    system message, since context alone reaches only the model (#1285, #1597). A run's report is a system message too, and its text stays out of the
-    context, which gets only the path (#1662, #1722)."""
+    """The hook's output: every note goes to the session as context, and the update line, each missing-job line and a run's report also go to the user as a system message (#1285, #1597, #1662)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
     shown = [n for n in found if getattr(n, "shown", False)]
     if shown or report:

@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit, Agent, Task, Monitor, Skill): the PreToolUse guards in one process.
-
-One hook parses the input once per tool call and asks each guard in turn: commit_guard (a commit that would skip the repo's gates),
-archived_guard (a commit or push in a repo GitHub archived), memory_guard (a memory write that states a rule), placement_guard (a clone or worktree outside its home), main_checkout (an edit or commit in a fleet repo's main checkout), policy_guard (the repo's policy.json) and gh_guard
-(the shared GitHub budget), reset_guard (a `git reset --hard` in a main checkout or a tree with uncommitted changes), suite_guard, defined here (a headless builder running the full suite), model_guard (a subagent on a model other than Sonnet that the owner never named), watch_guard (a watch that wakes a session on every drain event) and helper_guard, defined here (a chat's forked helper, a helper on a busy computer or one past the chat's limit).  A deny from any guard wins over an ask. When no guard has an opinion, model_guard may allow an Agent call with Sonnet added. Each guard fails open on its own bug, so
-one broken guard never disables the others and never blocks a command.
+"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit, Agent, Task, Monitor, Skill): the PreToolUse guards in one process, a deny from any winning over an ask.
+Each guard fails open on its own bug, so one broken guard never disables the others and never blocks a command.
 """
 
 from __future__ import annotations
@@ -14,6 +10,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,7 +26,7 @@ import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 from session_check import failed_open  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import brief, failure_log, local_config, main_checkout, policy, saved_state, usage_sessions  # noqa: E402
+from lib import brief, failure_log, local_config, main_checkout, placement_gate, policy, saved_state, usage_sessions  # noqa: E402
 
 # shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
 # silent for longer.
@@ -37,40 +34,26 @@ HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
 
 
-WRAPPERS = {"uv", "run", "python", "python3", "-m", "poetry", "bundle", "exec", "npx", "coverage"}
-SUITES = [("npm", "test"), ("npm", "run", "test"), ("npm", "t"), ("yarn", "test"), ("pnpm", "test"), ("pytest",), ("py.test",),
-          ("go", "test"), ("cargo", "test"), ("mvn", "test"), ("mvn", "verify"), ("mvnw", "test"), ("gradle", "test"), ("gradlew", "test"),
-          ("dotnet", "test"), ("rspec",), ("phpunit",), ("swift", "test")]
-WHOLE_TREE = {".", "./...", "...", "tests", "test", "--"}
-NARROWED = re.compile(r"test=|--tests|--filter|--grep|--testNamePattern")
-
-
-def runs_whole_suite(words: list[str]) -> bool:
-    """Whether the words are a test tool's run with no file, name or filter to narrow it."""
-    for start in range(min(3, len(words))):
-        if not set(words[:start]) <= WRAPPERS:
-            break
-        for suite in SUITES:
-            if tuple(words[start:start + len(suite)]) == suite:
-                rest = words[start + len(suite):]
-                # shortcut: a flag's value (pytest -n 4) reads as a target, so that run passes; tighten if a builder uses it to run everything
-                return not any(NARROWED.search(w) or (not w.startswith("-") and w not in WHOLE_TREE) for w in rest)
-    return False
-
-
 def suite_reason(command: str) -> str:
     """Why a headless builder may not run the full suite, which the landing runs once."""
     if not failure_log.headless():
         return ""
-    suite = many = False
-    for _, _, name, args in policy.commands_with_env(command):
-        base = [os.path.basename(w) for w in args]
-        suite |= (name == "validate.sh" or (name in policy.SHELLS and base[:1] == ["validate.sh"])
-                  or ("unittest" in args and "discover" in args) or runs_whole_suite([os.path.basename(name)] + base))
-        many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
-    if not (suite or many):
+    if not any(suite_run(command)):
         return ""
     return f"A build runs only the tests that cover its change. {brief.test_advice(Path.cwd())}"
+
+
+def suite_run(command: str) -> tuple[bool, bool]:
+    """(whether a command line runs the repo's whole validation, whether it runs more test files than a build may). Every other way to start
+    the suite is refused by the entry point itself. Read by suite_reason and the story filing check."""
+    suite = many = False
+    own = policy.validation_command(Path.cwd())
+    for _, _, name, args in policy.commands_with_env(command):
+        base = [os.path.basename(w.rstrip("/")) for w in args]
+        suite |= (os.path.basename(name) == "validate.sh" or (name in policy.SHELLS and [b for b in base if not b.startswith("-")][:1] == ["validate.sh"])
+                  or (own is not None and [name, *args][:len(own)] == own))
+        many |= "smoke_runner.py" in base and sum(bool(re.fullmatch(r"test_\w+\.py", w)) for w in base) > brief.SMOKE_MAX
+    return suite, many
 
 
 def _safely(check, *args):
@@ -78,7 +61,7 @@ def _safely(check, *args):
         return check(*args)
     except Exception as exc:  # noqa: BLE001 -- fail open, one guard's bug never blocks a command or hides another guard
         try:
-            failure_log.record("hook-crash", f"{getattr(check, '__module__', '')}.{getattr(check, '__name__', '')}: {exc!r}", Path.cwd().name)  # bug intake reads it (#1371)
+            failure_log.record("hook-crash", f"{getattr(check, '__module__', '')}.{getattr(check, '__name__', '')}: {exc!r}", Path.cwd().name)  # maintain reports it (#1371)
         except Exception:  # noqa: BLE001 -- the record is best effort too
             pass
         return None
@@ -157,6 +140,12 @@ def _deny(found: list, gate: str, cwd: Path, check, *args) -> None:
         _found(found, gate, "deny", why, cwd)
 
 
+def _asked(data: dict) -> Callable[[], str]:
+    """The owner's messages in this chat, joined: a place or file they name is allowed by the placement guard."""
+    transcript = str(data.get("transcript_path") or "")
+    return lambda: "\n".join(model_guard.owner_messages(transcript)) if Path(transcript).is_file() else ""
+
+
 def verdicts(data: dict) -> list[tuple[str, str]]:
     """(decision, reason) from every guard that has an opinion, in the order the guards run."""
     command = (data.get("tool_input") or {}).get("command") or ""
@@ -168,11 +157,11 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
         _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
         if not any(k == "deny" for k, _ in found):
             _deny(found, "archived_guard", cwd, archived_guard.reason, command, cwd)
-        transcript = str(data.get("transcript_path") or "")  # a scratch-named file the owner's latest message names is a deliverable
-        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd,
-              lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
+        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd, _asked(data))
         _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
         _deny(found, "suite_guard", cwd, suite_reason, command)
+    else:
+        _deny(found, "placement_guard", cwd, placement_gate.write_violation, data.get("tool_input") or {}, cwd, None, _asked(data))
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
     _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)
@@ -205,8 +194,6 @@ def main() -> int:
             return 0
     except json.JSONDecodeError:
         return 0
-    if data.get("tool_name") == "Skill":
-        saved_state.mark_used(f"skill:{(data.get('tool_input') or {}).get('skill')}")
     found = verdicts(data)
     if found:
         kind, reason = next((v for v in found if v[0] == "deny"), found[0])

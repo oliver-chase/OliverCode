@@ -46,6 +46,24 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(1, audit_ledger.mark(root, ["a.py", "gone.py"]))  # only a path at HEAD is recorded and counted
         self.assertEqual(audit_ledger.pending(root), ["b.py"])
 
+    def test_an_uncommitted_change_is_refused_and_a_committed_file_is_marked(self):
+        import contextlib, io
+        root = scratch_repo(temp_dir(self), files={"edited.py": "x = 1\n", "kept.py": "y = 2\n"})
+        (root / "edited.py").write_text("x = 2\n")
+        listing = temp_dir(self) / "read.txt"
+        listing.write_text("edited.py\nkept.py\n")
+        argv = ["audit_ledger.py", str(root), "--mark", str(listing)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            refused = audit_ledger.main(argv)
+        self.assertEqual(refused, 1)
+        self.assertIn("edited.py: commit it first, then mark", out.getvalue())
+        self.assertEqual(audit_ledger.pending(root), ["edited.py"])  # kept.py was marked, edited.py was not
+        commit(root, {"edited.py": "x = 2\n"})
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(audit_ledger.main(argv), 0)
+        self.assertEqual(audit_ledger.pending(root), [])
+
     def test_mark_reads_a_file_list_whose_paths_hold_spaces(self):
         import contextlib, io
         root = scratch_repo(temp_dir(self), files={"01 - Skills/a/SKILL.md": "x\n", "b.py": "y = 2\n"})

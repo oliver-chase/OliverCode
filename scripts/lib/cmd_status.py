@@ -1,9 +1,5 @@
 """Launcher command `watch` and the figures it shares with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
-
-When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
-it once. It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
-log, with no model call. `figures.window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake.
-"""
+When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows it once."""
 
 from __future__ import annotations
 
@@ -50,8 +46,7 @@ def runner_alive(repo: str = "") -> bool:
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
     """The first story with no live claim in CLAIMS among those SLUG's drain last said it can start, or of any repo's drain with no slug.
-    None when no drain has recorded a queue for it, so it is unknown. '' when the last drain said it can start none. A story landed or closed since then is left out.
-    A queue row outside its repo's latest run is not read, so a run that stopped before it recorded a queue leaves it unknown."""
+    None when no drain has recorded a queue for it, '' when the last drain said it can start none, and a story landed or closed since then is left out."""
     # shortcut: the list is as old as the drain's last pass, so a card moved while no drain runs shows after the next run; read the board when status may spend a call.
     latest = {r.get("slug"): i for i, r in enumerate(log) if r.get("stage") == "queue" and (not slug or r.get("slug") == slug)}
     current = [i for i in sorted(latest.values(), reverse=True) if any(r is log[i] for r in run_rows(log, log[i].get("repo")))]
@@ -104,6 +99,11 @@ def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | No
     return stages[-1]["stage"], stages[-1].get("repo"), figures.epoch(stages[-1]["at"]), began
 
 
+def _landed_last(rows: list[dict]) -> bool:
+    """True when a story's newest stage row is landed or closed: its claim is held only until the release, so nothing is building for it."""
+    return [r["stage"] for r in rows if r.get("stage")][-1:] in (["landed"], ["closed"])
+
+
 def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: float) -> str:
     """'#7 in repo: validating for 3 minutes, 5 minutes in all' from the story's stage rows. The stage time runs from the latest stage row and the total from the
     claimed row."""
@@ -117,9 +117,8 @@ LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in 
 
 
 def banner(now: float, began: float, counts: tuple[int, int, int], building: list[tuple[str, float, float]], lead: str = "") -> str:
-    """The one text of every drain notification, state first: LEAD when the caller has one (what is needed, what it waits for, that it is done), else that
-    the longest idle story is stuck, that the longest story runs long, or that the run works and needs nothing. Then how long the run has gone, its
-    (landed, stopped, left) COUNTS and, unless LEAD named it, the current story. BUILDING holds each story's (title, claimed at, last progress at)."""
+    """The one text of every drain notification, state first: LEAD when the caller has one, else that the longest idle story is stuck, that the longest story runs long, or that the run works and needs nothing.
+    Then how long the run has gone, its (landed, stopped, left) COUNTS and, unless LEAD named it, the current story; BUILDING holds each story's (title, claimed at, last progress at)."""
     title, claimed, progress = max(building, key=lambda b: (now - b[2], now - b[1]), default=("", now, now))
     words, total, idle = figures.short_title(title), int((now - claimed) // 60), int((now - progress) // 60)
     named = not lead and bool(building) and (idle >= STALL_MINUTES or total > LONG_MINUTES)
@@ -143,17 +142,18 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
     for key, mine in held.items():
         n = key.rpartition("#")[2]
         mine_rows = [r for r in own_rows(log, slug, n) if r.get("story") == f"story-{n}"]
+        if _landed_last(mine_rows):
+            continue
         title = next((r["title"] for r in reversed(mine_rows) if r.get("title")), "a story")
         building.append((title, float(mine.get("at", 0)), max([float(mine.get("at", 0)), *(figures.epoch(r.get("at")) for r in mine_rows)])))
-    ready = next((r["ready"] for r in reversed(rows) if r.get("stage") == "queue"), [])
+    queued = next((r for r in reversed(rows) if r.get("stage") == "queue"), {})
     count = lambda stage: sum(r.get("stage") == stage for r in rows)
-    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, len(ready) - len(held))), building)
+    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, queued.get("waiting", len(queued.get("ready", []))) - len(held))), building)
 
 
 def landings(log: list[dict]) -> list[dict]:
-    """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
-    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing. A story is keyed by
-    its repo as well, so a number two repos reuse is two stories."""
+    """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}; a stage's time is the `seconds` of the row after it, summed over repeats.
+    A story is keyed by its repo as well, so a number two repos reuse is two stories."""
     found, tagged = [], tag_repos(log)
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
         rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
@@ -245,10 +245,8 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
 
 
 def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: str = "", owner_stopped: bool = False) -> str:
-    """The `Next:` line after a run's end. A run that landed a story and left one to build or retry tells the session to start the drain
-    again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
-    since it never read the queue. Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
-    never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner, and one that stopped ten stories names the step that fixes them. CAPPED is that step's line, or ""."""
+    """The `Next:` line after a run's end: a run that landed a story and left one to build or retry tells the session to start the drain again, unless a usage limit, a GitHub hold, its end time or its spending cap stopped it.
+    Otherwise the step names the owner's work, or the step that needs no owner, and one that stopped ten stories names the step that fixes them; CAPPED is that step's line, or ""."""
     if capped:
         return capped
     if owner_stopped:
@@ -302,7 +300,7 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
         if rows and rows[-1]["stage"] == "run-end" and ends(log)[-1:] != before and not _restarting(rows):
             break
         idle = 0 if _drain_holds(repo, rows, alive) else idle + 1
-        sleep(2)
+        sleep(10)  # each check parses the whole run log, so a short pause costs processor time all run long
     out(exit_line(repo, run_rows(run_log(), repo)))
     return 0
 
@@ -350,9 +348,8 @@ def day_spend(today: list[dict], stamp: float) -> str:
 
 
 def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[dict]:
-    """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}. `state` is
-    building, stopping (told to stop, ends after its work in progress), waiting (for a free builder), stuck (nothing landed for STALL_MINUTES) or died, which stays until a new run starts for the repo. `left` comes
-    from the repo's last queue row, so it reads no board."""
+    """One row for each repo with a run lock, live or dead, for the status band: {repo, state, detail, stories, landed, left, heads_down}; `state` is building, stopping, waiting, stuck (nothing landed for STALL_MINUTES) or died.
+    `left` comes from the repo's last queue row, so it reads no board."""
     # shortcut: how long a run waits for a builder is counted from its last log row, since the lock holds no time for it, upgrade when it records one.
     named = {r["slug"]: r for r in heads.get("repos", [])}
     entries = []
@@ -363,7 +360,8 @@ def run_entries(stamp: float, log: list[dict], held: dict, heads: dict) -> list[
         idle = max([since, *(figures.epoch(r.get("at")) for r in rows)])
         queued = next((r for r in reversed(own_rows(log, slug)) if r.get("stage") == "queue"), {})
         done = {r.get("story") for r in own_rows(log, slug) if r.get("stage") in ("landed", "closed") and r.get("at", "") > queued.get("at", "")}
-        left = sum(f"story-{n}" not in done for n, _ in queued.get("ready", []))
+        listed = queued.get("ready", [])
+        left = queued.get("waiting", len(listed)) - sum(f"story-{n}" in done for n, _ in listed)
         state, detail = "building", ""
         if why:
             state, detail = "died", f"at {clock(float(rec.get('beat', since)), stamp)}"
@@ -400,27 +398,48 @@ def short_line(step: str) -> str:
 
 
 def needs_list(items: list[dict]) -> list[dict]:
-    """The owner's open items as decisions, grouped by repo: the items about one story in one repo are one line. `line` is the question in
-    plain words and the recommendation or `Your choice.`; `full` is each item's whole text, which Details opens."""
-    groups: dict[tuple[str, str], list[dict]] = {}
-    for i in items:
-        key = (str(i.get("repo") or ""), str(i["story"]) if i.get("story") else f"#{i['id']}")
-        groups.setdefault(key, []).append(i)
+    """The owner's open items as decisions (cmd_owner.decision_groups): one decision is one line, with its count, repos and story numbers when it
+    holds several. `line` is the question in plain words and the recommendation or `Your choice.`; `full` is each item's whole text, which Details opens."""
     out = []
-    for (repo, _), group in sorted(groups.items(), key=lambda kv: (not kv[0][0], kv[0][0])):
+    for group in cmd_owner.decision_groups(items):
+        repos = sorted({str(i.get("repo") or "") for i in group} - {""})
         rec = next((i["recommend"] for i in group if i.get("recommend")), "")
         choice = f"Recommended: {_sentence(short_line(rec))}" if rec else "Your choice."
-        out.append({"repo": repo, "line": f"{_sentence(short_line(group[0]['step']))} {choice}",
+        question = _sentence(short_line(group[0]["step"]))
+        if len(group) > 1:
+            refs = ", ".join(dict.fromkeys(f"#{i['story']}" if i.get("story") else f"#{i['id']}" for i in group))
+            question = f"{len(group)} items{' in ' + ', '.join(repos) if repos else ''} ({refs}): {question}"
+        out.append({"repo": repos[0] if len(repos) == 1 else "", "line": f"{question} {choice}",
                     "full": "\n".join(f"#{i['id']} {i['step']}" for i in group)})
-    return out
+    return sorted(out, key=lambda o: (not o["repo"], o["repo"]))
+
+
+def needs_line(needs: list[dict], others: int, name: str = "") -> str:
+    """The `Needs you:` line from needs_list's NEEDS. With no NAME each decision names its repo first; with one, the line says how many of the
+    OTHERS are in other repos. Three decisions show and the rest are counted."""
+    see = "see `olivercode owner list`"
+    texts = [f"{n['repo']}: {n['line']}" if n["repo"] and not name else n["line"] for n in needs]
+    notes = ([f"and {len(texts) - 3} more"] if len(texts) > 3 else []) + ([f"{others} in others"] if name and others else [])
+    note = f" ({'; '.join(notes)}; {see})" if notes else ""
+    if not texts:
+        return f"Needs you: nothing in this repo{note}." if name and others else "Needs you: nothing."
+    return "Needs you: " + "; ".join(texts[:3]) + note
+
+
+def run_line(record: dict, now: float) -> str:
+    """The heads down run's repos, spend, cap and end time, or ''."""
+    if not record:
+        return ""
+    repos = ", ".join(r["slug"] for r in record.get("repos", []))
+    spent = f"${record.get('spent', 0.0):.2f}"
+    cap = f"${record['cap']:.2f} cap" if record.get("cap") else "no spending cap"
+    until = f"until {clock(record['until'], now)}" if record.get("until") else "no end time"
+    return f"Heads down: {repos}, spent {spent}, {cap}, {until}."
 
 
 def command_where(argv: list[str], out=print, alive=None) -> int:
-    """`where [REPO] [--json]` answers where things stand: what is building, what landed, the next Ready story, what waits on the owner, today's spend
-    and the last check's problem (today's spend is the drain's rounds only; chats are in `report`). It reads the log, the claims, the owner queue and the maintenance log only: no model and no GitHub call. With --json
-    it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read: the stories building,
-    the stories landed today across every repo and by repo, the newest log row's local time (null with no log), one row for each repo's run (see
-    run_entries) and each open decision as {repo, line, full} (see needs_list)."""
+    """`where [REPO] [--json]` answers where things stand (what is building, what landed, the next Ready story, what waits on the owner, today's spend and the last check's problem) from the log, claims, owner queue and maintenance log only: no model and no GitHub call.
+    With --json it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read."""
     from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
@@ -437,22 +456,26 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
         lines.insert(0, where_banner(stamp, held, log, slug, float(live_run(slug, stamp).get("since", stamp))))
-    needs = needs_list(owner_queue.open_items())
+    open_items = owner_queue.open_items()
+    name = repo.name if repo else ""
+    here = [i for i in open_items if not name or not i.get("repo") or i["repo"] == name]  # an item with no repo is for every repo
+    needs = needs_list(here)
     today = [r for r in log if figures.day(figures.epoch(r.get("at"))) == figures.day(stamp)]
     spend = day_spend(today, stamp)
     problem = problem_line()
+    run_record = cmd_headsdown.active(stamp)
     if as_json:
         landed_by: dict[str, list[str]] = {}
         for r in today:
             if r.get("stage") == "landed":
                 landed_by.setdefault(str(r.get("repo")), []).append(_number(r))
-        runs = run_entries(stamp, log, claims(stamp), cmd_headsdown.active(stamp))
+        runs = run_entries(stamp, log, claims(stamp), run_record)
         out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": sum(len(r["stories"]) for r in runs),
                         "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
                         "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
         return 0
-    texts = [n["line"] for n in needs]
-    for line in [*lines, "Needs you: " + ("; ".join(texts[:3]) + (f" (and {len(texts) - 3} more; see `olivercode owner list`)" if len(texts) > 3 else "") if texts else "nothing."), f"Drain spend today: {spend}.", *([problem] if problem else [])]:
+    run_msg = run_line(run_record, stamp)
+    for line in [*lines, needs_line(needs, len(open_items) - len(here), name), f"Drain spend today: {spend}.", *(([run_msg] if run_msg else [])), *([problem] if problem else [])]:
         out(line)
     return 0
 
@@ -485,14 +508,14 @@ def run_holders(claims: dict, slug: str, now: float) -> dict:
 
 def building_block(now: float, claims: dict, log: list[dict], alive: bool, holders: dict | None = None,
                    slug: str = "") -> tuple[list[str], list[str]]:
-    """The Building lines and their warnings. One line for each story building (its stage, its time in that stage and its time in all), or the idle or running
-    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly. A claim marked for release, or
-    whose newest stage row is landed or closed, raises no stall warning. `holders` holds each repo's live run by slug, and `slug` is the repo
-    status runs for. It reads only what it is given."""
+    """The Building lines and their warnings: one line for each story building (stage, time in that stage and in all), or the idle or running line, and a warning for a stalled builder, a claim with no runner or a last run that did not stop cleanly.
+    A story whose newest stage row is landed or closed raises nothing, `holders` holds each repo's live run by slug, and it reads only what it is given."""
     lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
         rows = own_rows(log, repo, n)
+        if _landed_last(rows):
+            continue
         progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
                        + [figures.epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
@@ -500,7 +523,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
         elif (now - progress) / 60 <= STALL_MINUTES:
             lines.append(building_line(n, repo, float(mine.get("at", 0)), rows, now))
-        elif not mine.get("release") and [r["stage"] for r in rows if r.get("stage")][-1:] not in (["landed"], ["closed"]):
+        elif not mine.get("release"):
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else "Runner idle: no story is building. Start it with `olivercode drain REPO`.")
@@ -513,9 +536,8 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
 
 def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
-    """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
-    warnings. LOG is every run-log row, the validation rows included, and it reads only what it is given: with a SLUG only that repo's story rows, so another
-    repo's stop or landing never shows, and the validation turns come from the check rows of the last hour."""
+    """The building lines, then the last three landings, the last run of SLUG's repo and the next Ready line, then the warnings.
+    LOG is every run-log row and it reads only what it is given: with a SLUG only that repo's story rows, so another repo's stop or landing never shows."""
     stories = [row for row in log if "check" not in row]
     mine = own_rows(stories, slug) if slug else stories
     lines, warnings = building_block(now, claims, mine, alive, holders, slug)
@@ -609,9 +631,8 @@ def _run_facts(rows: list[dict]) -> dict:
 
 
 def _record_lines(repo: dict) -> list[str]:
-    """The rewrites and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked. A step
-    that makes one records it in the repo's entry: `rewrites` [{story, what}] and `changes` [{story, field, old, new}], each with
-    `checked` true once the run read the result back."""
+    """The rewrites and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked.
+    A step records them in the repo's entry: `rewrites` [{story, what}] and `changes` [{story, field, old, new}], each with `checked` true once the run read the result back."""
     def mark(item: dict) -> str:
         return "" if item.get("checked") is True else " (unverified)"
 

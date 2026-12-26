@@ -4,14 +4,12 @@ import io
 import json
 import os
 import subprocess
-import sys
 import unittest
 from unittest import mock
 
 from _support import REPO_ROOT, scratch_repo, temp_dir
 from test_fleet_name_check import make_worktree, worktree_env
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import repo_name_guard as guard  # noqa: E402
 
 NAMES = ["zz-example-repo"]
@@ -29,6 +27,14 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.refusal("zz-example-repository is another word", NAMES), "")
         self.assertEqual(guard.refusal("nothing here", NAMES), "")
         self.assertEqual(guard.refusal("zz-example-repo", []), "")
+        self.assertEqual(guard.refusal("Creates: `.zz-example-repo/policy.json`", NAMES), "")
+        for text in ("Run ZZ-Example-Repo here", "see https://github.com/o/ZZ-Example-Repo/issues/1", "the .zz-example-repo folder"):
+            self.assertIn("line 1", guard.refusal(text, NAMES))
+        with mock.patch.object(guard.gitfiles, "tracked_files", return_value=["docs/zz-example-repo/a.md"]):
+            self.assertEqual(guard.refusal("Files: docs/zz-example-repo/a.md", NAMES, "."), "")
+            reason = guard.refusal("Files: docs/zz-example-repo/a.md\nSee zz-example-repo", NAMES, ".")
+        self.assertIn("line 2", reason)
+        self.assertNotIn("zz-example", reason)
 
     def test_the_names_come_from_the_checkouts_under_repoRoot_and_privateRepos(self):
         root = temp_dir(self)
@@ -98,7 +104,3 @@ class CommitMsgHookTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("names another repo", refused.stdout)
         self.assertNotIn("notes-vault", refused.stdout + refused.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

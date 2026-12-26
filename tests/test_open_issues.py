@@ -1,12 +1,9 @@
 """Open stories: priority and owner-gate parsing, ranking and the REST read, with no network."""
 
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import _support  # noqa: F401  (puts scripts/ on the path)
 from lib import open_issues, outsiders  # noqa: E402
 from log_action import gh_budget  # noqa: E402  the module the one gh runner reads its hold from
 
@@ -76,6 +73,10 @@ class TestOpenIssues(unittest.TestCase):
             ran.assert_not_called()
             refusal.assert_called_with("rest")
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_full_minute_is_waited_out_and_the_stories_are_read(self):
+        full = "This machine has made 30 gh calls in the last minute, the cap under GitHub's limit. Try again in 3 seconds."
+        reply = mock.Mock(returncode=0, stdout='{"number":1}\n')
+        with mock.patch.object(gh_budget, "refusal", return_value=""), mock.patch.object(gh_budget, "reserve_call", side_effect=[full, ""]), \
+                mock.patch.object(gh_budget.time, "sleep") as slept, mock.patch.object(gh_budget.subprocess, "run", return_value=reply):
+            self.assertEqual([{"number": 1}], open_issues.fetch("o/a"))
+        slept.assert_called_once_with(3)

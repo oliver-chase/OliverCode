@@ -1,13 +1,5 @@
-"""Work in progress snapshots: `olivercode wip save|list|restore`.
-
-A restart or a crashed session loses whatever was never committed. `save` writes every dirty
-tree under one repo (the repo itself and each of its worktrees) into a commit under
-`refs/wip/<session-or-user>/<timestamp>`, built from a temporary index so the working tree, the
-real index and every branch stay as they were. A clean tree makes no ref, a tree equal to the
-session's last snapshot of it makes no new ref, and a repo holding an index.lock is skipped.
-Each save prunes refs older than 7 days. `restore` checks a snapshot's changed files out into a
-new folder and never writes into a working tree.
-"""
+"""Work in progress snapshots, `olivercode wip save|list|restore`: `save` writes every dirty tree under one repo (itself and each worktree) into a commit under `refs/wip/<session-or-user>/<timestamp>`, built from a temporary index so the working tree, the real index and every branch stay as they were.
+A clean tree or one equal to the session's last snapshot makes no ref, a repo holding an index.lock is skipped, each save prunes refs older than 7 days, and `restore` checks a snapshot's files out into a new folder and never writes into a working tree."""
 
 from __future__ import annotations
 
@@ -58,7 +50,6 @@ def _stamp(now: float) -> str:
 
 def _snapshot(tree: Path, label: str, now: float, timeout: float, base: Path | None = None) -> str | None:
     """Make the ref for one tree and return its name, or None when there is nothing new to keep.
-
     The commit subject names the tree relative to `base` (the main checkout), so no machine path reaches a ref."""
     lock = Path(_run(tree, "rev-parse", "--path-format=absolute", "--git-path", "index.lock", timeout=timeout).strip())
     if lock.exists():
@@ -123,10 +114,8 @@ def _longest_unsaved(all_trees: list[Path]) -> list[Path]:
 
 def save(start: Path, session: str | None = None, now: float | None = None, budget: float | None = None,
          say: bool = True) -> list[str]:
-    """Snapshot every dirty tree of the repo containing `start`. Returns the refs made.
-
-    `budget` is the seconds the whole call may take; a tree not reached by then is left for the next save.
-    """
+    """Snapshot every dirty tree of the repo containing `start` and return the refs made.
+    `budget` is the seconds the whole call may take; a tree not reached by then is left for the next save."""
     start_time = time.monotonic()
     when = now if now is not None else time.time()
     label = label_for(session)

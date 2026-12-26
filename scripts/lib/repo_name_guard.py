@@ -1,15 +1,5 @@
-"""A repo's issues, comments and commit messages never name the owner's other repos.
-
-The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, which reads the main checkout's
-config file when this is a linked worktree, so no repo name is ever written
-in a tracked file. This module refuses a text that names one (a commit message, a story body, a comment) and
-lists the existing issues and comments that already do. It edits nothing on GitHub.
-
-Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME]
-           (exit 1 and the lines to reword when FILE names another repo; --repo spares its own name)
-       python3 -m lib.repo_name_guard --scan-issues [--repo OWNER/NAME]   (prints the numbers that name a repo)
-A machine with no other checkout and no private repo has no names, so it passes.
-"""
+"""A repo's issues, comments and commit messages never name the owner's other repos: this module refuses a text that names one and lists the existing issues and comments that already do, and it edits nothing on GitHub.
+Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME] (exit 1 and the lines to reword), or --scan-issues [--repo OWNER/NAME]; a machine with no other checkout and no private repo has no names, so it passes."""
 
 from __future__ import annotations
 
@@ -27,7 +17,7 @@ from lib import cli  # noqa: E402
 if __name__ == "__main__":
     cli.use_newer_python(["-m", "lib.repo_name_guard", *sys.argv[1:]], required=True)  # before the imports below, which fail on an old Python
 
-from lib import gh_budget, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
+from lib import gh_budget, gitfiles, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
 
 
@@ -43,7 +33,9 @@ def others(repo: str) -> list[str]:
 
 
 def _pattern(names: list[str]) -> re.Pattern:
-    return re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
+    alt = "|".join(re.escape(n) for n in names)
+    # a dot folder in a path (`.olivercode/policy.json`) is a repo's own settings folder, no mention
+    return re.compile(rf"(?<![A-Za-z0-9])(?:(?<!\.)|(?!(?:{alt})/))({alt})(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
@@ -73,8 +65,14 @@ def scrub(text: str, names: list[str]) -> str:
     return scrub_count(text, names)[0]
 
 
-def refusal(text: str, names: list[str] | None = None) -> str:
-    """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found."""
+def refusal(text: str, names: list[str] | None = None, root: Path | str | None = None) -> str:
+    """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found.
+    A path tracked in `root` is real, so it is set aside before the names are matched."""
+    if root and names:
+        pattern = _pattern(names)
+        for path in sorted(gitfiles.tracked_files(Path(root)), key=len, reverse=True):
+            if pattern.search(path):
+                text = text.replace(path, "")
     found = hits(text, names)
     if not found:
         return ""

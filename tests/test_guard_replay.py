@@ -9,7 +9,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import pretool_guard  # noqa: E402
 from lib import failure_log, main_checkout, policy  # noqa: E402
@@ -42,7 +41,3 @@ class TestGuardReplay(unittest.TestCase):
         changed = [f"{command!r}: recorded {recorded[command]}, now {got[command]} {reasons[command]}"
                    for command in recorded if got[command] != recorded[command]]
         self.assertEqual([], changed, "A guard's decision changed. If a story names it, edit the command's row in tests/guard_corpus.json.")
-
-
-if __name__ == "__main__":
-    unittest.main()

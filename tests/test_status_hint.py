@@ -90,7 +90,8 @@ class DailySpend(unittest.TestCase):
                 else:
                     other.unlink()
                     other.symlink_to(self.tmp / "gone")  # a transcript that cannot be read
-                self.assertIn("$6.00 (a partial total), past the daily cap of $5.00", self.added())
+                named = ", leaving out unknown-model, which has no price" if case == "unpriced" else ""
+                self.assertIn(f"$6.00 (a partial total{named}), past the daily cap of $5.00", self.added())
 
     def test_a_prompt_stops_reading_at_its_time_limit_and_the_next_reads_only_what_is_new(self):
         path = self.reply("chat", "a", 101)
@@ -105,16 +106,6 @@ class DailySpend(unittest.TestCase):
         state["seen"].clear()  # a line read twice would now count twice
         self.assertEqual({"chat": 102}, usage_sessions.day_spend(state, self.midnight, 5)[0]["sessions"])
         self.assertIn("$102.00, past", self.added())
-
-
-class SkillUse(unittest.TestCase):
-    def test_a_typed_skill_is_counted_and_a_slash_command_that_is_no_skill_is_not(self):
-        home = temp_dir(self)
-        for prompt in ("/audit now", "/clear", "audit"):
-            run_in_process(self, {"session_id": "s1", "prompt": prompt}, OLIVERCODE_HOME=str(home), OLIVERCODE_HEADLESS="0")
-        used = json.loads((home / "used.json").read_text())
-        self.assertEqual(1, used["skill:audit"]["n"])
-        self.assertEqual({"v", "since", "skill:audit"}, set(used))
 
 
 class LongChat(unittest.TestCase):
@@ -136,16 +127,14 @@ class LongChat(unittest.TestCase):
         data = {"prompt": "fix the parser", "session_id": session, "transcript_path": str(self.transcript)}
         return hint.handoff_note(data, self.now + hours_later * 3600)
 
-    def test_handoff_note_names_count_and_age_and_returns_after_a_new_summary_and_every_six_hours(self):
-        self.write(1, 2)
-        self.assertEqual("", self.handoff())  # one summary and young
-        self.write(2, 2)
-        self.assertIn("2 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
-        self.assertEqual("", self.handoff(1))
-        self.write(3, 2)
-        self.assertIn("3 time(s)", self.handoff(1))
-        self.assertEqual("", self.handoff(6))
-        self.assertIn("3 time(s)", self.handoff(7))
+    def test_handoff_note_waits_for_five_summaries_and_repeats_only_every_six_hours(self):
+        self.write(4, 2)
+        self.assertEqual("", self.handoff())  # a few summaries and young
+        self.write(5, 2)
+        self.assertIn("5 time(s) by auto-compaction and its first entry is 2 hours old", self.handoff())
+        self.write(6, 2)
+        self.assertEqual("", self.handoff(1))  # a new summary alone asks nothing
+        self.assertIn("6 time(s)", self.handoff(7))
         self.write(0, 25)
         note = self.handoff(0, session="s2")  # a day old with no summary
         self.assertIn("25 hours old", note)
@@ -154,7 +143,9 @@ class LongChat(unittest.TestCase):
     def test_handoff_note_answers_a_request_for_a_handoff_and_nothing_else_in_a_young_chat(self):
         self.write(0, 1)
         for prompt, asked in (("write me a handoff", True), ("hand-off please", True),
-                              ("there are no remnants of the handoff, right?", False),("fix the parser", False)):
+                              ("there are no remnants of the handoff, right?", False),("fix the parser", False),
+                              ("This session is being continued from a previous conversation. Summary: " + "the owner asked the assistant to write a handoff. " * 5, False),
+                              ("Handoff, 2026-12-24. Please check my work and judgment so far, then continue.\n- parser fixed\n- tests pass\n- docs next\n" * 2, False)):
             data = {"prompt": prompt, "session_id": "s3", "transcript_path": str(self.transcript)}
             self.assertEqual(asked, "Copy this, run /clear, then paste it" in hint.handoff_note(data, self.now), prompt)
 
@@ -212,10 +203,10 @@ class DailyDigest(unittest.TestCase):
         self.log([240] * 15 + [480] * 15)
         self.spend()
         first = owner_queue.add("maintain", "maintain branches: delete one?",
-                              extra={"recommend": "delete it"})
+                              extra={"recommend": "delete it"}, decision="permission")
         for step in ("branches: two?", "branches: three?", "tidy: a?", "tidy: b?", "hooks: c?",
                      "hooks: d?", "backups: e?"):
-            owner_queue.add("maintain", f"maintain {step}")
+            owner_queue.add("maintain", f"maintain {step}", decision="permission")
         lines = self.added().split("\n")
         self.assertEqual(["Tell the owner this daily digest. 8 open decisions, the largest kinds "
                           "3 maintain-branches, 2 maintain-tidy, 2 maintain-hooks; the oldest, "
@@ -242,7 +233,7 @@ class HandedBack(unittest.TestCase):
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
-        return owner_queue.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
+        return owner_queue.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n}, decision="permission")
 
     def added(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd), "transcript_path": str(self.tmp / "t.jsonl")}
@@ -254,12 +245,18 @@ class HandedBack(unittest.TestCase):
     def test_a_new_item_adds_one_line_per_story_and_is_not_repeated(self):
         self.hand_back(7)
         self.hand_back(8)
-        owner_queue.add("maintain", "a step that names no story")
+        owner_queue.add("maintain", "a step that names no story", decision="permission")
         self.assertEqual(f"{self.line(7)}\n{self.line(8)}", self.added())
         self.assertEqual("", self.added())
         self.assertEqual("", self.added(session="s2"))
         owner_queue.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
+        self.hand_back(10)  # a live run holding the repo keeps the notice back, unmarked, until it ends
+        with mock.patch.object(hint.cmd_status, "live_run", return_value={"pid": 1}) as live:
+            self.assertEqual("", self.added())
+            self.assertEqual("o/r", live.call_args.args[0])
+        with mock.patch.object(hint.cmd_status, "live_run", return_value={}):
+            self.assertEqual(self.line(10), self.added())
 
     def test_two_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
         self.hand_back(7)
@@ -319,13 +316,12 @@ class AuditTrigger(unittest.TestCase):
     def test_a_prompt_that_is_not_one_of_the_five_wordings_opens_nothing(self):
         self.assertEqual("", self.added("audit my skills"))
         self.assertFalse(audit.is_open("s1"))
+        for prompt in ("ok, heads down on this repo", "Drain to 0 please", "drain to zero"):  # the run note, in any message
+            self.assertIn("end your turn", self.added(prompt, "s2"))
+        self.assertEqual("", self.added("my head is down", "s3"))
 
     def test_a_second_trigger_for_an_already_open_audit_keeps_its_progress(self):
         self.added("audit")
         audit.mark("s1", "map")
         self.added("audit")
         self.assertEqual(audit.due("s1"), "read")
-
-
-if __name__ == "__main__":
-    unittest.main()

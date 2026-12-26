@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""The audit's steps, in the order SKILL.md's procedure runs them, and the chat's pointer to them.
-
-No command line. `findings.py LEDGER step NAME --session S` records a step, and `open_audit`, `due`, `missing` and
-`close` are called directly by status_hint.py, early-stop-guard.py and findings.py. STEPS is the session driver's
-order, which the hooks nag from: map, read, file, report. `map` is the purpose, journeys, history and measures
-`references/system.md` describes, and `read` includes verification. LEDGER_STEPS adds the cut pass, which only the
-whole-target route runs (`route_steps`). The ledger holds the steps that were recorded, and `require` checks them
-before any filing or report, so a resumed chat with no open audit is gated too. `steps_line` is the line the full
-report prints first.
-Tests: python3 -m unittest test_audit
+"""The audit's steps, in the order SKILL.md's procedure runs them, and the chat's pointer to them. No command line.
+STEPS is the hooks' nag order and LEDGER_STEPS the full order, which `require` checks before any filing or report. Tests: python3 -m unittest test_audit
 """
 import re
 import sys
@@ -19,13 +11,17 @@ import failure_log  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
-LEDGER_STEPS = ("map", "read", "cut", "file", "report")
-ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers")
+LEDGER_STEPS = ("map", "outcome", "read", "cut", "plan", "file", "report")
+ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut")
+WHOLE_ONLY = ("outcome", "cut", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route
+CUT_ROUTE = ("cut", "file", "report")  # a size question: the cut pass, its filing and its report, nothing wider
 
 
 def route_steps(route):
-    """The steps ROUTE owes, in order: the cut pass only on the whole-target route."""
-    return tuple(s for s in LEDGER_STEPS if s != "cut" or route == "whole")
+    """The steps ROUTE owes, in order: the outcome step, the cut pass and the plan step only on the whole-target route, the cut route holds the cut pass alone."""
+    if route == "cut":
+        return CUT_ROUTE
+    return tuple(s for s in LEDGER_STEPS if s not in WHOLE_ONLY or route == "whole")
 
 
 class Refused(Exception):
@@ -96,7 +92,9 @@ def require(done, before, route="whole"):
     order = route_steps(route)
     left = [s for s in order[:order.index(before)] if s not in done]
     if left:
-        fix = "run the cut pass (references/cut.md), then" if left[0] == "cut" else "do it, then"
+        fix = ("run the cut pass (references/cut.md), then" if left[0] == "cut" else
+               "run the plan step (the read-roles agent, findings.py LEDGER plan), then"
+               if left[0] == "plan" else "do it, then")
         raise Refused(f"step {left[0]!r} has not run. Fix: {fix} run findings.py LEDGER step --step {left[0]} --session S")
 
 

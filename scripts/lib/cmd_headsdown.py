@@ -1,34 +1,5 @@
-"""A heads down run: it works several repos' backlogs for a set time or until they are empty.
-
-`start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file, in the order
-the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing, but while buildable stories remain it is held and drained again, up to
-three holds. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
-A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
-at most. A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
-that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
-wait, its cause and its reset.
-Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
-a rewrite before it replaces a body. Before the first drain the groom (settle_groom.groom) files finished plans' stages and stage 0 of oversized stories, with no reviewer. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. Before the first drain, and after
-each drain that builds nothing, it moves each repo's Backlog stories a drain can build to Ready, and
-releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one
-reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of
-every repo to `headsdown/report.md` and prints its path, with that verdict.
-After that, `main` clears what closed stories left (`command_clean`).
-Between drains, once no drain of the run is live, a change on disk to an engine file this process loaded (a drain's landing) replaces the process
-with a fresh one on the new code, with the same pid, which resumes the record (`Io.restart`, `loaded_code`). An exec that fails ends the run with its reason.
-`start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
-whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
-(`held_seconds` is None).
-A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`,
-`--goal`, `--autonomous`, any or none, then `follow` in the background, which prints nothing until
-the run queues a question for the owner or ends. With no argument the module is the run's own
-process. `cap DOLLARS` raises the cap of the run in progress. With `--autonomous` the run answers
-each open owner item that has a recommendation with it, unless the item is owner-only.
-An item of a story with no recommendation, not owner-only, holds the story:
-the run comments why on it and closes the item, so no question waits on the owner.
-"""
+"""A heads down run: it works several repos' backlogs for a set time or until they are empty, started by `start` in its own process and followed through each drain's process, run lock and run log.
+It ends when every repo is done, its time or spending cap is reached, a usage limit cannot be waited out or `stop` is called; the record is `headsdown/run.json` and the report `headsdown/report.md` in the OliverCode home."""
 
 from __future__ import annotations
 
@@ -54,6 +25,7 @@ from lib import (agent_loop, cmd_dispatch, cmd_drain, cmd_status, drain_io,
 from lib import cmd_repo  # noqa: E402
 from lib.drain_story import STOP_LIMIT, STOPS_REACHED  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
+from lib.open_issues import held_in_backlog  # noqa: E402
 from lib.spend_record import CAP_REACHED, read, read_spend, record_path  # noqa: E402
 
 # a settle question names its owner category in brackets
@@ -62,6 +34,8 @@ OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 HOLDS = 3  # times a repo with buildable stories left is held and drained again before it is called done (#2027)
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
+UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
+REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -117,15 +91,23 @@ def write(record: dict) -> None:
 
 
 def take_written(record: dict) -> None:
-    """Take in what others wrote to the record: the cap and its changes as `cap_change` last wrote them, and each repo a later `start` added.
-    The run rewrites its record at each look, so either would be lost.
-    shortcut: a change written between this read and the run's next write is lost,
-    upgrade to a file only the run writes, as `stop` is."""
+    """Take in what others wrote to the record: the cap and its changes as `cap_change` last wrote them, and each repo a later `start` added, since the run rewrites its record at each look.
+    shortcut: a change written between this read and the run's next write is lost, upgrade to a file only the run writes, as `stop` is."""
     written = read()
     record.update({key: written[key] for key in ("cap", "caps") if key in written})
     held = {repo["slug"] for repo in record["repos"]}
     record["repos"].extend(repo for repo in written.get("repos", []) if repo["slug"] not in held)
+    for repo in record["repos"]:  # a `start` naming a done repo asks for another drain of it
+        if repo["slug"] in written.get("reopen", []):
+            reopen_repo(repo)
     record["stopped"] = sorted({*record.get("stopped", []), *written.get("stopped", [])})
+
+
+def reopen_repo(repo: dict) -> None:
+    """Take a done repo back to waiting for a drain, with its count of empty drains and holds started again."""
+    if repo["state"] == "done":
+        repo.update(state="waiting", why="", empty=0, holds=0)
+        print(f"{repo['slug']} is open again.")
 
 
 def adopt_cap(record: dict) -> None:
@@ -227,12 +209,15 @@ class Io:
         for n in numbers:
             print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
 
-    def send_cards(self, repo: dict) -> None:
-        """Send the board writes queued so far, so the read a drain or the run makes next shows them."""
-        cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
+    def send_cards(self, repo: dict) -> bool:
+        """Send the board writes queued so far, so the read a drain or the run makes next shows them. False while any of the repo's project stay queued."""
+        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        board.send_cards()
+        project = drain_io.backlog_config(board.repo).get("projectId")
+        return not drain_io.batch_project.with_queue(lambda q: (any(item["cfg"].get("projectId") == project for item in q), q))
 
     def promote(self, repo: dict) -> list[int]:
-        """Move the repo's Backlog stories a drain can build to Ready, and name them."""
+        """Move the repo's Backlog stories a drain can build to Ready, and name them. A story the run judged, or whose owner question is still open, stays in Backlog."""
         try:
             stories, why = self.open_stories(repo)
         except Exception as exc:  # noqa: BLE001 -- a board that raises never ends the run
@@ -242,7 +227,13 @@ class Io:
             return []
         numbers = [s["number"] for s in stories
                    if s.get("status") == "Backlog" and not intake.is_epic(s)
-                   and not cmd_drain.owner_gated(s) and not s.get("blocked_by")]
+                   and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
+        asked = {i.get("key") for i in owner_queue.open_items()}  # the owner question of a story is open until the owner answers it (#3527)
+        judged = [n for n in numbers if str(n) in repo.get("judgements", {}) or f"settle:{repo['slug']}#{n}" in asked]  # a story the run judged stays where its reader left it
+        if fresh := [n for n in judged if n not in repo.setdefault("named", [])]:
+            repo["named"].extend(fresh)
+            print(f"{repo['slug']} keeps {', '.join(f'#{n}' for n in fresh)} in Backlog: the run judged it.")
+        numbers = [n for n in numbers if n not in judged]
         if not numbers:
             return []
         _to_ready(repo, numbers)
@@ -295,7 +286,7 @@ class Io:
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
           goal: str = "", io=None, autonomous: bool = False) -> int:
     """Write the run record and start the run in its own session. A start while a run is in
-    progress adds its repos to that run if new. An accepted start closes unmet-goal lines."""
+    progress adds its repos to that run if new."""
     io = io or Io()
     if why := run_lock.stop_refusal():
         print(why)
@@ -311,22 +302,30 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
+            if cap is not None:
+                run_cap = f"a cap of {figures.cost_words(running['cap'])}" if running.get("cap") else "no spending cap"
+                print(f"Refused: a heads down run is in progress with {run_cap}, and ${running.get('spent', 0.0):.2f} spent. "
+                      f"To set a new cap, use `cap {cap:.2f}`.")
+                return 1
             if running.get("answers_closed"):
                 print("Refused: the run is closing and takes no more repos.")
                 return 1
             running_slugs = {r["slug"] for r in running["repos"]}
             new_slugs = {slug for slug in scope if slug not in running_slugs}
-            if not new_slugs:
+            reopen = sorted(r["slug"] for r in running["repos"] if r["slug"] in scope and r["state"] == "done")
+            if not new_slugs and not reopen:
                 held = ", ".join(r["slug"] for r in running["repos"])
                 print(f"Refused: the run already holds {held}.")
                 return 1
             running["repos"].extend(list(scope[slug] for slug in sorted(new_slugs)))
+            running["reopen"] = sorted({*running.get("reopen", []), *reopen})  # the run reopens them, since it rewrites its record
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
             ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
+        cap = cap if cap is not None else cmd_drain.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
@@ -342,11 +341,8 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         awake = io.keep_awake(process.pid)
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
     maintain.close_resolved()
-    for item in owner_queue.open_items():
-        if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
-            owner_queue.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
-    held = f"a spending cap of {figures.cost_words(cap)}" if cap else "no spending cap"
+    held = f"a spending cap of {figures.cost_words(cap)}"
     own = (" It answers open items with their recommendations, and holds the story"
            " of an item with none." if autonomous else "")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
@@ -355,14 +351,14 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
 
 
 def stop(io=None, now: bool = False, slug: str = "") -> int:
-    """Tell every drain to stop, a heads down run's or a plain one: no new story starts, and each drain ends after the work in progress.
-    A heads down run's end time is set too. With `now`, each live drain is ended at once, which releases the stories it was building.
-    With a SLUG only that repo's drain is told, and the run's record names the repo as stopped, so the run starts it no more and its end time stays."""
+    """Tell every drain to stop, a heads down run's or a plain one: no new story starts and each drain ends after the work in progress; `now` ends each live drain at once, which releases its stories.
+    With a SLUG only that repo's drain is told, and the run starts it no more."""
     io = io or Io()
     drains = [d for d in run_lock.live_locks(io.now()) if not slug or d[0] == slug]
+    finishing = [f for f in run_lock.finishers(io.now()) if not slug or f[0] == slug]  # a run only finishing still ends after its work
     record = active(io.now())
     named = bool(slug) and any(r["slug"] == slug for r in record.get("repos", []))
-    if not (record if not slug else named) and not drains:
+    if not (record if not slug else named) and not drains and not finishing:
         print("Nothing is running.")
         return 1
     if named:
@@ -376,7 +372,7 @@ def stop(io=None, now: bool = False, slug: str = "") -> int:
         run_lock.mark_stopping(held, rec["pid"])
         if now:
             os.kill(rec["pid"], signal.SIGTERM)  # the drain releases its claims on the way out
-    run_lock.stop_repos(([slug] if slug else [r["slug"] for r in record.get("repos", [])] + [held for held, _ in drains]), io.now())
+    run_lock.stop_repos(([slug] if slug else [r["slug"] for r in record.get("repos", [])] + [held for held, _ in drains + finishing]), io.now())
     print("The run was told to stop. No new story starts, and "
           + ("its builders are ended now." if now else "it ends after the work in progress."))
     return 0
@@ -406,9 +402,8 @@ def cap_change(amount: float, io=None) -> int:
 
 
 def check_end(io, record: dict, counted: set) -> None:
-    """Read the spend, then note why the run is ending once the cap, a stop or the time is met. The first of them stays the reason, and `cap_reached` records
-    the cap whenever it is reached. At the cap each drain's end time is set to now. Each look
-    also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
+    """Read the spend, then note why the run is ending once the cap, a stop or the time is met; the first reason stays, and at the cap each drain's end time is set to now.
+    Each look also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
     adopt_cap(record)
     answer_own(io, record)
     read_spend(record, counted)
@@ -447,9 +442,8 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
-        old_count = len(record["repos"])
         take_written(record)  # the lock is held here
-        if len(record["repos"]) > old_count and any(repo["state"] != "done" for repo in record["repos"][old_count:]):
+        if any(repo["state"] != "done" for repo in record["repos"]):  # a repo a start added or reopened
             return False
         record["answers_closed"] = True
         write(record)
@@ -481,13 +475,15 @@ def start_drain(io, repo: dict, flags: tuple = ()):
     return started[0]
 
 
-def buildable(io, repo: dict) -> list[int]:
-    """The numbers of the repo's open stories a drain may start now, or [] when the board cannot be read."""
+def buildable(io, repo: dict) -> list[int] | None:
+    """The numbers of the repo's open stories a drain may start now, or None when the board cannot be read."""
     try:
         stories, _ = io.open_stories(repo)
-    except Exception:  # noqa: BLE001 -- an unreadable board never holds a repo
-        return []
-    return [s["number"] for s in stories or []
+    except Exception:  # noqa: BLE001 -- an unreadable board is said, never read as no stories
+        return None
+    if stories is None:
+        return None
+    return [s["number"] for s in stories
             if not s.get("held") and not s.get("blocked_by") and not agent_loop.capped(s["number"], repo["slug"])]
 
 
@@ -542,9 +538,8 @@ def next_try(io, record: dict) -> None:
 
 
 def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> bool:
-    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit. A reset is usable when it is
-    after the drain's own start, and the latest one holds every repo's drain. With none, `limit` counts the tries and holds the time of the next. A try that
-    landed a story or ended for another reason lifts the wait."""
+    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit; the latest reset after the drain's own start holds every repo's drain.
+    With none, `limit` counts the tries and holds the time of the next, and a try that landed a story or ended for another reason lifts the wait."""
     limit, now = record["limit"], io.now()
     tried = bool(limit) and limit.get("try") == repo["slug"]
     if tried:
@@ -576,8 +571,14 @@ def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> 
     return True
 
 
+def _rebuilt(repo: dict, n: int, rows: list[dict]) -> bool:
+    """Whether a story the drain stopped goes back to Ready: a reader's "waits" always does, and a "leave" does unless its newest stop is one a rebuild repeats (#3544)."""
+    verdict = repo.get("judgements", {}).get(str(n), {}).get("outcome")
+    return verdict == "waits" or (verdict == "leave" and rows[-1].get("code") not in REPEAT_STOPS)
+
+
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
-    """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or ready for a start."""
+    """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or its board, or ready for a start."""
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
     landed = sum(row.get("landed", 0) for row in ends)
     repo["landed"] += landed
@@ -604,30 +605,44 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif reset:
         repo["resume"] = reset
         repo_outcome(repo, f"GitHub is held until {when(reset)}", "paused")
-    elif not limited and not landed and not run_lock.active(repo["slug"], io.now()):  # an empty drain (#1952)
+    elif not limited and not landed and not run_lock.active(repo["slug"], io.now()) and not run_lock.finisher(repo["slug"]):  # an empty drain (#1952); one an earlier drain still finishing shares the repo, so it counts for nothing (#3524)
         repo["empty"] = repo.get("empty", 0) + 1
         if repo["empty"] >= EMPTY_PASSES:
-            io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
+            sent = io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
             left = buildable(io, repo)
-            if left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
+            if left is None or sent is False:  # nothing is known of the board, so the repo waits and is looked at again
+                repo["resume"] = io.now() + UNREAD_WAIT
+                repo_outcome(repo, "its board could not be read" if left is None else "its card moves are unsent", "paused")
+            elif left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
                 repo["holds"] = repo.get("holds", 0) + 1
                 repo["empty"] = 0
                 repo["waited"].append(f"{NO_PROGRESS} with {len(left)} buildable stories left ({', '.join('#' + str(n) for n in left[:5])})")
                 print(f"{repo['slug']} is held, not done: {len(left)} buildable stories remain, so its drain goes again.")
             else:
+                repo["left"] = sorted({*repo.get("left", []), *left})  # the buildable stories left when done, which a later look must not take for new (#3586)
                 repo_outcome(repo, NO_PROGRESS, final=True)
         # the stories this drain stopped that the run judged to be left, or to wait on a Blocked by story (#2568), not yet put back on Ready once
-        elif again := [n for n in settle_stopped.stopped_stories(repo, drain["started"])
-                       if repo.get("judgements", {}).get(str(n), {}).get("outcome") in ("leave", "waits")
-                       and n not in repo.get("relaunched", [])]:
+        elif again := [n for n, rows in settle_stopped.stopped_stories(repo, drain["started"]).items()
+                       if _rebuilt(repo, n, rows) and n not in repo.get("relaunched", [])]:
             io.relaunch(repo, again)
             repo.setdefault("relaunched", []).extend(again)
 
 
+def reopen_new(io, record: dict) -> bool:
+    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried. True when one reopens."""
+    if record["why"]:
+        return False
+    for repo in record["repos"]:
+        if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
+            tried = settle_stopped.stopped_stories(repo, record["start"])
+            if [n for n in buildable(io, repo) or [] if n not in repo.get("left", []) and n not in tried]:
+                reopen_repo(repo)
+    return any(repo["state"] != "done" for repo in record["repos"])
+
+
 def owner_verdict(record: dict, item: dict) -> str:
-    """How an autonomous run treats this open owner item: "answer" with its recommendation, "hold" its story (the item names one of this run's repos and
-    has no recommendation), or "" to leave it for the owner. Neither verdict is given for an owner-only item, and "answer" withholds a recommendation
-    that holds a secret."""
+    """How an autonomous run treats this open owner item: "answer" with its recommendation, "hold" its story (it names one of this run's repos and has no recommendation), or "" to leave it for the owner.
+    Neither verdict is given for an owner-only item, and "answer" withholds a recommendation that holds a secret."""
     if not record.get("autonomous") or OWNER_ONLY.search(str(item.get("step", ""))):
         return ""
     if item.get("recommend"):
@@ -636,8 +651,7 @@ def owner_verdict(record: dict, item: dict) -> str:
 
 
 def answer_own(io, record: dict) -> None:
-    """Close each open item `owner_verdict` says to answer with its recommendation, through the owner queue.
-    One it says to hold has its story commented on and closes, so the run queues no question for it.
+    """Close each open item `owner_verdict` says to answer with its recommendation, through the owner queue; one it says to hold has its story commented on and closes.
     An item whose comment is not posted stays open."""
     for item in owner_queue.open_items():
         verdict = owner_verdict(record, item)
@@ -666,10 +680,12 @@ def run(io=None) -> int:
     seen = loaded_code()  # the engine's code this process runs on, to see a change on disk (#3110)
     while True:
         record["beat"] = io.now()
+        ended = False
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
             if not (drain := drains.get(repo["slug"])):
                 continue
             if not drain_running(io, repo, drain["process"], drain["before"]):
+                ended = True
                 del drains[repo["slug"]]
                 repo.pop("pid", None)  # the number may name another process by now
                 drain_ended(io, record, counted, repo, drain)
@@ -686,6 +702,8 @@ def run(io=None) -> int:
                 agent_loop.log_stage("run-heads-down", "heads-down", "restart-failed", reason=why)
                 print(why)
                 write(record)
+        if ended:
+            reopen_new(io, record)
         # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
         for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
             if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
@@ -699,7 +717,7 @@ def run(io=None) -> int:
             slug, limit = repo["slug"], record["limit"]
             if repo["state"] == "done" or slug in drains:
                 continue
-            held = run_lock.active(slug, io.now())
+            held = run_lock.active(slug, io.now()) or run_lock.finisher(slug)  # a drain still finishing its story holds the repo too (#3524)
             if record["why"]:
                 repo_outcome(repo, HELD if held else ENDING, final=True)
             elif slug in record.get("stopped", []):
@@ -728,6 +746,8 @@ def run(io=None) -> int:
         write(record)
         if not all(repo["state"] == "done" for repo in record["repos"]):
             io.sleep(CHECK_SECONDS)
+        elif reopen_new(io, record):  # a story arrived since the last look, so the repo is drained again at once
+            continue
         elif close_answers(io, record, offered):  # else an answer came in during this look, so the run looks again at once
             break
     check_end(io, record, counted)  # the rows the last drain wrote as it ended

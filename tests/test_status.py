@@ -5,18 +5,16 @@ import io
 import json
 import os
 import re
-import sys
 import tempfile
 import time
 import unittest
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import HomeCase, REPO_ROOT, temp_dir
+from _support import HomeCase, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock, saved_state  # noqa: E402
+from lib import cmd_drain, cmd_status, drain_io, failure_log, figures, report_days, run_lock  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -26,25 +24,6 @@ def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -
 def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
     repo = slug.rsplit("/", 1)[-1]
     return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
-
-
-class SpeedCommand(unittest.TestCase):
-    def test_a_repo_with_nothing_landed_says_so(self):
-        with mock.patch.object(report_days.status_rows, "kept_rows", return_value=[]):
-            self.assertEqual(["No story landed in o/r in the last 7 day(s)."],
-                             report_days.speed_lines("o/r", 7, 1_800_000_000.0))
-
-
-class LastUsed(unittest.TestCase):
-    def test_the_report_lists_each_use_and_names_what_was_never_used(self):
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
-            self.assertEqual("Nothing is recorded yet.", report_days.used_lines()[2])
-            saved_state.mark_used("command:report")
-            saved_state.mark_used("command:report")
-            lines = report_days.used_lines()
-        self.assertIn(f"- command:report: last {date.today()}, 2 time(s).", lines)
-        self.assertRegex(lines[-1], r"^Never used since then: .*skill:audit")
-        self.assertNotIn("command:report", lines[-1])
 
 
 class TestRunLog(unittest.TestCase):
@@ -103,8 +82,9 @@ class TestWatchUntilExit(unittest.TestCase):
         """Run the watch over a log that grows by one batch at each sleep. Returns the lines it printed and the sleeps it took."""
         log, lines, steps = list(batches[0]), [], []
 
-        def sleep(_seconds):
+        def sleep(seconds):
             steps.append(1)
+            self.assertEqual(10, seconds)
             self.assertEqual([], lines)
             self.assertLess(len(steps), 20)
             log.extend(batches[len(steps)] if len(steps) < len(batches) else [])
@@ -151,12 +131,13 @@ class TestWhere(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # the run log is read from here
 
-    def where(self, argv, problem=""):
+    def where(self, argv, problem="", held=None, log=None, items=None):
         lines = []
-        with mock.patch.object(cmd_status, "claims", return_value={}), \
+        read = mock.patch.object(cmd_status.failure_log, "run_log_rows", return_value=log) if log is not None else contextlib.nullcontext()
+        with read, mock.patch.object(cmd_status, "claims", return_value=held or {}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
                 mock.patch.object(cmd_status, "problem_line", return_value=problem), \
-                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[{"id": 4, "step": "Pick a name"}]), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=items if items is not None else [{"id": 4, "step": "Pick a name"}]), \
                 mock.patch("lib.drain_io.resolve_repo", side_effect=lambda n: Path("/x/r") if n == "r" else None), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             code = cmd_status.command_where(argv, out=lines.append, alive=lambda: True)
         return code, lines
@@ -170,6 +151,26 @@ class TestWhere(unittest.TestCase):
         self.assertEqual({"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"}, set(json.loads(raw)))
         self.assertEqual((0, 0, None, []), tuple(json.loads(raw)[k] for k in ("building", "landed", "updated", "runs")))
         self.assertEqual([{"repo": "", "line": "Pick a name. Your choice.", "full": "#4 Pick a name"}], json.loads(raw)["needs"])
+        since = datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc).timestamp()
+        row = {**queue([[n, f"#{n}"] for n in range(10)]), "waiting": 24}
+        self.assertIn("24 left", cmd_status.where_banner(since + 60, {}, [row], "o/r", since))
+        self.assertIn("10 left", cmd_status.where_banner(since + 60, {}, [queue([[n, f"#{n}"] for n in range(10)])], "o/r", since))
+
+    def test_a_landed_story_whose_claim_is_still_held_is_not_building(self):  # #3554
+        log = [stage("story-5", "claimed", "09:00"), stage("story-5", "landed", "09:10")]
+        _, lines = self.where(["r"], held={"o/r#5": {"at": time.time() - 600, "agent": "builder"}}, log=log)
+        self.assertTrue(lines[0].startswith("Working, nothing needs you. Run "), lines[0])  # the banner names no story
+        self.assertFalse(any(line.startswith("#5 in") or "Now:" in line for line in lines))  # no building line for it
+        self.assertIn("The runner is running and no story is building.", lines)
+
+    def test_the_needs_line_for_a_repo_counts_the_items_of_others(self):  # #3554
+        _, lines = self.where(["r"], items=[{"id": 9, "repo": "other", "step": "Story #1472 waits on your answer"}])
+        self.assertIn("Needs you: nothing in this repo (1 in others; see `olivercode owner list`).", lines)
+
+    def test_with_no_repo_each_needs_line_names_its_repo_before_the_question(self):  # #3554
+        items = [{"id": 9, "repo": "other", "step": "Pick a color"}, {"id": 4, "repo": "r", "step": "Pick a name"}]
+        _, lines = self.where([], items=items)
+        self.assertIn("Needs you: other: Pick a color. Your choice.; r: Pick a name. Your choice.", lines)
 
     def test_needs_lines_carry_no_path_or_output_and_a_story_is_one_line(self):  # #3241
         tool = {"id": 7, "repo": "ThirdRepo", "recommend": "Save or discard by hand",
@@ -179,6 +180,19 @@ class TestWhere(unittest.TestCase):
         self.assertIn("scripts/lib/x.py:12", line["full"])  # Details still shows the whole text
         [one] = cmd_status.needs_list([{"id": i, "repo": "SecondRepo", "story": 199, "step": f"Story 199 step {i}. More detail"} for i in (1, 2, 3)])
         self.assertEqual(3, one["full"].count("\n") + 1)
+        branches = [{"id": i, "repo": f"Repo{i % 3}", "step": f"Unlanded work: branch {i} has commits not on main.", "recommend": "Merge it if its checks pass."}
+                    for i in range(1, 8)]
+        [many] = cmd_status.needs_list(branches)  # seven items, one decision, in three repos
+        self.assertEqual(("", "7 items in Repo0, Repo1, Repo2 (#1, #2, #3, #4, #5, #6, #7): Unlanded work: branch 1 has commits not on main. "
+                              "Recommended: Merge it if its checks pass."), (many["repo"], many["line"]))
+        self.assertEqual(7, many["full"].count("\n") + 1)
+        stops = [{"id": 10 + n, "repo": "SecondRepo", "story": 300 + n, "recommend": "Change the story as recommended.",
+                  "step": f"Story #{300 + n} waits on your answer (review): the reader returned findings twice."} for n in range(5)]
+        [stopped] = cmd_status.needs_list(stops)  # five stories stopped the same way
+        self.assertIn("5 items in SecondRepo (#300, #301, #302, #303, #304): Story #300 waits on your answer (review)", stopped["line"])
+        self.assertTrue(stopped["line"].endswith("Recommended: Change the story as recommended."))
+        groom = {"id": 20, "repo": "SecondRepo", "story": 305, "recommend": "Approve the caption.", "step": "Story #305 needs your decision: caption."}
+        self.assertEqual(2, len(cmd_status.needs_list([groom, *stops[:1]])))  # different questions stay two lines
 
     def test_a_waiting_run_and_a_died_run_are_listed_with_their_landed_and_left_counts(self):  # #3240
         now = datetime(2026, 11, 22, 11, 0, tzinfo=timezone.utc).timestamp()
@@ -251,6 +265,51 @@ class TestWhere(unittest.TestCase):
         (failure_log.home_path() / "run-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         _, lines = self.where(["r"])
         self.assertIn("Validation turns, the last hour: landing 60%, builder 40% of the held seconds. Longest wait 90 seconds.", lines)
+
+    def test_a_run_with_a_cap_shows_its_repos_spend_and_cap(self):  # #3380
+        now = time.time()
+        record = {"repos": [{"slug": "o/app"}, {"slug": "o/web"}], "spent": 18.07, "cap": 20.0, "until": now + 3600}
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value=record), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertIn("Heads down: o/app, o/web, spent $18.07, $20.00 cap, until", run_line_text)
+
+    def test_a_run_with_no_cap_shows_no_spending_cap(self):  # #3380
+        record = {"repos": [{"slug": "o/repo"}], "spent": 5.5, "cap": None, "until": None}
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value=record), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertIn("Heads down: o/repo, spent $5.50, no spending cap, no end time", run_line_text)
+
+    def test_no_run_line_when_no_run_is_in_progress(self):  # #3380
+        lines = []
+        with mock.patch.object(cmd_status, "claims", return_value={}), \
+                mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
+                mock.patch.object(cmd_status, "problem_line", return_value=""), \
+                mock.patch.object(cmd_status.owner_queue, "open_items", return_value=[]), \
+                mock.patch("lib.cmd_headsdown.active", return_value={}), \
+                mock.patch("lib.drain_io.resolve_repo", return_value=None), \
+                mock.patch("lib.cmd_drain.slug_of", return_value=""):
+            code = cmd_status.command_where([], out=lines.append, alive=lambda: True)
+        self.assertEqual(0, code)
+        run_line_text = "\n".join(lines)
+        self.assertNotIn("Heads down:", run_line_text)
 
 
 class TestRunReport(unittest.TestCase):  # #1662
@@ -355,44 +414,6 @@ class TestRunReport(unittest.TestCase):  # #1662
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
 
 
-class TestRework(unittest.TestCase):  # #3028
-    AT = 1_800_000_000.0  # 2027-01-15
-    LATER = "2027-02-01"
-
-    def stories(self, *numbers):
-        return [{"story": f"story-{n}", "at": self.AT, "cost": 1.0} for n in numbers]
-
-    def answered(self, *bodies):
-        """What repair_issues reads from GitHub for issues made after the story, one per BODIES."""
-        lines = [json.dumps([100 + n, self.LATER, body]) for n, body in enumerate(bodies)]
-        with mock.patch.object(report_days.claims, "gh", return_value=mock.Mock(returncode=0, stdout="\n".join(lines))):
-            return report_days.repair_issues("o/r", "2027-01-01")
-
-    def test_a_later_story_whose_repairs_line_names_a_story_counts_it_as_repaired(self):
-        fixed, clean = report_days.rework(self.answered("Repairs: #5\n\nDo a thing."), self.stories(5))
-        self.assertEqual(["story-5"], [s["story"] for s in fixed])
-        self.assertEqual([], clean)
-
-    def test_a_later_story_that_only_mentions_a_story_is_no_repair(self):
-        fixed, clean = report_days.rework(self.answered("Blocked by: #5\n\nSee #5 and Repairs of an older story."), self.stories(5))
-        self.assertEqual([], fixed)
-        self.assertEqual(["story-5"], [s["story"] for s in clean])
-
-    def test_a_story_that_names_none_found_and_an_unanswered_read_are_not_repairs(self):
-        fixed, clean = report_days.rework(self.answered("Repairs: none found, because no commit changed the line"), self.stories(5))
-        self.assertEqual(([], ["story-5"]), ([s["story"] for s in fixed], [s["story"] for s in clean]))
-        self.assertEqual(([], []), report_days.rework(None, self.stories(5)))  # gh could not answer
-
-    def test_the_figure_sets_this_week_against_the_week_before_and_waits_a_week_for_a_trend(self):
-        fixed, clean = self.stories(1), self.stories(2, 3, 4, 7)
-        before = (self.stories(5), self.stories(6, 8))
-        lines = figures.rework_lines(fixed, clean, before, True)
-        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%), the week before: 1 of 3 (33%).", lines)
-        lines = figures.rework_lines(fixed, clean, before, False)
-        self.assertIn("- Landed stories that needed a repair: 1 of 5 (20%).", lines)
-        self.assertIn("- The trend is not measurable yet: fewer than 7 days of Repairs lines.", lines)
-
-
 class TestReportDays(HomeCase):
     DAY = "2026-12-07"
 
@@ -401,7 +422,7 @@ class TestReportDays(HomeCase):
                    "at": f"{self.DAY}T12:00:00Z"}
         validated = {"check": "validation", "at": f"{self.DAY}T11:00:00Z", "seconds": 300,
                     "waited": 20}
-        return [{"story": "story-5", "round": 1, "kind": "build", "model": "sonnet", "slug": "o/a",
+        return [{"story": "story-5", "round": 1, "kind": "build", "model": "sonnet", "slug": "o/a", "stop": "max_turns",
                  "cost_usd": 1.5, "output": 100, "at": f"{self.DAY}T10:00:00Z"},
                 validated, stopped]
 
@@ -422,6 +443,7 @@ class TestReportDays(HomeCase):
         self.assertEqual(1.0, saved["active_hours"])
         self.assertEqual({"sonnet": 100}, saved["model_tokens"])
         self.assertEqual({"usage limit": 1}, saved["stops"])
+        self.assertEqual((1, 1), (saved["builder_calls"], saved["turn_limit_calls"]))
         self.assertEqual(1.5, saved["cost"])
         with mock.patch.object(report_days, "_gh_count", side_effect=[5, 3, 1]):
             report_days.save_day(self.DAY, rows=self.rows())  # gh now answers
@@ -432,6 +454,18 @@ class TestReportDays(HomeCase):
         self.assertEqual(5, saved["completed"])
         self.assertEqual(500, saved["builder_tokens"])
         self.assertEqual({"usage limit": 2}, saved["stops"])  # not replaced by the smaller count
+        self.assertEqual(1, saved["builder_calls"])
+
+    def test_builder_efficiency_line_gives_tokens_per_story_and_the_turn_limit_share_or_says_why_not(self):
+        busy = {"completed": 20, "builder_tokens": 60_000_000, "builder_calls": 100, "turn_limit_calls": 30}
+        self.assertIn("- Builder efficiency: 3.0 million tokens per completed story; turn-limit share: 30 percent of 100 builder calls.",
+                      report_days.day_lines(busy))
+        none = {**busy, "completed": 0, "builder_tokens": 0}
+        self.assertIn("- Builder efficiency: no completed story; turn-limit share: 30 percent of 100 builder calls.",
+                      report_days.day_lines(none))
+        before_counts = {"completed": 20, "builder_tokens": 60_000_000}  # saved before the call counts existed
+        self.assertIn("- Builder efficiency: 3.0 million tokens per completed story; turn-limit share: unknown.",
+                      report_days.day_lines(before_counts))
 
     def test_printed_lines_reuse_the_heads_down_reports_words_and_say_unknown_when_missing(self):
         record = {"completed": 5, "added": 3, "not_planned": None, "builder_tokens": 500_000,
@@ -451,7 +485,7 @@ class TestReportDays(HomeCase):
         now = 1_765_000_000.0
         days = [figures.day(now - 86400 * n) for n in (1, 2, 3)]
         known = {"completed": 9, "added": 1, "not_planned": 0}
-        report_days.failure_log.write_private(report_days.path(), report_days.json.dumps({days[0]: known, days[2]: {**known, "added": None}}))
+        report_days.failure_log.write_private(report_days.path(), json.dumps({days[0]: {**known, "saved_at": now}, days[1]: {**known, "saved_at": now - 86400 * 2}, days[2]: {**known, "added": None, "saved_at": now}}))
         at = datetime.fromtimestamp(now - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # a round of today, a dollar cost of 2.00
         (report_days.failure_log.home() / "run-log.jsonl").write_text(json.dumps({"story": "story-1", "round": 1, "cost_usd": 2.0, "at": at}) + "\n")
         out = io.StringIO()
@@ -461,8 +495,4 @@ class TestReportDays(HomeCase):
                 contextlib.redirect_stdout(out):
             self.assertEqual(0, report_days.command_report(["--days", "3"]))
         self.assertEqual("Today: drain $2.00, chats $0.50, total $2.50 (API-price dollars).", out.getvalue().splitlines()[2])
-        self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the unsaved day and the one saved while GitHub was unreadable
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual([mock.call(days[1]), mock.call(days[2])], save.call_args_list)  # the day saved before it ended and the one saved while GitHub was unreadable

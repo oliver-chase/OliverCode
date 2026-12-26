@@ -6,7 +6,8 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: E402,F401  (puts scripts/ on the path)
 from lib.cli import MIN_PYTHON  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -29,7 +30,3 @@ class OldPythonTests(unittest.TestCase):
                 done = subprocess.run([old_python(), str(HERE / f"{name}.py"), "--help"], capture_output=True, text=True, env=env)
                 self.assertNotIn("Traceback", done.stderr)
                 self.assertTrue(done.returncode == 0 or "needs" in done.stderr, done.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

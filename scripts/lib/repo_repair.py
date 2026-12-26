@@ -1,26 +1,5 @@
-"""Daily repair of adopted repos: a clean fast-forward to the default branch, one repair story for their setup gaps (#1643), the repair
-of their managed files, permission policy and ignore rules (#1644) and the update of their hook files and test runner copy (#1645).
-
-An adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
-device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded; any other
-checkout is left as it is and the report says why. A checkout whose incoming hook files would drop a check, or cannot be compared,
-stays where it is too and gets no commit, and the report names the command that accepts the change (#1724). A repo with setup gaps
-(health_standards.file_gaps) gets one repair story in Ready under its errorEpic, and none while a story of that title is open. A gap
-whose fix deletes a branch, or whose files hold uncommitted work, files no story and asks the owner once. A
-recorded contract exception leaves its gap out of both the story and the repair.
-
-With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
-missing permission policy and the missing ignore lines, in one commit of those paths that cites the repair story. Nothing is repaired where
-one of those paths holds uncommitted work or while an earlier repair commit waits to be pushed, and a refused commit puts the files back.
-
-Then its hook files and its test runner copy are updated by repo_gates.repair_hooks, in one commit of the hook files and one of the runner
-copy, each citing the repair story, when repo_gates.hook_plan finds that no check would go. The hook update counts as a setup gap, so it
-files the story too. Nothing is updated where a check would go, where the files hold uncommitted work or lead outside the repo, where the
-visibility cannot be read or where the repo runs its own hooks folder, and the report says why.
-The daily job passes fix only when dailyRepoChanges is true (#1832).
-The repair never pushes. Nothing is queued for the owner: a repo that stays unrepaired is named in the report and tried again on the next
-daily run.
-"""
+"""Daily repair of adopted repos (those holding QUALITY_BASELINE.md or docs/backlog-config.json under repoRoot or in privateRepos): a clean fast-forward, one repair story for their setup gaps (#1643), their managed files, policy and ignore rules (#1644), and their hook files and test runner copy (#1645).
+With fix only (dailyRepoChanges, #1832) a checkout with uncommitted work, own commits or a hook update that would drop a check is left as it is and the report says why; nothing is pushed or queued for the owner, and an unrepaired repo is tried again on the next daily run."""
 
 from __future__ import annotations
 

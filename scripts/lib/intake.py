@@ -32,11 +32,16 @@ def is_epic(issue: dict) -> bool:
     return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
 
 
+def title_and_body(story) -> str:
+    """The story's title and body as one text, the signal priority_of and read_kind both read."""
+    return f"{story.get('title') or ''}\n{story.get('body') or ''}"
+
+
 def priority_of(story):
     """The Priority the board reads from the story (its Priority line, bold or not, else a label), else P0 for security and data loss, P1 for a defect, P2 for the rest."""
     if board := open_issues.priority(story):
         return board
-    text = f"{story.get('title') or ''}\n{story.get('body') or ''}"
+    text = title_and_body(story)
     return "P0" if SECURITY.search(text) else "P1" if DEFECT.search(text) else "P2"
 
 
@@ -45,6 +50,21 @@ def size_of(story):
     if m := open_issues.size_match(story):
         return m.group(1)
     return next((name for limit, name in SIZES if len(story.get("body") or "") < limit), "XL")
+
+
+GOAL_OUTCOME = re.compile(r"\b(goal|outcome)s?\b", re.I)
+NEW_REPO = re.compile(r"\b(?:new|fresh|another)\s+repo(?:sitory)?\b|\bstart(?:s|ing)?\s+(?:a\s+)?(?:new\s+)?repo(?:sitory)?\b", re.I)
+DESIGN_QUESTION = re.compile(r"\bhow should\b|\bwhat'?s the (?:best|right) way\b|\b(?:design|architecture)\b[^.?!\n]{0,40}\?", re.I)
+# shortcut: two or more "and"s in one sentence, or a 2+ item bulleted or numbered list, stand for more than one job, so
+# "fix the drain and the drain's test" reads as two; tighten to a docs/SYSTEM-MAP.md job-name match when a miss is seen.
+MULTI_JOB = re.compile(r"(?:\band\b[^.?!\n]*){2,}|(?:^[ \t]*(?:[-*]|\d+[.)])[ \t]+\S.*\n){2,}", re.I | re.M)
+
+
+def read_kind(story):
+    """"roles" when the ask names a goal or outcome, spans more than one job, starts a new repo, or asks a design or architecture question, read from the title-and-body text priority_of reads, with no model call; else "".
+    A repeated fault earns the same read, found separately with the existing recent_repairs call, since that reads the repo's own history and this function does not."""
+    text = title_and_body(story)
+    return "roles" if (GOAL_OUTCOME.search(text) or NEW_REPO.search(text) or DESIGN_QUESTION.search(text) or MULTI_JOB.search(text)) else ""
 
 
 def guard_exists(gate: str) -> bool:
@@ -69,7 +89,6 @@ BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 # the one reader of the Repairs line: the story that introduced the fault a repair fixes, or none found, with why
 REPAIRS_LINE = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:(?:[\w.-]+/[\w.-]+)?#\d+\b|none found,?\s+because\s+\w)", re.I | re.M)
-REPAIRS_NUMBER = re.compile(r"^[ \t*-]*Repairs:[ \t*]*(?:[\w.-]+/[\w.-]+)?#(\d+)\b", re.I | re.M)
 
 
 def named_blockers(body: str, slug: str) -> set[int]:
@@ -96,11 +115,6 @@ def blocker_edit(body: str, slug: str, add: int = 0) -> tuple[str, str, str]:
         kept.append(f"#{add}")
     new = ", ".join(kept) + "." if kept else "none."
     return body[:line.start(1)] + new + body[line.end(1):], old, new
-
-
-def repairs(body: str) -> list[int]:
-    """The story numbers the body's Repairs line names: [] for `Repairs: none found, because ...` and for a body with no such line."""
-    return [int(n) for n in REPAIRS_NUMBER.findall(body or "")]
 
 
 def is_rewrite(body: str) -> bool:
@@ -176,8 +190,7 @@ def overlaps(a: list[str], b: list[str]) -> bool:
 
 
 def in_area(path: str, area: list[str]) -> bool:
-    """True when the path is inside the area or is any test file (test_*.py, FooTest.java, foo_spec.rb). A module's test often has
-    another name (cmd_status.py is tested in test_status.py) or covers a neighbour, so refusing it threw away finished builds.
+    """True when the path is inside the area or is any test file (test_*.py, FooTest.java, foo_spec.rb), since a module's test often has another name or covers a neighbour and refusing it threw away finished builds.
     The landing's weakened-test check still guards every test file."""
     name = Path(path).name
     return overlaps([path], area) or bool(TEST_FILE.search(name))
@@ -215,9 +228,8 @@ def related_to(body, stories):
 
 
 def landing(root):
-    """(branch, ref, note): the branch stories land on (default_branch), the ref the Files area check reads for it and a note when
-    that copy may be old. One fetch of the branch runs first, so a file origin gained since the last fetch is seen. The ref is origin's copy,
-    else the local branch of that name, else None. The fetch never prompts, since a prompt would hang a filing."""
+    """(branch, ref, note): the branch stories land on (default_branch), the ref the Files area check reads for it and a note when that copy may be old.
+    One fetch of the branch runs first, so a file origin gained since the last fetch is seen; the ref is origin's copy, else the local branch, else None, and the fetch never prompts, since a prompt would hang a filing."""
     branch = agent_loop.default_branch(root)
     fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
@@ -248,9 +260,8 @@ def missing(body, on_ref):
 
 
 def fit(body, title, stories, root):
-    """(the body, the lines to print) at filing, with no model call. Open stories that share a Files area path get one Related line, which
-    replaces an earlier one. Each named path not on the landing branch and not created prints with the ref read, after a note when that copy
-    may be old, then the map row of each Files area folder and the modules beside each Creates file (#2450). Filing goes on either way."""
+    """(the body, the lines to print) at filing, with no model call: open stories that share a Files area path get one Related line, which replaces an earlier one.
+    Each named path not on the landing branch and not created prints with the ref read, then the map row of each Files area folder and the modules beside each Creates file (#2450); filing goes on either way."""
     if numbers := related_to(body, stories):
         line = "Related: " + ", ".join(f"#{n}" for n in numbers) + " (Files area overlaps)"
         body = RELATED.sub(line, body) if RELATED.search(body) else body.rstrip("\n") + "\n" + line + "\n"
@@ -312,11 +323,10 @@ def api_json(gh, path: str) -> dict:
 
 
 def failed_ci_run(slug: str, gh, branch: str = "staging", runs: int = 1) -> dict:
-    """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}. A failed read is {} too.
-    A pull request's run is skipped, since an outsider can start one under the same branch name.
-    shortcut: only the 20 newest runs are read, so 20 newer pull request runs read as not failed, page further when that is seen."""
+    """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}; a failed read is {} too, and a pull request's or scheduled run is skipped, since an outsider can start one under the same branch name and a timer job's result says nothing about the code.
+    shortcut: only the 20 newest runs are read, so 20 newer pull request or scheduled runs read as not failed, page further when that is seen."""
     listed = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page=20").get("workflow_runs") or []
-    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target")][:runs]
+    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target", "schedule")][:runs]
     return found[0] if len(found) >= runs and all(r.get("conclusion") == "failure" for r in found) else {}
 
 

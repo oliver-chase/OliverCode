@@ -1,122 +1,14 @@
-"""Launcher commands on repos: discover, bootstrap, place, clean, worktree, policy and gh-limit."""
+"""Launcher commands on repos: repos, bootstrap, place, clean, worktree, policy and gh-limit."""
 
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import sys
 from pathlib import Path
 
 from lib.cli import require_dir
 from lib import gitfiles, local_config, repo_gates, repo_state
-from lib.local_config import claude_dir as _claude_dir
-
-
-def _report_claude_dir(oc_root: Path) -> None:
-    """Print an inventory of ~/.claude: links into this checkout, links elsewhere, real directories holding untracked content and broken links."""
-    claude_dir = _claude_dir()
-    print("\n~/.claude inventory")
-    print("-" * 40)
-    if not claude_dir.is_dir():
-        print("  ~/.claude is not present, and `olivercode install` creates it.")
-        return
-
-    rules = claude_dir / "CLAUDE.md"
-    if rules.is_symlink():
-        target = rules.resolve()
-        owner = "OliverCode" if Path(target).is_relative_to(oc_root) else f"elsewhere -> {target}"
-        print(f"  CLAUDE.md   symlink ({owner})")
-    elif rules.is_file():
-        print("  ~/.claude/CLAUDE.md is a real file, and `install` backs it up and keeps it.")
-    else:
-        print("  CLAUDE.md   absent")
-
-    skills_dir = claude_dir / "skills"
-    if not skills_dir.is_dir():
-        print("  skills/     absent")
-        return
-
-    ours, foreign, real, broken = [], [], [], []
-    for entry in sorted(skills_dir.iterdir()):
-        if entry.name.startswith("."):
-            continue
-        if entry.is_symlink():
-            if not entry.exists():
-                broken.append(entry.name)
-            elif entry.resolve().is_relative_to(oc_root):
-                ours.append(entry.name)
-            else:
-                foreign.append((entry.name, entry.resolve()))
-        elif entry.is_dir():
-            real.append(entry.name)
-
-    print(f"  skills/     {len(ours)} linked to this checkout, {len(foreign)} linked elsewhere, "
-          f"{len(real)} real dirs, {len(broken)} broken")
-    if foreign:
-        print("\n  These skills link outside this checkout. That is fine when deliberate, since personal and business")
-        print("  skills belong in your own area per docs/RULES.md:")
-        for name, target in foreign:
-            print(f"    {name} -> {target}")
-    if real:
-        print("\n  Real directories, untracked by any repo. `install` does NOT touch these.")
-        print("  Vendor skills are the usual reason; anything else is content with no backup:")
-        for name in real:
-            print(f"    {name}")
-    if broken:
-        print("\n  These links are broken, because the target moved or was deleted, and `olivercode health` fails on them:")
-        for name in broken:
-            print(f"    {name}")
-
-
-_NOISE = {"node_modules", ".next", "vendor", "worktrees", "_worktrees", "_worktrees.noindex"}
-
-
-def _git_entries(root: Path):
-    """Every `.git` file or folder under root, never descending into vendored or nested-checkout noise or into a `.git` folder."""
-    if _NOISE & set(root.parts):
-        return
-    for here, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in _NOISE]
-        if ".git" in dirs:
-            dirs.remove(".git")
-            yield Path(here) / ".git"
-        if ".git" in files:
-            yield Path(here) / ".git"
-
-
-def command_discover(oc_root: Path, roots: list[Path]) -> int:
-    """Find git repos under the given roots and report which agent-rules files and hooks each has. It changes no repo."""
-    print("OliverCode discover reads your repos and changes nothing.")
-    print("=" * 40)
-    found: list[tuple[str, Path, str, str]] = []
-    for root in roots:
-        for git_dir in sorted(_git_entries(root)):
-            repo = git_dir.parent
-            if git_dir.is_file():
-                continue  # a linked worktree points back to its repo through a .git file
-            if repo.resolve() == oc_root.resolve():
-                continue  # the framework repo governs the fleet; it is not part of it
-            if repo_state.skipped(repo.name, repo):
-                continue
-            rules = next((n for n in ("CLAUDE.md", "AGENTS.md", ".cursorrules") if (repo / n).is_file()), "none")
-            hooks = gitfiles.out(repo, "config", "--get", "core.hooksPath").strip() or "unset"
-            found.append((repo.name, repo, rules, hooks))
-
-    if not found:
-        print("  No git repositories found under: " + ", ".join(str(r) for r in roots))
-        return 1
-
-    width = max(len(n) for n, _, _, _ in found)
-    for name, repo, rules, hooks in found:
-        flag = "" if hooks != "unset" else "   <- ungoverned: git runs no hooks here"
-        print(f"  {name:<{width}}  rules={rules:<12} hooksPath={hooks}{flag}")
-
-    print(f"\n{len(found)} repo(s). Rules files named anything other than CLAUDE.md do not")
-    print("auto-load in Claude Code, so merge them into CLAUDE.md (docs/SETUP.md Step 4).")
-
-    _report_claude_dir(oc_root)
-    return 0
 
 
 def _ask(prompt: str, default: bool) -> bool:
@@ -137,16 +29,8 @@ def _ask_repair(default: bool) -> bool:
 
 
 def command_repos(oc_root: Path) -> int:
-    """`olivercode repos`: choose, once, which repos under repoRoot this machine governs.
-
-    Each repo GitHub reports archived is excluded with no question, since every fleet command already
-    refuses to touch it. A repo whose archived state cannot be read right now (GitHub held or offline)
-    is left out of both lists, to be asked about on the next run, never guessed at. Every other repo is
-    asked once, with its saved answer (or, for a repo seen for the first time, Include) as the default,
-    so a saved list is both shown and changeable by answering again. The repair question is asked once
-    for the whole fleet. The three answers are saved in olivercode.local.json as includedRepos,
-    excludedRepos and repairIncluded, and `update` and `maintain` then read them and ask nothing (#3315).
-    """
+    """`olivercode repos`: choose, once, which repos under repoRoot this machine governs, saved in olivercode.local.json as includedRepos, excludedRepos and repairIncluded (#3315).
+    A repo GitHub reports archived is excluded with no question, and one whose archived state cannot be read right now is left out of both lists and asked about on the next run, never guessed at."""
     cfg = repo_state.config()
     included, excluded = set(local_config.included_repos()), set(local_config.load_local().get("excludedRepos", []))
     print(f"OliverCode repos chooses which repos under {cfg.root} this machine governs.")
@@ -172,6 +56,9 @@ def command_repos(oc_root: Path) -> int:
         if _ask_include(name, name not in excluded):
             included.add(name)
             excluded.discard(name)
+            loose = [n for n in ("AGENTS.md", ".cursorrules") if (path / n).is_file()]
+            if loose and not (path / "CLAUDE.md").is_file():
+                print(f"  {name} has {' and '.join(loose)}, which Claude Code never loads by itself. Merge it into CLAUDE.md (docs/SETUP.md Step 4).")
         else:
             excluded.add(name)
             included.discard(name)
@@ -216,20 +103,8 @@ def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
 
 
 def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
-    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
-
-    The manifest lists the templated files and the required directories, so a new repo starts
-    compliant on day one.
-
-    Honours the manifest's modes: `strict` files are overwritten (their contract is
-    byte-identity with the template) unless hand_changes names them or they match no
-    shipped version. `presence` files are only created when missing so
-    repo-specific content is never clobbered, and scripts/validate.sh is not created
-    where an npm script already validates the repo. An entry whose `requires` paths the repo
-    lacks is not written, and a copy already there is removed unless hand_changes names it.
-    A missing permission policy gets the default one, and a run that writes ends by naming the steps left.
-    Nothing is written through a link that leaves the repo.
-    """
+    """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json, so a new repo starts compliant on day one.
+    `strict` files are overwritten unless hand_changes names them, `presence` files are only created when missing so repo-specific content is never clobbered, and nothing is written through a link that leaves the repo."""
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
     if not manifest_path.is_file():
         print(f"  [FAIL] manifest not found: {manifest_path}")
@@ -346,6 +221,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print("\nRe-run without --dry-run to apply.")
     else:
         print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
+        print(f"List this repo's test commands under tests.commands in {policy.POLICY_FILE}, or validate.sh exits 1 when it finds no test runner.")
         run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
         if claude.is_file() and run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):  # as health reads it
             print(f"Add this line to {claude}: Run `{run}` before every commit.")
@@ -374,9 +250,8 @@ def command_place() -> int:
 
 
 def rebuild_stale_hooks(apply: bool) -> list[str]:
-    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch:
-    rebase it onto that branch, then build its hooks again. A merged worktree is retired by `clean`
-    itself, and a dirty one or one a builder holds is kept. A rebase that conflicts is aborted and named."""
+    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch: rebase it onto that branch, then build its hooks again.
+    A merged worktree is retired by `clean`, a dirty one or one a builder holds is kept, and a rebase that conflicts is aborted and named."""
     from lib import agent_loop, health_standards, land_steps, placement
     lines = []
     for wt in placement.worktrees():
@@ -413,7 +288,7 @@ def command_worktree(argv: list[str]) -> int:
     from lib import land_steps, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
-        repo = land_steps.main_checkout(Path.cwd())
+        repo = land_steps.main_checkout(Path.cwd()) or (Path.cwd() if (Path.cwd() / ".git").exists() else None)
         if repo is None:
             print("Error: this folder is not in a git repo, so no worktree is made.")
             return 1

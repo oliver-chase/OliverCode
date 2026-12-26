@@ -53,7 +53,3 @@ class RepoNamesStayLocal(unittest.TestCase):
             text = gitignore.read_text().split()
             for entry in (".claude-optimization/audits/", ".claude-optimization/scratch/", "olivercode.local.json", "scratch/"):
                 self.assertIn(entry, text)
-
-
-if __name__ == "__main__":
-    unittest.main()

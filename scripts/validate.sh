@@ -10,6 +10,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 PRECOMMIT="${REPO_ROOT}/.githooks/pre-commit"
 
+# A headless build runs the tests that cover its change; the landing runs this script.
+[[ "${OLIVERCODE_HEADLESS:-}" != 1 ]] || { python3 "${SCRIPT_DIR}/lib/smoke_runner.py" "$REPO_ROOT"; exit 1; }
+
 run_precommit() {
   if [[ -x "$PRECOMMIT" ]]; then
     echo "=== validate: running pre-commit gates over the whole tree ==="

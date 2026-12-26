@@ -32,15 +32,12 @@ class TestOcPaths(RepoCase):
             with self.subTest(path=path):
                 self.assertEqual(broken, len(self.check(f"Read {BT}$OC/docs/{path}{BT} first.\n")))
 
-    def test_a_skills_test_fixture_path_is_not_a_claim_about_this_repo(self):
+    def test_a_skills_test_fixture_path_is_no_claim_but_the_same_path_in_a_skills_script_fails(self):
         test = self.repo / "skills" / "audit" / "scripts" / "test_audit.py"
         test.parent.mkdir(parents=True)
         test.write_text(f"FIXTURE = {BT}docs/MISSING.md{BT}\n")
         self.assertEqual([], self.check("Nothing here.\n"))
-
-    def test_the_same_path_in_a_skills_own_script_still_fails(self):
         script = self.repo / "skills" / "audit" / "scripts" / "audit.py"
-        script.parent.mkdir(parents=True)
         script.write_text(f"READ = {BT}docs/MISSING.md{BT}\n")
         self.assertEqual(1, len(self.check("Nothing here.\n")))
 
@@ -84,14 +81,11 @@ class TestWhatCounts(RepoCase):
         )
         self.assertEqual((0, []), check_references(self.repo))
 
-    def test_templates_and_plans_are_not_read(self):
+    def test_templates_plans_and_non_doc_files_are_not_read(self):
         broken = f"{BT}docs/MISSING.md{BT}\n"
         self.write("core/templates/CLAUDE.md", broken)
         self.write("docs/plans/next.md", broken)
-        self.assertEqual((0, []), check_references(self.repo))
-
-    def test_only_source_and_doc_files_are_read(self):
-        self.write("docs/notes.txt", f"{BT}docs/MISSING.md{BT}\n")
+        self.write("docs/notes.txt", broken)
         self.assertEqual((0, []), check_references(self.repo))
 
     def test_a_gitignored_file_is_not_read_but_an_untracked_one_is(self):

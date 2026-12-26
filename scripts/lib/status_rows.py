@@ -18,9 +18,8 @@ def text(value, limit: int | None = 160) -> str:
 
 
 def safe(value, limit: int | None = 160) -> str:
-    """VALUE as text gives it, for text a person or a tool wrote: an email address is left
-    out, and so is the whole of a value that looks like it holds a secret. Both are checked
-    before the cut, so no part of one slips through."""
+    """VALUE as text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a secret.
+    Both are checked before the cut, so no part of one slips through."""
     flat = " ".join(str(value or "").split())
     try:
         held = owner_queue.holds_secret(flat)
@@ -38,8 +37,7 @@ def story_rows(lines: list[str]) -> list[dict]:
 
 def kept_file_lines(path: Path) -> list[str]:
     """Every line PATH keeps, oldest first: the copies a roll or cut saved in its backups/ folder, then its one backup `<name>.1`, then PATH.
-    It creates nothing, and a file that is there and cannot be read raises OSError, so no part of the history goes missing unsaid. When none of them is there,
-    PATH's FileNotFoundError stands."""
+    It creates nothing, and a file that is there and cannot be read raises OSError, so no part of the history goes missing unsaid; when none is there, PATH's FileNotFoundError stands."""
     folder = path.parent / "backups"
     try:
         names = os.listdir(folder)

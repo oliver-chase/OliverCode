@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
-"""OliverCode terminal launcher.
-
-The Python CLI behind `olivercode <command>` (`olivercode help` lists them).
-Self-locating from __file__: every path derives from this file's location, so there
-are no hardcoded vault/home/container paths and it runs identically from cron, a
-container, or any working directory.
-
-This file parses arguments and calls one function per command. The command bodies live in
-scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
+"""OliverCode terminal launcher: the Python CLI behind `olivercode <command>` (`olivercode help` lists them).
+It parses arguments and calls one function per command; the bodies live in scripts/lib/cmd_*.py and every path derives from this file's location.
 """
 from __future__ import annotations
 
@@ -15,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib.cli import print_usage, use_newer_python, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_root_flag as _take_root_flag, take_value as _take_value  # noqa: E402
+from lib.cli import print_usage, use_newer_python, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_value as _take_value  # noqa: E402
 
 
 if __name__ == "__main__":
@@ -24,7 +17,6 @@ if __name__ == "__main__":
 from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks,
 )
-from lib.cmd_gap import command_gap  # noqa: E402
 from lib.update_state import command_update  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
@@ -41,11 +33,10 @@ from lib.cmd_commit_check import command_commit_check  # noqa: E402
 from lib.wip import command_wip  # noqa: E402
 from lib.cmd_install import command_install, command_uninstall  # noqa: E402
 from lib.cmd_repo import (
-    command_bootstrap, command_clean, command_discover, command_gh_limit, command_place,
+    command_bootstrap, command_clean, command_gh_limit, command_place,
     command_policy, command_repos, command_worktree,
 )  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
-from lib import saved_state  # noqa: E402
 
 
 def main() -> int:
@@ -55,19 +46,7 @@ def main() -> int:
 
     cmd = sys.argv[1]
     argv = sys.argv[2:]
-    saved_state.mark_used(f"command:{cmd}")
 
-    if cmd == "discover":
-        roots: list[Path] = []
-        rest = argv
-        while "--root" in rest:
-            root, rest = _take_root_flag(rest)
-            roots.append(root)
-        _reject_extra(cmd, rest)
-        if not roots:
-            print("Error: discover requires at least one --root DIR.")
-            return 1
-        return command_discover(OC_ROOT, roots)
     if cmd == "repos":
         _reject_extra(cmd, argv)
         return command_repos(OC_ROOT)
@@ -170,8 +149,6 @@ def main() -> int:
         return command_maintain(argv, lambda: command_install(OC_ROOT), health_results)
     if cmd == "wip":
         return command_wip(argv)
-    if cmd == "gap":
-        return command_gap(argv)
     if cmd == "guide":
         _reject_extra(cmd, argv[1:])
         return command_guide(OC_ROOT, argv[0] if argv else None)

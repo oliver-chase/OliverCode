@@ -14,7 +14,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from collections import Counter
@@ -23,7 +22,6 @@ from unittest import mock
 
 from _support import ISOLATION, REPO_ROOT, git, git_env, scratch_repo
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import engine_only, validated  # noqa: E402
 
 HOOK = REPO_ROOT / ".githooks" / "pre-commit"

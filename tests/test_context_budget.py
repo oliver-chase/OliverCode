@@ -2,13 +2,11 @@
 
 import json
 import os
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import context_budget  # noqa: E402
 
 

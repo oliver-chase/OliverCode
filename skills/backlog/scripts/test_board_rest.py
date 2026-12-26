@@ -57,7 +57,3 @@ class ProjectItems(unittest.TestCase):
 class RepoIssues(unittest.TestCase):
     def test_a_failed_read_returns_none(self):
         self.assertIsNone(br.repo_issues("o/r", lambda args: None))
-
-
-if __name__ == "__main__":
-    unittest.main()

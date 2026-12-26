@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # validate.sh: this repo's canonical validation. Run `bash scripts/validate.sh` before every commit.
-# It runs the checks the repo has and skips the rest, so a new repo passes until you add your own.
+# It runs the checks the repo has and skips the rest. With no test runner found it exits 1 until you list your test commands under tests.commands in .olivercode/policy.json (or set kind to "skills" or "files").
 # Add your tests, linters and type checks where marked below.
 # A bootstrapped repo keeps its own copy of this file (the manifest ships it as a presence file), so a repo bootstrapped before this version
 # does not get these checks until its copy is repaired by hand or by the story that files the repair.
@@ -90,7 +90,7 @@ elif grep -qs '^test:' Makefile; then
 elif [[ "$kind" == "skills" || "$kind" == "files" ]]; then
   echo "=== validate: no test runner was found, so no tests ran ==="
 else
-  echo "=== validate: no test runner was found for this repo. This is a gap in OliverCode. Local fix: list this repo's test commands under tests.commands in .olivercode/policy.json. Run \`olivercode gap\` to send a request to fix it for good. ==="
+  echo "=== validate: no test runner was found for this repo. This is a gap in OliverCode. Local fix: list this repo's test commands under tests.commands in .olivercode/policy.json. File an issue in the OliverCode repo to fix it for good. ==="
   exit 1
 fi
 

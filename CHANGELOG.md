@@ -2,6 +2,78 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.0 - 2026-12-26
+
+This release removes commands, checks and report parts that nothing needed, and `olivercode promote` no longer waits for an audit. It is a MAJOR-level release by `docs/VERSIONING.md`, numbered 3.2.0 by the owner's choice. Each removal below says what to do instead.
+
+### Release without an audit
+
+`olivercode promote` no longer refuses for files the audit has not read, and prints no audit line. Every other refusal stays. The audit skill and its ledger are unchanged. Upgrade: none; run promote when the other checks pass.
+
+### Removed commands
+
+`olivercode discover` is gone: `olivercode repos` now warns about `AGENTS.md` and `.cursorrules` files in a repo it includes. `olivercode gap` is gone: its line now points to an issue in the OliverCode repo, and a saved temporary record is named with its undo command. The `--weight` and `--routes` flags of `check_skill_structure.py` are gone with the skill weight report. Upgrade: drop any script that calls them.
+
+### Removed checks and report parts
+
+`olivercode report --days N` keeps the day figures but no longer prints each repo's speed and cost block or the "Last used" section, and the `used.json` file is no longer written. Maintenance no longer checks for synced folders, old stashes or dead weight, and the daily clean-clone test run is gone. Health no longer prints chat-start telemetry, validation-turn advice, the repo-kind guess or the oversized-file check. Upgrade: delete `used.json` if you want; a leftover owner line of a removed step still closes.
+
+### Bug filing and audit output
+
+Model-drafted bug filing is replaced by two lines: `maintain --fix` files one P0 story for red CI on the engine branch that no open story carries, and reports hook crashes of the last day as one owner line. The audit's `report --brief` and the dated run records under `audits/<owner>__<repo>/runs/` are gone, and the verifier's rules now sit in the audit skill's Read step. Upgrade: read the audit report itself.
+
+### Smaller changes
+
+A heads down run no longer files stage 0 of old oversized stories, scheduled tasks keep only the missing start folder check, and the code audit reads `.mjs` and `.cjs` files. Many duplicate tests and long docstrings were cut.
+
+## 3.1.0 - 2026-12-16
+
+This release adds a read of goal-level asks before their stories are written, gives files outside any repo one Work folder, tightens what a story and a build must prove, and makes the test suite faster. It is a MINOR release: no command, skill, gate or config key is removed or renamed. One change acts on your files: `olivercode maintain --fix` now moves old Work folder entries to the Trash.
+
+### A read before the story
+
+An ask that names a goal, spans several jobs or raises a design question gets one read-only agent's review before its story is written. You get a decision brief with the options, a recommendation and how success will be measured, and OliverCode reads that measure back after the story closes. A product brief template holds each repo's goal and data sources. Plans now state what exists today, the options and the measure.
+
+### Audits and cuts
+
+The audit checks whether each job reaches its outcome, reports strategic findings and files stories from that read, and a later pass can add to its plan. The cut pass screens changed test files and flags wrappers with one caller. Monthly maintenance asks for a cut when a repo has more than twice as many test lines as code lines.
+
+### One Work folder
+
+Files that belong to no repo go in one Work folder, set by `workRoot` at install, and a guard refuses loose files elsewhere. `olivercode maintain --fix` moves an entry to the Trash after 14 unchanged days, and the oldest entries first once the folder passes 40 entries or 500 MB.
+
+### Maintenance cleanup
+
+Maintenance files finished plans for deletion, sizes loose findings, and bundles then removes a stash, branch or worktree it can prove has landed. It keeps other people's proven branches, trashes files on systems other than macOS and finds local files inside ignored folders.
+
+### Stricter stories
+
+A new story's named checks must run and state a fixed value, and a story cannot ask its builder to run the whole test suite. A story of the read kind needs a Discovery brief with a measure.
+
+### Safer builds and landing
+
+A build stops when a named check keeps failing the value it states. A blocked build lands only after validation, its named checks and a fresh reader pass, and never when it was stuck, capped, timed out or out of turns. The builder's brief includes the source of the named tests, and a file with an uncommitted change cannot be marked as read. `olivercode promote` refuses when changes have landed since `CHANGELOG.md` was last edited, and lists them.
+
+### Owner approvals
+
+`olivercode owner done` takes `--allow-skip FILE` to approve one test skip for one story, typed at a terminal. The command help and reference now cover it and `olivercode gap`.
+
+### Drains and reporting
+
+`olivercode where` shows a heads down run's repos, spend and cap, and counts every waiting story. `drain --stop` counts a finishing run as running, and a new cap cannot be set while a run is going. The daily report shows builder tokens per completed story and how often builds hit the turn limit.
+
+### Health and sync
+
+Health warns before the Claude login expires. A sync continues past a repo that fails, and the upgrade rehearsal reports every failure in one run.
+
+### iCloud sync check
+
+Documents and Desktop count as synced only when iCloud manages them.
+
+### Faster tests
+
+Eight test files drop about 330 spare tests and now run in about 89 seconds, down from about 220. The fresh reader's brief lists each new test function a diff adds.
+
 ## 3.0.0 - 2026-12-15
 
 This release streamlines the command set around `drain`, consolidates status and health, and simplifies fleet management. Nine commands are removed with upgrade notes for each. The focus shifts to headless story work and clearer owner decisions.

@@ -1,16 +1,15 @@
 ---
 name: plan
-description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan (Goal/Steps/Risks/Definition of done) as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
+description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
 ---
 
 # Plan — Markdown planning protocol
 
 ## Process
 
-1. Understand what the user is asking for
-2. Break the work into sequential steps
-3. For each step, say what it does and why. Put risks under Risks
-4. Write it to a markdown file and stop there
+1. Read the code and docs first: what exists today
+2. List the options with a recommendation. Editing what exists is the first option to consider
+3. Write the plan file and stop there
 
 ## Questions
 
@@ -34,6 +33,15 @@ Every plan file needs:
 Date: YYYY-MM-DD
 Related: <links to relevant docs, issues, or prior plans>
 
+## What exists today
+<What reading the code and docs found>
+
+## Options
+- <Option 1>: <trade-off>
+- <Option 2>: <trade-off>
+
+Recommendation: <chosen option and why>
+
 ## Goal
 What we're trying to accomplish.
 
@@ -47,9 +55,13 @@ What we're trying to accomplish.
 ## Definition of done
 - [ ] Condition 1
 - [ ] Condition 2
+
+## Measure
+How success is judged: <metric or test>
 ```
 
 ## After approval
 
-1. An approved plan's steps are filed through the `backlog` skill as stories, and `olivercode drain REPO` builds them
-2. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main
+1. An approved plan's steps are filed through the `backlog` skill as stories. The backlog filing check requires a Measure line on a story that adds a file, sizes M or more, is an epic, or repairs a function in the last 30 days
+2. Run `olivercode drain REPO` to build the stories
+3. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main

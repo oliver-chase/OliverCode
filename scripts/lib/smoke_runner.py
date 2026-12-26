@@ -1,33 +1,6 @@
 #!/usr/bin/env python3
-"""A repo's test run: every tests/test_*.py module and every skills/*/scripts/test_*.py module, each in its own process (#757).
-
-OliverCode keeps this file at scripts/lib/smoke_runner.py. A repo that holds scripts/smoke_runner.py gets this file's current copy from
-`olivercode sync-hooks` (#1610), so it imports the standard library only.
-
-    smoke_runner.py [REPO_ROOT [FOLDER_OR_FILE...]]
-
-Named FOLDERs (relative to REPO_ROOT) replace the default tests/ and skills/*/scripts/ folders; each module in them runs and is
-named by its folder path, so two modules of the same name in two folders keep their own log and timing. A named test_*.py file
-runs alone, under its default name when it is in a default folder. A run that names a file can also import from REPO_ROOT, and it
-keeps the recorded timings of the modules it did not run. A run that finds no module, or a named path with none, exits 1 and says
-where it looked. A module still running after HANG_SECONDS is named with its
-running time, and again every HANG_SECONDS; it is left running.
-
-Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
-modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the larger of the processes other validations
-hold and the one-minute load rounded down (read once, when the run starts; #2420, #2576), and bounded by the available memory in whole GB
-divided by PROCESS_GB, one test process's peak. With no other validation running, it is never
-under 2 on more than one core. A failed memory read leaves the core count. Each unit holds a locked
-file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
-counts again, so it starts more at once when another runner frees processes (#1684). A number the user set stays for the whole run.
-
--b buffers a module's output and this runner replays it only for a failing module: several tests exercise paths that print "[FAIL]"
-or "Error:" by design, and unbuffered, a green run read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
-$OLIVERCODE_HOME/validate-timings-NAME-HASH.json, one file per repository, or its test count when none are recorded) is split into up to
-MAX_CHUNKS processes by test id, with the share worked out for the most processes the computer could give the run, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
-modules, which is where to look when the smoke gate slows down. Each module's TMPDIR, TMP and TEMP name one folder inside the run's own temp folder, which is removed when the run ends, so a test that leaves a temp folder leaves nothing behind (#1616).
-Every full validation includes tests/test_drain_canary.py, the end-to-end drain test, because it is one of the tests/test_*.py modules (#1273).
-"""
+"""A repo's test run: every tests/test_*.py module and every skills/*/scripts/test_*.py module, each in its own process (#757), which imports the standard library only because `olivercode sync-hooks` copies it to repos as scripts/smoke_runner.py (#1610).
+Usage: smoke_runner.py [REPO_ROOT [FOLDER_OR_FILE...]]; each module runs as `python3 -m unittest -b MODULE`, several at a time (OLIVERCODE_VALIDATE_JOBS), and exit is 0 when every module passes, else 1."""
 
 from __future__ import annotations
 
@@ -57,6 +30,8 @@ MAX_CHUNKS = 6
 PROCESS_GB = 0.5  # measured peak of one test process with its children: 0.10 GB on 29 Nov 2026, floored at 0.5 GB (docs/GATES.md)
 HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
 HERE = Path(__file__).resolve().parent
+SMOKE_MAX = 12  # test files a builder's smoke_runner call may name; more is the suite by another name
+ADVICE = f"Run only the tests that cover your change, with `python3 scripts/lib/smoke_runner.py . FILE...` on at most {SMOKE_MAX} test files per call. The landing runs the full suite once."
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
 LISTER = ("import sys, unittest\n"
           "def walk(s):\n"
@@ -185,8 +160,7 @@ def available_gb() -> int | None:
 
 
 def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
-    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
-    cores the load takes (now, when None), whichever is more, the load at most half the cores.
+    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy` cores the load takes (now, when None), whichever is more, the load at most half the cores.
     Bounded by the memory GB (`read`) / PROCESS_GB: at least 1, 2 with no others on 2+ cores."""
     if asked():
         return asked()
@@ -351,6 +325,7 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
             with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
                 # No module sees this machine's global git settings, such as a global core.hooksPath (#1283).
                 env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
+                env.pop("OLIVERCODE_HEADLESS", None)  # a test starts validate.sh as the landing does
                 env.setdefault("OLIVERCODE_HOME", tempfile.mkdtemp(prefix="oc-home-", dir=scratch))
                 code = subprocess.run([sys.executable, "-m", "unittest", "-b", *(ids or [module])], cwd=folder, stdout=log,
                                       stderr=subprocess.STDOUT, env=env).returncode
@@ -408,6 +383,9 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
 def main(argv: list[str]) -> int:
     root = Path(argv[0]) if argv else ROOT
     named = [root / a for a in argv[1:]]
+    if os.environ.get("OLIVERCODE_HEADLESS") == "1" and not named:  # a headless build runs the tests that cover its change; the landing runs the suite
+        print(ADVICE, file=sys.stderr)
+        return 1
     if any(p.is_file() for p in named):  # as `python3 -m unittest FILE` at the root, so a test imports the repo's code
         os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root.resolve()), os.environ.get("PYTHONPATH")]))
     before = load_timings(root)

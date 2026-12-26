@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Agent): keeps a subagent on Sonnet unless the owner named another model.
-
-Delegated work runs on Sonnet. The owner names another model in chat and that model then holds for the session, so the
-guard reads the owner's messages in the session transcript and allows the model they mention. An Agent call with
-Sonnet always passes. A general-purpose or untyped call with no model would inherit the thread's model, so it is given
-Sonnet unless the owner named Opus; any other subagent type keeps its definition's model. Fails open on any error and on
-an unreadable transcript.
+"""Claude Code PreToolUse hook helper (Agent): keeps a subagent on Sonnet unless the owner named another model in the session transcript.
+Fails open on any error and on an unreadable transcript.
 """
 
 from __future__ import annotations
@@ -32,7 +27,8 @@ STARTED_PREFIX = "background (from the session that started this one)"  # the ap
 SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
                  "system-notification:", "<system-reminder", "<task-notification", "<side-sessions-event", "<ci-monitor-event",
                  "[system notification", "another claude session sent a message", "<agent-message", "[subagent hand-back]",
-                 "<scheduled-task", STARTED_PREFIX)
+                 "<scheduled-task", STARTED_PREFIX,
+                 "this session is being continued from a previous conversation", "base directory for this skill")
 
 
 def from_owner(prompt: str) -> bool:

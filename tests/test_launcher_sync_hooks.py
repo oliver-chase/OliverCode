@@ -7,7 +7,6 @@ git reads no machine config (tests/_support.py).
 import json
 import os
 import shutil
-import unittest
 from unittest import mock
 
 from _fleet_case import ScratchHome
@@ -16,7 +15,7 @@ from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusin
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, cmd_repo, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, cmd_repo, failure_log, local_config, repo_gates, repo_state, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):
@@ -98,6 +97,25 @@ class TestCommandSyncHooks(FleetCase):
         self.assertEqual(1, code)
         self.assertIn("[SKIP]", out)
         self.assertFalse((listed / "sub" / ".githooks").exists())
+        adopted = scratch_repo(self.tmp / "repos" / "open")
+        (adopted / "QUALITY_BASELINE.md").write_text("baseline\n")
+        commit_paths(adopted, "Adopt", "QUALITY_BASELINE.md")
+        git(adopted, "remote", "add", "origin", "https://github.com/acme/open.git")
+        plain = scratch_repo(self.tmp / "repos" / "plain")
+        tree = self.tmp / "repos" / "open-wt"
+        git(adopted, "worktree", "add", "-q", "-b", "story", str(tree))
+        before = tree_bytes(adopted)
+        with mock.patch.dict(os.environ, git_env()), mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(repo_state, "archived", return_value=None):
+            code, out = self.sync(repo=str(tree), commit=True, story="acme/widgets#7")
+        self.assertEqual(0, code, out)
+        self.assertEqual((TEMPLATES / "pre-commit").read_bytes(), (tree / ".githooks" / "pre-commit").read_bytes())
+        self.assertIn(".githooks/pre-commit", git(tree, "show", "--stat", "--format=%B", "HEAD").stdout)
+        self.assertEqual(before, tree_bytes(adopted))
+        with mock.patch.object(repo_state, "repos_under_root", return_value=[plain]):
+            code, out = self.sync(repo=str(plain))
+        self.assertEqual(1, code)
+        self.assertIn("[SKIP] plain: no QUALITY_BASELINE.md", out)
 
     def test_with_the_harness_config_it_touches_nothing_outside_the_temp_dir(self):
         """No fixture config: the machine's olivercode.local.json must not reach the run."""
@@ -622,7 +640,7 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertEqual("", git(repo, "status", "--porcelain", "--", ".githooks").stdout)
         self.assertIn("acme/widgets#7", git(repo, "log", "-1", "--format=%B").stdout)
 
-    def test_update_keeps_a_repo_with_an_uncommitted_hook_edit_untouched_and_queues_one_decision(self):
+    def test_update_keeps_a_repo_with_an_uncommitted_hook_edit_untouched_and_logs_one_line(self):
         repo = self.repo("included")
         cmd_fleet.repo_gates.install_hook_pair(repo, TEMPLATES, private_only=False)
         commit_paths(repo, "Hooks", ".githooks")
@@ -631,10 +649,10 @@ class TestSyncHooksAdopted(FleetCase):
         code, out = self.update_sync(str(repo), includedRepos=["included"])
         self.assertEqual((0, "", before), (code, out, self.files(repo)))
         from lib import owner_queue
-        steps = [i["step"] for i in owner_queue.items()]
+        self.assertEqual([], owner_queue.items())  # an uncommitted edit is no owner decision, so the failure log holds it
+        steps = [row[3] for row in failure_log.entries() if row[2] == "owner-queue"]
         self.assertEqual(1, len(steps), steps)
         self.assertIn("included", steps[0])
-        self.assertIn("commit or stash", owner_queue.items()[0]["recommend"])
 
     def test_update_prints_nothing_about_an_excluded_or_unlisted_repo_and_writes_nothing(self):
         repos = [self.repo("excluded"), self.repo("unlisted")]
@@ -782,7 +800,3 @@ class TestSyncHooksAdopted(FleetCase):
         reads = ("api repos/acme/history --jq .visibility", "repo view acme/history --json isArchived",
                  "api users/acme --jq .type")  # the last is the commit gate asking whether the owner is a person
         self.assertEqual([], [call for call in calls if call not in reads])
-
-
-if __name__ == "__main__":
-    unittest.main()

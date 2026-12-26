@@ -17,7 +17,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns
+from lib import agent_loop, backlog_setup, claims, cli, cmd_dispatch, cmd_status, drain_io, figures, owner_queue, saved_state, slowdowns, standard
 from lib import gh_budget, intake, limits, run_lock, run_scope, spend_record, storage
 from lib.drain_io import NO_AREA, REFUSED, START_GAP, Io, resolve_repo, skip_reason
 from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, blamed, limited, close_held, finish,
@@ -27,8 +27,8 @@ from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
 from lib.story_state import Stop, Story, move
 
-_FIX = "validate-failed|unplanned-file"
-REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
+_FIX = "validate-failed|unplanned-file|dirty-worktree"
+REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b|{re.escape(standard.DIRTY)}")
 
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 WAIT_FIRST, WAIT_MAX = 60, 3600  # the first of a repeated wait in seconds, and the longest: a GitHub hold that ends within WAIT_MAX is waited out instead of ending the run
@@ -40,7 +40,7 @@ END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end
 OWNER_STOPPED = "The owner stopped the run."  # in the run-end row's reason too
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to [text mark, reason, next, text]
-SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
+SPEND_CAP = 100.0  # US dollars at API prices, a plain drain's cap, and a heads down run's when none is named
 SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 
 
@@ -106,9 +106,8 @@ def run_end_reason(io, state: dict, code: int) -> str:
 
 
 def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None) -> None:
-    """On an engine repo, close each of the open `issues` whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
-    a fresh landing gets, and add each to `closed`. A QA story with no commit there, or an issue not on the board, stays open and is named. While the installed checkout is
-    blocked nothing closes, since the close would be refused."""
+    """On an engine repo, close each open `issues` card that waits in QA or Ready and whose commit is on the engine branch, through the close a fresh landing gets, and add it to `closed`.
+    A QA story with no commit there, or not on the board, stays open and is named; nothing closes while the installed checkout is blocked, since the close would be refused."""
     if not io.staged():
         return
     for issue in issues:
@@ -143,9 +142,8 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
 
 
 def _stop_signal(mute: bool = False):
-    """A handler that ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out. `mute` is for SIGHUP, such as a
-    closed terminal: builder and validation sessions do not get the hangup themselves, and a closing terminal can hang up twice, so the second
-    must not cut the cleanup short by writing to it."""
+    """A handler that ends a run the way Ctrl-C does, so the run releases its claims and lock on the way out.
+    `mute` is for SIGHUP: a closing terminal can hang up twice, and the second must not cut the cleanup short by writing to it."""
     terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()] if mute else ()  # read now: a closed terminal may no longer say it is one
 
     def stop(signum, frame):
@@ -159,15 +157,15 @@ def _stop_signal(mute: bool = False):
 
 
 def log_queue(io, state: dict, stories: list[dict]) -> None:
-    """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
+    """Log a queue row when the stories this run can still start have changed, in the order it takes them, with the full number waiting beyond the OPEN_SHOWN listed. `status` and `watch` name the next Ready story
     from the latest row, so they never read the board themselves."""
     io.ready = [i["number"] for i in stories]  # the ones a drought names
     # each story as the next Ready line shows it: its priority, number and title cut to 90 characters
     ready = [[i["number"], f"{priority(i) + ' ' if priority(i) else ''}#{i.get('number')} {textwrap.shorten(str(i.get('title') or ''), 90, placeholder='...')}"]
              for i in stories[:OPEN_SHOWN]]
-    if ready != state.get("ready"):
-        state["ready"] = ready
-        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready)
+    if (ready, len(stories)) != (state.get("ready"), state.get("left")):
+        state["ready"], state["left"] = ready, len(stories)
+        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready, waiting=len(stories))
 
 
 def releasing(run):
@@ -193,11 +191,8 @@ def wait_seconds(n: int, now: float, end: float = 0) -> float:
 
 @releasing
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
-    """Run the loop until no story is left to start. Returns 0 when it ended and 1 when the run stops early: OliverCode's
-    checkout is blocked, GitHub's hold is still on after its reset, or the open stories could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
-    the claims of the stories it was building and puts their cards on Backlog without waiting for their builders. No new story starts once OliverCode's
-    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone, once the
-    end time has passed, or once the spend reached the cap. None starts while the disk is nearly full, and `state['disk']` then holds the free space."""
+    """Run the loop until no story is left to start; returns 0 when it ended and 1 when it stops early (blocked checkout, GitHub's hold after its reset, or unreadable open stories).
+    A stop releases the claims of the stories it was building; none starts after the checkout leaves its head (`state['moved']`), a gone command, the end time, the spend cap or a nearly full disk (`state['disk']`)."""
     if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=blocker)
         say(f"Drain stopped: {blocker}.")
@@ -510,9 +505,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
-            started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
+            started, taken, free = False, set(), None  # `free`: the capacity the pick got, which the end-of-pass check reuses, as a second ask counts this run as waiting; `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
+                if low or stopped_for_restart or limited(state) or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= (free := io.capacity(len(running))):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -533,17 +528,25 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 io.last_start = time.monotonic()
                 busy.append(areas)
                 started = True
+            if started:
+                waits = 0
             log_queue(io, state, [i for i in todo if i["number"] not in taken | {r["number"] for r in running.values()}])
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and io.capacity(0) == 0 and not low and not stopped_for_restart and not limited(state):
-                    if not waits:  # said once, since `waits` never resets
-                        why = "for a builder held by another repo's run, checking again after a longer wait each time, up to an hour" + (" (the base-fix story starts first)" if base_red else "")
+                if todo and not started and (io.capacity(0) if free is None else free) == 0 and not low and not stopped_for_restart and not limited(state):
+                    if not waits:  # said again after a story started
+                        why = "for a builder held by another repo's run, checking for a free one each minute" + (" (the base-fix story starts first)" if base_red else "")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
                         say(f"Waiting {why}.")
                     past_end(io, state, say)  # reads the end time into `state`
-                    sleep(wait_seconds(waits, io.now(), state.get("end", 0)))
+                    left = wait_seconds(waits, io.now(), state.get("end", 0))
+                    while left > 0:  # local files only: a freed builder ends the wait within a minute, with no board read
+                        nap = min(WAIT_FIRST, left)
+                        sleep(nap)
+                        left -= nap
+                        if io.capacity(0) > 0:
+                            break
                     waits += 1
                     pulse("waiting for a builder held by another repo's run")
                     continue
@@ -600,18 +603,16 @@ def attempt(*effects) -> None:
 
 
 def local_claims(slug: str) -> list[int]:
-    """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
-    behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
-    only ages out."""
+    """The story numbers of `slug` that hold a runner's local claim: each is a claim a runner's process left behind, or one whose release comment is still to be posted.
+    Any other claim under another agent is a chat session's, which only ages out."""
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.read_claims().items()
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 
 def take_run(io, slug: str, who: str, say=print) -> bool | None:
-    """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, the holder is
-    named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
-    None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
+    """Take the repo's run lock, or join the run that holds it; True when this process now holds the run, and a live holder is named with nothing started.
+    A dead holder's lock is taken over and its claims released; None when OliverCode may write nothing in the repo, with one line saying why."""
     if why := run_lock.stop_refusal(slug):
         say(why)
         return None
@@ -654,10 +655,8 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
 
 
 def parse_args(argv: list[str]) -> dict | None:
-    """The options of a `drain` command, or None when it would print its use: a plain drain of one
-    repo, a heads down run of one or more repos with
-    `--hours`, or `--stop` with an optional `--now`. `repos` holds the repos in the order named, and
-    each option given sits under its name without the dashes."""
+    """The options of a `drain` command, or None when it would print its use: a plain drain of one repo, a heads down run of one or more repos with `--hours`, or `--stop` with an optional `--now`.
+    `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
     if argv.count("--stop") == 1:  # `--stop`, or `REPO --stop`, each with an optional `--now`
         named = [a for a in argv if a not in ("--stop", "--now")]
         if len(named) <= 1 and argv.count("--now") <= 1 and not any(a.startswith("-") for a in named):
@@ -787,10 +786,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
             # the new drain claims at once, and the drain that ends without a restart runs both
             if not restart and not state.get("handed"):
-                try:
-                    io.find_bugs()
-                except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
-                    print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
                 if code != 130 and not sys.exc_info()[0]:  # a stopped or crashed run leaves it to the daily job
                     clear_leftovers(io)
             landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(blamed(state)) + len(state.get("base", ()))
@@ -828,9 +823,8 @@ def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
 
 
 def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn, held=()) -> bool:
-    """Let the drain on the new code take the lock and the free slots now, while this run
-    finishes its builders. False while an earlier drain still finishes, since the lock
-    counts one finishing drain's builders."""
+    """Let the drain on the new code take the lock and the free slots now, while this run finishes its builders.
+    False while an earlier drain still finishes, since the lock counts one finishing drain's builders."""
     if run_lock.finisher(slug) or run_lock.stopping(slug, pid):  # a stopped drain hands nothing on
         return False
     run_lock.hand_off(slug, pid, held)

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PostToolUse and PostToolUseFailure hook (Bash): records a GitHub rate limit that gh or its API reports.
-
-The record is what gh_guard.py reads, so one agent hitting the limit holds every other agent's gh calls.
+"""Claude Code PostToolUse and PostToolUseFailure hook (Bash): records a GitHub rate limit that gh or its API reports, which gh_guard.py reads.
 Fails open on anything it cannot parse.
 """
 
@@ -67,9 +65,7 @@ def _shown(words: list[str], lines: list[str]) -> list[str]:
 
 def _printed(command: str, cwd: str) -> Counter:
     """The file lines the printing steps put in the output.
-    shortcut: a file named through a glob, a folder search, `git show rev:path` or a variable the command sets is not
-    found, and a pipe or a filter such as a grep pattern that holds lines back still counts them. Resolve the one that
-    starts or hides a hold."""
+    shortcut: a glob, folder search, `git show rev:path` or variable-named file is not found, and a filtering pipe still counts lines, resolve the one that starts or hides a hold."""
     start = here = Path(cwd or ".")
     lines: Counter = Counter()
     loops: dict[str, list[str]] = {}
@@ -92,10 +88,8 @@ def _printed(command: str, cwd: str) -> Counter:
 
 
 def saw_limit(command: str, output: str, cwd: str = "") -> str:
-    """The output lines that are a limit refusal from gh or its API, "" when none is. A command that only reads and
-    prints reports none, whatever it prints. A script, or a command that writes, may put words before gh's line, while
-    a gh read may not, since its titles and comments can quote one. A line a printed file holds is dropped once for
-    each time the file holds it, so gh's own line still counts when it repeats one."""
+    """The output lines that are a limit refusal from gh or its API, "" when none is. A read-only command reports none; a script or write may put words before gh's line,
+    a gh read may not, since titles and comments can quote one. A printed file's line is dropped once per time the file holds it."""
     steps = [words for _, words, _ in gh_steps(command)]
     if all(_reads(w) for w in steps):
         return ""

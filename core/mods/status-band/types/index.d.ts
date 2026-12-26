@@ -15,7 +15,8 @@ export type Run = {
 
 /** What `olivercode where --json` prints; the strip reads it and computes nothing. */
 export type Where = {
-  needs: string[]
+  /** Each open decision: its repo, its line, and the whole text Details opens. */
+  needs: { repo: string; line: string; full: string }[]
   spend: string
   building: number
   /** Stories landed today in every repo, and their numbers by repo. */

@@ -1,9 +1,5 @@
-"""The record of passing validations, and the pre-push check that reads it.
-
-A passing `scripts/validate.sh` run writes one line to $OLIVERCODE_HOME/validated.jsonl (default
-~/.olivercode): the tree it validated, the time and exit 0. The pre-push hook refuses a push to main
-whose commit has no such line younger than seven days.
-"""
+"""The record of passing validations, and the pre-push check that reads it: a passing `scripts/validate.sh` run writes one line to $OLIVERCODE_HOME/validated.jsonl (default ~/.olivercode) with the tree it validated, the time and exit 0.
+The pre-push hook refuses a push to main whose commit has no such line younger than seven days."""
 
 from __future__ import annotations
 
@@ -36,9 +32,9 @@ def working_tree(root: Path) -> str:
         return gitfiles.out(root, "write-tree", env=env, check=True).strip()
 
 
-def record(root: Path, tree: str | None = None) -> None:
-    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads."""
-    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0}
+def record(root: Path, tree: str | None = None, output: str = "") -> None:
+    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads. A non-empty `output` is kept in the row for a reader that reuses the pass."""
+    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0, **({"output": output} if output else {})}
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
     failure_log.write_private(saved_state.path("launcher"), str(Path(__file__).resolve().parent.parent / "olivercode") + "\n")
@@ -80,8 +76,7 @@ def is_validated(tree: str) -> bool:
 
 
 def only_drain_landings(root: Path, ref: str, slug: str, gh) -> bool:
-    """True when every commit on `ref` since one whose tree passed under 15 minutes ago closed
-    its story through a drain's landing. GitHub holds that close, so any computer's landing counts.
+    """True when every commit on `ref` since one whose tree passed under 15 minutes ago closed its story through a drain's landing; GitHub holds that close, so any computer's landing counts.
     shortcut: only the newest 50 commits are read, raise it when more land within 15 minutes."""
     from lib import claims  # late, as is the next: both import agent_loop, which imports this
     import complete_story
@@ -156,9 +151,8 @@ RISKY_UNTRACKED_LINE = re.compile(_RISKY_CONTENT, re.I)  # untracked content has
 
 
 def touching(root: Path) -> list[str] | None:
-    """The test files that name what this branch changes, or None when every test must run: the
-    change is risky, removes a file, or holds code no test names. A document no test names adds
-    none."""
+    """The test files that name what this branch changes, or None when every test must run: the change is risky, removes a file, or holds code no test names.
+    A document no test names adds none."""
     if not (base := _merge_base(root)):
         return None
     rows = [row.split("\t", 1) for row in

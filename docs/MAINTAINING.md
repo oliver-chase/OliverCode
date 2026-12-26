@@ -4,18 +4,17 @@ Steps and settings for the install that develops OliverCode itself. Its settings
 
 ## Setup
 
-- `bash scripts/validate.sh` checks the OliverCode checkout itself.
-- On a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts.
+- `bash scripts/validate.sh` checks the OliverCode checkout itself
+- On a second owner computer, run `scripts/olivercode install --maintainer` to set staging and main checkouts
 
 ## Settings
 
-- `engineBranch`: the branch of OliverCode this install's stories start from and land on. Unset, the install runs no OliverCode test and files no OliverCode fault.
+- `engineBranch`: the branch of OliverCode this install's stories start from and land on. Unset, the install runs no OliverCode test and files no OliverCode fault
 
 ## Daily run
 
 With `engineBranch` set, `maintain --fix` also:
-- adds the tested commit and the suite's exit code and test count to its run-log row, from the clean-clone suite it runs;
-- reads and files in the OliverCode checkout: hook crashes, worker crashes, landing queue crashes and bugs whose root cause is in OliverCode's code.
+- reads and files in the OliverCode checkout: hook crashes, worker crashes, landing queue crashes and bugs whose root cause is in OliverCode's code
 
 ## Before a release
 
@@ -33,4 +32,4 @@ A maintainer releases with `olivercode promote`, which puts one commit of stagin
 
 If a check in this list stops working or is missing, file a P0 story for it. That story holds the release until it lands.
 
-`olivercode promote` moves nothing unless all of these hold: no drain is running in the repo, no P0 story is open, the audit has read every file changed since its last read, main is an ancestor of staging, CI has passed on staging's head, the upgrade rehearsal passes, and one validation of staging's head passes in 300 seconds or less, a wait for a turn not counted. A refusal leaves main, staging and every story label as they were.
+`olivercode promote` moves nothing unless all of these hold: no drain is running in the repo, no P0 story is open, main is an ancestor of staging, CI has passed on staging's head, the upgrade rehearsal passes, `CHANGELOG.md` was edited after the last change that landed on staging (when staging holds one), and one validation of staging's head passes in 300 seconds or less, a wait for a turn not counted. A refusal leaves main, staging and every story label as they were.

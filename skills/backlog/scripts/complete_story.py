@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Close a story or epic: check its builder entry or sub-issues, then move it to Complete, comment the evidence and close it.
-
-Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]
-Exits 0 when all three writes succeeded or queued, 1 on a refusal or a failed call, 2 on a usage error.
-Each check is in references/project-fields.md ("Complete a story").
+Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]; exits 0 when all three writes succeeded or queued, 1 on a refusal or failed call, 2 on a usage error.
 """
 import argparse
 import io
@@ -12,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
@@ -25,6 +23,7 @@ from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claims, placement  # noqa: E402
 import board_rest  # noqa: E402
+from check_story_format import READBACK_MEASURE  # noqa: E402  the one Measure format the filing check and the readback share
 import log_action  # noqa: E402
 from board_grooming import parse_action  # noqa: E402  one reader of action comments
 from live_check import installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate
@@ -193,9 +192,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
 
 
 def resolve_story(args, repo, root, runner, out):
-    """(bodies, body, subs, builder, None) read through REST, with any builder entry just landed
-    folded in; or (None, None, None, None, 1) once a printed line refuses a story with no builder
-    entry or an open sub-issue. Raises RuntimeError on a failed read, same as a bare `fetch`."""
+    """(bodies, body, subs, builder, None) read through REST, or (None, None, None, None, 1) once a printed line refuses a story with no builder entry or an open sub-issue. Raises RuntimeError on a failed read."""
     bodies, body = fetch(repo, args.story, runner)
     subs = sub_issues(repo, args.story, runner)
     builder = any(parse_action(b) == "builder" for b in bodies)
@@ -278,9 +275,7 @@ def close_story(args, cfg, repo, runner, out, err, pushed, live, oc):
 
 
 def close(cfg, number, name, evidence, runner, out, err):
-    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. `name` is how each line
-    names the issue. A failed card write joins the shared gh queue, and an archived card is settled. Returns 0 when the issue closed,
-    else 1."""
+    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. Returns 0 when the issue closed, else 1; a failed card write joins the shared gh queue."""
     repo = repo_name_guard.own_repo(cfg)
     status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
@@ -295,8 +290,7 @@ def close(cfg, number, name, evidence, runner, out, err):
             if state == "closed completed":  # a first close archived the card, so a second one has nothing left to write
                 print(f"{name} is already closed", file=out)
                 return 0
-            print(f"complete_story: cannot find {name} on the board: {name} is not on the project board, so nothing changed", file=out)
-            return 1
+            # a new story's card is added by GitHub some time after filing, so a fast build can land first; the issue is the record
     except (RuntimeError, ValueError, KeyError) as exc:
         print(f"complete_story: cannot find {name} on the board: {exc}", file=err)
         return 1
@@ -315,6 +309,9 @@ def close(cfg, number, name, evidence, runner, out, err):
             landed = ", ".join(s for s, _ in steps[:i]) or "nothing"
             print(f"complete_story: {name}: {label.split(' ', 1)[0]} write failed ({exc}); already done: {landed}", file=err)
             return 1
+    if not item:
+        print(f"{name} is commented and closed; it is not on the project board, so no card was moved", file=out)
+        return 0
     move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}", "-f", f"f={status_id}", "-f", f"v={option}"]
     lane = os.environ.get(gh_budget.LANE_ENV, "")  # a queued write keeps its share for the replay that sends it
     queued = gh_budget.refusal("graphql")
@@ -354,10 +351,8 @@ def epic_evidence(repo, subs):
 
 
 def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None, allowed=False):
-    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers: docs/RULES.md, "The backlog"
-    states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
-    refused read or write: one line names it, and a later check tries again. Before its first close it asks write_refusal, unless the
-    caller already did and passes `allowed`."""
+    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers (docs/RULES.md, "The backlog"). `done` names issues just closed that GitHub's list may still show as open.
+    It never raises on a refused read or write, and asks write_refusal before its first close unless the caller passes `allowed`."""
     from lib.intake import is_epic  # local imports: only this check needs them
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr
@@ -418,6 +413,74 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                 print(f"complete_story: {name} was not checked: {exc}", file=err)
         if len(closed) == before:
             return closed
+
+
+READBACK_MARKER = re.compile(r"^Measure readback:\s*(met|missed)\.\s*$", re.M)  # the last line of a `readback` comment that records a result
+READ_SECONDS = 120  # a measure's source runs no longer than this, so a hung command never holds the daily job
+
+
+def measure_line(body):
+    """(kind, source, target, by) of the story's own Measure line ("command" or "file", its own text, the target number and the
+    window's end date, "YYYY-MM-DD"), or None when the body carries none."""
+    found = READBACK_MEASURE.search(body or "")
+    return (found[1].lower(), found[2].strip(), float(found[3]), found[4]) if found else None
+
+
+def read_source(kind, source, root):
+    """The measure's own number, read from `source`: a file under `root`, or a command run there. None when it could not be read."""
+    try:
+        if kind == "file":
+            return float((Path(root) / source).read_text(encoding="utf-8").strip())
+        done = subprocess.run(source, shell=True, cwd=root, capture_output=True, text=True, timeout=READ_SECONDS)
+        return float(done.stdout.strip()) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def readback_due(repo, runner, listed=(), today=None):
+    """(number, body) of each closed story of `repo` whose Measure window has passed and that holds no `met` or `missed` readback comment yet, skipping an issue not by the repo's own people (#3369).
+    A `command` readback runs only when its text is in `listed`, the config's `measureCommands`. Raises RuntimeError on a failed search or comment read."""
+    today = today or date.today().isoformat()
+    q = f'repo:{repo} is:issue is:closed "Measure:" in:body'
+    text = call(runner, ["--paginate", "-X", "GET", "search/issues", "--jq",
+                         ".items[] | {number, body, author_association} | @json", "-f", f"q={q}"])
+    due = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        number, body = row["number"], row["body"]
+        if not own_people(row):
+            continue
+        measure = measure_line(body)
+        if not measure or measure[3] > today:
+            continue
+        if measure[0] == "command" and measure[1] not in listed:
+            print(f"complete_story: #{number} Measure command `{measure[1]}` is not in measureCommands, so it is not run", file=sys.stderr)
+            continue
+        comments, why = claims.own_comments(lambda a: runner(a[1:]), repo, number)
+        if why:
+            raise RuntimeError(" ".join(why.split()))
+        if not any(READBACK_MARKER.search(c.get("body") or "") for c in comments):
+            due.append((number, body))
+    return due
+
+
+def readback(cfg, number, body, root, runner):
+    """Run #number's Measure source at `root`, post the result and return "met", "missed" or "unread". A failed read posts a retry
+    note and leaves no marker, so the next day's `readback_due` finds it due again."""
+    repo = repo_name_guard.own_repo(cfg)
+    kind, source, target, by = measure_line(body)
+    value = read_source(kind, source, root)
+    if value is None:
+        call(runner, [f"repos/{repo}/issues/{number}/comments", "-f",
+                      f"body=Measure: the {kind} `{source}` could not be read; retrying tomorrow."])
+        return "unread"
+    met = value >= target
+    comment = (f"Measure: the {kind} `{source}` read {value:g}, target {target:g} by {by}.\n\n"
+               f"Measure readback: {'met' if met else 'missed'}.")
+    call(runner, [f"repos/{repo}/issues/{number}/comments", "-f", f"body={comment}"])
+    return "met" if met else "missed"
 
 
 if __name__ == "__main__":

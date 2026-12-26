@@ -8,26 +8,27 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from lib import agent_loop, intake, standard
+from lib import agent_loop, intake, smoke_runner, standard
+from lib.smoke_runner import SMOKE_MAX
 from lib.claims import CHECK_SECTION
 from lib.local_config import OC_ROOT
 
 MEASURE = shlex.quote(str(OC_ROOT / "skills" / "audit" / "scripts" / "change_check.py"))
 COMMIT_RULE = "- Reference the story as (#{n}) in every commit message\n"
 MEASURE_RULE = "- Before you commit, run `python3 {measure}` and clean what it prints once; it refuses nothing\n"
+NOT_DONE_RULE = "- For each scenario your commit does not meet, end your report with one line starting `Not done:` that names it\n"
 LAYER_RULE = "- This repo has docs/LAYERS.json: a new module goes in a layer there, and before you commit run `python3 scripts/lib/layer_check.py .` and fix what it prints\n"
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
 WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
 
 
-SMOKE_MAX = 12  # test files a builder's smoke_runner call may name; more is the suite by another name
 
 
 def test_advice(repo=None) -> str:
     """What a headless builder may run: the repo's parallel runner when it has one, else only the covering test files with the repo's own tool; never the suite the landing runs once."""
     if repo and (Path(repo) / "scripts" / "lib" / "smoke_runner.py").is_file():
-        return f"Run only the tests that cover your change, with `python3 scripts/lib/smoke_runner.py . FILE...` on at most {SMOKE_MAX} test files per call. The landing runs the full suite once."
+        return smoke_runner.ADVICE
     return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool."
 
 
@@ -51,8 +52,7 @@ def stops_block(rows) -> str:
 
 def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=None, stops=()) -> str:
     """The one brief a headless builder gets, for the drain (#877): the story, what it names, and rules that end at the commit.
-    `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped.
-    `repo` is the worktree the builder works in; a repo with docs/LAYERS.json gets the layer rule (#3078). `stops` are the story's stopped rows when it keeps stopping without progress."""
+    `extras` is text between the story and the rules, `note` says why an earlier builder stopped, `stops` are the story's stopped rows, and `repo` is the worktree (a docs/LAYERS.json repo gets the layer rule)."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story),
                                     intake.is_rewrite(story.get("body")))
@@ -62,7 +62,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
     layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
-    rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}"
+    rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}{NOT_DONE_RULE}"
              f"{check_rule(body, repo)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
     text = f"{stops_block(stops) if stops else ''}Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
@@ -71,7 +71,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     return text
 
 
-EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
+EXCERPT_CHARS = 9000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
 TESTS_PER_FUNCTION = 4
@@ -114,6 +114,13 @@ def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
     return found
 
 
+def _test_source(repo: Path, test_file: str, test_func: str) -> str:
+    """The source of one Python test function, or '' for another language or a file that cannot be read."""
+    if not test_file.endswith(".py"):
+        return ""
+    return next((source for name, source in _functions(repo / test_file, test_func) if name == test_func), "")
+
+
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
     """(name, source) of each function in a file whose name the story text mentions; another language's source runs from its declaration to the next blank line."""
     try:
@@ -154,20 +161,31 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
     return found[:CALLERS_PER_FUNCTION]
 
 
-def map_rows(body: str, repo) -> list[str]:
-    """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS: a job's row names its places, an older
-    map's row its folder. [] when the repo has no map."""
+def map_rows(body: str, repo, stories=None, product_facts: str = "", facts_file=None) -> list[str]:
+    """The docs/SYSTEM-MAP.md rows that name a Files area path or its folder, at most MAP_ROWS; [] when the repo has no map.
+    With `facts_file`, also writes the map rows, the open `stories` whose Files area overlaps this ask and `product_facts` as one facts file for the role read's agents."""
     try:
         text = (Path(repo) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
     except OSError:
-        return []
-    area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
-    named = intake.folders(area, repo)
-    folders = [p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area]
-    rows = [line for line in text.splitlines() if line.startswith("| ")]
-    found = [line for folder in folders for line in rows if line.split("|")[1].strip() == folder]
-    found += [line for path in area for line in rows if path in re.split(r"[|,\s`]+", line)]
-    return list(dict.fromkeys(found))[:MAP_ROWS]
+        text = None
+    found = []
+    if text is not None:
+        area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
+        named = intake.folders(area, repo)
+        folders = [p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area]
+        rows = [line for line in text.splitlines() if line.startswith("| ")]
+        found = [line for folder in folders for line in rows if line.split("|")[1].strip() == folder]
+        found += [line for path in area for line in rows if path in re.split(r"[|,\s`]+", line)]
+        found = list(dict.fromkeys(found))[:MAP_ROWS]
+    if facts_file is not None:
+        related = intake.related_to(body, stories or {})
+        parts = ["Job rows:\n" + "\n".join(found) if found else "Job rows: none.",
+                 ("Open stories touching this ask: " + ", ".join(f"#{n}" for n in related) + ".") if related
+                 else "Open stories touching this ask: none."]
+        if product_facts:
+            parts.append("docs/PRODUCT.md data sources:\n" + product_facts)
+        Path(facts_file).write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    return found
 
 
 def modules(created: list[str], repo) -> list[str]:
@@ -195,14 +213,20 @@ def file_excerpts(body: str, repo) -> str:
             callers = _callers(repo, name, rel)
             tests = _referencing_tests(repo, name) if total + len(callers) * 20 <= EXCERPT_CHARS else []
             called = "\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""
-            test_lines = []
+            test_lines, kept = [], []
             for test_file, test_func in tests:
                 test_line = f"{test_file}: {test_func}"
                 if len("\n".join(test_lines + [test_line])) <= 200:  # reasonable space for tests section
                     test_lines.append(test_line)
+                    kept.append((test_file, test_func))
             tested = "\nTests:\n" + "\n".join(f"  {t}" for t in test_lines) if test_lines else ""
             part = f"{rel}: {name}\n```{Path(rel).suffix[1:]}\n{source}\n```" + called + tested
             if total + len(part) <= EXCERPT_CHARS:  # a part too large for what is left is skipped alone, and the smaller ones after it still appear
+                for test_file, test_func in kept:  # each named Python test's source while the budget allows; its name prints either way
+                    src = _test_source(repo, test_file, test_func)
+                    block = f"\n{test_file}: {test_func}\n```py\n{src}\n```" if src else ""
+                    if block and total + len(part) + len(block) <= EXCERPT_CHARS:
+                        part += block
                 parts.append(part)
                 total += len(part)
     out = "".join(part + "\n\n" for part in parts)

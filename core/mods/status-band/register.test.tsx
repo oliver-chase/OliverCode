@@ -36,6 +36,7 @@ describe('the strip on the mobile surface', () => {
     for (const part of ['2 runs: OliverCode, SecondRepo', '3 landed today in every repo', '$1.20', '1 waiting on you', 'last updated 4:15 p.m. EST']) {
       expect(text).toContain(part)
     }
+    expect(text.split('in every repo')).toHaveLength(2)
     await press($, 'runs')
     const list = await drawn($)
     expect(list).toContain('SecondRepo   Waiting for a free builder, 40 min')

@@ -32,6 +32,9 @@ class TestLeakScan(unittest.TestCase):
         self.assertGreaterEqual(result["authors"], 1)
         self.assertIn("notes.md", leak_scan.report(result))
         self.assertNotIn("zebulon", leak_scan.report(result).lower())
+        (self.repo / "notes.md").write_text("nothing")
+        commit_as(self.repo, "Zebulon Quartz", "zebulon" + chr(64) + "quartzmail.test", "Scrub")
+        self.assertEqual(leak_scan.scan(self.repo)["files"], [])
 
     def test_a_local_path_origin_names_no_owner(self):
         git(self.repo, "remote", "set-url", "origin", "/srv/Folders/Thing")
@@ -48,11 +51,6 @@ class TestLeakScan(unittest.TestCase):
             self.assertEqual(2, leak_scan.main([str(temp_dir(self))]))
             self.assertEqual(2, leak_scan.main([str(self.repo / "docs")]))
 
-    def test_a_scrubbed_repo_names_no_file(self):
-        (self.repo / "notes.md").write_text("nothing")
-        commit_as(self.repo, "Zebulon Quartz", "zebulon" + chr(64) + "quartzmail.test", "Scrub")
-        self.assertEqual(leak_scan.scan(self.repo)["files"], [])
-
     def test_a_leak_added_inside_a_diff_hunk_counts_as_a_commit_hit(self):
         (self.repo / "clean.md").write_text("line one\nline two\nwrote to zebulon-quartz here\n")
         commit_as(self.repo, "Other Person", "other" + chr(64) + "elsewhere.test", "Add a leak")
@@ -64,12 +62,6 @@ class TestLeakScan(unittest.TestCase):
         (self.repo / "clean.md").write_text("nothing here, changed\n")
         commit_as(self.repo, "Other Person", "other" + chr(64) + "elsewhere.test", "Thanks zebulon-quartz for the report")
         self.assertIn(git(self.repo, "log", "-1", "--format=%h").stdout.strip(), leak_scan.scan(self.repo)["commits"])
-
-    def test_the_release_is_one_commit_with_a_neutral_author(self):
-        dest = temp_dir(self) / "out"
-        leak_scan.release(self.repo, dest)
-        self.assertEqual(git(dest, "rev-list", "--count", "HEAD").stdout.strip(), "1")
-        self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), "OliverCode Release <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
 
     def test_a_release_with_a_missing_destination_is_a_usage_error(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -83,11 +75,14 @@ class TestLeakScan(unittest.TestCase):
             leak_scan.release(self.repo, dest)
         self.assertEqual(["keep.txt"], [p.name for p in dest.iterdir()])
 
-    def test_a_release_that_still_holds_an_identifier_exits_1_and_names_the_file(self):
+    def test_a_release_is_one_neutral_commit_and_one_that_still_holds_an_identifier_exits_1(self):
+        dest = temp_dir(self) / "out"
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = leak_scan.main([str(self.repo), "--release", str(temp_dir(self) / "out")])
+            code = leak_scan.main([str(self.repo), "--release", str(dest)])
         self.assertEqual(1, code)
         self.assertIn("notes.md", out.getvalue())
+        self.assertEqual(git(dest, "rev-list", "--count", "HEAD").stdout.strip(), "1")
+        self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), "OliverCode Release <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
 
     def test_this_repo_has_no_hit_in_a_tracked_file(self):  # #1716: tracked files only, so no commit diff is read
         ids = leak_scan.identifiers(REPO_ROOT)[0]
@@ -95,7 +90,3 @@ class TestLeakScan(unittest.TestCase):
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
         hits = [n for n in leak_scan.tracked_hits(REPO_ROOT, leak_scan._pattern(ids)) if n not in leak_scan.BOARD_FILES]
         self.assertEqual(hits, [], "an owner identifier sits in a tracked file; remove it or derive it from docs/backlog-config.json")
-
-
-if __name__ == "__main__":
-    unittest.main()

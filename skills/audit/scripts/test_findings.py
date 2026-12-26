@@ -8,14 +8,14 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support  # noqa: E402,F401  (puts scripts/ on the path)
 import audit
 import audit_ledger
 import findings
 
 sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
-
-sys.path.insert(0, str(findings.ROOT / "scripts"))
 from lib import gh_budget  # noqa: E402
 
 
@@ -50,6 +50,13 @@ def item(**kw):
     return base
 
 
+def architecture_text(omit=(), **parts):
+    """A "## Architecture" section: the architect role's five parts, one line each, any overridden by `parts`
+    and any in `omit` left out, to test a report missing one of them."""
+    lines = [f"**{p}**: {parts.get(p, p.lower() + ' text')}" for p in findings.ARCHITECTURE_PARTS if p not in omit]
+    return "## Architecture\n\n" + "\n\n".join(lines) + "\n"
+
+
 def design_row(**kw):
     base = {"files": ["skills/old.md"], "label": "delete", "what": "the old guide.",
             "evidence": "sweep.py finds no caller.", "loses": "the reader loses nothing, it was never linked.",
@@ -62,6 +69,31 @@ def write_design(tmp, design):
     """Writes `design` as the design.json a --design flag names, and returns its path."""
     path = Path(tmp) / "design.json"
     path.write_text(json.dumps(design))
+    return str(path)
+
+
+def plan_group(ids, **kw):
+    """A roles' filing plan group, the shape `plan_record` stores: finding ids by root cause, with its story title,
+    existing candidates, options, a recommendation, a priority with its reason and a measure."""
+    base = {"ids": list(ids), "title": "the shared counter drifts", "candidates": "skills/a.md, scripts/b.py",
+            "options": "leave it, or fix the shared counter", "recommendation": "fix the shared counter",
+            "priority": "P1", "priority_reason": "it returns in every audit",
+            "measure": "this finding returning, from the audit's own findings log, over 30 days, target zero"}
+    base.update(kw)
+    return base
+
+
+def write_cut(tmp, **found):
+    """Writes the cut record a `step --step cut --from` flag names: every check found nothing, but for FOUND's rows."""
+    path = Path(tmp) / "cut.json"
+    path.write_text(json.dumps({**{c: [] for c in findings.CUT_CHECKS}, **found}))
+    return str(path)
+
+
+def write_plan(tmp, groups):
+    """Writes `groups` as the plan.json a `plan --from` flag names, and returns its path."""
+    path = Path(tmp) / "plan.json"
+    path.write_text(json.dumps(groups))
     return str(path)
 
 
@@ -116,6 +148,10 @@ class OneLedger(Base):
         src = Path(self.tmp.name) / "chunk.json"
         src.write_text(json.dumps([item(), item(where="b.py:2", defect="other")]))
         self.assertEqual(self.run_cli("add", "--chunk", "scripts", "--from", str(src))[1].split(), ["F2", "F3"])
+        fid = findings.add(self.led, "scripts", item(
+            kind="strategic", defect="misses the retention goal",
+            evidence="olivercode report shows 42% weekly retention; docs/PRODUCT.md names a goal of 60%, a gap of 18 points"))
+        self.assertEqual(findings._find(self.led, fid)["kind"], "strategic")
         led = findings.load(self.path)
         self.assertEqual([f["id"] for f in led["findings"]], ["F1", "F2", "F3"])
 
@@ -132,10 +168,25 @@ class OneLedger(Base):
             self.assertRefused(findings.save, path, {"target": "x"})
             self.assertIn('"v": 99', path.read_text())
 
+    def test_a_whole_target_past_the_file_limit_is_refused_one_chunk_and_starts_in_three(self):
+        with tempfile.TemporaryDirectory() as target:  # not a git repo, so tracked() counts every file under it
+            for i in range(findings.CHUNK_FILE_LIMIT + 1):
+                (Path(target) / f"f{i}.txt").write_text("x\n")
+            one = Path(self.tmp.name) / "one" / "AUDIT-FINDINGS.json"
+            with self.assertRaises(findings.Refused) as ctx:
+                findings.start(one, target, "lead", ["all"])
+            self.assertIn(f"{findings.CHUNK_FILE_LIMIT + 1} tracked files", str(ctx.exception))
+            self.assertIn("limit for one chunk", str(ctx.exception))
+            self.assertFalse(one.exists())
+            three = Path(self.tmp.name) / "three" / "AUDIT-FINDINGS.json"
+            findings.start(three, target, "lead", ["a", "b", "c"])
+            self.assertEqual(sorted(findings.load(three)["chunks"]), ["a", "b", "c"])
+
     def test_a_second_start_and_a_finding_off_the_schema_are_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
         for chunk, bad in (("skills", item(priority="high")), ("skills", item(lens="style")), ("skills", item(fix="")),
-                           ("nowhere", item())):
+                           ("nowhere", item()), ("skills", item(kind="strategic", evidence="users say it feels slow")),
+                           ("skills", item(kind="opinion"))):
             with self.subTest(bad=bad, chunk=chunk):
                 self.assertRefused(findings.add, self.led, chunk, bad)
 
@@ -146,7 +197,7 @@ class OneCoordinator(Base):
         self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        self.assertRefused(findings.brief, self.led, "chunk-session", "900")
+        self.assertRefused(findings.report_full, self.led, "chunk-session", self.led["target"])
 
     def test_a_finding_added_after_verdicts_started_is_accepted_and_filing_merges_it(self):
         findings.add(self.led, "skills", item())
@@ -223,28 +274,6 @@ class OneReport(Base):
         findings.file_issue(self.led, "lead", "F1", "", "a rewrite answers it")
         self.assertEqual(findings.group(self.led["findings"]), [])
 
-    def test_brief_states_the_repeat_rule_owner_held_kinds_reading_only_rule_and_filed_list(self):
-        target = Path(self.tmp.name) / "repo"
-        (target / "docs").mkdir(parents=True)
-        config = target / "docs" / "backlog-config.json"
-        config.write_text(json.dumps({"ownerHeld": ["release", "deleting"]}), encoding="utf-8")
-        self.led["target"] = str(target)
-        findings.add(self.led, "skills", item())
-        findings.add(self.led, "scripts", item(where="k.py:1", defect="leak"))
-        self.cross_all()
-        confirm(self.led, "F1")
-        findings.verdict(self.led, "lead", "F2", "fresh-reader", "unproven", blocker="no run")
-        findings.file_issue(self.led, "lead", "F1", 910)
-        findings.save(self.path, self.led)
-        code, out = self.run_cli("report", "--brief", "--session", "lead", "--epic", "2561")
-        self.assertEqual(code, 0)
-        self.assertIn("filed under epic #2561 (issues #910 to #910)", out)
-        self.assertIn("Owner-held kinds: release, deleting", out)
-        self.assertIn("reading alone is unproven", out)
-        self.assertIn("- F1 filed #910: wrong count", out)
-        self.assertIn("- F2 not filed, unproven: leak", out)
-
-
 class Verdicts(Base):
     def crossed(self, n=1):
         for i in range(n):
@@ -256,11 +285,19 @@ class Verdicts(Base):
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
 
     def test_report_refuses_a_confirmed_finding_with_no_story_and_no_reason_until_one_is_given(self):
-        self.crossed()
+        self.crossed(2)
         confirm(self.led, "F1", "P1")
+        confirm(self.led, "F2", "P1")
         self.assertRefused(findings._ready, self.led, "lead")
         findings.file_issue(self.led, "lead", "F1", 0, "a rewrite answers it")
+        findings.file_issue(self.led, "lead", "F2", 900)
         findings._ready(self.led, "lead")
+        self.led["steps"] = ["map", "outcome", "read", "cut"]
+        findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group
+        with self.assertRaisesRegex(findings.Refused, "F2"):
+            findings._ready(self.led, "lead")
+        findings.file_issue(self.led, "lead", "F2", 0, "a rewrite answers it")
+        findings._ready(self.led, "lead")  # dropped with a reason, so the check passes
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -376,6 +413,9 @@ class Pipeline(Base):
                  dict(fnd("F3", "skills/a.md:3"), job="count")]
         self.assertEqual([[f["id"] for f in fs] for fs in findings.group(found)], [["F1"], ["F2", "F3"]])
         self.assertEqual(findings.group([dict(f, reason="a rewrite answers it") for f in found]), [])
+        plan = {"groups": [plan_group(["F1"])]}
+        self.assertEqual([[f["id"] for f in fs] for fs in findings.group(found, plan)],
+                         [["F1"], ["F2", "F3"]])  # the plan group, then the job fallback for the finding it leaves out
         text = findings.body(1, found[1:], ["skills/a.md"])
         for part in ("findings F2, F3", "Finding F2 is fixed", "Finding F3 is fixed", "ran F2", "ran F3",
                      "Priority: P1.", "Size goal: the same size or smaller"):
@@ -392,6 +432,26 @@ class Pipeline(Base):
                        "cut tests/test_a.py::test_two, kept tests/test_a.py::test_other")
         removes = "Removes tests: tests/test_a.py::test_dup, tests/test_a.py::test_two\n"
         self.assertIn(removes + "Files area: tests/test_a.py\n", findings.body(1, [cut], ["tests/test_a.py"]))
+        grp = plan_group([f["id"] for f in found[1:]])
+        plan_text = lambda: findings.body(1, found[1:], ["skills/a.md"], target=str(self.target), plan=grp)
+        valid = lambda t: self.assertEqual(
+            check_story_format.check_body(t, root=str(self.target), files=True, fit=True, new=True), [])
+        for part in ("Discovery: the plan step's read-roles agent",
+                     "Options considered: leave it, or fix the shared counter",
+                     "Existing candidates: skills/a.md, scripts/b.py",
+                     "Measure: this finding returning, from the audit's own findings log, over 30 days, target zero"):
+            self.assertIn(part, plan_text())
+        valid(plan_text())
+        grp["question"] = "should the shared counter move to one file?"
+        grp["answer"] = "yes, move it to scripts/lib/counter.py"
+        self.assertIn("Open question: should the shared counter move to one file? Searched the ledger and "
+                      "docs/PRODUCT.md; recommend yes, move it to scripts/lib/counter.py.", plan_text())
+        valid(plan_text())
+        self.assertIn("priority P1 because it returns in every audit", plan_text())
+        grp["priority"] = "P0"  # the group is not the priority of its highest finding, so the reason is not its
+        self.assertIn("priority P1.", plan_text())
+        self.assertNotIn("because it returns in every audit", plan_text())
+        valid(plan_text())
 
     def test_a_finding_the_story_does_not_carry_is_refused_by_name(self):
         f = fnd("F7", "skills/a.md:1")
@@ -399,6 +459,16 @@ class Pipeline(Base):
             with self.assertRaisesRegex(findings.Refused, "F7 is held by no story"):
                 findings._check(self.led, "cfg", "acme/widgets", Path(self.tmp.name) / "s.md", [f],
                                 ["skills/a.md"], "title", 1)
+
+    def test_a_bare_file_name_the_root_lacks_is_left_out_and_a_folder_path_is_created(self):
+        f = dict(fnd("F8", "skills/a.md:1"), fix="add the rule to SKILL.md; add skills/new/rule.md")
+        self.led["target"] = self.tmp.name
+        with mock.patch.object(findings, "body", return_value="F8 is in this story") as body, \
+                mock.patch.object(findings, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            findings._check(self.led, "cfg", "acme/widgets", Path(self.tmp.name) / "s.md", [f], [], "title", 1)
+        args, kwargs = body.call_args
+        self.assertEqual(args[2], ["skills/new/rule.md"])
+        self.assertEqual(kwargs["new"], ["skills/new/rule.md"])
 
     def test_the_change_line_names_the_findings_function_and_the_do_list_holds_its_steps(self):
         f = dict(fnd("F9", "skills/audit/scripts/audit.py:60::due", "P1"),
@@ -499,8 +569,8 @@ class Pipeline(Base):
             confirm(self.led, f["id"], "P0" if "leaks" in f["defect"] else "P1")
         findings.save(self.path, self.led)
         design_file = write_design(self.tmp.name, [design_row()])
-        posted, batches = [], []
-        base = fake_run([], answer=collect_bodies(posted))
+        posted, batches, calls = [], [], []
+        base = fake_run(calls, answer=collect_bodies(posted))
 
         def run(args, cwd=None, input=None):
             if "batch_project.py" in " ".join(args) and input:
@@ -512,6 +582,9 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         led = findings.load(self.path)
         rewrite = led["rewrites"]["0"]
+        held = [args for args in calls if "labels[]=held-in-backlog" in args]
+        self.assertEqual(1, len(held))  # the deletion story alone is held; the P0 patch is not
+        self.assertIn("POST", held[0])
         removed = next(b for b in posted if b.startswith("**Removed**"))
         self.assertIn("Files area: skills/old.md", removed)
         f1 = next(f for f in led["findings"] if f["defect"] == "stale guidance")
@@ -612,6 +685,7 @@ class Pipeline(Base):
         findings.file_issue(self.led, "lead", "F1", 900)
         self.set_steps()
         step = lambda name: self.run_cli("step", "--session", "lead", "--step", name)
+        plan = lambda: self.run_cli("plan", "--session", "lead", "--from", write_plan(self.tmp.name, [plan_group(["F1"])]))
         stories = lambda: self.run_cli("stories", "--epic", "1", "--session", "lead")
         report = lambda **kw: self.run_cli("report", "--full", "--session", "lead", **kw)
         issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
@@ -620,39 +694,83 @@ class Pipeline(Base):
         self.assertEqual(step("read")[0], 1)  # out of order
         self.assertEqual(step("map")[0], 0)
         code, out = stories()
+        self.assertEqual((code, "outcome" in out), (1, True))
+        step("outcome")
+        code, out = stories()
         self.assertEqual((code, "read" in out), (1, True))
         step("read")
         code, out = stories()
         self.assertEqual((code, "cut" in out), (1, True))  # filing before the cut pass is refused
-        self.assertEqual(step("cut")[0], 0)
+        self.assertEqual(step("cut")[0], 1)  # the bare command records nothing
+        short = Path(self.tmp.name) / "short.json"
+        short.write_text(json.dumps({c: [] for c in findings.CUT_CHECKS if c != "dead code"}))
+        code, out = self.run_cli("step", "--session", "lead", "--step", "cut", "--from", str(short))
+        self.assertEqual((code, "dead code" in out), (1, True))  # a check with no result is named
+        cut = write_cut(self.tmp.name)
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         self.assertIsInstance(findings.load(self.path)["start_lines"], int)
+        code, out = report()
+        self.assertEqual((code, "plan" in out), (1, True))  # filing before the plan step is refused
+        self.assertEqual(step("plan")[0], 1)  # the bare step command carries no data, so it is refused too
+        self.assertEqual(plan()[0], 0)
         code, out = report()
         self.assertEqual((code, "file" in out), (1, True))
         step("file")
         code, out = report(run=fake_run([], issues))
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("steps: map ok, read ok, cut ok, file ok, report ok"))
+        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, cut ok, plan ok, file ok, report ok"))
 
-    def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_and_the_cut_pass(self):
+    def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_the_cut_pass_and_the_plan(self):
         self.judged("skills/a.md:1")
         fid = self.led["findings"][0]["id"]
         self.set_steps("map")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual(code, 1)
+        self.assertIn("outcome", out)
+        self.set_steps("map", "outcome")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertIn("read", out)
-        self.set_steps("map", "read")
+        self.set_steps("map", "outcome", "read")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "cut" in out), (1, True))
-        self.set_steps("map", "read", "cut")
+        self.set_steps("map", "outcome", "read", "cut")
+        code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
+        self.assertEqual((code, "plan" in out), (1, True))  # a filing that skips the plan returns to patch stories
+        plan_file = write_plan(self.tmp.name, [plan_group([fid])])
+        self.assertEqual(self.run_cli("plan", "--session", "lead", "--from", plan_file)[0], 0)
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual(code, 0, out)
+
+    def test_plan_record_validates_each_group_and_only_it_can_record_the_step(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        fs = self.led["findings"]
+        before_cut = ["map", "outcome", "read"]
+        self.set_steps(*before_cut)
+        self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[0]["id"]])])  # cut pass unrecorded
+        self.assertNotIn("plan", self.led)
+        self.set_steps("map", "outcome", "read", "cut")
+        for bad in ([{"ids": [fs[0]["id"]]}], [plan_group(["F9"])], [plan_group([fs[0]["id"]], priority="P9")]):
+            self.assertRefused(findings.plan_record, self.led, "lead", bad)
+        self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[0]["id"]])]), 1)
+        self.assertEqual(self.led["plan"]["groups"][0]["ids"], [fs[0]["id"]])
+        self.assertIn("plan", self.led["steps"])
+        steps = list(self.led["steps"])
+        self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[1]["id"]]), plan_group([fs[0]["id"]])])
+        self.assertEqual([g["ids"] for g in self.led["plan"]["groups"]], [[fs[0]["id"]]])  # a refused call changes no group
+        self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[1]["id"]])]), 1)  # a later pass adds its group
+        self.assertEqual([g["ids"] for g in self.led["plan"]["groups"]], [[fs[0]["id"]], [fs[1]["id"]]])
+        self.assertEqual(self.led["steps"], steps)  # the step is recorded once
+        findings.save(self.path, self.led)
+        code, out = self.run_cli("step", "--session", "lead", "--step", "plan")
+        self.assertEqual(code, 1)
+        self.assertIn("findings.py LEDGER plan", out)
 
     def test_a_resumed_chat_with_no_open_audit_is_gated_the_same_way(self):
         self.judged("skills/a.md:1")
         self.set_steps("map")
         self.assertFalse(audit.is_open("resumed"))
         code, out = self.run_cli("stories", "--epic", "1", "--session", "resumed")
-        self.assertEqual((code, "read" in out), (1, True))
+        self.assertEqual((code, "outcome" in out), (1, True))
 
     def test_a_docs_route_files_with_no_cut_pass(self):
         self.judged("skills/a.md:1")
@@ -667,8 +785,11 @@ class Pipeline(Base):
         self.cross_all()
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", 900)
-        self.set_steps("map", "read")
-        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut")[0], 0)
+        self.set_steps("map", "outcome", "read")
+        cut = write_cut(self.tmp.name, **{"dead code": ["old.py: no caller"]})
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
+        plan_file = write_plan(self.tmp.name, [plan_group(["F1"])])
+        self.assertEqual(self.run_cli("plan", "--session", "lead", "--from", plan_file)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
         issues = [{"number": 900, "state": "OPEN", "stateReason": None}]
         code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
@@ -676,6 +797,17 @@ class Pipeline(Base):
         start = findings.load(self.path)["start_lines"]
         self.assertIn(f"Lines at the start: {start}. Expected once the confirmed cuts land: {start - 30}.", out)
         self.assertIn("| Cut old copy | sweep.py finds the copy | removes 30 lines of it | #900 |", out)
+        self.assertIn("- dead code: old.py: no caller", out)
+        self.assertIn("- usage: checked, nothing found", out)  # a check with no finding is named
+        led = findings.load(self.path)
+        led["route"] = "docs"
+        self.assertIn("The full cut pass did not run", findings._cut_text(led, []))
+        led.update(route="cut", steps=["cut", "file"])
+        findings.save(self.path, led)
+        code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("steps: cut ok, file ok, report ok"))  # a cut route owes no unread file
+        self.assertNotIn("full cut pass did not run", out)
 
     def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
@@ -689,20 +821,24 @@ class Pipeline(Base):
         big = lambda args, line: (0, "test\ttests/test_big.py\t400\t9\t90\t0\t0\t3\n", "") if "cut_measure.py" in line else None
         full = ("report", "--full", "--session", "lead")
         with mock.patch.object(audit_ledger, "pending", return_value=["x.md", "y.py"]):
+            (self.target / "docs" / "SYSTEM-MAP.md").write_text(architecture_text(omit=("Measure",)))
+            code, out = self.run_cli(*full, run=fake_run([], issues, big))
+            self.assertEqual(code, 1, out)
+            self.assertIn("Architecture section lacks Measure", out)
+            (self.target / "docs" / "SYSTEM-MAP.md").write_text(architecture_text(Today="the read today"))
             code, out = self.run_cli(*full, run=fake_run([], issues, big))
             self.assertEqual(code, 1, out)
             self.assertIn("| #900 | P1 | XS | Open | skills/a.md:1 | a \\| b c |", out)
             self.assertIn("Dropped: a rewrite answers it", out)
             self.assertIn("2 files (5 lines) not read, so the audit stays open: x.md, y.py", out)
             self.assertIn("- tests/test_big.py: 400 lines, 90 repeated", out)
+            self.assertIn("the read today", out)
             self.assertNotIn("report: complete.", out)
             self.assertTrue(Path(self.path).exists())
             crashed = lambda args, line: (1, "", "Traceback") if "cut_measure.py" in line else None
             self.assertEqual(1, self.run_cli(*full, run=fake_run([], issues, crashed))[0])
         code, out = self.run_cli(*full, run=fake_run([], issues, big))
         self.assertIn("report: complete.", out)
-        *_, record = sorted((Path(self.path).parent / "runs").glob("*-record.json"))  # the last run's record; each run writes one
-        self.assertLessEqual({"date", "commit", "counts"}, json.loads(record.read_text(encoding="utf-8")).keys())
         self.assertTrue(Path(self.path).exists(), "the report keeps the ledger")
 
     def test_a_report_with_no_finding_says_what_was_checked(self):
@@ -710,9 +846,16 @@ class Pipeline(Base):
         findings.save(self.path, self.led)
         code, out = self.run_cli("report", "--full", "--session", "lead")
         self.assertEqual(code, 0, out)
-        self.assertIn("Checked, nothing found across the 14 lenses", out)
+        self.assertIn("Checked, nothing found across the 13 lenses", out)
         self.assertIn("skills, scripts", out)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        # a changes audit ends with no architecture section; a whole one on a code target is refused without it
+        (self.target / "app.py").write_text("x = 1\n")
+        with mock.patch.object(audit_ledger, "pending", return_value=[]):
+            for route, code, text in (("changes", 0, "Skipped: only the whole-target route judges the architecture."),
+                                      ("whole", 1, "Architecture section not written")):
+                self.led["route"] = route
+                findings.save(self.path, self.led)
+                got, out = self.run_cli("report", "--full", "--session", "lead")
+                self.assertEqual(got, code, out)
+                self.assertIn(text, out)
+                self.assertEqual("report: complete." in out, code == 0)

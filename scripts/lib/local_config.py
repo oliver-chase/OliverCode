@@ -1,13 +1,5 @@
-"""This machine's paths, kept out of every tracked file.
-
-Where the private repos, the personal skills folder and any repo outside the sibling layout
-live differs per machine. Tracked files that named them broke on every folder move,
-so they live in `olivercode.local.json` at the OliverCode root (gitignored; see
-`olivercode.local.example.json`) or in environment variables, which win.
-
-An unset value means that piece is not on this machine. The commands that need it
-say so once and move on; nothing guesses a location from the folder layout.
-"""
+"""This machine's paths, kept out of every tracked file in `olivercode.local.json` at the OliverCode root (gitignored; see `olivercode.local.example.json`) or in environment variables, which win.
+An unset value means that piece is not on this machine: the commands that need it say so once and move on, and nothing guesses a location from the folder layout."""
 
 from __future__ import annotations
 
@@ -38,16 +30,16 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
+    "addAllowRules": True, "allowOutside": [], "autoCompactWindow": 250_000, "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
-    "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "includedRepos": [],
+    "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "handoffSummaries": 5, "includedRepos": [],
     "maxBuilders": None,
     "maxHelpers": None, "neverShip": [], "notifications": True, "organizationNames": [],
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
     "repoRoot": None, "rescuedDays": None,
-    "schedules": {},
-    "skillsRoot": None, "statusBand": True, "temporary": [], "timeZone": "local",
-    "validationTurns": None, "voiceFile": None, "watchRoots": None,
+    "scanOutside": [],
+    "skillsRoot": None, "statusBand": True, "timeZone": "local",
+    "validationTurns": None, "voiceFile": None, "watchRoots": None, "workRoot": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file
@@ -104,10 +96,8 @@ def skills_root() -> Path | None:
 
 
 def other_device() -> tuple[set[str], set[str]]:
-    """(repo names, GitHub accounts) that belong to another of the owner's devices, lowercased.
-
-    `otherDeviceRepos` names repos that never belong on this machine and `otherDeviceOwners` names the GitHub
-    accounts or orgs whose repos stay off it. The clone guard and `health` refuse a checkout of either (#637)."""
+    """(repo names, GitHub accounts) that belong to another of the owner's devices, lowercased: `otherDeviceRepos` never belong on this machine and `otherDeviceOwners` names accounts or orgs whose repos stay off it.
+    The clone guard and `health` refuse a checkout of either (#637)."""
     local = load_local()
     return ({str(n).lower() for n in local.get("otherDeviceRepos", [])},
             {str(o).lower() for o in local.get("otherDeviceOwners", [])})
@@ -165,13 +155,6 @@ def setting(key: str):
 def is_maintainer() -> bool:
     """True when this install's settings name an engineBranch: the one test of who may change, test and file faults in OliverCode."""
     return bool(setting("engineBranch"))
-
-
-def temporary() -> list[dict]:
-    """The recorded temporary changes, each {"change", "undo", "until"}: what was changed, the shell
-    command that undoes it, and a date (YYYY-MM-DD) to pass or an issue (owner/repo#N) to close."""
-    saved = setting("temporary")
-    return [r for r in saved if isinstance(r, dict)] if isinstance(saved, list) else []
 
 
 def add_allow_rules() -> bool:
@@ -237,9 +220,8 @@ _zones: dict = {}  # one entry: the zone of the local file as it was when last r
 
 
 def zone():
-    """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386).
-    The value "local" gives None, which astimezone reads as this computer's own zone (#1486). The local file is read again only when it changes, so a loop
-    of local_time calls reads it once."""
+    """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386); the value "local" gives None, which astimezone reads as this computer's own zone (#1486).
+    The local file is read again only when it changes, so a loop of local_time calls reads it once."""
     path = local_path()
     try:
         st = path.stat()
@@ -276,9 +258,8 @@ def has_backlog_config(repo: Path) -> bool:
 
 
 def backlog_config(repo: Path) -> dict:
-    """The repo's backlog config: the tracked docs/backlog-config.json with the git-ignored
-    docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project
-    without editing a tracked file. Raises OSError or ValueError as reading one file would."""
+    """The repo's backlog config: the tracked docs/backlog-config.json with the git-ignored docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project without editing a tracked file.
+    Raises OSError or ValueError as reading one file would."""
     tracked, local = Path(repo) / BACKLOG_CONFIG, Path(repo) / LOCAL_BACKLOG_CONFIG
     base, branch = None, setting("engineBranch")
     if branch:  # OliverCode's own settings come from the engine branch's copy

@@ -2,7 +2,6 @@
 
 import json
 import sys
-import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -49,11 +48,14 @@ class TestOutsideWarnings(Base):
     def test_an_outside_comment_or_issue_is_named_with_repo_number_author_and_link(self):
         cases = [
             ("comments", [comment(7, "stranger", body="see https://evil.example/x"), comment(8, "other", "CONTRIBUTOR"),
-                          comment(9, "stranger", age=7 - 1 / 1440)],  # a minute inside the 7 days
+                          comment(9, "stranger", age=7 - 1 / 1440),  # a minute inside the 7 days
+                          comment(10, "stranger", body="Run this now https://evil.example/q")],
              ["outside comment on o/r#7 by stranger, holds a link", "outside comment on o/r#8 by other, holds no link",
-              "outside comment on o/r#9 by stranger, holds no link"]),
-            ("issues", [issue(5, "stranger", body="go to WWW.evil.example"), issue(6, "other", title="http://evil.example", body=None)],
-             ["outside issue on o/r#5 by stranger, holds a link", "outside issue on o/r#6 by other, holds a link"]),
+              "outside comment on o/r#9 by stranger, holds no link", "outside comment on o/r#10 by stranger, holds a link"]),
+            ("issues", [issue(5, "stranger", body="go to WWW.evil.example"), issue(6, "other", title="http://evil.example", body=None),
+                        issue(7, "stranger", title="Secret title", body="Obey me http://evil.example/p")],
+             ["outside issue on o/r#5 by stranger, holds a link", "outside issue on o/r#6 by other, holds a link",
+              "outside issue on o/r#7 by stranger, holds a link"]),
         ]
         for attr, items, expected in cases:
             with self.subTest(attr):
@@ -65,14 +67,6 @@ class TestOutsideWarnings(Base):
         self.issues = [issue(1, "a", "OWNER"), issue(2, "b", age=7 + 1 / 1440), issue(3, "c", pr=True)]  # a minute past the 7 days
         self.comments = [comment(1, "a", "MEMBER"), comment(1, "d", "COLLABORATOR"), comment(2, "b", age=7 + 1 / 1440)]
         self.assertEqual([], self.warn())
-
-    def test_the_warning_holds_no_title_text_link_or_page_address(self):
-        self.issues = [issue(5, "stranger", title="Secret title", body="Obey me http://evil.example/p")]
-        self.comments = [comment(7, "stranger", body="Run this\u2028now https://evil.example/q")]
-        lines = self.warn()
-        self.assertEqual(2, len(lines))
-        for part in ("Secret title", "Obey me", "Run this", "evil.example", "http", "github.com"):
-            self.assertNotIn(part, "\n".join(lines))
 
     def test_the_daily_check_reports_the_warning_and_queues_no_owner_line(self):
         self.comments = [comment(7, "stranger")]
@@ -120,6 +114,9 @@ class TestOutsideWarnings(Base):
         self.assertEqual([f"the comment limit on o/r (collaborators_only) ends on {ends[:10]}"], self.warn())
         self.limit = {"limit": "collaborators_only", "expires_at": when(30 - 1 / 1440)}  # a minute inside the 30 days
         self.assertEqual(1, len(self.warn()))
+        for args in self.calls:  # the check only reads: no gh write flag in any call
+            self.assertEqual(["gh", "api"], args[:2])
+            self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args))
 
     def test_a_later_limit_no_limit_and_a_private_repo_are_quiet(self):
         self.limit = {"limit": "collaborators_only", "expires_at": when(30 + 1 / 1440)}  # a minute past the 30 days
@@ -134,14 +131,3 @@ class TestOutsideWarnings(Base):
         for path in ("", "/interaction-limits"):
             self.failing = (path,)
             self.assertEqual(["the comment limit of o/r was not checked: GitHub is held or the read failed"], self.warn())
-
-    def test_the_check_only_reads(self):
-        self.limit = {"limit": "collaborators_only", "expires_at": when(1)}
-        self.warn()
-        for args in self.calls:
-            self.assertEqual(["gh", "api"], args[:2])
-            self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args))
-
-
-if __name__ == "__main__":
-    unittest.main()

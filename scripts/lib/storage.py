@@ -1,10 +1,5 @@
-"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
-
-`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other
-large folders and removes none of them, bar the replaced and old backups in the OliverCode home, and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain_state.check_state calls all three, and a drain
-calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` serves maintain too, which imports this module.
-"""
+"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712): `prune` removes old land logs and base worktrees, `sizes` reports the other large folders and removes none, and `clear_tool_caches` runs a tool's own cleanup for each tool in `clearToolCaches` (#2153).
+maintain_state.check_state calls all three, a drain calls maintain_state.clear_leftovers, which clears no tool cache, and `sweep` serves maintain too, which imports this module."""
 
 from __future__ import annotations
 
@@ -103,6 +98,23 @@ def sweep(fix: bool, folders: list, what: str, ours: Callable[[Path], bool], rem
     return problems
 
 
+def unused(path: Path, sep: str) -> Path:
+    """path, or path plus `sep` and the first number from 2 up that is free (a link that dangles still counts as taken)."""
+    found, n = path, 1
+    while found.exists() or found.is_symlink():
+        n += 1
+        found = path.with_name(f"{path.name}{sep}{n}")
+    return found
+
+
+def trash(path: Path, folder: Path) -> Path:
+    """Move path into the Trash `folder` under its own name, numbered when that name is taken, and return where it landed."""
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = unused(folder / path.name, " ")
+    shutil.move(str(path), dest)
+    return dest
+
+
 def remove_temp(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         run_scope.remove(path)
@@ -186,8 +198,7 @@ def _remove_worktree(path: Path) -> None:
 
 def _remove_land_log(path: Path) -> None:
     """Remove a land log, and its lock file under flock, so a lock a land holds stays.
-    shortcut: a land that opened the lock just before the unlink locks a removed file,
-    check the inode in cmd_land._claim if two lands of a story ever run."""
+    shortcut: a land that opened the lock just before the unlink locks a removed file, check the inode in cmd_land._claim if two lands of a story ever run."""
     path.unlink()
     lock = path.with_suffix(".lock")
     try:
@@ -207,10 +218,8 @@ def _listed(repo: Path, *args: str) -> list[str]:
 
 
 def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> list[Problem]:
-    """The old land logs in `land` and the base worktrees in `worktrees` that no process holds.
-    The entries of each home folder whose `saved_state.FILES` row has an age and holds no work (restore, audit session and audit run) unchanged that long, and, only when the
-    `rescuedDays` setting is a number of days, the rescued patches unchanged that long. For each of `repos`, what its declared `retention`
-    (REFERENCE.md) allows, with the bytes."""
+    """The old land logs in `land` and the base worktrees in `worktrees` that no process holds, then the entries of each home folder whose `saved_state.FILES` row has an age and holds no work unchanged that long, and the rescued patches when `rescuedDays` is a number.
+    For each of `repos`, what its declared `retention` (REFERENCE.md) allows, with the bytes."""
     def size(paths: list[Path]) -> str:
         return f" ({readable(_size(paths))})"
 

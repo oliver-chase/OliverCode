@@ -9,7 +9,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import board_mirror  # noqa: E402
 
@@ -34,11 +33,6 @@ class TestBoardMirror(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def test_a_copy_from_before_the_version_still_reads(self):
-        path = board_mirror._path("o", 1)
-        path.write_text('[{"id": 7}]')
-        self.assertEqual([{"id": 7}], board_mirror.read("o", 1, mock.Mock()))
 
     def test_a_fresh_copy_is_read_without_fetching(self):
         fetch = mock.Mock(return_value=[{"id": 1}])

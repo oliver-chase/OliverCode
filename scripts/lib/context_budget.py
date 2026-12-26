@@ -1,11 +1,5 @@
-"""What a session loads at start, in words, against the total the last passing run recorded.
-
-The always-loaded files are ~/.claude/CLAUDE.md and VOICE.md (resolved through their links) and the
-description line of every installed skill in
-~/.claude/skills/*/SKILL.md, because the skill list reaches every session. The budget is a ratchet: the first run records
-the total in ~/.olivercode/context-words.json (OLIVERCODE_HOME overrides the folder), a lower total lowers the record, and a
-higher one fails. Growth stops and a trim never has to be forced. The owner raises the record by editing that file.
-"""
+"""What a session loads at start, in words, against the total the last passing run recorded: ~/.claude/CLAUDE.md, VOICE.md and the description line of every installed skill.
+The budget is a ratchet: the first run records the total in ~/.olivercode/context-words.json, a lower total lowers the record and a higher one fails, and the owner raises the record by editing that file."""
 
 from __future__ import annotations
 

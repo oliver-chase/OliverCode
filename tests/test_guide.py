@@ -2,12 +2,10 @@
 
 import json
 import os
-import sys
 import unittest
 from unittest import mock
 from _support import REPO_ROOT, quiet, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_guide, local_config  # noqa: E402
 from lib.cli import COMMANDS  # noqa: E402
 

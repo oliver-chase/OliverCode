@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
 """Check that an issue body follows references/story-template.md.
-
-Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new] [--config CONFIG]
-Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
-missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
-2 on a usage error. A story also lists each open story whose Files area shares a file or folder
-with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable, Left out and Home lines and its build order behind an open redesign stage. `--config` names the repo the story
-changes, which is the current directory's without it. With `--new`, a Story also needs a `Change: edit|repair|new PATH` line for each
-change and a `Tests: none|add|change|new ...` line.
+Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new] [--config CONFIG]; prints each missing part with its fix, exits 1 when any is missing, 2 on a usage error.
 """
 import argparse
 import json
@@ -24,12 +16,15 @@ cli.use_newer_python(sys.argv, required=True)  # before the imports below, which
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
 from lib import agent_loop, gitfiles, repo_name_guard  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "hooks"))
+from pretool_guard import suite_run  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
 BLOCKER_VALUE = re.compile(r"(?:none\b|(?:[\w.-]+/[\w.-]+)?#\d+)", re.I)  # what a Blocked by line must start with
 FENCE = re.compile(r"^\s*```.*?^\s*```", re.M | re.S)
-LINE_NUMBER = re.compile(r"\blines? \d+\b|[\w/.-]+\.(?:py|sh|md|js|ts|tsx|jsx|json|ya?ml|go|rb|rs|java|c|h|cpp|txt):\d+\b", re.I)
+FILE_EXT = r"py|sh|md|js|ts|tsx|jsx|json|ya?ml|go|rb|rs|java|c|h|cpp|txt"  # extensions a file citation may carry
+LINE_NUMBER = re.compile(rf"\blines? \d+\b|[\w/.-]+\.(?:{FILE_EXT}):\d+\b", re.I)
 PRIORITY = re.compile(r"\bPriority:\s*(\S+?)[.,;\s]", re.I)
 SIZE = re.compile(r"\bSize:\s*(\S+?)[.,;\s]", re.I)
 WORK_TYPE = re.compile(r"\bWork type:\s*(\w+)", re.I)
@@ -103,9 +98,19 @@ def field(pattern, body):
     return re.search(FIELDS_LINE + ".*?" + pattern.pattern, body, re.M | re.I) or pattern.search(body)
 
 
+def size_field(body):
+    """The Size field's match on BODY, as `field` reads it, shared by every reader of the declared size."""
+    return field(SIZE, body + " ")
+
+
+def work_type_field(body):
+    """The Work type field's match on BODY, as `field` reads it, shared by every reader of the declared work type."""
+    return field(WORK_TYPE, body)
+
+
 def kind_of(body, kind=None):
     """The kind a body is checked as: the one asked for, else its Work type line, else a story."""
-    wt = field(WORK_TYPE, body)
+    wt = work_type_field(body)
     return (kind or (wt.group(1) if wt else "Story")).capitalize()
 
 
@@ -201,21 +206,134 @@ def named_code(body, answer):
     return any(n in where for n in names)
 
 
+COUNT_CHECK = re.compile(r"^(?:git grep|grep)\b.*\s-c\b|^wc -l\b")  # a count check, which must state the value it prints
+COUNT_VALUE = re.compile(r"\bprints \d+\b|\bfinds no match\b|\bfinds at least \d+\b", re.I)
+COUNT_VAGUE = re.compile(r"\b(?:lower than|fewer than|more than|by the number)\b", re.I)  # a count with no fixed answer
+LONG_ANALYSIS = re.compile(r"^[ \t*-]*(?:Change:|When\b|Then\b)[^\n]*\b(?:overlap\.py|cut_measure\.py --map)\b", re.I | re.M)  # a build cannot finish it
+CHANGE_FILE = re.compile(r"^([ \t*-]*Change:[ \t]*(?:edit|repair|new)[ \t]+)\S+", re.I | re.M)  # the file a Change line edits, which may be overlap.py itself
+
+
+def check_run_problems(body, root):
+    """(part, fix) for each named check of a new story that does not run in `root`, exits 2 or more, or times out, with its output."""
+    return [(f"Named check `{command}` does not run",
+             f"fix the command so it runs in this repo: it printed {(output or f'exited {code}')[:300]}")
+            for command, _, code, output in agent_loop.run_named_checks(root, agent_loop.named_checks(body))
+            if code is None or code >= 2]
+
+
+def count_value_problems(body):
+    """(part, fix) for each `grep -c` or `wc -l` check on a Then or And line whose prose states no value it prints, or states a vague one."""
+    problems = []
+    for line in agent_loop.CHECK_LINE.findall(body):
+        prose = agent_loop.NAMED_CHECK.sub("", line)
+        if COUNT_VAGUE.search(prose) or not COUNT_VALUE.search(prose):
+            problems += [(f"Count check `{command}` has no fixed answer",
+                          "state the value it must print, such as \"prints 29\" or \"finds no match\", not a comparison")
+                         for command in agent_loop.NAMED_CHECK.findall(line) if COUNT_CHECK.search(command)]
+    return problems
+
+
+def analysis_problems(body):
+    """(part, fix) when a Change, When or Then line asks the builder to run a long analysis, not when a Change line edits the file named."""
+    if not LONG_ANALYSIS.search(CHANGE_FILE.sub(r"\1", body)):
+        return []
+    return [("Long analysis in a Change, When or Then line",
+             "the session runs overlap.py or cut_measure.py --map before filing: name its result in the story, not the command")]
+
+
+SUITE_LINE = re.compile(r"^[ \t*-]*(?:(?:Given|When|Then|And|But)\b|Change:).*$", re.I | re.M)  # a step or Change line
+RUN_ASK = re.compile(r"\b(?:run|runs|running|pass|passes|passing)\b", re.I)
+WHOLE_SUITE_WORDS = re.compile(r"\b(?:full|whole|entire)\s+(?:test\s+)?suite\b", re.I)
+BACKTICKED = re.compile(r"`([^`\n]+)`")
+
+
+def suite_problems(body):
+    """(part, fix) for each step or Change line that asks for the whole suite to run or pass: a backticked command runs_suite
+    reads as one, or the words full or whole test suite. A Change line's edited file is no run, so `validate.sh` edited passes."""
+    problems = []
+    for line in SUITE_LINE.findall(CHANGE_FILE.sub(r"\1", body)):
+        if not RUN_ASK.search(line):
+            continue
+        if WHOLE_SUITE_WORDS.search(line) or any(suite_run(command)[0] for command in BACKTICKED.findall(line)):
+            problems.append((f"Whole-suite run in \"{line.strip()[:120]}\"",
+                             "run the tests that cover the change with `python3 scripts/lib/smoke_runner.py . FILE...`, because the landing "
+                             "runs the full suite once; as in " + TEMPLATE))
+    return problems
+
+
+DISCOVERY_LINE = re.compile(r"^[ \t*-]*Discovery:[ \t*]*\S", re.I | re.M)
+DISCOVERY_TEXT = re.compile(r"^[ \t*-]*Discovery:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)
+READBACK_MEASURE = re.compile(r"^[ \t*-]*Measure:\s*(command|file)\s+`?(.*?)`?\s*>=\s*(-?\d+(?:\.\d+)?)\s+by\s+(\d{4}-\d{2}-\d{2})\s*$",
+                              re.I | re.M)  # "Measure: command `CMD`|file PATH >= N by DATE", the form the daily readback reads (complete_story.measure_line)
+MEASURE_LINE = re.compile(r"^[ \t*-]*Measure:[ \t*]*\S[^\n]*?\bfrom\b[^\n]*?\b\d+\s*days?\b[^\n]*?\btarget\b", re.I | re.M)
+OPTIONS_LINE = re.compile(r"^[ \t*-]*Options considered:[ \t*]*\S", re.I | re.M)
+CANDIDATES_LINE = re.compile(r"^[ \t*-]*Existing candidates:(.*)$", re.I | re.M)
+OPEN_QUESTION_LINE = re.compile(r"^[ \t*-]*Open question:(.*)$", re.I | re.M)
+SEARCHED_CUE = re.compile(r"\bsearched\b.*?(?:`[^`\n]+`|[\w.-]*[/.][\w./-]*\w|\d)", re.I)
+RECOMMEND_CUE = re.compile(r"\brecommend(?:s|ed|ation)?\b", re.I)
+CITED_FILE = re.compile(rf"[\w./-]+\.(?:{FILE_EXT})\b", re.I)
+
+
+def discovery_required(body, root=None):
+    """The trigger phrase when BODY needs a `Discovery:` brief: a Creates line, a size of M or more, an epic work type, or
+    a repair of a function that recent_repairs finds repaired in the last 30 days. "" when none apply."""
+    if intake.creates(body):
+        return "a Creates line"
+    s = size_field(body)
+    if s and s.group(1).upper() in ("M", "L", "XL"):
+        return f"a size of {s.group(1).upper()}"
+    wt = work_type_field(body)
+    if wt and wt.group(1).capitalize() == "Epic":
+        return "an epic work type"
+    if root is not None:
+        for verb, backticked_path, unquoted_path, name in CHANGE_LINE.findall(body):
+            if verb.lower() == "repair" and name and recent_repairs(root, backticked_path or unquoted_path, name):
+                return f"a repair of {name} in the last {REPAIR_DAYS} days"
+    return ""
+
+
+def cited_files_missing(text, root, creates):
+    """The file names TEXT cites, backticked or bare, that resolve to no path under ROOT and sit on no CREATES list."""
+    names = set(re.findall(r"`([^`\n]+)`", text)) | set(CITED_FILE.findall(text))
+    return sorted(n for n in names if ("/" in n or CITED_FILE.fullmatch(n)) and n not in creates and not (Path(root) / n).exists())
+
+
+def discovery_problems(body, root):
+    """(part, fix) for a body's decision brief: the `Measure`, `Options considered`, `Existing candidates` (before a `Creates:` line), cited existing files and a recommended answer on every `Open question`, once `discovery_required` names a trigger."""
+    trigger = discovery_required(body, root)
+    if trigger and not DISCOVERY_LINE.search(body):
+        return [("Discovery line", f"add `Discovery: <the brief: what you searched, the options considered and your "
+                                    f"recommendation>`, because {trigger} needs the read, as in " + TEMPLATE)]
+    if not trigger:
+        return []
+    problems = []
+    if not (READBACK_MEASURE.search(body) or MEASURE_LINE.search(body)):
+        problems.append(("Measure line", "add `Measure: command `CMD` >= N by YYYY-MM-DD` (read back daily) or `Measure: <metric>, from <source>, "
+                                         "over <N> days, target <value>` (read by a person), as in " + TEMPLATE))
+    if not OPTIONS_LINE.search(body):
+        problems.append(("Options considered line", "add `Options considered: <the options weighed and why one was picked>`"))
+    creates = set(intake.creates(body))
+    candidates = CANDIDATES_LINE.search(body)
+    if creates and not (candidates and candidates.group(1).strip()):
+        problems.append(("Existing candidates line", "add `Existing candidates: <the files, functions or documents you checked>` "
+                                                      "naming what was examined before adding a new file"))
+    brief = DISCOVERY_TEXT.search(body)
+    if root is not None and brief:
+        for missing in cited_files_missing(brief.group(1), root, creates):
+            problems.append((f"Discovery brief cites {missing} which is not in the repo",
+                             "name a file that exists, or add a `Creates:` line for it"))
+    for q in OPEN_QUESTION_LINE.findall(body):
+        if not (SEARCHED_CUE.search(q) and RECOMMEND_CUE.search(q)):
+            problems.append((f"Open question \"{q.strip()[:80]}\" has no search or recommendation",
+                             "name the file or figure searched and the answer you recommend"))
+    return problems
+
+
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
-
-    A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
-    settle_stopped; the library default leaves it off so intake's scan and the generated bodies are judged as they were.
-    `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
-    `root` is the repo the story changes, so a Files area entry that is a folder there is named.
-    `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
-    line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
-    `home=True` requires a story's Home line where the repo has a system map; the command's `--new`, bug intake and stage 0 set it.
-    `new=True` requires a story's Repeatable and Left out lines, and a named check on one that changes a document; only the
-    command's `--new` sets it, so a filed story is not judged.
-    """
+    `line_numbers`, `files`, `fit`, `home` and `new` switch on the checks the command and the settle path run; `root` is the repo the story changes."""
     problems = []
-    wt = field(WORK_TYPE, body)
+    wt = work_type_field(body)
     work_type = wt.group(1).capitalize() if wt else None
     kind = kind_of(body, kind)
 
@@ -260,6 +378,12 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     if new and kind == "Story" and any(f.endswith((".md", ".rst", ".txt")) or f.startswith("docs/") for f in files_of(body)) and not agent_loop.named_checks(body):
         problems.append(("Named check for a document change", "add a Then or And line naming a backticked `grep`, `git grep`, `wc -l` or `test` command "
                                                                "that proves the change, such as `grep -c phrase FILE` with \"finds no match\" for removed text"))
+    if new and kind == "Story":
+        problems += count_value_problems(body) + analysis_problems(body) + suite_problems(body)
+        if root is not None:
+            problems += check_run_problems(body, root)
+    if new:
+        problems += discovery_problems(body, root)
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
@@ -267,7 +391,7 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems.append((f"Priority \"{p.group(1)}\" is not valid", "use P0, P1 or P2"))
     elif p.group(1).upper() == "P0" and kind == "Story" and intake.is_rewrite(body):
         problems.append(("Small change on a P0 story", "remove the `Rewrite:` line, because a rewrite that grows is discarded"))
-    s = field(SIZE, body + " ")
+    s = size_field(body)
     if not s:
         problems.append(("Size", "add `Size: XS`, `S`, `M`, `L` or `XL`"))
     elif s.group(1).upper() not in SIZES:
@@ -314,7 +438,7 @@ def name_problems(body, slug, root):
     """(part, fix) when the body names a repo other than the one it is filed in."""
     origin = (slug,) if slug else backlog_setup.origin_owner_name(Path(root or "."))
     names = repo_name_guard.others("/".join(origin)) if origin else []
-    reason = repo_name_guard.refusal(body, names)
+    reason = repo_name_guard.refusal(body, names, root)
     return [("Another repo's name in the body", reason)] if reason else []
 
 
@@ -340,7 +464,7 @@ def recent_repairs(root, path, name):
 
 def needs_rewrite(root, path, name, body=""):
     """The count of recent repairs of the function when it is at the limit and the BODY gives no way past it: a `Rewrite:` line, or a P0
-    with a `Temporary:` line naming the rewrite story. Else 0. The bug intake's reader is asked for a rewrite on the same count."""
+    with a `Temporary:` line naming the rewrite story. Else 0."""
     if intake.is_rewrite(body):
         return 0
     urgent = (field(PRIORITY, body + " ") or [None, ""])[1].upper() == "P0" and TEMPORARY_LINE.search(body)

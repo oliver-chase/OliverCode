@@ -183,7 +183,3 @@ class TestHealth(PathCase):
         (self.home / ".claude" / "CLAUDE.md").symlink_to(staging / "CLAUDE.md")
         self.enterContext(mock.patch.dict(os.environ, {"PATH": f"{main / 'scripts'}:{BASE_PATH}"}))
         self.assertIn(f"`olivercode` on PATH runs {main}, but ~/.claude/CLAUDE.md links to {staging}", self.health())
-
-
-if __name__ == "__main__":
-    unittest.main()

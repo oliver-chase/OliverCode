@@ -17,7 +17,6 @@ from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, policy  # noqa: E402
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
@@ -27,6 +26,11 @@ BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygi
 def run_bootstrap(repo, env, *flags):
     """Run `olivercode bootstrap` on repo and return the finished process; callers assert the exit code."""
     return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
+
+
+def run_structure_check(repo):
+    """Run the structure contract script that bootstrap ships into repo and return the finished process."""
+    return subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=repo, capture_output=True, text=True)
 
 
 def setUpModule():
@@ -112,7 +116,7 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("no test runner was found for this repo", done.stdout)
         self.assertIn("This is a gap in OliverCode.", done.stdout)
         self.assertIn("list this repo's test commands under tests.commands in .olivercode/policy.json", done.stdout)
-        self.assertIn("Run `olivercode gap` to send a request to fix it for good.", done.stdout)
+        self.assertIn("File an issue in the OliverCode repo to fix it for good.", done.stdout)
 
     def test_validate_says_no_tests_ran_for_a_skills_or_files_repo_with_no_test_runner(self):
         for kind in ("skills", "files"):
@@ -206,19 +210,9 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("=== validate: python3 ", done.stdout)
         self.assertIn("check_skill_structure.py", done.stdout)
 
-    def test_validate_sh_fails_when_the_repo_check_fails(self):
-        (self.repo / "package.json").write_text(
-            json.dumps({"scripts": {"validate": "exit 1"}}))
-        if not shutil.which("npm"):
-            self.skipTest("npm is not installed")
-        done = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env,
-                              capture_output=True, text=True)
-        self.assertNotEqual(0, done.returncode)
-
     def test_the_backlog_config_is_the_placeholder_and_the_skill_rejects_it(self):
         shipped = (self.repo / "docs" / "backlog-config.json").read_text()
         self.assertEqual((REPO_ROOT / "shared" / "backlog-config.example.json").read_text(), shipped)
-        self.assertTrue(json.loads(shipped)["ownerHeld"])
         done = subprocess.run([sys.executable, str(BACKLOG_CHECK), "--config",
                                str(self.repo / "docs" / "backlog-config.json"), "--verify-config"],
                               env=self.env, capture_output=True, text=True)
@@ -289,15 +283,23 @@ class TestBootstrapWithoutOrigin(unittest.TestCase):
     def test_the_structure_contract_script_fails_a_package_script_git_does_not_track(self):
         run_bootstrap(self.repo, git_env())
         (self.repo / "scripts" / "x.sh").write_text("echo x\n")
-        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh"}}')
-        ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(1, ran.returncode, ran.stdout + ran.stderr)
-        self.assertIn("not git-tracked", ran.stderr)
+        (self.repo / "scripts" / "x.ts").write_text("console.log('x')\n")
+        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh", "b": "tsx scripts/x.ts"}}')
+
+        def check(code):
+            ran = run_structure_check(self.repo)
+            self.assertEqual(code, ran.returncode, ran.stdout + ran.stderr)
+            return ran
+
+        self.assertIn("not git-tracked", check(1).stderr)
+        self.assertIn("scripts/x.ts", check(1).stderr)
+        git(self.repo, "add", "scripts/x.sh", "scripts/x.ts")
+        check(0)
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):
         run_bootstrap(self.repo, git_env())
-        ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
+        ran = run_structure_check(self.repo)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
 

@@ -21,7 +21,15 @@ git log --follow -- <file>            # a function patched three or more times, 
 
    Record what each area is now, the areas that grew fastest, each function patched three or more
    times, and each path a later feature took over and left in place
-3. Count the files and lines per folder:
+3. **The outcome.** A ledger step of its own, run with `findings.py LEDGER step --session S --step outcome`. Read the target's docs/PRODUCT.md: the goal and the metric it names. When the file does not
+   exist, the step tests the purpose the map states (step 1) in place of the goal, and adds one P2
+   finding, `findings.py LEDGER add --lens "documentation coverage" --priority P2 --where docs/PRODUCT.md`,
+   whose defect names the missing goal. Run what the metric names, or with no docs/PRODUCT.md what the
+   stated purpose's output is (a command, a count, a report already in the target), against the target
+   for the live figure, never a guess, and compare it with the goal or the purpose. When the target misses
+   it, file one finding with `findings.py LEDGER add --kind strategic`, citing the live figure and the gap
+   as its evidence; `add` refuses a strategic finding with no figure in its evidence
+4. Count the files and lines per folder:
 
 ```bash
 git ls-files | wc -l
@@ -29,11 +37,11 @@ git ls-files -z | xargs -0 wc -l 2>/dev/null | awk '$2 != "total" {n += $1} END 
 for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s lines\n" "$d" "$(git ls-files "$d" | wc -l)" "$(git ls-files "$d" | xargs cat 2>/dev/null | wc -l)"; done
 ```
 
-4. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
-5. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
-6. A reader judges the sweep rows and does not search for them again
-7. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
-8. The audit session runs the mutation that moves the cutoff of each `edge` row rule 4 covers, in a scratch copy, within the cap of 10 mutations and only while `load_guard.py` prints `mutations: yes`, and files a row whose mutation no test fails as a finding
+5. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
+6. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
+7. A reader judges the sweep rows and does not search for them again
+8. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
+9. The audit session runs mutations in a scratch copy, only while `load_guard.py` prints `mutations: yes`, and stops at 10 runs in all. It runs the `fail-open` rows first: it removes each row's gate and runs the test that covers it; a test that fails records the row as protected, and a gate no test covers, or whose test still passes, is filed as an unprotected gate. Then it runs the `edge` rows rule 4 covers: it moves each cutoff, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
 
@@ -53,7 +61,6 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions has `findings.py` do this when it files, as "A chunked audit" in `SKILL.md` describes
-- Run the cut pass in `cut.md` on the whole target in the same run, and put every cut it confirms in its job's story. Each confirmed cut appears in the report's "Removed and cut" section
 - A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (the procedure's `read` step) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
 
 ## The target design
@@ -78,6 +85,8 @@ section lists each one with its story. State the order to migrate in, so a keep 
 
 Judge how the modules connect from the sweep's `import-loop`, `upward-import`, `tool-spread` and `long-function` rows. Write a verdict (sound, weak or tangled), the rows that are the evidence, and the order to untangle: break each loop first, then each upward import, then one home for a tool run from many files, then split a long function. Put it in `docs/SYSTEM-MAP.md` under `## Architecture`, in three short parts the owner reads: what is sound, what is wrong, and what it costs the owner. Each structural finding gets one story like any finding. A target with no code skips the section, and the report says so.
 
+The audit session writes that section at the report step, when it rewrites `docs/SYSTEM-MAP.md`, before `report --full`. For a target with code the section also holds the architect role's five parts, each labelled with its name: **Today**, **Existing candidates**, **Options**, **Recommendation** and **Measure**. `report --full` refuses the section when any one is missing.
+
 Redesign the repo, not only its modules. Three more parts go in the same `## Architecture` section:
 
 - **One home per job.** For each job the job table shows in more than one place, name the one home, list every place that moves there (code, tests, rules, guides, settings) and file the move as stages at size M or below. The last stage is not done until a command, named in the story, that lists the job's places finds only the home
@@ -86,10 +95,10 @@ Redesign the repo, not only its modules. Three more parts go in the same `## Arc
 
 Every redesign story waits in Backlog until the owner moves it. A repo with no earlier audit, plan or map gets the same redesign in the same report as its findings.
 
-A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", with
-the Removed entry as its first lines (`findings.py`'s `stories --design`); nothing is deleted until the
-owner moves it off Backlog. A finding on a file the design marks delete or merge is held by that rewrite
-story instead of filed on its own, except a P0 there, which gets one minimal, explicitly temporary patch
+A deletion or merge the design names becomes its own rewrite story, filed in Backlog and not "Ready", labelled
+`held-in-backlog` so a heads-down pass never promotes it, with the Removed entry as its first lines
+(`findings.py`'s `stories --design`); nothing is deleted until the owner moves it to Ready. A finding on a file the design marks delete or merge is held by that rewrite
+story, and only a P0 there is filed on its own and gets one minimal, explicitly temporary patch
 story naming the rewrite that will remove it.
 
 ## The system map

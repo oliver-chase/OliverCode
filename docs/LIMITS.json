@@ -3,5 +3,7 @@
   "limit": 39024,
   "stateEntries": 80,
   "stateBytes": 52428800,
-  "stateLogBytes": 262144
+  "stateLogBytes": 262144,
+  "workEntries": 40,
+  "workBytes": 524288000
 }

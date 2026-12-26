@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 from lib.health_checks import (
-    _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder, _check_owner_files,
-    _check_temp_folder, _check_temporary_changes, _check_error_epic, _check_undeclared_kind, _check_git_identity, role_line,
+    _check_activation_links, _check_voice_copies, _check_state_folder, _check_owner_files,
+    _check_temp_folder, _check_error_epic, _check_git_identity, role_line,
 )
-from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
-from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
+from lib.health_checks import _check_install_settings
+from lib.health_chat import _check_auto_compact, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_report import Section, print_report, row
 from lib.repo_state import Problem
 from lib.health_standards import _check_claude_hooks, _check_managed_hooks_only, _check_release_age, _check_standards, _check_worktree_hooks
 from lib.health_topology import (
-    _check_branch_rules, _check_gh_auth, _check_gh_version, _check_oversized_tracked,
+    _check_branch_rules, _check_claude_auth, _check_gh_auth, _check_gh_version,
     _check_path_checkout, _check_python, _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
@@ -56,20 +58,33 @@ def _check_policy_and_budget() -> list[Problem]:
     return found + [row("OK", text.splitlines()[0]) if within else row("FAIL", text)]  # a failure names the largest files and the trim
 
 
+def sessions_dir() -> Path:
+    return Path(os.environ.get("OLIVERCODE_SESSIONS_DIR") or Path.home() / "Library" / "Application Support" / "Claude" / "claude-code-sessions")
+
+
+def _missing_starts() -> list[Problem]:
+    """A FAIL for each enabled recurring task whose start folder (`cwd`) is not a folder. The app keeps scheduled-tasks.json beside the session files (#3521)."""
+    out: list[Problem] = []
+    for f in sessions_dir().glob("*/*/scheduled-tasks.json"):
+        try:
+            tasks = json.loads(f.read_text(encoding="utf-8")).get("scheduledTasks", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for t in tasks:
+            cwd = t.get("cwd") or ""
+            if t.get("enabled") and t.get("cronExpression") and cwd and not Path(cwd).is_dir():
+                out.append(row("FAIL", f"{t.get('displayName') or t.get('id', '?')}: its start folder {cwd} is missing; choose a folder with Edit on the task's page"))
+    return out
+
+
 def _check_schedules() -> list[Problem]:
-    """Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py)."""
-    from lib import schedules
-    found, count = schedules.check()
-    if not found:
-        return [row("OK", f"{count} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")]
-    return [row("FAIL" if f.level == "FAIL" else "WARN", f"{f.task}: {f.text}") for f in found]
+    """Each enabled recurring scheduled task must start in a folder that exists."""
+    return _missing_starts() or [row("OK", "every recurring scheduled task has a start folder")]
 
 
 def health_results(daily_run: bool = False, skip_settings: bool = False) -> list[Section]:
-    """Every check's results under its section title, in the order they print. The daily run passes `daily_run`:
-    maintain's own steps already report the memory pressure and the state folder, so health skips the pressure reading and names
-    no command for the state folder. `skip_settings` leaves out the install settings check while a run builds (its gates and tests
-    would take the builders' cores)."""
+    """Every check's results under its section title, in the order they print; the daily run passes `daily_run` because maintain's own steps already report the memory pressure and the state folder.
+    `skip_settings` leaves out the install settings check while a run builds, since its gates and tests would take the builders' cores."""
     private = _private_repos()
     repos = [(OC_ROOT.name, OC_ROOT), *private.items()]
     scanned = [(n, p) for n, p in private.items() if (p / ".git").exists() and not _repo_state.skipped(n, p)]
@@ -80,36 +95,30 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("One active checkout", _check_path_checkout(_claude_dir() / "CLAUDE.md")),
         ("GitHub CLI version", _check_gh_version()),
         ("GitHub CLI", _check_gh_auth()),
+        ("Claude login", _check_claude_auth()),
         ("Sleep settings", _check_sleep()),
         ("Claude Code hooks", _check_claude_hooks(_claude_dir())),
         ("Managed hooks lock", _check_managed_hooks_only()),
         ("Chat summaries", _check_auto_compact(_claude_dir())),
-        ("Chat starts", _check_chat_start(_claude_dir())),
         ("Scheduled jobs", _check_scheduled_jobs()),
         ("Checkouts and queues", _check_checkouts([OC_ROOT, *private.values()])),
-        # Reads outside OC_ROOT warn and never fail when that context is absent, so a standalone clone stays healthy.
-        ("Placement drift (docs/RULES.md)", _check_placement_drift(OC_ROOT)),
         ("Placement (repoRoot)", _check_placement()),
         ("Worktree hooks", _check_worktree_hooks()),
         ("Release", _check_release_age()),
         ("Policy and context budget", _check_policy_and_budget()),
         ("Memory, standards and state", _check_memory(OC_ROOT) + _check_memory_link(OC_ROOT)),
-        ("Clean-clone suite", _check_clean_clone_suite()),
         ("Install settings", [] if skip_settings else _check_install_settings()),
         ("Git identity", _check_git_identity()),
         ("Backlog error epics", _check_error_epic(repos)),
-        ("Repo kind", _check_undeclared_kind(repos)),
         ("Repo standards (docs/CONTRACT.md)", _check_standards(OC_ROOT, private)),
         ("State folder", _check_state_folder(hint=not daily_run) + _check_owner_files()),
         ("Temp folders", _check_temp_folder()),
-        ("Temporary changes", _check_temporary_changes()),
-        ("Activation links", _check_activation_links(_claude_dir())),
-        ("Skill links", _check_vault_skill_links(_skills_root(), OC_ROOT / "skills")),
+        # Reads outside OC_ROOT warn and never fail when that context is absent, so a standalone clone stays healthy.
+        ("Activation and skill links", _check_activation_links(_claude_dir(), OC_ROOT, _skills_root())),
         ("Voice copies", _check_voice_copies(OC_ROOT, _claude_dir() / "skills")),
         ("Schedules", _check_schedules()),
         ("Claude processes", _check_long_claude()),
         ("Computer memory", [] if daily_run else _check_pressure()),  # check_memory reads the same pressure in the daily run, once
-        ("Tracked file sizes", _check_oversized_tracked(scanned)),
         ("Remote reachability", _check_remotes_resolve(scanned)),
         ("Branch rules on GitHub", _check_branch_rules(scanned)),
     ]

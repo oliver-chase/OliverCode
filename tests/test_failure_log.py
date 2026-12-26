@@ -32,14 +32,14 @@ class TestFailureLog(Base):
         self.assertEqual("".join(lines), log.read_text())
 
     def test_a_file_from_before_the_version_reads_and_is_written_back_with_it(self):
-        path = self.home / "bug-seen.json"
+        path = self.home / "state.json"
         path.write_text('{"a": 1}')
         self.assertEqual({"a": 1}, saved_state.read(path))
         self.assertTrue(saved_state.write(path, {"a": 2}))
         self.assertEqual({"a": 2, "v": 1}, json.loads(path.read_text()))
 
     def test_a_file_from_a_newer_version_is_read_and_left_as_it_is(self):
-        path = self.home / "bug-seen.json"
+        path = self.home / "state.json"
         path.write_text('{"a": 1, "v": 9}')
         self.assertEqual({"a": 1, "v": 9}, saved_state.read(path))
         self.assertFalse(saved_state.write(path, {"a": 2}))

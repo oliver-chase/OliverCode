@@ -94,10 +94,8 @@ def stage_seconds(rows: list[dict]) -> dict:
 
 
 def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
-    """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
-    the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's.
-    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost. `costs` holds each session's cost,
-    None where unknown, and `lines` the landed row's LINE_KEYS, or None when it holds none."""
+    """One record for each landed row, from every kept row of its story since that story's landing before, so an attempt that stopped counts toward the sessions, the stage times and the first-time pass; `whole` is False when the kept rows start after the story was claimed.
+    `tokens` is None unless every session recorded its usage, `cost` unless every session reported its cost, `costs` holds each session's cost (None where unknown), and `lines` the landed row's LINE_KEYS, or None when it holds none."""
     waiting, found = {}, []
     for repo, row in tagged:
         key = (repo, str(row.get("story", "")).removesuffix("-review"))
@@ -254,10 +252,8 @@ def folder_slugs(repos: list[dict], rows: list[dict]) -> dict[str, str]:
 
 
 def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: list[dict], record: dict | None = None) -> list[dict]:
-    """The usage of each (start, end) window split by who spent it, for REPOS, each {slug, name}, from the kept run-log ROWS, the transcripts on this
-    computer and a heads down run RECORD, with no model or network call. Each window gives {"repos": {slug: parts}, "total": parts, "chats": why chats are
-    unknown, or ''}, with parts as blank makes them. Chats are every session the run log does not name as a drain's. A drain row that names no repo, and
-    keep-awake, count in the total only. The record states keep-awake's held seconds, and its `held_tokens` and `held_cost_usd` when it has them."""
+    """The usage of each (start, end) window split by who spent it, for REPOS, each {slug, name}, from the kept run-log ROWS, the transcripts on this computer and a heads down run RECORD, with no model or network call.
+    Each window gives {"repos": {slug: parts}, "total": parts, "chats": why chats are unknown, or ''}; chats are every session the run log does not name as a drain's, and a drain row naming no repo, and keep-awake, count in the total only."""
     folders = folder_slugs(repos, rows)
 
     def repo_of(cwd: str) -> str | None:
@@ -339,30 +335,6 @@ def figure_sum(values: list, words) -> str:
 
 def dollar_words(dollars: float) -> str:
     return "under $0.01" if 0 < dollars < 0.005 else f"${dollars:.2f}"
-
-
-MIN_COMPARE = 5  # shortcut: five answered stories before a share prints, as fewer swing on one story, upgrade if the share proves noisy at this size
-TREND_DAYS = 7  # shortcut: a week of Repairs lines before the week's share is set against the week before, upgrade if a month is wanted
-
-
-def _share(fixed: list, clean: list) -> str:
-    total = len(fixed) + len(clean)
-    return f"{len(fixed)} of {total} ({round(100 * len(fixed) / total)}%)" if total else "none landed"
-
-
-def rework_lines(fixed: list[dict], clean: list[dict], before: tuple[list[dict], list[dict]], measurable: bool) -> list[str]:
-    """How often a window's landed stories needed a repair (FIXED, against CLEAN), the same for the week before (BEFORE), and what a story that stayed fixed cost.
-    The comparison prints once MEASURABLE, which needs TREND_DAYS of Repairs lines."""
-    if len(fixed) + len(clean) < MIN_COMPARE:
-        return ["## Rework", f"Too little history to compare: fewer than {MIN_COMPARE} landed "
-                "stories have an answer."]
-    known = [s["cost"] for s in clean if s["cost"] is not None]
-    cost = f"{cost_words(sum(known) / len(known))}, over {len(known)}" if known else "unknown"
-    lines = ["## Rework", f"- Landed stories that needed a repair: {_share(fixed, clean)}"
-             + (f", the week before: {_share(*before)}." if measurable else ".")]
-    if not measurable:
-        lines.append(f"- The trend is not measurable yet: fewer than {TREND_DAYS} days of Repairs lines.")
-    return lines + [f"- Cost per story that did not: {cost}."]
 
 
 def split_lines(parts: dict, why: str) -> list[str]:

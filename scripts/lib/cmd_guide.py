@@ -1,10 +1,5 @@
-"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does,
-one plain line each, in COMMAND_SETS's own order and grouping.
-
-`olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives, read from the launcher's command table, docs/GATES.md,
-the hooks' own docstrings and the skills' own descriptions, so it cannot drift from them. `olivercode guide tour` lists all of
-them with each command's usage, each skill's phrases, each mode in MODE_LINES and every setting, and says which settings are saved without printing a value
-(#1674, #1747)."""
+"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does, one plain line each, in COMMAND_SETS's own order and grouping.
+`olivercode guide NAME` says what one command, gate, guard, job or skill does and where it lives, read from the command table, docs/GATES.md, the hooks' docstrings and the skills' descriptions so it cannot drift; `guide tour` lists all of them (#1674, #1747)."""
 
 from __future__ import annotations
 
@@ -28,7 +23,7 @@ THREAD_LINE = "The thread that started a run is the one to steer it. Asking wher
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
               "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
-              "Spending is at API prices and has no cap unless you name one.")
+              "Spending is at API prices and stops at 100 US dollars unless you name a cap.")
 
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (
@@ -51,7 +46,7 @@ EXAMPLE = (
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
-    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · repos · policy · never-ship"),
+    ("Check and maintain your setup", "health · maintain · limits · place · clean · repos · policy · never-ship"),
     ("Build and deliver work",
      "drain · stop · resume · where · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
@@ -62,6 +57,7 @@ COMMAND_SETS = (
 SETTING_LINES = {
     "addAllowRules": "False keeps install from adding the session tools to permissions.allow; rules an earlier install added stay",
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
+    "autoCompactWindow": "The context size Claude Code summarizes a chat against, which install writes to ~/.claude/settings.json; 250000 by default",
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
@@ -69,6 +65,7 @@ SETTING_LINES = {
     "engineBranch": "The branch of OliverCode whose stories start from and land on this install",
     "excludedRepos": "Repos under repoRoot `olivercode repos` excludes; update and maintain leave them unmentioned",
     "fixedLimits": "Pinned limits (maxBuilders, validationTurns) a run may not adjust",
+    "handoffSummaries": "Auto compactions before a chat younger than a day is asked for a handoff; 5 by default",
     "includedRepos": "Repos under repoRoot `olivercode repos` includes",
     "maxBuilders": "How many builders run at once on this machine; unset, it sizes itself",
     "maxHelpers": "How many helpers one chat runs at once",
@@ -81,14 +78,14 @@ SETTING_LINES = {
     "repairIncluded": "Whether the owner said, in `olivercode repos`, to bring every included repo to a working state",
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
-    "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
+    "scanOutside": "The only folders outside the repo root that `olivercode place` reads for strays; none by default",
     "skillsRoot": "Your personal skills folder, which health checks",
     "statusBand": "False keeps install and update from adding the status band mod to env.CLAUDE_CODE_PLUGIN_DIRS; on by default",
-    "temporary": "Changes the daily job undoes once their date passes or issue closes",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
-    "watchRoots": "The folders `olivercode place` scans for stray checkouts",
+    "watchRoots": "The folders the write guard refuses loose files in",
+    "workRoot": "The one folder for files that are not part of a repo (default `_work` inside the repo root)",
 }
 # One line for each mode a user asks for by words in a chat: what it does and how to ask.
 MODE_LINES = {

@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse hook helper (Bash): refuses a `git commit` or `git push` in a checkout GitHub has archived.
-
-An archived repo accepts no push, so work committed there is stranded on this machine.
-The hook reads every git command in the line, including `git -C <path>` and `cd X && git ...`, finds the checkout each
-one runs in and asks scripts/lib/repo_state.py whether GitHub archived it. Fails open on anything it cannot parse or
-look up, because a guard that blocks a legitimate command on its own bug costs more than the case it misses.
+Fails open on anything it cannot parse or look up, because a guard that blocks a legitimate command on its own bug costs more than the case it misses.
 """
 
 from __future__ import annotations

@@ -1,10 +1,8 @@
-"""Behaviour tests for fleet_check.py: each behavior of the lean-fleet pass runs against a scratch repo."""
+"""Behaviour tests for fleet_check.py: the voice pass runs against a scratch repo."""
 
 import contextlib
 import io
-import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,9 +16,6 @@ import fleet_check  # noqa: E402
 
 REAL_VOICE_CONFIGURED = fleet_check.voice_configured  # setUpModule mocks the name for the other tests
 
-BASELINE_FILE = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
-BASELINE = json.loads(BASELINE_FILE.read_text(encoding="utf-8")) if BASELINE_FILE.is_file() else None
-
 
 def run(*argv):
     out = io.StringIO()
@@ -29,68 +24,10 @@ def run(*argv):
     return code, out.getvalue()
 
 
-def fields(lanes):
-    def single(name, options):
-        return {"name": name, "type": "ProjectV2SingleSelectField", "options": [{"name": o} for o in options]}
-    return {"fields": [single("Status", lanes), single("Priority", BASELINE["fields"]["Priority"]),
-                       single("Size", BASELINE["fields"]["Size"]), single("Work type", BASELINE["fields"]["Work type"]),
-                       single("Area", ["Core"])]}
-
-
 def setUpModule():
     patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # the voice scan needs a voice file, which a clean home lacks; test_the_scan_is_skipped covers its absence
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
-
-
-class Tests(unittest.TestCase):
-    def test_time_runs_the_repos_validation_once_and_reports_failure(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fleet_check.os, "getloadavg", return_value=(0, 0, 0)):
-            repo = scratch_repo(tmp, files={"scripts/validate.sh": "echo run >> ran.txt\n"})
-            code, out = run("--time", str(repo))
-            self.assertEqual(code, 0)
-            self.assertRegex(out, r"tests: the repo's validation passed in \d+\.\ds")
-            self.assertEqual(["run"], (repo / "ran.txt").read_text().split())
-            (repo / "scripts/validate.sh").write_text("echo boom\nexit 1\n")
-            code, out = run("--time", str(repo))
-            self.assertEqual(code, 1)
-            self.assertIn("failed", out)
-
-    def test_time_waits_when_the_machine_is_overloaded(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fleet_check.os, "getloadavg", return_value=(999, 0, 0)):
-            repo = scratch_repo(tmp, files={"scripts/validate.sh": "exit 1\n"})
-            code, out = run("--time", str(repo))
-            self.assertEqual(code, 0)
-            self.assertIn("tests: not run", out)
-
-
-class AloneBoard(unittest.TestCase):
-    def test_a_missing_baseline_checker_is_reported_and_the_rest_still_prints(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = scratch_repo(tmp, files={"docs/backlog-config.json": json.dumps(
-                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"})})
-            with mock.patch.object(fleet_check, "BASELINE_SCRIPT", Path(tmp) / "absent.py"):
-                _, out = run(str(repo))
-            self.assertIn("board: not checked", out)
-            self.assertIn("voice:", out)
-
-    def test_a_repo_without_a_backlog_config_skips_the_board(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = scratch_repo(tmp, files={"README.md": "ok\n"})
-            _, out = run(str(repo))
-            self.assertIn("board: no backlog config, not checked", out)
-            # A failed board read is reported and the other measures still print.
-            (repo / "docs").mkdir()
-            (repo / "docs" / "backlog-config.json").write_text(json.dumps(
-                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}), encoding="utf-8")
-            gh_dir = Path(tmp) / "bin"
-            gh_dir.mkdir()
-            (gh_dir / "gh").write_text("#!/bin/sh\necho 'rate limit' >&2\nexit 1\n")
-            (gh_dir / "gh").chmod(0o755)
-            with mock.patch.dict("os.environ", {"PATH": f"{gh_dir}:/usr/bin:/bin"}):
-                _, out = run(str(repo))
-            self.assertIn("board: not checked", out)
-            self.assertIn("voice:", out)
 
 
 class Voice(unittest.TestCase):
@@ -170,53 +107,3 @@ class Voice(unittest.TestCase):
             repo = scratch_repo(tmp, files={"A.md": "## Sentence case\n\n- a bullet\n"})
             _, out = run(str(repo))
             self.assertIn("voice: no violations found", out)
-
-
-@unittest.skipUnless(BASELINE, "the board baseline sits in the OliverCode repo, beside skills/")
-class Board(unittest.TestCase):
-    def drift(self, lanes):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = scratch_repo(tmp, files={"README.md": "ok\n"})
-            saved = Path(tmp) / "fields.json"
-            saved.write_text(json.dumps(fields(lanes)), encoding="utf-8")
-            return run("--fields-file", str(saved), str(repo))
-
-    def test_names_the_board_and_the_difference(self):
-        code, out = self.drift(["Backlog", "Ready", "In Review", "Complete"])
-        self.assertEqual(code, 1)
-        self.assertIn("In Review", out)
-        self.assertIn("missing option In Progress", out)
-
-    def test_a_matching_board_passes(self):
-        code, out = self.drift(BASELINE["lanes"])
-        self.assertEqual(code, 0)
-        self.assertIn("board: matches the baseline", out)
-
-    def test_the_checker_comes_from_the_backlog_skill_beside_audit_not_the_fleet_root(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = scratch_repo(tmp, files={"README.md": "ok\n"})
-            saved = Path(tmp) / "fields.json"
-            saved.write_text(json.dumps(fields(BASELINE["lanes"])), encoding="utf-8")
-            done = subprocess.run([sys.executable, fleet_check.__file__, "--fields-file", str(saved), str(repo)],
-                                  capture_output=True, text=True, env={**os.environ, "SKILL_FLEET_ROOT": tmp})
-            self.assertIn("board: matches the baseline", done.stdout)
-
-class BoardDriftEdges(unittest.TestCase):
-    def test_a_config_missing_its_owner_reports_instead_of_crashing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "docs").mkdir()
-            (Path(tmp) / "docs" / "backlog-config.json").write_text(json.dumps({"repoName": "x"}))
-            name, drift, error = fleet_check.board_drift(tmp, None)
-            self.assertIsNone(drift)
-            self.assertIn("unreadable", error)
-
-
-class TestForkConfig(unittest.TestCase):
-    def test_a_config_for_another_repo_is_not_read_as_this_repos_board(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = {"repoOwner": "owner", "repoName": "OliverCode", "projectOwner": "owner", "projectNumber": 15, "projectId": "PVT_1", "fields": {}}
-            repo = scratch_repo(tmp, files={"docs/backlog-config.json": json.dumps(config)})
-            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/me/my-fork.git"], check=True)
-            name, drift, error = fleet_check.board_drift(str(repo), None)
-        self.assertIsNone(drift)
-        self.assertIn("this is a fork carrying the owner's config", error)

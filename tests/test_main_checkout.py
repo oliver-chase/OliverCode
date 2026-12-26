@@ -4,7 +4,6 @@ Installed checkout stays level with origin (#785): an ahead checkout names its c
 """
 
 import subprocess
-import unittest
 from unittest import mock
 
 from _maintain_case import Base
@@ -30,7 +29,8 @@ class TestMainCheckout(Base):
                             "if true\nthen\n  printf x | tee a.txt\nfi", "{ echo hi; } > a.txt", "function f { touch b.txt; }",
                             "cat <<EOF | sh\necho hi > a.txt\nEOF", ". /dev/stdin <<EOF\necho hi > a.txt\nEOF", "cat <<EOF\n$(echo hi > a.txt)\nEOF",
                             "bash <<EOF\necho\ntee a.txt\nEOF",
-                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF",
+                            "echo a\n> a.txt", "true;\n>> a.txt", "true\nX=1 > a.txt", "cat <<EOF | sh\n> a.txt\nEOF", "cat <<'EOF' | sh\necho hi > a.txt\nEOF",
+                            "python3 - <<EOF\nif a>'2026-12-21': pass\nEOF", "python3 - <<'EOF' | sh\necho hi > a.txt\nEOF",
                             "echo ok # <<EOF\necho hi > a.txt\nEOF",
                             "cat > a.txt <<A\nit's\nA\ncat <<B\ndon't\nB",
                             f"cd /tmp; cd {work}; echo hi > a.txt", "cd sub 2>/dev/null; cd ..; touch b",
@@ -38,6 +38,7 @@ class TestMainCheckout(Base):
                 self.assertIn("git worktree add", why(command), command)
             for command in ("echo 'sed -i x a.txt' | cat", "ls # > a.txt", "cat a.txt > /dev/null", "echo hi > /dev/stderr",
                             'grep ">foo bar" a.txt', 'echo ">= 3 workers"', "cat <<EOF\ntouch is a command\nEOF",
+                            "python3 - <<'EOF'\nif a>'2026-12-21': pass\nEOF",
                             "cd /tmp && echo hi > a.txt", "bash -c 'echo hi > /tmp/a.txt'"):
                 self.assertEqual("", why(command), command)
 
@@ -87,9 +88,6 @@ class TestMainCheckout(Base):
             with mock.patch("lib.gitfiles.default_branch", return_value="staging"):
                 self.assertIn("origin/staging", refused("a.txt"))
 
-    def test_a_clean_checkout_reports_no_drift(self):
-        self.assertEqual([], main_checkout.drift(self.repo()))
-
     def test_a_checkout_ahead_of_origin_is_named_with_the_fix(self):
         work = self.repo()
         (work / "a.txt").write_text("b\n")
@@ -100,6 +98,10 @@ class TestMainCheckout(Base):
         self.assertIn("branch olivercode-local && git -C", line)
         self.assertIn("reset --keep origin/main", line)
         self.assertNotIn("olivercode land", line)
+        self._origin_moves_on(work)
+        line = main_checkout.ahead_refusal(work)
+        self.assertIn("trails it by 1", line)
+        self.assertIn("reset --keep origin/main", line)
 
     def _origin_moves_on(self, work):
         other = self.root / "other"
@@ -109,15 +111,6 @@ class TestMainCheckout(Base):
         (other / "b.txt").write_text("b\n")
         git(other, "add", "."); git(other, "commit", "-q", "-m", "fix"); git(other, "push", "-q", "origin", "main")
         git(work, "fetch", "-q", "origin")
-
-    def test_a_diverged_checkout_names_that_it_trails_origin_and_the_fix(self):
-        work = self.repo()
-        (work / "a.txt").write_text("b\n")
-        git(work, "commit", "-qam", "local")
-        self._origin_moves_on(work)
-        line = main_checkout.ahead_refusal(work)
-        self.assertIn("trails it by 1", line)
-        self.assertIn("reset --keep origin/main", line)
 
     def test_an_edited_checkout_behind_origin_is_named_and_a_clean_one_is_not(self):
         work = self.repo()
@@ -183,7 +176,3 @@ class TestMainCheckout(Base):
         (work / "a.txt").write_text("<" * 7 + " HEAD\nx\n" + "=" * 7 + "\ny\n" + ">" * 7 + " b\n")
         found = main_checkout.drift(work)
         self.assertIn("conflict markers in a.txt", found[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

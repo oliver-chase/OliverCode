@@ -14,7 +14,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_land, model, process_table, run_scope  # noqa: E402
 from _drain_case import FakeIo, issue  # noqa: E402
 
@@ -178,6 +177,29 @@ class TestLeftByARunner(Base):
         self.assertTrue(alive(child.pid))
 
 
+class TestProgramByTempVariable(Base):
+    """A command's shell replaces TMPDIR and leaves TMP naming the run folder with `/private`, so a program is the run's by any of the three (#3566)."""
+
+    def test_a_program_whose_tmpdir_was_replaced_ends_with_the_build_and_is_named_in_the_log(self):
+        starter = ("import os, subprocess, sys; env = {**os.environ, 'TMP': '/private' + os.environ['TMPDIR'], 'TMPDIR': '/elsewhere'}; "
+                   "print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True, stdout=subprocess.DEVNULL, env=env).pid)")
+        done = run_scope.run([sys.executable, "-c", starter], stdout=subprocess.PIPE, text=True)
+        pid = int(done.stdout)
+        self.addCleanup(lambda: alive(pid) and os.kill(pid, signal.SIGKILL))
+        self.assertFalse(alive(pid))
+        self.assertTrue(any(str(pid) in row for row in agent_loop.run_log_lines()))
+
+    def test_a_program_naming_another_runs_folder_keeps_running(self):
+        other = self.home / f"{run_scope.RUN_PREFIX}1-other"
+        other.mkdir()
+        program = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
+                                   env={**os.environ, "TMP": f"/private{other}", "TMPDIR": "/elsewhere"})
+        self.addCleanup(program.wait)
+        self.addCleanup(program.kill)
+        run_scope.run([sys.executable, "-c", "pass"])
+        self.assertTrue(alive(program.pid))
+
+
 class TestStoppedRun(Base):
     def setUp(self):
         super().setUp()
@@ -284,12 +306,15 @@ class TestStoppedRun(Base):
             finally:
                 run_scope.stop_all()
         self.assertEqual([SystemExit, SystemExit], [type(b.exception()) for b in builders])
-        self.assertEqual(logged, agent_loop.run_log_lines())
+        after = [line for line in agent_loop.run_log_lines() if line not in logged]
+        self.assertEqual([], [line for line in after if "run-folder" not in line])  # the stop names the programs it ended, and nothing else logs
         self.assertEqual(([], [], []), (drain_io.comments, drain_io.released, drain_io.kept))
 
     def test_a_drain_whose_terminal_closes_ends_the_run_on_its_builder_thread(self):
         main, terminal = os.openpty()
-        drain = subprocess.Popen([sys.executable, "-c", DRAINS], cwd=self.repo, stdin=subprocess.DEVNULL, stdout=terminal, stderr=terminal, start_new_session=True)
+        # nohup leaves SIGHUP ignored, and an ignored signal would never end the drain
+        drain = subprocess.Popen([sys.executable, "-c", DRAINS], cwd=self.repo, stdin=subprocess.DEVNULL, stdout=terminal, stderr=terminal, start_new_session=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         os.close(terminal)
         self.addCleanup(drain.wait)
         self.addCleanup(drain.kill)
@@ -420,7 +445,3 @@ class TestHolders(unittest.TestCase):
             with self.subTest(outcome=outcome), mock.patch.object(run_scope.subprocess, "run", side_effect=[outcome]):
                 with self.assertRaises(OSError):
                     run_scope.held([Path("/tmp/x")])
-
-
-if __name__ == "__main__":
-    unittest.main()

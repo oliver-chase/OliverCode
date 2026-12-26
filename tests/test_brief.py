@@ -6,7 +6,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 from lib import brief, claims, cmd_dispatch  # noqa: E402
 
@@ -72,10 +71,13 @@ class TestFileExcerpts(unittest.TestCase):
         git(repo, "commit", "-m", "fixture")
         return repo
 
-    def test_the_named_function_and_its_callers_are_in_the_excerpts(self):
-        repo = self.make_repo()
+    def add_map(self, repo):
         (repo / "docs").mkdir()
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
+
+    def test_the_named_function_and_its_callers_are_in_the_excerpts(self):
+        repo = self.make_repo()
+        self.add_map(repo)
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py scripts/wide.sh"
         out = brief.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
@@ -88,6 +90,19 @@ class TestFileExcerpts(unittest.TestCase):
         with mock.patch.object(brief, "EXCERPT_CHARS", fits), spy as callers:
             brief.file_excerpts(body, repo)
         self.assertEqual(1, callers.call_count)  # a full budget stops the grep for the rest
+
+    def test_map_rows_writes_the_job_rows_open_stories_and_product_facts_to_one_facts_file(self):
+        repo = self.make_repo()
+        self.add_map(repo)
+        body = "Files area: scripts/thing.py"
+        stories = {9: {"body": body}}
+        facts = repo / "facts.txt"
+        rows = brief.map_rows(body, repo, stories, "backups run: 3 failed today", str(facts))
+        self.assertIn("| scripts | The helper scripts |", rows)
+        text = facts.read_text(encoding="utf-8")
+        self.assertIn("| scripts | The helper scripts |", text)
+        self.assertIn("Open stories touching this ask: #9", text)
+        self.assertIn("backups run: 3 failed today", text)
 
     def test_a_story_that_names_no_function_or_file_adds_nothing(self):
         repo = self.make_repo()
@@ -116,12 +131,13 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "src").mkdir()
         (repo / "src" / "calc.go").write_text("package calc\n\nfunc Total(x int) int {\n\treturn x\n}\n", encoding="utf-8")
         (repo / "src" / "main.go").write_text("package main\n\nfunc main() { Total(1) }\n", encoding="utf-8")
-        (repo / "src" / "calc_test.go").write_text("func TestTotal(t *testing.T) { Total(2) }\n", encoding="utf-8")
+        (repo / "src" / "calc_test.go").write_text("func TestTotal(t *testing.T) {\n\tcheck(Total(2))\n}\n", encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "go")
         out = brief.file_excerpts("Fix Total.\n\nFiles area: src/calc.go", repo)
         self.assertIn("src/main.go:3", out)
-        self.assertIn("src/calc_test.go: func TestTotal", out)
+        self.assertIn("src/calc_test.go: check(Total(2))", out)  # the first line that names it, as today
+        self.assertNotIn("func TestTotal", out)  # and no source for a test in another language
         (repo / "docs.md").write_text("a function that works\n\nsub task\n", encoding="utf-8")
         self.assertEqual(brief.file_excerpts("Fix that task.\n\nFiles area: docs.md", repo), "")
 
@@ -164,6 +180,11 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("Tests:", out, "Should include Tests section")
         self.assertIn("test_thing.py", out, "Should name test file")
         self.assertIn("test_build_thing", out, "Should name test function")
+        self.assertIn("tests/test_thing.py: test_build_thing\n```py\ndef test_build_thing():\n    assert build_thing(1) == 2\n```", out)  # the test's source under its file and name
+        with mock.patch.object(brief, "EXCERPT_CHARS", 300):  # the function and the test's name fit, the test's source does not
+            small = brief.file_excerpts(body, repo)
+        self.assertIn("tests/test_thing.py: test_build_thing", small)
+        self.assertNotIn("def test_build_thing():", small)
 
 
 class TestBriefRules(unittest.TestCase):
@@ -214,7 +235,3 @@ class TestBriefRules(unittest.TestCase):
         (repo / "docs").mkdir()
         (repo / "docs" / "LAYERS.json").write_text("{}", encoding="utf-8")
         self.assertIn(layer_line, brief.headless_brief(77, STORY, repo=repo))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,10 +1,5 @@
-"""One shared local copy of a GitHub Project board's item list, for every agent on this machine.
-
-Reading the board costs GraphQL points from a budget every agent shares (`gh_budget.py`). This module keeps the
-last item list in ~/.olivercode, so any number of agents read one file. When it is stale, one process refreshes it
-under a file lock and the others wait for that refresh and then read it. A write to the board calls `invalidate`.
-Standard library only.
-"""
+"""One shared local copy of a GitHub Project board's item list, for every agent on this machine, so reads share one GraphQL budget (`gh_budget.py`).
+A stale copy is refreshed by one process under a file lock while the others wait, and a write to the board calls `invalidate`."""
 
 from __future__ import annotations
 

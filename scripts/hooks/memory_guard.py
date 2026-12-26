@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Edit, Write, MultiEdit, Bash): refuses a write that puts a rule into memory.
-
-Rules belong in a skill, a check or a story. Memory holds the owner's preferences and session state, so an entry written
-into .claude-optimization/memory that states a rule is refused, whatever story number or path it cites. Auto-memory under
-~/.claude/projects is never written. A MEMORY.md line that only adds a pointer link is exempt. A shell write is read from the
-parsed command words, so a quoted path or a comment names no target, and a deletion (`rm`, `sed -i` with only `d` commands) is exempt. Fails open on any error.
+"""Claude Code PreToolUse hook helper (Edit, Write, MultiEdit, Bash): refuses a write that puts a rule into memory or into ~/.claude/projects auto-memory.
+A MEMORY.md pointer link and a deletion are exempt, and a shell write is read from the parsed words. Fails open on any error.
 """
 
 from __future__ import annotations

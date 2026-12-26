@@ -1,10 +1,5 @@
-"""The owner queue: ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder), one JSON line per change.
-
-    {"id": 1, "created": "...", "session": "SID", "step": "...", "command": "...", "error": "...", "status": "open"}
-
-The latest line per id wins. `add` refuses a secret in any field, `close` appends a done line, and `compact` drops long-closed rows.
-The command that reads and answers the queue is cmd_owner.
-"""
+"""The owner queue: ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder), one JSON line per change, the latest line per id winning.
+`add` queues only a step that names an owner decision and refuses a secret in any field, `close` appends a done line, `compact` drops long-closed rows, and cmd_owner reads and answers the queue."""
 
 from __future__ import annotations
 
@@ -17,6 +12,7 @@ from pathlib import Path
 from lib import failure_log, local_config, saved_state
 
 KEEP_CLOSED = timedelta(days=30)  # a closed question is dropped after this
+OWNER_DECISIONS = ("release", "permission", "spending", "deleting", "public change", "account change", "outside write")  # the only decisions the queue holds
 
 
 def path() -> Path:
@@ -57,9 +53,8 @@ _FIX = re.compile(r"Fix: `?([^`]+?)`?\.?\s*$")  # the command a step's trailing 
 
 
 def items() -> list[dict]:
-    """The latest line per id, in id order. A done line keeps the step, command and error of the
-    line it closes. A step with no recommendation takes the command its `Fix:` names as its
-    recommendation, so the owner and an autonomous run read the same fix."""
+    """The latest line per id, in id order; a done line keeps the step, command and error of the line it closes.
+    A step with no recommendation takes the command its `Fix:` names as its recommendation, so the owner and an autonomous run read the same fix."""
     latest: dict[int, dict] = {}
     for line in _lines():
         latest[line["id"]] = {**latest.get(line["id"], {}), **line}
@@ -107,13 +102,18 @@ def holds_secret(text: str) -> bool:
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
-        extra: dict | None = None, key: str = "") -> dict | None:
-    """Queue one step. Refused unless it carries the command tried and its error, is a decision, or is prepared to its final screen
-    (a tab, and what happens after submit)."""
+        extra: dict | None = None, key: str = "", *, decision: str | None) -> dict | None:
+    """Queue one step that names an owner decision (one of OWNER_DECISIONS), with the command tried and its error, or prepared to its final screen (a tab, and what happens after submit).
+    With no decision (None) nothing is queued and the text goes to the failure log, which the run report reads; an unknown decision is refused."""
     if not session.strip() or not step.strip():
         raise ValueError("a step needs the session and the step text")
     if any(holds_secret(v) for v in (step, command, error, tab, after, check)):
         raise ValueError("a step never holds a password, card number, key or code")
+    if decision is not None and decision not in OWNER_DECISIONS:
+        raise ValueError(f"a decision is one of {', '.join(OWNER_DECISIONS)}")
+    if decision is None:
+        failure_log.record("owner-queue", f"{step} {command} {error}".strip())
+        return None
     if bool(tab.strip()) != bool(after.strip()):
         raise ValueError("a prepared step carries its tab and what happens after submit together")
     if tab.strip() and (command.strip() or error.strip()):
@@ -124,7 +124,7 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
         if key and any(i.get("key") == key for i in open_items()):
             return None  # one open line per key, tested under the lock so two callers never both queue it (#1901)
         nxt = max((i["id"] for i in _lines()), default=0) + 1
-        item = {"id": nxt, "created": now().isoformat(timespec="seconds"), "session": session, "step": step, "command": command, "error": error}
+        item = {"id": nxt, "created": now().isoformat(timespec="seconds"), "session": session, "step": step, "decision": decision, "command": command, "error": error}
         if tab.strip():
             item |= {"tab": tab, "after": after, "check": check, "status": "open"}
         else:
@@ -134,16 +134,16 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
 
 
 def close(item_id: int, reason: str = "", answer: str = "", allow_skip: dict | None = None) -> None:
-    """Append the done line. `allow_skip` is {"story": N, "allow_skip": FILE}: the owner's approval of one added skip, kept with the answer."""
+    """Append the done line. `allow_skip` is {"story": N, "repo": NAME, "allow_skip": FILE}: the owner's approval of one added skip, kept with the answer."""
     line = {"id": item_id, "status": "done", "closed": now().isoformat(timespec="seconds"),
             "reason": reason, **({"answer": answer} if answer else {}), **(allow_skip or {})}
     with failure_log.locked(path()):  # so compact never rewrites over it
         _append(line)
 
 
-def skip_allowed(story: int) -> set[str]:
-    """The files in which the owner approved one added skip for the story."""
-    return {i["allow_skip"] for i in items() if i["status"] == "done" and i.get("allow_skip") and i.get("story") == story}
+def skip_allowed(story: int, repo: str) -> set[str]:
+    """The files in which the owner approved one added skip for the story of that repo: the queue is shared, so story numbers repeat across repos."""
+    return {i["allow_skip"] for i in items() if i["status"] == "done" and i.get("allow_skip") and i.get("story") == story and i.get("repo") == repo}
 
 
 def close_key(key: str, reason: str) -> None:
@@ -160,9 +160,8 @@ def mark_gone(item_id: int) -> None:
 
 
 def compact() -> int:
-    """Rewrite the queue with one line per id and without the rows closed over KEEP_CLOSED ago,
-    and return how many lines went. The highest id stays, so the next one still counts up from it,
-    and so does a maintain answer whose problem is still reported, so it is not asked again."""
+    """Rewrite the queue with one line per id and without the rows closed over KEEP_CLOSED ago, and return how many lines went.
+    The highest id stays, so the next one still counts up from it, and so does a maintain answer whose problem is still reported, so it is not asked again."""
     cutoff = (now() - KEEP_CLOSED).isoformat(timespec="seconds")
     with failure_log.locked(path()):
         (lines, unread), latest = _read(), {}

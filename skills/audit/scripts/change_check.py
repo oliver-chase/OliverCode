@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Reads this branch's unpushed work for bloat to clean before a commit. It refuses nothing.
-
-Usage: change_check.py [repo]
-Prints tab-separated rows: change (net lines), repeated, comment, duplicate and still called.
+Usage: change_check.py [repo]; prints tab-separated rows: change (net lines), repeated, comment, duplicate and still called.
 """
 
 import collections

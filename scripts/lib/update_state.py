@@ -1,12 +1,9 @@
-"""The checks `olivercode update` makes before it pulls, and the update command that runs them. Each refusal names the one command that fixes it.
-
-Only a change to a tracked file makes the checkout dirty. A per-user file the checkout keeps untracked or ignored,
-such as olivercode.local.json, never blocks an update unless the release adds a file at the
-same path. Every fix runs without write access to origin, so a user who cannot push is never told to push (#762).
-"""
+"""The checks `olivercode update` makes before it pulls, and the update command that runs them; each refusal names the one command that fixes it, and every fix runs without write access to origin, so a user who cannot push is never told to push (#762).
+Only a change to a tracked file makes the checkout dirty, so a per-user file such as olivercode.local.json never blocks an update unless the release adds a file at the same path."""
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import subprocess
@@ -46,8 +43,7 @@ def move_to_stable(root: Path) -> tuple[str, str] | None:
 
 
 def rewritten(root: Path) -> bool:
-    """True when the remote history was rewritten: the upstream holds a replaced copy of a commit this checkout holds, matched by subject (#1032).
-    A local commit beside an ordinary release shares no subject with it, so it is not a rewrite and stays refused (#785).
+    """True when the remote history was rewritten: the upstream holds a replaced copy of a commit this checkout holds, matched by subject (#1032); a local commit beside an ordinary release shares no subject with it, so it is not a rewrite and stays refused (#785).
     Reads refs already fetched, so the caller fetches first."""
     up = gitfiles.upstream(root)
     theirs = gitfiles.run(root, "log", "--format=%s", f"HEAD..{up}")
@@ -112,28 +108,8 @@ def problem(root: Path) -> tuple[str, str] | None:
 
 
 def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
-    """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
-
-    The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
-
-    A dirty, mid-rebase or diverged checkout, or a detached one whose commits no branch holds, is refused before anything changes (`problem`).
-
-    Install runs on every update because a pull can add a skill or a Claude Code hook,
-    and only install links those into ~/.claude; without it a second device kept the
-    files of a new skill with no link to them. Install and sync-hooks run as new
-    processes, so they use the code the pull just brought in, never the copy this
-    process loaded before it.
-
-    On a fork `origin` is the FORK, so this does not fetch upstream framework changes: a fork
-    pulls upstream by hand. That is a deliberate act with real merge consequences -- a fork carries
-    local edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
-    update does not automate it.
-
-    With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
-
-    Every end writes one `update` row to the run log with the exit code, the commit before and after and, on a failure,
-    the step: checkout, pull, install or sync-hooks (#1731).
-    """
+    """Pull this checkout's tracking branch, re-run install and sync the hooks of OliverCode's private repos, naming (and writing nothing in) each adopted repo outside privateRepos whose hooks or test runner differ; `story` makes the sync commit each repo's changed hooks under that story.
+    A dirty, mid-rebase or diverged checkout is refused before anything changes (`problem`), install and sync-hooks run as new processes so they use the pulled code, and on a fork `origin` is the fork, so upstream is pulled by hand; every end writes one `update` row to the run log (#1731)."""
     root = oc_root or OC_ROOT
     before = gitfiles.out(root, "rev-parse", "HEAD").strip()
     at = ["checkout"]  # the step in progress, or the one that failed
@@ -158,16 +134,32 @@ def _included_to_sync(oc_root: Path) -> list[Path]:
 
 
 def _repair_story(path: Path) -> str | None:
-    """File a story in Ready under the repo's own errorEpic for its hook sync and return its number, or None when the epic is neither
-    open nor closed, or the story was not filed."""
+    """The number of the open story titled for this repo's hook sync, filed in Ready under the repo's own errorEpic when none is open.
+    None when the epic is neither open nor closed, the open stories cannot be read, or the story was not filed."""
     found = board_api.epic_of(path, OC_ROOT, asked={}) if local_config.has_backlog_config(path) else None
     if not found or found[2] not in ("open", "closed"):
         return None
     slug, epic, _ = found
+    title = f"Sync the hooks of {path.name}"
+    listed = board_api.gh_api([f"repos/{slug}/issues?state=open&per_page=100"])
+    if listed.returncode:  # a failed read files nothing, so a retry never doubles the story
+        return None
+    try:
+        same = [i["number"] for i in json.loads(listed.stdout) if i.get("title") == title and "pull_request" not in i]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if same:
+        return str(same[0])
     body = (f"`olivercode update` finds the hooks or test runner of {path} differ from OliverCode's current copy, so syncing them needs a story to cite.\n\n"
             f"Fit: run `olivercode sync-hooks --repo {path} --commit` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
-    number = board_api.file_story(slug, path, f"Sync the hooks of {path.name}", body, board_api.gh_api, status="Ready")
+    number = board_api.file_story(slug, path, title, body, board_api.gh_api, status="Ready")
     return str(number) if number else None
+
+
+def _close_repair_story(path: Path, number: str) -> None:
+    """Close the hook-sync story once its sync commit landed, so a drain never picks up finished work. A refused close
+    leaves it open, and the next update reuses it."""
+    board_api.gh_api(["-X", "PATCH", f"repos/{gitfiles.origin_of(path)}/issues/{number}", "-f", "state=closed"])
 
 
 def _update(root: Path, story: str | None, at: list[str]) -> int:
@@ -212,8 +204,10 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])], env=env).returncode
     for path in _included_to_sync(root):  # each included repo gets its own story and its own sync
         ref = None if gitfiles.changed_paths(path, ".githooks", repo_gates.RUNNER) else _repair_story(path)
-        sync_code = sync_code or subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])],
-                                                env=env).returncode
+        code = subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])], env=env).returncode
+        if ref and not code:  # the sync commit landed, so the story is done
+            _close_repair_story(path, ref)
+        sync_code = sync_code or code
     if install_code:
         at[0] = "install"  # the first failure names the row
     return install_code or sync_code

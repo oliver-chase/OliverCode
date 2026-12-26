@@ -60,6 +60,40 @@ class DrainCase(Patched):
         self.assertEqual((None, 20), drain_story.work_story(io, issue(2), state(), queued))
         queued.assert_called_once()
 
+    def test_a_blocked_line_lands_the_commit_only_when_it_is_checked_and_the_build_was_not_stuck_capped_or_out_of_turns(self):
+        blocked = {"done": False, "reason": "stopped", "summary": "Blocked: one file"}
+        for extra, passes, queues in (({}, True, 1), ({}, False, 0), ({"stuck": True}, True, 0), ({"capped": True}, True, 0), ({"timed_out": True}, True, 0), ({"max_turns": True}, True, 0)):
+            io = FakeIo([issue(1)], builds={1: [{**blocked, **extra}, {**blocked, **extra}]})
+            io.passes = passes
+            queued = mock.Mock()
+            drain_story.work_story(io, issue(1), state(), queued)
+            self.assertEqual(queues, queued.call_count, (extra, passes))
+            self.assertEqual([1] * queues, getattr(io, "remainders", []))
+        done = {"done": True, "reason": "ok"}  # a finished build is read first after a Not done line or an unproven stop (#3518)
+        for name, summary, earlier, passes, queues in (("not done", "Not done: scenario 2", False, True, 1), ("not done, unproven", "Not done: scenario 2", False, False, 0),
+                                                       ("unproven stop", "Run output: ok", True, False, 0), ("unproven stop, proven", "Run output: ok", True, True, 1),
+                                                       ("no earlier stop", "Run output: ok", False, False, 1), ("comments unread", "Run output: ok", False, False, 0),
+                                                       ("none left", "Not done: none. Every scenario is met.", False, False, 1)):
+            io = FakeIo([issue(1)], builds={1: [{**done, "summary": summary}] * 2})
+            io.passes = passes
+            io.unread = "HTTP 502" if name == "comments unread" else ""  # comments that could not be read start the reader (#3556)
+            if earlier:
+                io.comment(1, f"{drain_story.IDLE} {drain_story.NOT_PASSED} report as proof")
+            queued = mock.Mock()
+            drain_story.work_story(io, issue(1), state(), queued)
+            self.assertEqual(queues, queued.call_count, name)
+            if not queues:
+                self.assertIn("scenario 2 is unproven", io.comments[-1][1])
+        for name, reads, builds, queues in (("finding then pass", ["fold the test", ""], 2, 1), ("two findings", ["fold the test", "still unfolded"], 2, 0)):  # one more builder round after a finding
+            io = FakeIo([issue(1)], builds={1: [{**done, "summary": "Not done: scenario 2"}] * 2})
+            io.unmet = lambda i, wt, lines=(), reads=reads: reads.pop(0)
+            queued = mock.Mock()
+            drain_story.work_story(io, issue(1), state(), queued)
+            self.assertEqual((builds, queues), (len(io.started), queued.call_count), name)
+            if not queues:
+                self.assertIn("still unfolded", io.comments[-1][1])
+
+
 
 class EndTime(DrainStubs):
     def setUp(self):

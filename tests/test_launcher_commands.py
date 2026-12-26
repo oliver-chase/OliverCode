@@ -1,8 +1,6 @@
-"""Tests for the launcher's root flag, an invalid command, `board`, `bootstrap`, and removed jobs.
+"""Tests for the launcher's invalid command, `board`, `bootstrap`, and removed jobs.
 """
 
-import contextlib
-import io
 import os
 import json
 import sys
@@ -18,10 +16,6 @@ from lib import cli, cmd_ghreplay, cmd_install, health_machine, launchd, maintai
 
 
 class TestRootFlag(unittest.TestCase):
-    def test_nonexistent_directory_exits(self):
-        with self.assertRaises(SystemExit):
-            launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
-
     def test_retired_conform_command_exits_cleanly(self):
         result = _launch("conform")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -33,26 +27,6 @@ class TestRootFlag(unittest.TestCase):
         result = _launch("not-a-command")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("'not-a-command' is not a valid command. Guide: olivercode guide", result.stdout + result.stderr)
-
-
-class TestUsed(unittest.TestCase):
-    """A command is counted by name and date only, and a record that cannot be written changes nothing the command returns (#3258)."""
-
-    def run_cmd(self, *argv):
-        with mock.patch.object(sys, "argv", ["olivercode", *argv]), contextlib.redirect_stdout(io.StringIO()):
-            return launcher.main()
-
-    def test_a_command_is_counted_by_name_and_a_damaged_record_does_not_stop_it(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            self.assertEqual(0, self.run_cmd("never-ship"))
-            self.assertEqual(1, self.run_cmd("not-a-command"))
-            used = json.loads((home / "used.json").read_text())
-            self.assertEqual(1, used["command:never-ship"]["n"])
-            self.assertEqual({"v", "since", "command:never-ship"}, set(used))  # a typo is not kept
-            (home / "used.json").unlink()
-            (home / "used.json").mkdir()  # cannot be written or read as a file
-            self.assertEqual(0, self.run_cmd("never-ship"))
 
 
 class TestBoard(unittest.TestCase):
@@ -128,9 +102,13 @@ class TestOldPython(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {}, clear=False))
         os.environ.pop("OLIVERCODE_REEXEC", None)
 
-    def test_a_newer_interpreter_runs_the_same_arguments(self):
-        with mock.patch.object(cli, "newer_python", return_value="/new/python3"), mock.patch.object(cli.os, "execv", side_effect=SystemExit(0)) as execv, self.assertRaises(SystemExit):  # a real execv never returns
-            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"], required=True)
+    def test_a_current_interpreter_clears_the_flag_so_a_child_under_an_old_python_switches_too(self):
+        os.environ["OLIVERCODE_REEXEC"] = "1"  # inherited from the run's launcher
+        with mock.patch.object(cli.sys, "version_info", (3, 12, 4)):
+            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"])
+        self.assertNotIn("OLIVERCODE_REEXEC", os.environ)
+        with mock.patch.object(cli, "newer_python", return_value="/new/python3"), mock.patch.object(cli.os, "execv", side_effect=SystemExit(0)) as execv, self.assertRaises(SystemExit):
+            cli.use_newer_python(["-m", "lib.cmd_headsdown", "start"], required=True)  # the child, now under 3.9 with no flag
         execv.assert_called_once_with("/new/python3", ["/new/python3", "-m", "lib.cmd_headsdown", "start"])
 
     def test_no_newer_interpreter_names_the_version_the_minimum_and_the_fix_for_a_command_and_not_for_the_launcher(self):

@@ -1,8 +1,5 @@
 """The one model-call layer: every model call OliverCode makes runs Claude Code headless (`claude -p`) through `run_cli`.
-
-OliverCode holds no API key and makes no paid API call. The model, its tools and its hooks are the owner's signed-in Claude Code, so a call
-is covered by the same subscription as an interactive session. Standard library only.
-"""
+OliverCode holds no API key and makes no paid API call, since the model, its tools and its hooks are the owner's signed-in Claude Code; standard library only."""
 
 from __future__ import annotations
 
@@ -71,8 +68,7 @@ class ModelStopped(ModelError):
 
 
 def project_settings() -> str:
-    """The `--settings` JSON a project-only run takes: only OliverCode's hook entries from the owner's settings file, so the gates and guards still run (#911).
-    Where this checkout keeps the memory, it also turns auto memory off unless the owner set it on (#1686).
+    """The `--settings` JSON a project-only run takes: only OliverCode's hook entries from the owner's settings file, so the gates and guards still run (#911), and auto memory off where this checkout keeps the memory unless the owner set it on (#1686).
     Raises ModelError when that file gives none, because a run without them would commit with no gate."""
     path = claude_dir() / "settings.json"
     settings = saved_state.read(path)
@@ -105,15 +101,8 @@ def builder_env() -> dict:
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT,
             system: str = "", model: str = "", resume: str = "", schema: dict | None = None, stop: threading.Event | None = None) -> dict:
-    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'structured'}. `resume` continues an earlier Claude Code session.
-    `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
-    `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
-    The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016). The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
-    The call runs inside FENCE with the environment builder_env gives it.
-    `schema` is a JSON Schema the reply must fit, and `structured` is the object the CLI returns for it, None when it returns none.
-    The call gets a temp folder of its own, and what it started ends with it (#1615).
-    `stop` is an event: once set, the session ends as at the timeout and ModelStopped is raised.
-    `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
+    """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'structured'}; `resume` continues an earlier session, `schema` is a JSON Schema the reply must fit, and `stop` as an event ends the session as at the timeout and raises ModelStopped.
+    The session runs inside FENCE with the project's settings and OliverCode's own hooks (the owner's ~/.claude settings left out unless PROJECT_ENV is "0", #911, #1016), in a temp folder of its own, and `allowed_tools` is both the tools it loads and may use (#1546)."""
     if not shutil.which("claude"):
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
     project = os.environ.get(PROJECT_ENV) != "0"

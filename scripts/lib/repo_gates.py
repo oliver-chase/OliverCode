@@ -1,13 +1,5 @@
-"""Whether git will actually run a repo's commit gates.
-
-A repo that ships `.githooks/pre-commit` is only protected while `core.hooksPath` points
-at a directory holding an executable `pre-commit`. When it does not, git runs no hooks
-and says nothing, so a commit with a secret in it goes straight through. The Claude Code
-hooks in scripts/hooks call this at session start and before every `git commit`, so
-the fail-open is caught in the session that would commit, in any repo, registered or not.
-
-Standard library only: these checks run inside a hook on every Bash call, but shipped_hook, which reads the history, runs only in adopt and maintenance.
-"""
+"""Whether git will actually run a repo's commit gates: a repo that ships `.githooks/pre-commit` is only protected while `core.hooksPath` points at a directory holding an executable `pre-commit`, and otherwise git runs no hooks and says nothing, so a commit with a secret in it goes straight through.
+The Claude Code hooks in scripts/hooks call this at session start and before every `git commit`; it is standard library only, but shipped_hook, which reads the history, runs only in adopt and maintenance."""
 
 from __future__ import annotations
 
@@ -141,12 +133,8 @@ def _checks(text: str) -> list[str]:
 
 
 def hook_losses(root: Path, templates_dir: Path, private_only: bool, names: tuple[str, ...]) -> list[str]:
-    """One line for each check that replacing the repo's `.githooks` files in NAMES would drop, with the file to delete to accept it, or [].
-    A check in RETIRED_CHECKS is no loss.
-
-    A leftover pre-commit-private, which a sync deletes, is compared with the new pre-commit. A file the shared source did not build,
-    and a pre-commit or commit-msg that names no check, cannot be listed, so it counts as a loss too.
-    docs/GATES.md ("Kept hooks") holds the rule."""
+    """One line for each check that replacing the repo's `.githooks` files in NAMES would drop, with the file to delete to accept it, or []; a check in RETIRED_CHECKS is no loss.
+    A leftover pre-commit-private is compared with the new pre-commit, and a file the shared source did not build, or a pre-commit or commit-msg that names no check, counts as a loss too (docs/GATES.md, "Kept hooks")."""
     live = live_hook(private_only)
     losses = []
     for name in names:
@@ -201,15 +189,8 @@ def _committed_bytes(repo_root: Path, installed: Path, filename: str, tracked: b
 
 
 def hook_problems(repo_root: Path, templates_dir: Path, private_only: bool, committed: bool = True) -> list[str]:
-    """Return human-readable problems with a repo's live hooks, or [] when they match.
-
-    `repo_gates.gate_problem` first catches every state where git runs none of the repo's
-    gates: hooksPath unset or pointed away from `.githooks`, the folder or its pre-commit
-    missing, or a pre-commit that is not executable. The live pre-commit must then match
-    the one template this repo's tag names, so a PII free repo running the private-only
-    hook fails. pre-push and commit-msg must match their templates too, because sync-hooks deploys them.
-    With `committed` off, only the files git runs are compared, whatever HEAD holds.
-    """
+    """Return human-readable problems with a repo's live hooks, or [] when they match: first every state where git runs none of the repo's gates (hooksPath unset or pointed away from `.githooks`, the folder or its pre-commit missing, a pre-commit not executable).
+    The live pre-commit must then match the template this repo's tag names, and pre-push and commit-msg their templates too, because sync-hooks deploys them; with `committed` off, only the files git runs are compared."""
     gate = gate_problem(repo_root)
     if gate:
         return [gate]
@@ -240,11 +221,8 @@ GIT_HOOKS = ("pre-commit", "commit-msg", "prepare-commit-msg", "pre-push", "pre-
 
 
 def own_hooks_path(root: Path) -> str:
-    """The repo's own hooks folder, such as .husky, when core.hooksPath names a relative folder inside the repo other than .githooks that holds
-    a git hook file, else "". The stopped-hook check in health and the fleet sync use it.
-
-    Such a repo already runs its own hooks, so sync-hooks leaves the setting alone. A folder with no hook file, such as scripts or an
-    empty .husky, runs no hook at all, so health still reports the stopped gates."""
+    """The repo's own hooks folder, such as .husky, when core.hooksPath names a relative folder inside the repo other than .githooks that holds a git hook file, else ""; such a repo already runs its own hooks, so sync-hooks leaves the setting alone.
+    A folder with no hook file, such as scripts or an empty .husky, runs no hook at all, so health still reports the stopped gates."""
     configured = hooks_path(root)
     if not configured or Path(configured).expanduser().is_absolute():
         return ""
@@ -287,9 +265,8 @@ def hand_changes(root: Path, incoming: dict[str, bytes]) -> list[str]:
 
 
 def hook_variant(root: Path, held: bool = False) -> tuple[bool, str, bool]:
-    """(private_only, reason, public) for the repo's hook. A repo is PII free unless HEAD's docs/PII-GATE.json holds "privateOnly" with a reason,
-    and GitHub is asked only then. A repo GitHub reports public, or cannot be read (or HELD off), gets the PII scan, and `public` is true only
-    when GitHub said so, which health fails."""
+    """(private_only, reason, public) for the repo's hook: a repo is PII free unless HEAD's docs/PII-GATE.json holds "privateOnly" with a reason, and GitHub is asked only then.
+    A repo GitHub reports public, or cannot be read (or HELD off), gets the PII scan, and `public` is true only when GitHub said so, which health fails."""
     from lib import board_api, repo_state  # noqa: PLC0415 -- a hook never needs the board or GitHub
     reason = private_only_reason(root)
     if not reason:
@@ -299,19 +276,8 @@ def hook_variant(root: Path, held: bool = False) -> tuple[bool, str, bool]:
 
 
 def install_hook_pair(repo_path: Path, templates_dir: Path, private_only: bool) -> None:
-    """Idempotently deploy the hook template(s) and hooksPath config to one repo.
-
-    A PII free repo gets the public template as its live `pre-commit`. A private-only repo
-    (private_only=True) gets the private template's content deployed AS `pre-commit`,
-    because git only auto-invokes that exact filename. A leftover `pre-commit-private`
-    from an earlier sync is deleted.
-
-    Also deploys `commit-msg` (story reference on every commit) and `pre-push` (force-push
-    block, secret scan on the push range), which have no public/private variant.
-
-    A repo's own pre-commit.local file is never written here. The private hook runs it
-    when it exists (GATE-LOCAL-1).
-    """
+    """Idempotently deploy the hook template(s) and hooksPath config to one repo: a PII free repo gets the public template as its live `pre-commit`, and a private-only repo gets the private template's content AS `pre-commit`, because git only auto-invokes that exact filename.
+    It also deploys `commit-msg` and `pre-push`, deletes a leftover `pre-commit-private`, and never writes a repo's own pre-commit.local, which the private hook runs when it exists (GATE-LOCAL-1)."""
     hooks_dir = repo_path / ".githooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
@@ -371,9 +337,7 @@ def incoming_bytes(oc_root: Path, repo_path: Path, templates_dir: Path, private_
 
 def hook_snapshot(repo_path: Path) -> dict:
     """Each synced file's bytes and executable bit before sync runs, and whether git already saw it changed.
-
-    A path whose git status is not empty (modified, staged, deleted or untracked) differs for a reason that
-    is not sync's, so the commit step leaves that repo alone."""
+    A path whose git status is not empty differs for a reason that is not sync's, so the commit step leaves that repo alone."""
     paths = (MANAGED_PATHS
              + ((RUNNER,) if (repo_path / RUNNER).is_file() else ()))
     snap = {}
@@ -403,13 +367,13 @@ def put_back(repo_path: Path, before: dict, rels: list[str]) -> None:
             path.chmod(0o755 if was["exec"] else 0o644)
 
 
-def left_alone(name: str, root: Path, listed: bool) -> str:
-    """Why sync-hooks writes nothing in this repo, or "". An archived repo is told apart by repo_state."""
+def left_alone(name: str, root: Path, listed: bool, named: bool = False) -> str:
+    """Why sync-hooks writes nothing in this repo, or "". An archived repo is told apart by repo_state. A worktree the caller named is not refused."""
     from lib import repo_state  # noqa: PLC0415 -- repo_state loads gh_budget, which a hook never needs
     from lib.local_config import belongs_to_other_device  # noqa: PLC0415
     if not (root / ".git").exists():
         return f"no .git at {root}"
-    if not listed and gitfiles.is_worktree(root):
+    if not listed and not named and gitfiles.is_worktree(root):
         return "a linked worktree"
     if not listed and not (root / "QUALITY_BASELINE.md").is_file():
         return "no QUALITY_BASELINE.md, so it has not adopted these hooks"
@@ -468,9 +432,8 @@ def _daily(kind: str, root: Path) -> str:
 
 
 def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, templates: Path) -> list[tuple[str, bool]]:
-    """Write the hook files and the runner copy PLAN names, and commit each set alone, citing STORY. Nothing is pushed. A refused commit puts
-    back every file it held and the repo's core.hooksPath, and the file's folder if the repair made it. Returns one (report line, committed)
-    pair for each set (#1645)."""
+    """Write the hook files and the runner copy PLAN names, and commit each set alone, citing STORY; nothing is pushed.
+    A refused commit puts back every file it held and the repo's core.hooksPath, and the file's folder if the repair made it; returns one (report line, committed) pair for each set (#1645)."""
     before = hook_snapshot(root)
     done: list[tuple[str, bool]] = []
     if plan.hooks:

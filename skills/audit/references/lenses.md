@@ -42,6 +42,7 @@ Every claim is checked against the code, and the code wins.
 ## 5. Over-engineering and unused parts
 
 - Code, config keys, flags, gates, templates, docs and whole skills that nothing uses. Grep the whole target for each name, including shell calls and same-folder imports. A reference only from its own test does not count
+- **One-caller wrapper.** A function whose body only forwards to one other function, and that has one caller, is a finding: name it, the function it forwards to and its caller. Grep the whole target for its name to count callers, then inline it at the caller
 - A mechanism bigger than its job: a mode no one selects, a baseline that never drops, a gate that cannot name the defect it prevents, a menu no real user takes, a workaround for a problem that no longer exists (rerun the problem to check), or a skill that fires on nothing a person says
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
 - **Broken-up feature.** One feature spread over many files, functions, settings, tests or documents that a reader has to join up. Report it once, naming its files; its parts are never filed one at a time
@@ -81,14 +82,6 @@ Every claim is checked against the code, and the code wins.
 - Count violations by kind: contrast framing, fragments, filler openings, process history in reader text, curly quotes, Title Case headings, trailing periods on bullets
 - Name every file that sets writing rules of its own. A self-contained suite's byte-identical copy of `VOICE.md` is the same standard
 
-## 7b. Design
-
-OliverCode's `docs/DESIGN.md` is the only design standard. Read it and the target's own `docs/DESIGN.md`, then check every page, slide, image and interface the target makes.
-
-- Count hits on the tells list by kind, and name the file and line for each
-- Check color tokens, type weights, the 4-pixel grid, contrast, phone width and dark theme against the rules
-- A suite that ships visuals carries a byte-identical copy of OliverCode's `docs/DESIGN.md` at its own `docs/DESIGN.md`. A target with visual output and no brand design note is a finding
-
 ## 8. Documentation coverage
 
 The target has a documentation repository, and what it says is true today.
@@ -125,4 +118,4 @@ Code, config, docs and tests that still serve a replaced version. The scan and t
 A step where the same fixed input always gets the same checkable answer is a script candidate.
 
 - Each candidate names its `file:line`, the step, and the check that would prove it: the command that gives the same answer for every input
-- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opening sentence under this lens (the Answer line in `leftovers.md`, step 7) gives the kept and dropped counts, and a dropped candidate is never filed
+- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The report gives the kept and dropped counts, and a dropped candidate is never filed

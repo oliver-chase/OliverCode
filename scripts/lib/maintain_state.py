@@ -7,11 +7,13 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 from pathlib import Path
 
-from lib import agent_loop, failure_log, launchd, owner_queue, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, gitfiles, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
 from lib import repo_state
+from lib.claude_settings import MEMORY_DIR
 from lib.local_config import OC_ROOT
 from lib.repo_state import Problem
 from lib.storage import names, remove_temp, sweep, unchanged_since
@@ -58,7 +60,7 @@ def _free_lock(path: Path, remove: bool) -> bool:
 def cap_work_state(fix: bool, root: Path) -> list[Problem]:
     """state/current_state.md over STATE_FILE_CHARS characters moves its oldest `## ` sections, which are the first ones, whole to
     state/archive/current_state-<date>.md until it fits. The newest section stays however large. Nothing is dropped, and the problem says what moved and where."""
-    path = root / "state" / "current_state.md"
+    path = root / MEMORY_DIR / "state" / "current_state.md"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -108,9 +110,8 @@ def cut_log(path: Path, cap: int) -> None:
 
 
 def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
-    """The run-log backups older than 30 days. With `fix` each day their rows hold is saved to
-    report-days.json and read back, and the files are removed only once every day is. A day that
-    cannot be saved keeps them all and is reported."""
+    """The run-log backups older than 30 days: with `fix` each day their rows hold is saved to report-days.json and read back, and the files are removed only once every day is.
+    A day that cannot be saved keeps them all and is reported."""
     from lib import figures, report_days  # lazy: report_days imports modules that import this one
     every = sorted((home / "backups").glob("run-log.jsonl.*"))
     cutoff = time.time() - SUMMARY_AFTER_SECONDS
@@ -142,10 +143,8 @@ def _summarize_backups(fix: bool, home: Path) -> list[Problem]:
 
 
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
-    """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
-    each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
-    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders, prunes what runs
-    leave, clears the chosen tool caches and reports folder sizes."""
+    """The OliverCode home keeps only what is live: it reports each lock file no process holds, each output file of a removed job and each log over `stateLogBytes` in docs/LIMITS.json, and with --fix removes the locks and outputs and cuts the logs.
+    A lock a live process holds is never touched, and a run that passes no `home` (the real daily run) also sweeps the temp folders, prunes what runs leave, clears the chosen tool caches and reports folder sizes."""
     from lib.limits import state_limits
     real = home is None
     home = home or failure_log.home()
@@ -228,21 +227,88 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     return sweep(fix, folders, "old test leftover(s)", lambda path: _is_old(path, LEFTOVER_NAME, False), remove_temp, TEMP_SWEEP_STEP)
 
 
+def _newest(path: Path) -> float:
+    """The latest mtime of `path` and every file under it."""
+    latest = _size_mtime(path)[1]
+    for root, _, files in os.walk(path):
+        latest = max([latest, *(_size_mtime(Path(root, f))[1] for f in files)])
+    return latest
+
+
+def _over_cap(work: Path, expired) -> set[Path]:
+    """The oldest entries of the work folder, bar those `expired` removes, to remove until what stays holds no more entries or bytes than
+    workEntries and workBytes in docs/LIMITS.json. A cap the file lacks is off. An entry's age is the newest file under it."""
+    from lib.limits import read_limits
+    cap = read_limits(OC_ROOT)
+    kept = sorted((p for p in work.iterdir() if not expired(p)), key=_newest) if work.is_dir() else []
+    sizes = {p: storage.measure(p) or 0 for p in kept}
+    entries, total, cut = len(kept), sum(sizes.values()), set()
+    for path in kept:
+        if entries <= (cap.get("workEntries") or entries) and total <= (cap.get("workBytes") or total):
+            break
+        cut.add(path)
+        entries, total = entries - 1, total - sizes[path]
+    return cut
+
+
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
-    folder (~/.olivercode/work) that nothing changed for 7 days. With --fix each is removed and named."""
+    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work folder (workRoot) unchanged for 14 days, then the oldest of the rest while it holds more than the workEntries or workBytes cap.
+    With --fix each is removed and named, a work entry to the Trash (~/.local/share/Trash/files off macOS)."""
     work = Path(os.path.realpath(placement.work_dir()))
+
+    def expired(path: Path) -> bool:
+        return unchanged_since(path, time.time() - saved_state.FILES["work/*"].age)
+    cut = _over_cap(work, expired)
 
     def ours(path: Path) -> bool:
         if path.parent == work:
-            return unchanged_since(path, time.time() - saved_state.FILES["work/*"].age)
+            return path in cut or expired(path)
         return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
+
     def remove(path: Path) -> None:
         if (path / ".git").exists():
             placement.remove_checkout(path)  # saves its changes first and keeps it when it cannot
+        elif path.parent == work:
+            storage.trash(path, Path.home() / (".Trash" if sys.platform == "darwin" else ".local/share/Trash/files"))
         else:
             remove_temp(path)
     return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove, TEMP_SWEEP_STEP)
+
+
+def check_plans(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """Each plan in a fleet repo's docs/plans that names stories (#N) and no open one is finished: it is named, and with --fix one story per plan files its removal, unless an open story already has that title.
+    shortcut: a #N is read as a story whether or not it is one, upgrade when a plan lists its steps' stories."""
+    from lib.board_api import epic_of, file_story, gh_api
+    from lib.local_config import has_backlog_config
+    found, asked = [], {}
+    for repo in repo_state.fleet_repos(cfg.root):
+        slug = repo_state.origin(repo, timeout=30)
+        ref = f"origin/{gitfiles.default_branch(repo)}"
+        plans = sorted(gitfiles.out(repo, "ls-tree", "--name-only", f"{ref}:docs/plans/").split()) if slug else []
+        rows = open_issues.fetch(slug) if plans and slug and has_backlog_config(repo) else None
+        for name in plans if rows is not None else []:
+            body = gitfiles.out(repo, "show", f"{ref}:docs/plans/{name}")
+            numbers = {int(n) for n in re.findall(r"#(\d+)\b", body)}
+            stages = re.split(r"^#+[ \t]*(?:Stage|Step)\b", body, flags=re.M | re.I)[1:]
+            if not numbers or numbers & {r["number"] for r in rows} or not all(re.search(r"#\d+\b", st) for st in stages):
+                continue
+            title = f"Delete the finished plan {name}"
+            text = f"{repo.name}: docs/plans/{name} names only closed stories ({', '.join(f'#{n}' for n in sorted(numbers))}), so it can go"
+            epic = epic_of(repo, OC_ROOT, gh_api, asked=asked) if fix and title not in {r["title"] for r in rows} else None
+            if epic and epic[2] in ("open", "closed") and (n := file_story(epic[0], repo, title, _plan_story(name, epic[1]), gh_api)):
+                text += f"; filed story #{n} to delete it"
+            found.append(Problem("plans", text, fixable=False))
+    return found
+
+
+def _plan_story(name: str, epic: int) -> str:
+    path = f"docs/plans/{name}"
+    return (f"**As the owner**, I want {name} deleted, so that a finished plan leaves no stale file behind.\n\n```gherkin\nFeature: A finished plan goes\n"
+            f"  Scenario: The plan is deleted\n    Given {path} names only closed stories\n    When this story is built\n"
+            f"    Then `test ! -e {path}` passes\n```\n\nExisting coverage checked: {path} on the landing branch names only closed stories, and no open story deletes it. Second opinion skipped: the change deletes one finished document.\n"
+            f"Change: edit {path}, delete the file\nTests: none, because a deleted document has no behavior\nFiles area: {path}\n\n"
+            f"Home: Daily maintenance and upkeep, scripts/lib/maintain_state.py\nFit: removes one finished document; no code.\nRepeatable: yes, for every finished plan.\n"
+            f"Left out: deleting the plan's stories, because they are already closed.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2. Size: XS. Work type: Story.\n")
 
 
 def clear_leftovers() -> list[Problem]:

@@ -6,7 +6,6 @@ import unittest
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import reset_guard  # noqa: E402
 
 
@@ -56,7 +55,3 @@ class TestResetGuard(unittest.TestCase):
 
     def test_a_folder_outside_git_is_allowed(self):
         self.assertEqual("", reset_guard.reason("git reset --hard", temp_dir(self)))
-
-
-if __name__ == "__main__":
-    unittest.main()

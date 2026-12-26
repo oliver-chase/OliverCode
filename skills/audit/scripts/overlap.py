@@ -4,9 +4,13 @@
 Usage:
     overlap.py MODULE          # e.g. tests/test_maintain.py; prints `FILE::Class.test<TAB>covered by FILE::Class.kept` per spare test, then the sizes
     overlap.py --map MODULE    # prints `test<TAB>FILE::Class.test<TAB>modules it covers`, then `module<TAB>file<TAB>test lines<TAB>code lines`
+    overlap.py --story MODULE  # prints a story body with spare tests and their covers, for filing in a story
 Each test runs alone under sys.settrace to find the functions of non-test files in the module's git repo it reaches.
 Each such function is then emptied in a scratch copy and the tests that reach it run against it. A test that
-catches no break, errors before any break, or is named for lost work, a secret or spend is kept. Breaks run only
+catches no break, errors before any break, or is named for lost work, a secret or spend is kept. A test that survives
+that pass is judged again line by line: each line it reaches loses its statement, has a comparison flipped, nudged or made always true, or has its
+returned value altered, one break at a time. It is listed only when it catches one and the kept tests catch each one it catches.
+A test that runs a child process in the repo is kept and counted as not judged. Breaks run only
 while load_guard.py allows mutations. Each file's tests first run once unbroken in the scratch copy, and a test that fails there is kept and catches no break.
 Above a tenth of the file erroring it reports no result (exit 1).
 It edits nothing in the repo and exits 0 on a finished run.
@@ -21,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,10 +41,10 @@ HARM = re.compile(r"secret|token|credential|leak|spend|budget|cost|limit|refus|l
 BREAK_SECONDS = 300
 
 
-def covered(test, root):
-    """The (file, line) pairs the test's run reaches in non-test files under root, or None when it errors or fails."""
+def covered(test, root, children=None):
+    """The (file, line) pairs the test's run reaches in non-test files under root, or None when it errors or fails. A test that starts a child process in root is added to `children`."""
     seen = set()
-    # shortcut: code run in a subprocess is not traced, so a test that reaches code only through one shows no lines, upgrade to sys.monitoring with the child's coverage file
+    # shortcut: only subprocess.Popen is watched, so os.system and exec go unseen, upgrade to sys.monitoring with the child's coverage file
 
     def local(frame, event, arg):
         if event == "line":
@@ -52,11 +57,17 @@ def covered(test, root):
 
     suite = unittest.TestSuite([test])
     result = unittest.TestResult()
-    sys.settrace(tracer)
-    try:
-        suite.run(result)  # a suite runs setUpModule and setUpClass, which a bare case does not
-    finally:
-        sys.settrace(None)
+    with mock.patch("subprocess.Popen", wraps=subprocess.Popen) as popen:
+        sys.settrace(tracer)
+        try:
+            suite.run(result)  # a suite runs setUpModule and setUpClass, which a bare case does not
+        finally:
+            sys.settrace(None)
+    for call in popen.call_args_list:
+        args = call.args[0] if call.args else call.kwargs.get("args", ())
+        argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
+        if children is not None and any(root in os.fsdecode(a) for a in [*argv, call.kwargs.get("cwd") or ""]):
+            children.add(test.id())
     for case, trace in result.errors + result.failures:
         print(f"error\t{case.id()}\t{trace.strip().splitlines()[-1]}", file=sys.stderr)
     return None if result.errors or result.failures else seen  # an errored test is printed and never judged
@@ -113,6 +124,15 @@ def breaks(seen):
     return found
 
 
+def choose(order, caught):
+    """The tests of `order` whose every caught break another test outside the chosen ones also catches."""
+    spare = []
+    for i in order:
+        if all(any(b in caught[o] for o in caught if o != i and o not in spare) for b in caught[i]):
+            spare.append(i)
+    return spare
+
+
 def failing(run, ids):
     """The ids that fail or error in a finished unittest run, every one when the module no longer loads."""
     failed = set(re.findall(r"^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", run.stderr, re.M))
@@ -124,8 +144,12 @@ def failing(run, ids):
 def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
     """The finished unittest run of `names` in the scratch copy's folder for test_file, or None when it hangs."""
     try:
+        # No .pyc: a break of the same size inside one mtime second would reuse the stale copy (#3472).
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        # The child's own alarm ends it a few seconds after the limit, even when the screen is killed and cannot stop it.
+        alarm = int(timeout) + 3
         proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=os.setsid)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:
@@ -152,13 +176,11 @@ def unbroken(scratch, root, test_file, ids):
     return failing(run, ids), duration
 
 
-def run_break(scratch, root, test_file, cut, ids, timeout=BREAK_SECONDS):
-    """The ids of the tests that fail while the function `cut` is emptied in the scratch copy."""
-    path, first, last, indent = cut
+def run_source(scratch, root, test_file, path, text, ids, timeout):
+    """The ids of the tests that fail while `path` holds `text` in the scratch copy."""
     target = Path(scratch, Path(path).relative_to(root))
     original = target.read_text()
-    lines = original.splitlines(keepends=True)
-    target.write_text("".join(lines[:first - 1]) + " " * indent + 'raise RuntimeError("overlap break")\n' + "".join(lines[last:]))
+    target.write_text(text)
     try:
         run = run_tests(scratch, root, test_file, ids, timeout=timeout)
     finally:
@@ -168,7 +190,54 @@ def run_break(scratch, root, test_file, cut, ids, timeout=BREAK_SECONDS):
     return failing(run, ids)
 
 
-def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks_to_run, every, results_lock, results_file, timeout):
+def run_break(scratch, root, test_file, cut, ids, timeout=BREAK_SECONDS):
+    """The ids of the tests that fail while the function `cut` is emptied in the scratch copy."""
+    path, first, last, indent = cut
+    lines = Path(path).read_text().splitlines(keepends=True)
+    text = "".join(lines[:first - 1]) + " " * indent + 'raise RuntimeError("overlap break")\n' + "".join(lines[last:])
+    return run_source(scratch, root, test_file, path, text, ids, timeout)
+
+
+FLIP = {ast.Eq: (ast.NotEq,), ast.NotEq: (ast.Eq,), ast.Lt: (ast.GtE, ast.LtE), ast.LtE: (ast.Gt, ast.Lt), ast.Gt: (ast.LtE, ast.GtE),
+        ast.GtE: (ast.Lt, ast.Gt), ast.Is: (ast.IsNot,), ast.IsNot: (ast.Is,), ast.In: (ast.NotIn,), ast.NotIn: (ast.In,)}
+REMOVABLE = (ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete, ast.Raise, ast.Assert)
+
+
+def mutants(path, line):
+    """The source of `path` once per break of `line`: a statement removed, a comparison flipped, or a returned value made None."""
+    tree, out = ast.parse(Path(path).read_text()), []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and node.lineno == line:
+            ops, comparators = node.ops, node.comparators
+            for k, op in enumerate(ops):
+                for flipped in FLIP.get(type(op), ()):
+                    node.ops = [*ops[:k], flipped(), *ops[k + 1:]]
+                    out.append(ast.unparse(tree))
+            node.ops, node.comparators = [ast.Eq()], [node.left]  # always true
+            out.append(ast.unparse(tree))
+            node.ops, node.comparators = ops, comparators
+        for block in (getattr(node, f, None) for f in ("body", "orelse", "finalbody")):
+            for k, st in enumerate(block if isinstance(block, list) else []):
+                if st.lineno != line:
+                    continue
+                if isinstance(st, ast.Return) and st.value and not (isinstance(st.value, ast.Constant) and st.value.value is None):
+                    value, st.value = st.value, ast.Constant(None)
+                    out.append(ast.unparse(tree))
+                    st.value = value
+                elif isinstance(st, REMOVABLE) and not (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant)):
+                    block[k] = ast.Pass()
+                    out.append(ast.unparse(tree))
+                    block[k] = st
+    return out
+
+
+def run_mutant(scratch, root, test_file, cut, ids, timeout=BREAK_SECONDS):
+    """The ids of the tests that fail while the break `cut` = (file, line, "mutant", n) is applied in the scratch copy."""
+    path, line, _, n = cut
+    return run_source(scratch, root, test_file, path, mutants(path, line)[n], ids, timeout)
+
+
+def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, jobs, runner, results_lock, results_file, timeout):
     """Worker function to run breaks in parallel. Returns list of (cut, hit_ids) tuples."""
     worker_scratch = scratch_base / f"w{worker_id}"
     worker_scratch.mkdir(parents=True, exist_ok=True)
@@ -180,9 +249,8 @@ def _run_break_worker(worker_id, scratch_base, root, path, files_to_copy, breaks
             shutil.copy2(src, worker_scratch / f)
 
     results_local = []
-    for cut in breaks_to_run:
-        ids = [i for i, seen in every.items() if any(f == cut[0] and cut[1] <= n <= cut[2] for f, n in seen)]
-        hit = sorted(run_break(str(worker_scratch), root, path, cut, ids, timeout=timeout))
+    for cut, ids in jobs:
+        hit = sorted(runner(str(worker_scratch), root, path, cut, ids, timeout=timeout))
         results_local.append((cut, hit))
         with results_lock:
             with open(results_file, "a") as out:
@@ -201,7 +269,8 @@ def screen(path):
 
     with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
         module, root, tests = load(path)
-        reached = {t.id(): covered(t, root) for t in tests}
+        children = set()
+        reached = {t.id(): covered(t, root, children) for t in tests}
         errored = [i for i, seen in reached.items() if seen is None]
         if len(errored) * 10 > len(tests):
             return None, f"no result: {len(errored)} of {len(tests)} tests error before any break"
@@ -229,30 +298,36 @@ def screen(path):
         break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
         every = {i: reached[i] for i in seen_ids if i not in broken}
 
-        candidate_every = {i: lines for i, lines in every.items() if any(lines <= every[o] for o in every if o != i)}
+        candidate_every = {i: lines for i, lines in every.items() if i not in children and any(lines <= every[o] for o in every if o != i)}
         breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
         all_breaks = sorted(breaks(breaks_to_cover))
-        breaks_to_run = [cut for cut in all_breaks if cut not in done]
 
-        results_lock = threading.Lock()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
-            futures = {}
-            for worker_id in range(available_cores):
-                start = worker_id * len(breaks_to_run) // available_cores
-                end = (worker_id + 1) * len(breaks_to_run) // available_cores
-                work = breaks_to_run[start:end]
-                if work:
-                    future = executor.submit(_run_break_worker, worker_id, scratch, root, path, files_to_copy, work, every, results_lock, str(results), break_timeout)
-                    futures[future] = worker_id
+        def batch(runner, jobs):
+            """Runs each (cut, ids) job not yet in `done`, in parallel, and saves each result."""
+            todo = [j for j in jobs if j[0] not in done]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
+                lock = threading.Lock()
+                futures = [executor.submit(_run_break_worker, w, scratch, root, path, files_to_copy, todo[w * len(todo) // available_cores:(w + 1) * len(todo) // available_cores],
+                                           runner, lock, str(results), break_timeout) for w in range(available_cores)]
+                for future in concurrent.futures.as_completed(futures):
+                    done.update(future.result())
 
-            for future in concurrent.futures.as_completed(futures):
-                worker_results = future.result()
-                for cut, hit in worker_results:
-                    done[cut] = hit
-
+        reaching = lambda path, lo, hi: [i for i, seen in every.items() if any(f == path and lo <= n <= hi for f, n in seen)]
+        batch(run_break, [(cut, reaching(cut[0], cut[1], cut[2])) for cut in all_breaks])
         for cut in all_breaks:
             for i in done[cut]:
                 caught[i].add(cut)
+
+        spare = choose(sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])), caught)
+        fine = {i: set() for i in reached}
+        if spare:
+            lines = {pair for i in spare for pair in every[i]}
+            jobs = [((f, n, "mutant", k), reaching(f, n, n)) for f, n in sorted(lines) for k in range(len(mutants(f, n)))]
+            batch(run_mutant, jobs)
+            for cut, ids in jobs:
+                for i in done[cut]:
+                    fine[i].add(cut)
+            spare = choose(sorted((i for i in spare if fine[i]), key=lambda i: len(fine[i])), fine)
 
         for worker_id in range(available_cores):
             worker_scratch = scratch / f"w{worker_id}"
@@ -260,38 +335,77 @@ def screen(path):
                 shutil.rmtree(worker_scratch)
         shutil.rmtree(scratch)
 
-    spare = []
-    for i in sorted((i for i in caught if caught[i] and i not in harm), key=lambda i: len(caught[i])):
-        if all(any(b in caught[o] for o in caught if o != i and o not in spare) for b in caught[i]):
-            spare.append(i)
     kept = {i for i in reached if i not in spare}
     cover = {}
     for i in spare:
-        left, cover[i] = set(caught[i]), []
+        left, cover[i] = set(fine[i]), []
         while left:
-            best = max((o for o in kept if caught[o] & left), key=lambda o: len(caught[o] & left))
+            best = max((o for o in kept if fine[o] & left), key=lambda o: len(fine[o] & left))
             cover[i].append(best)
-            left -= caught[best]
+            left -= fine[best]
     name = lambda i: f"{path}::{i[len(module.__name__) + 1:]}"
     rows = [f"{name(i)}\tcovered by {', '.join(name(o) for o in cover[i])}" for i in spare]
     lines = sum(sizes.values())
     after = lines - sum(sizes[i] for i in spare)
     rows.append(f"tests {len(tests)} to {len(tests) - len(spare)}, test lines {lines} to {after}, {100 * (lines - after) // max(lines, 1)}% removed; "
-                f"{len(errored)} erroring tests kept, {len(broken)} failing unbroken")
+                f"{len(errored)} erroring tests kept, {len(broken)} failing unbroken, {len(children)} not judged")
     return rows, None
 
 
 def main(argv):
     show_map = argv[1:2] == ["--map"]
-    if len(argv) != 2 + show_map:
-        print(__doc__)
-        return 2
+    story_mode = argv[1:2] == ["--story"]
+    if show_map or story_mode:
+        if len(argv) != 3:
+            print(__doc__)
+            return 2
+    else:
+        if len(argv) != 2:
+            print(__doc__)
+            return 2
     if show_map:
         by_test, by_file = coverage_map(argv[2])
         for name, files in by_test.items():
             print("test", f"{argv[2]}::{name.split('.', 1)[1]}", ",".join(files), sep="\t")
         for f, (test_lines, code_lines) in by_file.items():
             print("module", f, test_lines, code_lines, sep="\t")
+        return 0
+    if story_mode:
+        rows, why = screen(argv[2])
+        if why:
+            print(why)
+            return 1
+        if len(rows) == 1:
+            print("no spare tests")
+            return 0
+        path = argv[2]
+        spare_tests = []
+        kept_tests = set()
+        for row in rows[:-1]:
+            spare_full, covers = row.split("\t")
+            spare_name = spare_full.split("::")[-1]
+            spare_tests.append(spare_name)
+            covers_list = covers.replace("covered by ", "").split(", ")
+            for cover in covers_list:
+                full_name = cover.split("::")[-1]
+                method_name = full_name.split(".")[-1]
+                kept_tests.add(method_name)
+        kept_pattern = "|".join(sorted(kept_tests))
+        body = "## Summary\n\nRemove spare tests that every break keeps as covered. Each row is a spare test and the kept test that covers all its breaks.\n\n"
+        body += "| Spare test | Covered by |\n"
+        body += "|---|---|\n"
+        for row in rows[:-1]:
+            spare, covers = row.split("\t")
+            body += f"| {spare.split(':')[-1]} | {covers.replace('covered by ', '')} |\n"
+        body += f"\n{rows[-1]}\n\n"
+        body += "## Steps\n\n"
+        body += "1. Read each pair above: the spare test and its kept cover. Keep the spare test only if it guards a refusal, secret, spend, lost work, or a gate its name does not show.\n"
+        body += "2. Remove each other spare test.\n"
+        body += "3. Delete any class or helper the removals leave empty.\n\n"
+        body += "## Then\n\n"
+        body += f"Then `grep -c -E 'def ({kept_pattern})\\(' {path}` prints {len(kept_tests)}.\n"
+        body += f"\nFiles area: {path}\n"
+        print(body)
         return 0
     rows, why = screen(argv[1])
     print(why or "\n".join(rows))

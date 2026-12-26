@@ -1,11 +1,5 @@
-"""The fleet names and the pattern that finds them, which the engine-only gate (lib.engine_only) refuses a tracked file for.
-
-The owner's other repo names are the git checkouts directly under repoRoot and the names in `privateRepos` in
-olivercode.local.json, both private to the machine. A tracked line that names one of them leaks the operator's
-other projects into the public repo.
-A machine with no other checkout and no private repo, such as a fork's, has no names to find and passes.
-A linked worktree holds no local config, so it reads its main checkout's file as data and runs no code from that checkout (#1586).
-"""
+"""The fleet names and the pattern that finds them, which the engine-only gate (lib.engine_only) refuses a tracked file for: the git checkouts directly under repoRoot and the names in `privateRepos` in olivercode.local.json, so a line naming one cannot leak the operator's other projects into the public repo.
+A machine with no other checkout and no private repo has no names to find and passes, and a linked worktree reads its main checkout's config as data and runs no code from it (#1586)."""
 
 from __future__ import annotations
 

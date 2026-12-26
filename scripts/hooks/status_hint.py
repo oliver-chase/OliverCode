@@ -45,6 +45,7 @@ def first_shown(marker: Path) -> bool:
 HANDOFF_ASK = ('Reply with a short paste-ready note of the work, its state and the next step, then end with the line '
                '"Copy this, run /clear, then paste it".')
 # a request: a verb of asking before the word in one sentence, "please" after it, or the word opening the prompt
+HANDOFF_REQUEST_MAX = 200
 HANDOFF_REQUEST = re.compile(r"\b(write|give|make|draft|create|prepare|need|want)\b[^.?!]*\bhand[- ]?off\b|\bhand[- ]?off\b[^.?!]*\bplease\b|^\s*hand[- ]?off\b", re.I)
 
 
@@ -68,11 +69,20 @@ def audit_trigger_note(data: dict) -> str:
     return "Load the audit skill and send its opening message first, exactly as SKILL.md gives it, in one turn with no other line."
 
 
+def heads_down_note(data: dict) -> str:
+    """Tells the chat, for an owner-typed message holding "heads down" or "drain to 0", to start or join the run, follow it and end its turn."""
+    if owner_typed(data) and re.search(r"\bheads[- ]down\b|\bdrain to (0|zero)\b", str(data.get("prompt") or ""), re.I):
+        return "If this asks for a heads down run, load the backlog skill's references/heads-down.md, start or join the run, follow it and end your turn."
+    return ""
+
+
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
-    """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
+    """(marker, item) for each open owner-queue story no chat has shown, or [] for a headless build or a message the owner did not type. A story whose repo a live run holds is left for that run, and stays unmarked. A prompt with no session id still counts: the marker is shared by every chat (#1532, #3321)."""
     if failure_log.headless() or not from_owner(str(data.get("prompt") or "")):
         return []
-    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story"))
+    now = time.time()
+    held = lambda item: (m := re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))) and cmd_status.live_run(m[1], now)
+    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in owner_queue.open_items() if item.get("story") and not held(item))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     return new[:STOPS_PER_PROMPT]
 
@@ -126,7 +136,8 @@ def spend_line(data: dict) -> str:
     if not first_shown(mark_path(shown)):
         return ""
     money = figures.dollar_words
-    return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
+    left = ", ".join(str(m) for m in state["unpriced"])
+    return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total' + (f", leaving out {left}, which has no price" if left else "") + ')' if partial else ''}, past the daily cap of "
             f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
             "and nothing is stopped.")
 
@@ -179,11 +190,12 @@ def uptime(now: float) -> float:
 
 
 def handoff_note(data: dict, now: float) -> str:
-    """Ask for a paste-ready handoff note and a /clear, for a chat auto-compacted twice or a day old (repeated every six hours) or
+    """Ask for a paste-ready handoff note and a /clear, for a chat auto-compacted handoffSummaries times or a day old (repeated every six hours) or
     a prompt of the owner's that asks for a handoff, or '' (#2577, #3090)."""
     if not (session := owner_typed(data)):
         return ""
-    if HANDOFF_REQUEST.search(str(data.get("prompt") or "")):
+    prompt = str(data.get("prompt") or "")
+    if len(prompt) <= HANDOFF_REQUEST_MAX and HANDOFF_REQUEST.search(prompt):  # a summary or pasted note is long
         return HANDOFF_ASK
     count, first = 0, None
     with contextlib.suppress(OSError):
@@ -192,13 +204,14 @@ def handoff_note(data: dict, now: float) -> str:
                 first = usage_sessions.epoch(row)
             count += (usage_sessions.compaction(row) or (None,))[0] == "auto"
     age = now - first if first else 0
-    if count < 2 and age < THREAD_AGE:
+    from lib import local_config
+    if count < local_config.setting("handoffSummaries") and age < THREAD_AGE:
         return ""
     marker = mark_path(f"thread-{session}")
     shown = saved_state.read(marker)
-    if shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT:
+    if shown and now - shown.get("at", 0) < THREAD_REPEAT:
         return ""
-    saved_state.write(marker, {"count": count, "at": now})
+    saved_state.write(marker, {"at": now})
     return (f"This chat has been summarized {count} time(s) by auto-compaction and its first entry is "
             f"{int(age // 3600)} hours old, so detail may be lost. {HANDOFF_ASK}")
 
@@ -220,9 +233,7 @@ def main() -> int:
     if not isinstance(data, dict):
         return 0
     now = time.time()
-    if (typed := re.match(r"\s*/([\w-]+)", str(data.get("prompt") or ""))) and not failure_log.headless():
-        saved_state.mark_used(f"skill:{typed[1]}")
-    notes = [audit_trigger_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
+    notes = [audit_trigger_note(data), heads_down_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
     if text:

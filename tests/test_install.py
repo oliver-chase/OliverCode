@@ -13,7 +13,6 @@ import json
 import os
 import plistlib
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +20,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology  # noqa: E402
 from _fleet_case import CheckoutHomeCase  # noqa: E402
 
@@ -262,10 +260,10 @@ class AutoCompactWindow(unittest.TestCase):
 
     def test_install_sets_the_window_once_and_moves_the_one_it_set_earlier(self):
         out = self.install()
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
-        self.assertIn("[SET] autoCompactWindow 150000", out)
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
+        self.assertIn("[SET] autoCompactWindow 250000", out)
         record = health_chat.auto_compact_record()
-        self.assertEqual(150000, record["window"])
+        self.assertEqual(250000, record["window"])
         out = self.install()  # a repeat with the window install already set writes and prints nothing more
         self.assertNotIn("[SET] autoCompactWindow", out)
         self.assertEqual(record, health_chat.auto_compact_record())
@@ -275,12 +273,17 @@ class AutoCompactWindow(unittest.TestCase):
         home.mkdir(parents=True, exist_ok=True)
         (home / health_chat.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 283000, "at": 1_700_000_000}))
         out = self.install()
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertEqual("opus", self.settings_now()["model"])
         self.assertIn("replacing 283000", out)
         record = health_chat.auto_compact_record()
-        self.assertEqual(150000, record["window"])
+        self.assertEqual(250000, record["window"])
         self.assertGreater(record["at"], 1_700_000_000)
+
+    def test_install_writes_the_window_the_user_chose(self):
+        with mock.patch.object(health_chat.local_config, "setting", return_value=300000):
+            self.assertIn("[SET] autoCompactWindow 300000", self.install())
+        self.assertEqual(300000, self.settings_now()["autoCompactWindow"])
 
     def test_a_window_changed_since_install_set_it_stays_and_the_record_does_not_move(self):
         self.install()
@@ -303,7 +306,7 @@ class AutoCompactWindow(unittest.TestCase):
         self.settings.unlink()  # a window install itself sets, removed by the full uninstall command
         self.install()
         _, out = run_uninstall(self.claude, self.claude.parent / "Trash")
-        self.assertIn("[REMOVED] autoCompactWindow 150000", out)
+        self.assertIn("[REMOVED] autoCompactWindow 250000", out)
         self.assertFalse(self.settings.exists())
 
     def test_uninstall_leaves_the_window_and_says_so_when_its_record_was_set_aside(self):
@@ -311,7 +314,7 @@ class AutoCompactWindow(unittest.TestCase):
         home = Path(os.environ["OLIVERCODE_HOME"])
         (home / health_chat.AUTO_COMPACT_RECORD).write_text("{not json")
         out = quiet(cmd_install._remove_auto_compact, self.settings)[1]
-        self.assertEqual(150000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(250000, self.settings_now()["autoCompactWindow"])
         self.assertIn(f"[KEPT] {health_chat.AUTO_COMPACT_RECORD} could not be read and is set aside", out)
         self.assertEqual(1, len(list((home / "backups").glob(health_chat.AUTO_COMPACT_RECORD + ".bad-*"))))
 
@@ -565,6 +568,8 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
                 # a second install on the same unchanged state never adds a second backup
                 self.assertEqual(cmd_install.command_install(self.root), 0)
                 self.assertEqual([backup] if status == "backed-up" else [], list(claude_dir.glob("CLAUDE.md.pre-olivercode*")))
+        work = self.tmp / "repos" / "_work"  # install's work folder: made inside this test's temp folder, never the shared repo root
+        self.assertTrue(work.is_dir())
 
     def test_the_reader_definition_is_linked_a_users_own_file_stays_and_uninstall_removes_only_the_link(self):
         source = self.root / "core" / "agents" / "audit-reader.md"
@@ -581,6 +586,21 @@ class TestInstall(_CachesCheckout, CheckoutHomeCase):
         self.assertEqual("mine", link.read_text())
         cmd_install.command_uninstall(self.root)
         self.assertEqual("mine", link.read_text())
+
+    def test_the_role_agent_is_linked_and_lists_only_read_grep_glob_tools(self):
+        agents = ["read-roles"]
+        agents_dir = self.root / "core" / "agents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        for agent in agents:
+            source = agents_dir / f"{agent}.md"
+            source.write_text(f"---\nname: {agent}\ntools: Read, Grep, Glob\n---\n")
+        claude_dir = self._claude()
+        self.assertEqual(cmd_install.command_install(self.root), 0)
+        for agent in agents:
+            link = claude_dir / "agents" / f"{agent}.md"
+            self.assertEqual(link.resolve(), (agents_dir / f"{agent}.md").resolve())
+            content = link.read_text()
+            self.assertIn("tools: Read, Grep, Glob", content, f"{agent}.md does not have correct tools line")
 
     def test_core_hooksPath_is_never_set_outside_this_checkout_or_over_the_owners_own_value(self):
         git(self.root, "config", "core.hooksPath", ".git/hooks")
@@ -739,6 +759,7 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
         with mock.patch.object(cmd_install.launchd, "supported", return_value=False):
             _, out = quiet(cmd_install._schedule_jobs)
         self.assertEqual(1, out.count("This is a gap in OliverCode"))
+        self.assertNotIn("olivercode gap", out)
         self.assertEqual(len(cmd_install.launchd.install_jobs()), out.count(" >> "))
 
     def test_install_exits_non_zero_and_writes_no_stamp_when_a_job_or_the_config_fails(self):
@@ -749,7 +770,3 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
                 code, _ = run_install(claude, **{patch[0]: patch[1]})
                 self.assertEqual(1, code)
                 self.assertNotIn("stamp", json.loads((claude / cmd_install.INSTALL_RECORD).read_text()))
-
-
-if __name__ == "__main__":
-    unittest.main()

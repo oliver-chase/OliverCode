@@ -1,8 +1,5 @@
-"""The main checkout of OliverCode or a private repo holds only landed work (#664).
-
-`reason` is the pretool guard: an edit or commit in the main checkout is refused. `drift` is the check `olivercode health` and the
-nightly job run: it names a main checkout that is ahead of origin, mid-rebase or holds conflict markers, each with its fix.
-"""
+"""The main checkout of OliverCode or a private repo holds only landed work (#664): `reason` is the pretool guard that refuses an edit or commit there.
+`drift` is the check `olivercode health` and the nightly job run: it names a main checkout that is ahead of origin, mid-rebase or holds conflict markers, each with its fix."""
 
 from __future__ import annotations
 

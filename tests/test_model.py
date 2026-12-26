@@ -3,13 +3,11 @@
 import json
 import os
 import subprocess
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import model  # noqa: E402
 
 REPLY = json.dumps({"result": "ok", "session_id": "abc", "total_cost_usd": 0.0123,
@@ -198,7 +196,3 @@ class TestRunCli(unittest.TestCase):
         with mock.patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(model.ModelError, "sign in"):
                 model.run_cli("task", str(self.home))
-
-
-if __name__ == "__main__":
-    unittest.main()

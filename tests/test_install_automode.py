@@ -2,13 +2,11 @@
 
 import json
 import os
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, run_install, run_uninstall, temp_dir
+from _support import run_install, run_uninstall, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings as cs  # noqa: E402
 from lib import cmd_install  # noqa: E402
 
@@ -34,6 +32,7 @@ class TestAutoModeSettings(unittest.TestCase):
         for key, rules in cs.AUTOMODE.items():
             for rule in rules:
                 self.assertIn(rule, now["autoMode"][key])
+        self.assertIn(str(cs.OC_ROOT), " ".join(r for group in cs.AUTOMODE.values() for r in group))
 
     def test_second_run_changes_nothing(self):
         cs.install_automode(self.path)
@@ -59,10 +58,6 @@ class TestAutoModeSettings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cs.install_automode(self.path)
                 self.assertEqual(json.loads(self.path.read_text()), bad)
-
-    def test_the_rules_name_the_checkout(self):
-        text = " ".join(r for group in cs.AUTOMODE.values() for r in group)
-        self.assertIn(str(cs.OC_ROOT), text)
 
 
 class TestInstallCommand(unittest.TestCase):
@@ -96,7 +91,3 @@ class TestInstallCommand(unittest.TestCase):
         with mock.patch("sys.stdin.isatty", return_value=True), mock.patch("sys.stdout.isatty", return_value=True), \
                 mock.patch.dict("os.environ", {"CLAUDECODE": "1"}):
             self.assertFalse(cmd_install.owner_terminal())
-
-
-if __name__ == "__main__":
-    unittest.main()

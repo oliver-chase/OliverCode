@@ -63,11 +63,11 @@ def newer_python() -> str | None:
 
 def use_newer_python(args: list[str], required: bool = False) -> None:
     """Re-run `python3 ARGS` under a current interpreter when this one is older than the minimum and a newer one is installed.
-
-    With none installed the launcher (required False) keeps going, so `olivercode health` can report the old version; a command module
-    (required True) prints the version, the minimum and the fix, and exits 1.
-    """
-    if sys.version_info[:2] >= MIN_PYTHON or os.environ.get("OLIVERCODE_REEXEC"):
+    With none installed the launcher (required False) keeps going so `olivercode health` can report it, and a command module (required True) prints the version, the minimum and the fix, and exits 1."""
+    if MIN_PYTHON <= sys.version_info[:2]:
+        os.environ.pop("OLIVERCODE_REEXEC", None)  # a child started from here (a hook, a gate) decides its own interpreter (#3588)
+        return
+    if os.environ.get("OLIVERCODE_REEXEC"):  # already re-run once and still old: stop here, no loop
         return
     if exe := newer_python():
         os.environ["OLIVERCODE_REEXEC"] = "1"
@@ -79,7 +79,6 @@ def use_newer_python(args: list[str], required: bool = False) -> None:
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
-    ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
     ("olivercode repos", "Choose, once, which repos under repoRoot this machine governs: an archived repo is excluded with no "
      "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
      "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "
@@ -112,7 +111,7 @@ COMMANDS = [
      "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
      " works the named repos, the first named first, until the hours pass (no end time "
      "unless `--hours` names one), no repo has work left or the spending cap is reached "
-     "(no cap unless `--cap` names one), and `--goal` names what the run is for, and one "
+     "(100 US dollars at API prices unless `--cap` names one), and `--goal` names what the run is for, and one "
      "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
      "story starts and it ends after the work in progress, or at once with `--now`. "
      "While a run is in progress, "
@@ -121,19 +120,16 @@ COMMANDS = [
     ("olivercode stop", "Stop every run without you: each drain and heads down run ends as on Ctrl-C, so claims are released and work in progress is saved, and the scheduled jobs are unloaded. No run starts until `olivercode resume`. A run that ignores the signal is named with its process id and nothing else is killed"),
     ("olivercode resume [REPO]", "Let runs start again after `olivercode stop`, and load the scheduled jobs that stop unloaded. With a REPO, lift only your stop of that repo (a stop holds 8 hours)"),
     ("olivercode watch REPO --until-exit", "Print nothing while the repo's drain runs and one line when it ends, with its landed and stopped counts and why. A session runs it in the background to learn that a run ended"),
-    ("olivercode owner add --session SID --step TEXT (--command CMD --error ERROR | --decision | --tab URL --after TEXT [--check TEXT]) | list | done ID|KIND [--answer TEXT] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and either the command tried with its error or --decision, and done keeps the words --answer gives, and neither changes a session's title or pin. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
+    ("olivercode owner add --session SID --step TEXT --decision KIND [--command CMD --error ERROR | --tab URL --after TEXT [--check TEXT]] | list | done ID|KIND [--answer TEXT] [--allow-skip FILE] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and --decision, one of release, permission, spending, deleting, public change, account change or outside write (a line with none is not queued), and done keeps the words --answer gives, and neither changes a session's title or pin. done --allow-skip FILE also approves one test skip the story adds to FILE, for that story only, and is refused in a headless session. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
     ("olivercode report [--days N]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
-     " for the last N days (7 unset), catching up any day not yet saved. With --days named,"
-     " also print each tracked repo's speed and cost for that window: stories closed on"
-     " GitHub, this machine's active time and cost, rework and chat session spend, the same"
-     " figures `where` reads"),
-    ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes and file sizes"),
+     " for the last N days (7 unset), catching up any day not yet saved"),
+    ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),
-    ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
+    ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, merged branches. --schedule runs it daily"),
     ("olivercode never-ship", "Print each term listed under neverShip in olivercode.local.json, one per line. The owner-identifiers gate refuses a file that holds one"),
-    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json, then the test line total, then the breakdown by code, docs, config and test lines. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
+    ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json, then the test line total, then the breakdown by code, docs, config and test lines, then the work folder's entries and size against its cap. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
     ("olivercode land WORKTREE STORY [--session SESSION_ID]",
      "Land a story's worktree on main: rebase on the default branch, validate (twice at most),"
@@ -164,27 +160,18 @@ def print_usage() -> None:
             lines = textwrap.wrap(cmd, 98, initial_indent="  ", subsequent_indent="      ")
             print("\n".join(lines))
         print(f"  {'' if len(cmd) > 32 else cmd:<32} {summary}")
-    print("\nNew here? Run: olivercode guide")
-
-
-def take_root_flag(argv: list[str]) -> tuple[Path | None, list[str]]:
-    """Pull `--root <dir>` out of argv. Returns (root or None, remaining args)."""
-    if "--root" not in argv:
-        return None, argv
-    idx = argv.index("--root")
-    if idx + 1 >= len(argv):
-        print("Error: --root requires a directory.")
-        sys.exit(1)
-    root = Path(argv[idx + 1]).expanduser()
-    if not root.is_dir():
-        print(f"Error: --root {root} is not a directory.")
-        sys.exit(1)
-    return root, argv[:idx] + argv[idx + 2:]
+    print("\nAsk for an audit in chat to run it. A whole-repo audit includes the cut pass.")
+    print("New here? Run: olivercode guide")
 
 
 def take_flag(argv: list[str], flag: str) -> tuple[bool, list[str]]:
     """Pull a bare flag such as `--dry-run` out of argv. Returns (whether it was there, the remaining args)."""
     return flag in argv, [a for a in argv if a != flag]
+
+
+def gap_line(what: str, fix: str) -> str:
+    """The one message a check prints when it fails for lack of OliverCode's support for the user's setup: what failed, the local fix now in place, and that an issue in the OliverCode repo fixes it for good."""
+    return f"{what}. This is a gap in OliverCode. Local fix: {fix}. File an issue in the OliverCode repo to fix it for good."
 
 
 def take_value(argv: list[str], flag: str) -> tuple[str | None, list[str]]:
@@ -214,12 +201,8 @@ def usage_line(cmd: str) -> str:
 
 
 def reject_extra(cmd: str, rest: list[str]) -> None:
-    """Unknown arguments must fail loudly.
-
-    Rejecting them beats ignoring them: `sync-hooks --root /somewhere` would otherwise
-    sync the default repos and print a success message for work done on the wrong ones. The error is one line with
-    the command's usage and the guide command, so a typo costs a line, not the whole table.
-    """
+    """Unknown arguments must fail loudly: `sync-hooks --root /somewhere` would otherwise sync the default repos and print a success message for work done on the wrong ones.
+    The error is one line with the command's usage and the guide command, so a typo costs a line, not the whole table."""
     if rest:
         print(f"Error: unexpected argument(s) for '{cmd}': {' '.join(rest)}. Usage: {usage_line(cmd)}. "
               f"Guide: olivercode guide {cmd}")

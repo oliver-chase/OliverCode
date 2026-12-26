@@ -1,7 +1,5 @@
-"""Puts `olivercode` itself on the PATH (#777): a symlink at ~/.local/bin/olivercode to this checkout's launcher, plus a marked
-PATH block in the zsh and bash startup files when ~/.local/bin is not on the PATH yet. Install writes it, uninstall removes it,
-and health checks it (launcher_problem). Standard library only, so the health checks can import it from any layer.
-"""
+"""Puts `olivercode` itself on the PATH (#777): a symlink at ~/.local/bin/olivercode to this checkout's launcher, plus a marked PATH block in the zsh and bash startup files when ~/.local/bin is not on the PATH yet.
+Install writes it, uninstall removes it, health checks it (launcher_problem), and it is standard library only so the health checks can import it from any layer."""
 
 from __future__ import annotations
 
@@ -92,10 +90,8 @@ def _points_at_olivercode(path: Path) -> bool:
 
 
 def install_launcher(oc_root: Path, backups: list[str], set_aside: Callable[[Path, list[str]], None]) -> list[str]:
-    """Link ~/.local/bin/olivercode to this checkout and add the PATH block where ~/.local/bin is not on the PATH.
-    Returns the status lines to print. A link to another checkout, or a dead one, is replaced, so a moved checkout
-    leaves no stale path. A file or link that is not an olivercode launcher is backed up the same way as any file install
-    replaces; install passes its set_aside for that, since cmd_install imports this module."""
+    """Link ~/.local/bin/olivercode to this checkout and add the PATH block where ~/.local/bin is not on the PATH; returns the status lines to print.
+    A link to another checkout, or a dead one, is replaced so a moved checkout leaves no stale path, and a file that is not an olivercode launcher is backed up through install's `set_aside`."""
     path, target = launcher_path(), launcher_target(oc_root)
     out: list[str] = []
     if path.is_symlink() and Path(os.readlink(path)) == target:

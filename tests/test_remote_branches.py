@@ -1,13 +1,11 @@
 """Remote branches (#657): `clean --apply` deletes the merged origin branches and keeps the rest. Each test runs against a real bare origin."""
 
 import subprocess
-import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import placement  # noqa: E402
 
 

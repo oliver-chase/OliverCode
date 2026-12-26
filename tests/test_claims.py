@@ -5,14 +5,12 @@ import os
 import subprocess
 import sys
 import threading
-import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, HomeCase
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from lib import claims, gh_budget, owner_queue
@@ -40,7 +38,7 @@ class StateCase(HomeCase):
 
 class SharedState(StateCase):
     def test_two_owner_steps_added_at_once_get_two_ids(self):
-        together(*[lambda i=i: owner_queue.add("s", f"step {i}", command="c", error="e") for i in range(8)])
+        together(*[lambda i=i: owner_queue.add("s", f"step {i}", command="c", error="e", decision="permission") for i in range(8)])
         ids = [i["id"] for i in owner_queue.items()]
         self.assertEqual(sorted(ids), list(range(1, 9)))
 
@@ -120,6 +118,8 @@ class ClaimAuthors(StateCase):
             with self.subTest(who=who):
                 for holder in self.holders([self.claim(who)]):
                     self.assertTrue(holder.startswith("claimed by b1 at "), holder)
+        for holder in self.holders([self.claim(name="b1"), self.claim(name="b2")]):  # the earliest of two live own claims holds
+            self.assertTrue(holder.startswith("claimed by b1 at "), holder)
 
     def test_an_outside_claim_leaves_the_story_free(self):
         for who in ("NONE", "CONTRIBUTOR", None):
@@ -139,7 +139,3 @@ class ClaimAuthors(StateCase):
     def test_a_claim_past_the_first_page_is_read(self):
         for holder in self.holders([self.row("hello")] * 30, [self.claim()]):
             self.assertTrue(holder.startswith("claimed by b1 at "), holder)
-
-
-if __name__ == "__main__":
-    unittest.main()

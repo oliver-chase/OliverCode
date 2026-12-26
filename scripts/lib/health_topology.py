@@ -1,15 +1,13 @@
-"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the python3 and gh this checkout runs with,
-and the PATH that reaches it.
-
-The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
-when that context is absent and a standalone clone stays HEALTHY.
-"""
+"""Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the python3 and gh this checkout runs with, and the PATH that reaches it.
+These checks read outside the framework repo, so each degrades to WARN when that context is absent and a standalone clone stays HEALTHY."""
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from lib import gh_budget, gitfiles
@@ -18,20 +16,14 @@ from lib.health_report import row
 from lib.repo_state import Problem
 from lib.local_config import claude_dir as _claude_dir
 
-GITHUB_FILE_LIMIT = 100 * 1024 * 1024
-
 
 def _gh_auth_status() -> subprocess.CompletedProcess:
     return gh_budget.run(["auth", "status"], lane=None, timeout=30)
 
 
 def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """Every repo's origin must exist on its host: a deleted or renamed remote has no local symptom, and the work is simply not
-    backed up anywhere.
-
-    Only a host that answers and denies the repo fails. A network error is unverified, so it warns, and a repo with no origin is a
-    legitimate local-only repo.
-    """
+    """Every repo's origin must exist on its host: a deleted or renamed remote has no local symptom, and the work is simply not backed up anywhere.
+    Only a host that answers and denies the repo fails; a network error warns, and a repo with no origin is a legitimate local-only repo."""
     found: list[Problem] = []
     passed = 0
 
@@ -81,9 +73,8 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> list[Problem]:
 
 
 def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """Each GitHub repo's default branch must be protected from a force push and a delete by a rule on GitHub, so a missed local guard
-    cannot lose work. A missing rule warns with the command that restores it. A read GitHub refuses, as on a plan with no rules, warns
-    once for the run."""
+    """Each GitHub repo's default branch must be protected from a force push and a delete by a rule on GitHub, so a missed local guard cannot lose work.
+    A missing rule warns with the command that restores it, and a read GitHub refuses warns once for the run."""
     from lib import backlog_setup, repo_state  # noqa: PLC0415 -- backlog_setup loads the skills path, which health needs nowhere else
     api = backlog_setup.Api()
     found: list[Problem] = []
@@ -103,39 +94,6 @@ def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
             break
     if passed and not found:
         found.append(row("OK", f"{passed} repo(s) protect the default branch on GitHub"))
-    return found
-
-
-def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> list[Problem]:
-    """No tracked file may exceed GitHub's 100MB per-file limit: the push is rejected, and once the file is in history, deleting it
-    from the tree does not fix the push."""
-    found: list[Problem] = []
-    passed = 0
-    for name, path in repos:
-        if not (path / ".git").exists():
-            continue
-        r = gitfiles.run(path, "-c", "core.quotepath=false", "ls-files", "-z")  # run, not tracked_files: a failed ls-files is a WARN row
-        if r.returncode != 0:
-            found.append(row("WARN", f"{name}: git ls-files failed, so file sizes were not checked"))
-            continue
-        over = []
-        unreadable = False
-        for rel in filter(None, r.stdout.split("\0")):
-            f = path / rel
-            try:
-                if f.is_file() and f.stat().st_size > GITHUB_FILE_LIMIT:
-                    over.append((rel, f.stat().st_size))
-            except OSError:
-                found.append(row("WARN", f"{name}: cannot stat {rel}, so it is not in the size check"))
-                unreadable = True
-        if over:
-            found += [row("FAIL", f"{name}: {rel} is {size // (1024*1024)}MB — GitHub rejects over 100MB") for rel, size in over[:5]]
-        elif not unreadable:
-            passed += 1
-    if passed and not any(p.level == "FAIL" for p in found):
-        found.append(row("OK", f"{passed} repo(s) under the limit"))
-    elif not found and not passed:
-        found.append(row("WARN", "no git repo to check — skipping"))
     return found
 
 
@@ -159,12 +117,52 @@ def _check_gh_version(problem=gh_problem) -> list[Problem]:
 
 def _check_gh_auth(runner=None) -> list[Problem]:
     """`gh` must be signed in, because the backlog skill and the board checks all run through it.
-
-    Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh
-    are both warnings. `runner` stands in for `gh auth status` in tests.
-    """
+    Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh are both warnings."""
     state, line = _gh_verdict(runner)
     return [row({"ok": "OK", "short": "FAIL"}.get(state, "WARN"), line)]
+
+
+CLAUDE_LOGIN_WARN_DAYS = 7
+
+
+def _claude_auth_status() -> subprocess.CompletedProcess:
+    return subprocess.run(["claude", "auth", "status", "--json"], capture_output=True, text=True, timeout=30)
+
+
+def _check_claude_auth(runner=None) -> list[Problem]:
+    """The `claude` login must hold through an unattended run, so health warns when it is signed out or expires within seven days.
+    Only `loggedIn` and `loginExpiresAt` are read, so no account detail is printed, and a missing claude, a later date or no date is silent."""
+    try:
+        result = (runner or _claude_auth_status)()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return [row("SKIP", "claude is not installed, so its login is not checked")]
+    try:
+        status = json.loads(result.stdout or "{}")
+    except ValueError:
+        return [row("WARN", "claude auth status printed no readable status. Run: claude auth status")]
+    if not status.get("loggedIn"):
+        return [row("WARN", "claude is signed out, so unattended runs will stop. Run: claude auth login")]
+    raw = status.get("loginExpiresAt")
+    if raw is None:
+        return [row("OK", "claude is signed in and reports no login expiry date")]
+    expires = _login_expiry(raw)
+    if expires is None:
+        return [row("WARN", f"claude reported a login expiry that health cannot read ({raw}). Run: claude auth login")]
+    if expires - datetime.now(timezone.utc) <= timedelta(days=CLAUDE_LOGIN_WARN_DAYS):
+        return [row("WARN", f"claude login expires {expires:%Y-%m-%d}, within {CLAUDE_LOGIN_WARN_DAYS} days, and unattended runs stop "
+                            "when it lapses. Run: claude auth login")]
+    return [row("OK", f"claude login runs until {expires:%Y-%m-%d}")]
+
+
+def _login_expiry(value) -> datetime | None:
+    """`loginExpiresAt` as an aware datetime: an ISO-8601 string, or a number of epoch seconds or milliseconds."""
+    try:
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value / 1000 if value > 1e11 else value, timezone.utc)
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _gh_verdict(runner=None) -> tuple[str, str]:
@@ -192,11 +190,8 @@ def gh_ready() -> str:
 
 
 def _check_path_checkout(claude_md: Path | None = None) -> list[Problem]:
-    """The `olivercode` first on PATH must run the checkout that ~/.claude/CLAUDE.md links to.
-
-    Two checkouts on PATH run two versions of the code, so a test of one is a run of the other.
-    No CLAUDE.md link or no `olivercode` on PATH is a skip; the activation and launcher checks report those.
-    """
+    """The `olivercode` first on PATH must run the checkout that ~/.claude/CLAUDE.md links to, since two checkouts on PATH run two versions of the code.
+    No CLAUDE.md link or no `olivercode` on PATH is a skip; the activation and launcher checks report those."""
     claude_md = claude_md or _claude_dir() / "CLAUDE.md"
     first = shutil.which("olivercode")
     if not claude_md.is_symlink() or not claude_md.exists() or not first:

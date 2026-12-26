@@ -14,3 +14,9 @@ Feature: Backups that watch themselves
 3. Test a restore every month
 
 Priority: P1. Size: M. Work type: Epic.
+
+Discovery: a read of the backup scripts and their schedules for an existing failure path.
+
+Options considered: alerting from each script separately, versus one shared alert script every job calls; the shared script was picked because it covers every job from one place.
+
+Measure: backup runs with no gap found at restore test, from the monthly restore log, over 90 days, target zero gaps.

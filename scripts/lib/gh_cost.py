@@ -1,7 +1,5 @@
-"""The GitHub cost ledger: what each gh call spent, kept in ~/.olivercode/gh-cost.jsonl for 24 hours, the report of the last
-hour's spend, and the fair-share hold `scripts/hooks/gh_guard.py` puts on a session that spends over its share. Built on
-gh_budget.py's points reading. Standard library only.
-"""
+"""The GitHub cost ledger: what each gh call spent, kept in ~/.olivercode/gh-cost.jsonl for 24 hours, the report of the last hour's spend, and the fair-share hold `scripts/hooks/gh_guard.py` puts on a session that spends over its share.
+Built on gh_budget.py's points reading, standard library only."""
 
 from __future__ import annotations
 
@@ -38,9 +36,8 @@ def _read_rows(now: float, window: int) -> list[dict]:
 
 
 def note_before(key: str, fetch=None, now: float | None = None) -> None:
-    """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call. The reading is the one the refusal
-    check just saved while it is under POINTS_TTL old, so up to that many seconds of other agents' spending can be charged to this
-    call. Fails open."""
+    """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call; the reading is the one the refusal check just saved while under POINTS_TTL old.
+    Up to that many seconds of other agents' spending can be charged to this call. Fails open."""
     try:
         now = now or time.time()
         path = saved_state.path("gh-pending.json")
@@ -56,11 +53,8 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
 
 
 def note_after(key: str, session: str, command: str, fetch=None, now: float | None = None) -> None:
-    """Log what a finished gh call spent: the drop in REST requests since note_before, and the drop in GraphQL points only when the
-    command spends points. A REST command is charged no points, so a drain's spend in the same window is not its. GitHub answers from
-    more than one counter, each with its own reset time, so a drop between readings that name different resets is not charged.
-    The figures are approximate when other agents spend GraphQL points at the same moment. One line per call in
-    ~/.olivercode/gh-cost.jsonl, kept for 24 hours."""
+    """Log what a finished gh call spent, one line in ~/.olivercode/gh-cost.jsonl: the drop in REST requests since note_before, and the drop in GraphQL points only when the command spends points.
+    A drop between readings that name different resets is not charged, and the figures are approximate when other agents spend at the same moment."""
     try:
         now = now or time.time()
         path = saved_state.path("gh-pending.json")

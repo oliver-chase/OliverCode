@@ -1,6 +1,5 @@
-"""Compares a GitHub Project's field list with the kanban baseline in shared/kanban-baseline.json.
-Never edits a board. Each difference prints with its fix.
-It runs as `check_board_hygiene.py --verify-baseline`.
+"""Compares a GitHub Project's field list with the kanban baseline in shared/kanban-baseline.json, printing each difference with its fix.
+It never edits a board and runs as `check_board_hygiene.py --verify-baseline`.
 """
 
 import json

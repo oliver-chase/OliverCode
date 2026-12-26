@@ -18,6 +18,7 @@ The working rules a builder follows. They are not CLAUDE.md, VOICE.md or DESIGN.
 ## Build
 
 - Change every place that does the job together
+- Keep a screen's current look unless the story records that the owner asked for a change
 - Delete the tests of code you remove
 - Reuse what is here, the standard library or an installed dependency before writing, and add no module, command, file or setting the story does not ask for
 - Give anything new a caller and remove what is now dead. A change to a feature or to how parts connect updates, in the same change, the README, the other documents and the architecture diagrams or system map that describe it; any other change updates only the documents it makes wrong. When a feature changes in a repo with code a person runs and `docs/SYSTEM-MAP.md` lacks a mermaid diagram or a `## Features` table (what each feature does, how to use it), write them in the same change. Add no new document, link or docstring the code does not need

@@ -192,7 +192,7 @@ class WritesAreCounted(unittest.TestCase):
     def test_at_the_cap_or_the_drains_share_a_write_is_sent_and_recorded(self):
         for lane, seeded, writes in (("", [time.time() - 120] * 250, 2), ("drain", [int(time.time()) - 120] * 150, 1)):
             with self.subTest(lane=lane), mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": lane}):
-                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                (self.home / "gh-writes.json").write_text(json.dumps({"v": 1, "t": seeded}))
                 self.sent.reset_mock()
                 self.send(writes)
                 # the session's run leaves out the guard's one of its two writes, and the drain's records its one

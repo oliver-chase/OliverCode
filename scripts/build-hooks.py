@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""Build the two pre-commit templates from one ordered gate list, and the pre-push and commit-msg templates.
-
-OliverCode's own .githooks are links to these templates. The public and private templates run the same
-gates, so each gate's body lives once in core/hooks/gates/ and this script assembles every variant. The
-built hooks are gitignored (HOOK-OUTPUTS-1), so install, bootstrap, sync-hooks and validate.sh
-run this script before they read them. A hook is rewritten only when its build differs, through a
-temporary file and a rename, so parallel runs never leave a half-written hook.
-
-Usage:
-    scripts/build-hooks.py           write the hooks
+"""Build the pre-commit, pre-push and commit-msg templates from the gate bodies in core/hooks/gates/.
+A hook is rewritten only when its build differs, through a temporary file and a rename, so parallel runs never leave one half-written.
 """
 from __future__ import annotations
 

@@ -12,7 +12,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_land, land_steps, maintain, placement, placement_gate, policy, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
@@ -20,7 +19,7 @@ GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 def make_config(root, watch, allow=()):
     return placement.Config(root=root, worktrees=root / placement.WORKTREES, archive=root / "_archive",
-                            watch=list(watch), allow=list(allow))
+                            watch=list(watch), allow=list(allow), scan_outside=list(watch))
 
 
 class TestWorktreeHooks(unittest.TestCase):
@@ -81,6 +80,11 @@ class TestFindings(unittest.TestCase):
         scratch_repo(self.other / "vault")
         self.cfg.allow = [self.other / "vault"]
         self.assertEqual([], placement.findings(self.cfg))
+        (self.other / "notes.txt").write_text("x")
+        (self.other / ".DS_Store").write_text("x")
+        self.assertEqual([("loose", self.other / "notes.txt")], [(f.kind, f.path) for f in placement.findings(self.cfg)])  # #3374
+        self.assertIn("under 1 MB. Recommended", placement.findings(self.cfg)[0].fix)  # #3375: sized and advised, and nothing moved
+        self.assertTrue((self.other / "notes.txt").is_file())
 
     def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
         for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
@@ -90,6 +94,14 @@ class TestFindings(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
                     self.assertEqual(expect, placement.config().watch)
                     self.assertEqual(self.root / "_worktrees.noindex", placement.config().worktrees)  # #2423
+                    self.assertEqual([], placement.config().scan_outside)
+        scratch_repo(self.other / "stray")
+        (self.other / "notes.txt").write_text("x")
+        self.cfg.scan_outside = []
+        self.assertEqual(([], []), (placement.findings(self.cfg), placement.worktrees(self.cfg)))
+        self.assertEqual(self.root / "_work", self.cfg.work)
+        self.cfg.scan_outside = [self.other]
+        self.assertEqual({"repo", "loose"}, {f.kind for f in placement.findings(self.cfg)})
 
     def test_a_repo_with_no_origin_spends_no_call(self):
         scratch_repo(self.other / "bare")
@@ -244,6 +256,11 @@ class TestClean(unittest.TestCase):
         self.assertFalse(list((Path(os.environ["OLIVERCODE_HOME"]) / "rescued").glob("*")))  # nothing is half saved
         with mock.patch.object(placement.gitfiles, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
             self.assertTrue(placement._holds_local_files(path))
+        hidden = self.add("hidden", branch="story/78")  # an ignored folder is one status line, so its .env is found by a walk
+        self.ignore(hidden, "cache/")
+        (hidden / "cache").mkdir()
+        (hidden / "cache" / ".env").write_text("TOKEN=local\n")
+        self.assertIn("KEEP", placement.remove_checkout(hidden))
 
     def test_an_ignored_file_inside_a_folder_with_no_tracked_file_is_kept_too(self):  # #3127
         path = self.add("untracked-local", branch="story/81")
@@ -372,11 +389,37 @@ class TestViolation(unittest.TestCase):
                     (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
                     ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
                     (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
-                    ("mv out-x.txt ~/.olivercode/work/", "", False),
+                    (f"mv out-x.txt {placement.work_dir()}/", "", False),
                     ("grep 'p->tmp-name' f.c", "", False), ("rg 'a=>out-of-range'", "", False)):
                 with self.subTest(command=command):
                     self.assertEqual(refused, bool(placement_gate.scratch_violation(next(policy.write_segments(command)), self.cwd, self.cfg, lambda: request)))
-        self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+            for command, refused in (('echo "$(sort "in file" > out-1.txt)"', True), ('echo "$(node -e "f(m=>g.log(1))")"', False)):
+                with self.subTest(command=command):
+                    self.assertEqual(refused, any(placement_gate.scratch_violation(words, self.cwd, self.cfg, lambda: "") for words in policy.write_segments(command)))
+        self.assertIn(str(self.cfg.work), placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+        desktop = self.cfg.root.parent / "Desktop"  # a loose file or a Write under a watch root (#3374)
+        repo = scratch_repo(desktop / "app")
+        cfg = make_config(self.cfg.root, [desktop, self.cfg.root.parent])
+        cfg.work.mkdir()
+        with mock.patch.object(Path, "home", return_value=home):
+            for target, refused in ((desktop / "notes.txt", True), (desktop / "new" / "a.md", True), (repo / "a.md", False), (cfg.work / "a.md", False),
+                                    (cfg.root / "newrepo", False), (home / "Elsewhere" / "a.md", True), (home / ".claude" / "settings.local.json", False)):
+                with self.subTest(target=str(target)):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(target)}, desktop, cfg)))
+            self.assertIn(str(cfg.work), placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
+            self.assertTrue(placement_gate.scratch_violation(["cp", "a", str(desktop / "b")], desktop, cfg))
+            self.assertFalse(placement_gate.scratch_violation(["cp", "a", "$NOPE_UNSET/b"], desktop, cfg))
+            named = lambda text: (lambda: text)  # a place the user named in this chat (#3546)
+            for said, refused in (("save it to my Desktop", False), ("put it in the Example folder", False), ("keep the desktop true", True), ("check ~/Downloads", True), ("", True), ("my Desktops", True)):
+                with self.subTest(said=said):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(desktop / "Example" / "a.md")}, desktop, cfg, named(said))))
+                    self.assertEqual(refused, bool(placement_gate.scratch_violation(["mkdir", str(desktop / "Example")], desktop, cfg, named(said))))
+            self.assertIn("name the place", placement_gate.write_violation({"file_path": str(desktop / "a.md")}, desktop, cfg))
+            docs = home / "Documents"  # an everyday word opens no folder, a named file does (#3553)
+            cfg.watch.append(docs)
+            for said, target, refused in (("keep the documents true", docs / "dump.txt", True), ("save it to my desktop", desktop / "dump.txt", False), ("put it in budget.csv", docs / "budget.csv", False)):
+                with self.subTest(said=said):
+                    self.assertEqual(refused, bool(placement_gate.write_violation({"file_path": str(target)}, desktop, cfg, named(said))))
 
 
 class TestGuardScript(unittest.TestCase):
@@ -395,6 +438,16 @@ class TestGuardScript(unittest.TestCase):
                         "{ gh repo create --source=.; }", "g'i't clone https://github.com/o/r.git", "git wor''ktree add /tmp/x -b x", "cd /tmp && git clone https://github.com/o/r.git", "cd /tmp; git worktree add x -b x", "cd .. && touch tmp-x",
                         "for x in 1; do touch tmp-x; done","{ echo x; } > tmp-x", 'echo x >"tmp-a b"'):
             self.assertIn("deny", self.run_guard(command, folder)[1], command)
+
+    def test_an_unreadable_clone_or_a_fault_on_one_is_refused_and_other_faults_are_left_to_pretool_guard(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
+        import placement_guard
+        self.assertIn("it's", placement_guard.reason("git clone https://example.com/x.git /tmp/it's", Path.home()))
+        with mock.patch.object(placement_gate, "violation", side_effect=ValueError("bad")):
+            self.assertIn("bad", placement_guard.reason("git worktree add /tmp/x -b x", Path.home()))
+        self.assertEqual("", placement_guard.reason('echo "it\'s done', Path.home()))
+        with mock.patch.object(placement_gate, "scratch_violation", side_effect=ValueError("bad")), self.assertRaises(ValueError):
+            placement_guard.reason("ls", Path.home())
 
 
 class TestOtherDevice(unittest.TestCase):

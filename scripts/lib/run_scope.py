@@ -1,13 +1,5 @@
-"""One temp folder for each build and validation, removed with every process the run started (#1615).
-
-`popen` and `run` start a command in its own session with TMPDIR, TMP, TEMP and CLAUDE_CODE_TMPDIR naming a new folder. When the command ends, passes its time limit or the
-runner is stopped, every process the run still holds is ended and the folder is removed. A run's processes are the ones in its session, the ones whose
-environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
-A folder is named for the runner's pid, so a folder a runner left behind when it was killed names a process that is gone, and `leftovers` finds it (#1617).
-`remove` ends the programs such a folder marks before it removes the folder, and names them in the run log (#3238).
-shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
-there ignores TMPDIR. A folder made before the pid was in its name has no owner, so `leftovers` never lists it and nothing removes it automatically (#1638).
-"""
+"""One temp folder for each build and validation, removed with every process the run started (#1615), which ends and names in the run log every process it still holds when the command ends, passes its time limit or the runner is stopped; a folder a killed runner left behind is found by `leftovers` (#1617, #3238).
+shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a folder made before the pid was in its name has no owner (#1638); upgrade when one is seen."""
 
 from __future__ import annotations
 
@@ -47,16 +39,19 @@ def _table(*args: str) -> list[str]:
 
 
 def _marked(folder: str) -> set[int]:
-    """The processes whose environment names the run folder, which finds one that left the tree and the group."""
-    needle = f"TMPDIR={folder}"
-    found = set()
+    """The processes whose TMPDIR, TMP or TEMP names the run folder, with or without the system's `/private` prefix, which finds one that left the tree
+    and the group. A command's shell replaces TMPDIR and leaves TMP naming the folder with `/private` (#3566)."""
+    bare = folder.removeprefix("/private")
+    needles = [f"{var}={path}" for var in ("TMPDIR", "TMP", "TEMP") for path in {bare, "/private" + bare}]
     if os.path.isdir("/proc/self"):
+        wanted = {needle.encode() for needle in needles}
+        found = set()
         for entry in Path("/proc").glob("[0-9]*"):
             with contextlib.suppress(OSError):
-                if needle.encode() in (entry / "environ").read_bytes().split(b"\0"):
+                if not wanted.isdisjoint((entry / "environ").read_bytes().split(b"\0")):
                     found.add(int(entry.name))
         return found
-    named = re.compile(rf"(?<!\S){re.escape(needle)}(?!\S)")
+    named = re.compile("(?<!\\S)(?:" + "|".join(map(re.escape, needles)) + ")(?!\\S)")
     return {int(line.split()[0]) for line in _table("-E", "-ww", "-o", "pid=,command=") if named.search(line)}
 
 
@@ -84,17 +79,24 @@ def _found(proc: subprocess.Popen | None, folder: str, seen: set[int]) -> set[in
     return {pid for pid, _, _, state in rows if pid in pids and not state.startswith("Z")} - {os.getpid()}
 
 
-def _end(proc: subprocess.Popen | None, folder: str) -> set[int]:
-    """End the run's processes and return every pid it found."""
-    seen: set[int] = set()
+def _commands() -> dict[int, str]:
+    return {int(f[0]): f[1] for f in (line.split(None, 1) for line in _table("-ww", "-o", "pid=,command=")) if len(f) == 2 and f[0].isdigit()}
+
+
+def _end(proc: subprocess.Popen | None, folder: str) -> dict[int, str]:
+    """End the run's processes and return every pid it found, with its command, for the run log (#3566)."""
+    seen: dict[int, str] = {}
     for sig in (signal.SIGTERM, signal.SIGKILL):
         told: set[int] = set()
         deadline = monotonic() + GRACE
         while monotonic() < deadline:
-            live = _found(proc, folder, seen)
+            live = _found(proc, folder, set(seen))
             if not live:
                 return seen
-            seen |= live
+            fresh = live - seen.keys()
+            if fresh:
+                commands = _commands()  # read while the processes still run, so each is named
+                seen.update((pid, commands.get(pid, "?")) for pid in fresh)
             for pid in live - told:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, sig)
@@ -103,20 +105,22 @@ def _end(proc: subprocess.Popen | None, folder: str) -> set[int]:
     return seen
 
 
+def _log_ended(folder: str, ended: dict[int, str], reason: str = "") -> None:
+    """Name the programs a run ended in the run log (#3238, #3566)."""
+    failure_log.append_run_log({"check": "run-folder", "folder": folder, "ended": [f"{pid} {name}" for pid, name in sorted(ended.items())],
+                                "reason": reason, "at": failure_log.stamp()})
+
+
 def _end_dead(folder: str) -> None:
     """End the programs a dead runner's run started, which the folder marks, and name them in the run log (#3238). A folder whose runner is alive, or
     whose name carries no pid, is left alone."""
     owner = re.fullmatch(rf"{RUN_PREFIX}(\d+)-.*", os.path.basename(folder))
     if not owner or run_lock.pid_alive(int(owner.group(1))):
         return
-    names = {int(f[0]): f[1] for f in (line.split(None, 1) for line in _table("-ww", "-o", "pid=,command=")) if len(f) == 2 and f[0].isdigit()}
     ended = _end(None, folder)
-    if not ended:
-        return
-    still = _found(None, folder, set())
-    named = [f"{pid} {names.get(pid, '?')}" for pid in sorted(ended)]
-    failure_log.append_run_log({"check": "run-folder", "folder": folder, "ended": named,
-                                "reason": f"still running: {sorted(still)}" if still else "", "at": failure_log.stamp()})
+    if ended:
+        still = _found(None, folder, set())
+        _log_ended(folder, ended, f"still running: {sorted(still)}" if still else "")
 
 
 def _orphans(proc: subprocess.Popen, folder: str) -> set[int]:
@@ -167,8 +171,7 @@ def user_temp() -> str:
 
 
 def held(paths: list[Path]) -> set[Path]:
-    """The ones of `paths` that a process holds open or works in, itself or anything under it, compared with links resolved (#1638). Raises OSError
-    when the processes cannot be listed, so a caller removes nothing.
+    """The ones of `paths` that a process holds open or works in, itself or anything under it, compared with links resolved (#1638); raises OSError when the processes cannot be listed, so a caller removes nothing.
     shortcut: lsof run by this user lists this user's processes only, a privileged listing is the upgrade if another account holds these files."""
     lsof = shutil.which("lsof") or "/usr/sbin/lsof"  # by full path too: the daily job's PATH has no /usr/sbin
     try:
@@ -229,7 +232,9 @@ class _Run:
     def stop(self) -> None:
         with self.lock:
             if self.proc:
-                _end(self.proc, self.folder)
+                ended = _end(self.proc, self.folder)
+                if ended:
+                    _log_ended(self.folder, ended)
                 self.proc.kill()  # does nothing once it ended, and ends it when the process list could not be read
                 self.proc = None
 
@@ -312,9 +317,8 @@ def _current_python(env: dict, folder: str) -> dict:
 
 @contextlib.contextmanager
 def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, **kw):
-    """subprocess.Popen inside a run folder of its own. `timed_out` on the process is True once the run passed `timeout` seconds and was stopped.
-    After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run.
-    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711). `folder` is one `make_folder` made, which the run uses and removes. Setting `stop` ends the run as the limit does."""
+    """subprocess.Popen inside a run folder of its own; `timed_out` on the process is True once the run passed `timeout` seconds and was stopped, and setting `stop` ends the run as the limit does.
+    After stop_all it raises SystemExit, so no thread takes the stop for a crash or a failed run, and an older python3 first on PATH is replaced by the runner's interpreter (#1711); `folder` is one `make_folder` made."""
     with _signals_unwind():
         run_ = None
         try:

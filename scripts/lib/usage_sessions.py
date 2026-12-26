@@ -1,5 +1,4 @@
-"""Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533) and a timed-out headless run (#1553),
-or splits them by window for the heads down report (#1608). For a window's split it prices chat replies from RATES and times each session (#1661).
+"""Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533), a timed-out headless run (#1553) and the heads down report (#1608), pricing chat replies from RATES (#1661).
 It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815)."""
 
 from __future__ import annotations
@@ -22,10 +21,10 @@ def transcript(cli_id: str, projects: Path | None = None) -> Path | None:
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 
 
-RATES_DATE = "2026-11-29"  # when RATES was last checked. Check it against the published prices, since it goes stale when they change
+RATES_DATE = "2026-12-25"  # when RATES was last checked. Check it against the published prices, since it goes stale when they change
 # US dollars per million tokens: (input, output, cache read). Taken from Claude Code's changelog and, except Fable's, matched to the costs the CLI reported,
 # as was the 1 hour cache write multiple. No reported cost has covered the 5 minute one.
-RATES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-sonnet-5-5": (2, 10, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
+RATES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-opus-5-6": (4, 20, 0.20), "claude-sonnet-5-5": (2, 10, 0.10), "claude-sonnet-5-6": (2, 10, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
 LONG_RATES = {"claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05))}  # model -> (prompt tokens, the rates of a call with a longer prompt)
 WRITE_5M, WRITE_1H = 1.25, 2  # a cache write costs this many times the input rate, by how long the cache keeps it
 IDLE_SECONDS = 600  # a longer gap between two replies is waiting, not work: no foreground command runs longer
@@ -129,9 +128,8 @@ def compaction(row: dict) -> tuple | None:
 
 
 def agent_events(row: dict, agents: dict, launched: dict) -> None:
-    """Update AGENTS, the (description, start time) of each background agent
-    still running by its id, from one transcript row. LAUNCHED keeps each
-    description ever launched, so a resumed agent counts again."""
+    """Update AGENTS, the (description, start time) of each background agent still running by its id, from one transcript row.
+    LAUNCHED keeps each description ever launched, so a resumed agent counts again."""
     attachment = row.get("attachment") or {}
     result = row.get("toolUseResult")
     at = epoch(row) or 0.0
@@ -173,9 +171,8 @@ def subagents(path: Path) -> list[Path]:
 
 
 def usage_between(path: Path, start: float, end: float, counted: tuple[float, float] | None = None, seen: set | None = None) -> dict:
-    """The input, output, cache_read and cache_write tokens of the assistant messages in a transcript written from START to END (epoch seconds) and outside COUNTED, a span
-    an earlier landing summed (#1621), and the model of the last one ("" when none was summed). A message counts once, at the time of its first line, so one whose later
-    lines pass a window's edge is not summed again. Pass one SEEN set to count each id once across several files."""
+    """The input, output, cache_read and cache_write tokens of the assistant messages in a transcript written from START to END (epoch seconds) and outside COUNTED, a span an earlier landing summed (#1621), and the model of the last one ("" when none was summed).
+    A message counts once, at the time of its first line, and one SEEN set passed across several files counts each id once."""
     total, seen, model = dict.fromkeys(TOKENS, 0), set() if seen is None else seen, ""
     try:
         for at, message, _ in messages(path):
@@ -220,11 +217,8 @@ def session_of(path: Path) -> str:
 
 
 def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, projects: Path | None = None) -> tuple[list[dict], set, float | None, int]:
-    """For each (start, end) window, {"chats": {repo: {"time": [], "tokens": [], "dollars": []}}, "seconds": {session: seconds}}. A chat is every session not in
-    LOGGED, its subagents included. Each of its replies counts under REPO_OF(its folder), and one in no repo is left out; a reply with no rate adds None to
-    dollars. A LOGGED session gives its seconds only, since the run log holds its tokens and cost. Seconds are the gaps between a transcript's replies up to
-    IDLE_SECONDS. A message counts once, under a LOGGED session when one holds it. Also the sessions with a transcript written since the first window began, then
-    the earliest time the transcripts cover (None when there are none) and how many files or folders could not be read."""
+    """For each (start, end) window, {"chats": {repo: {"time": [], "tokens": [], "dollars": []}}, "seconds": {session: seconds}}: a chat is every session not in LOGGED, its subagents included, counted under REPO_OF(its folder), and a reply with no rate adds None to dollars.
+    A LOGGED session gives its seconds only; also the sessions with a transcript written since the first window began, the earliest time the transcripts cover (None when none) and how many files or folders could not be read."""
     projects = projects or claude_dir() / "projects"
     found = [{"chats": {}, "seconds": {}} for _ in windows]
     owner, earliest, failed = {}, [float("inf")], []
@@ -262,12 +256,13 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
 
 
 def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
-    """(state, partial): STATE with the API-price dollars of each session's replies written at SINCE or later, under "sessions" (#1815). It reads only what each
-    transcript gained since the call that made STATE, counts a message id once, and stops after SECONDS of reading, so the next call goes on from there. A STATE of
-    another SINCE starts empty. Partial when it stopped early, a file or folder cannot be read or a reply has no rate."""
+    """(state, partial): STATE with the API-price dollars of each session's replies written at SINCE or later, under "sessions" (#1815); it reads only what each transcript gained since the call that made STATE, counts a message id once, and stops after SECONDS of reading.
+    A STATE of another SINCE starts empty, and partial is True when it stopped early, a file or folder cannot be read or a reply has no rate, whose model STATE lists under "unpriced"."""
     projects = claude_dir() / "projects"
     if state.get("since") != since:
-        state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
+        state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": []}
+    if not isinstance(state["unpriced"], list):  # a state saved before models were named
+        state["unpriced"] = []
     failed, late = [], False
     found_recent = list(recent(projects, since, [since], failed))
     deadline = time.monotonic() + seconds
@@ -292,7 +287,8 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
                     if not any(message["usage"].get(field) for field in TOKENS.values()):  # a reply with no token is one the CLI wrote itself
                         continue
                     dollars = price(message)
-                    state["unpriced"] |= dollars is None
+                    if dollars is None and message.get("model") not in state["unpriced"]:
+                        state["unpriced"].append(message.get("model"))
                     session = session_of(path)
                     state["sessions"][session] = state["sessions"].get(session, 0) + (dollars or 0)
         except OSError as err:

@@ -14,7 +14,6 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import fleet_name_check  # noqa: E402
 
 
@@ -112,7 +111,3 @@ class FleetNameCheckTests(unittest.TestCase):
                 names = fleet_name_check.fleet_names()
                 pattern = fleet_name_check.name_pattern(names) if names else None
                 self.assertEqual(expected, [rel for rel, text in files.items() if pattern and pattern.search(text)])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates.
-
-Git's own pre-commit hook cannot catch the case where it never runs. This hook sits one
-level up, in Claude Code, and refuses a commit in four cases, a commit wrapped in `bash -c`, `sh -c`, `zsh -c` or `eval` included, since the wrapped string is read as a command line:
-
-- the repo ships `.githooks/pre-commit` but git is not pointed at it (see repo_gates)
-- the commit passes `--no-verify` or `-n`, which skips every hook
-- the command overrides `core.hooksPath`: `git -c`, `--config-env`, a `GIT_CONFIG_*` variable, or an earlier `git config` in the same line
-- an alias chain is deeper than 200 expansions, too deep to follow to its end
-
-A repo with no gates of its own commits normally, with any flags, since there is nothing to
-skip; the session-start check names that gap.
-Fails open on anything it cannot parse: a guard that blocks a legitimate commit because of
-its own bug costs more than the rare case it misses.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates, also inside `bash -c` or `eval`.
+Fails open on anything it cannot parse: a guard that blocks a legitimate commit because of its own bug costs more than the rare case it misses.
 """
 
 from __future__ import annotations
@@ -36,8 +24,7 @@ def _located(where: Path, option: str, value: str) -> Path:
 def commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
             seen: frozenset = frozenset(), verbs: tuple = ("commit",)
             ) -> list[tuple[Path, list[str], list[str], list[str] | None]]:
-    """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory it runs in, config keys it sets,
-    environment assignments before it, commit args). Anything unparseable yields nothing.
+    """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory, config keys it sets, environment assignments, commit args).
     Args None means an alias chain too deep to follow, which the caller refuses."""
     found = []
     here = cwd

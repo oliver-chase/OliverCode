@@ -407,9 +407,7 @@
 ],
 "echo validate.sh": [],
 "cat scripts/validate.sh": [],
-"python3 -m unittest discover": [
-"deny"
-],
+"python3 -m unittest discover": [],
 "python3 -m unittest tests.test_x": [],
 "if true; then scripts/validate.sh; fi": [
 "deny"

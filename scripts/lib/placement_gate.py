@@ -1,25 +1,48 @@
 """The placement guard's gate: a clone, worktree or `gh repo create` made outside its home, and a scratch file in a guarded folder.
-
-placement.py holds where things live, and scripts/hooks/placement_guard.py calls these checks on each Bash command.
-"""
+placement.py holds where things live, and scripts/hooks/placement_guard.py calls these checks on each Bash command."""
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 
 from lib import policy, repo_state
-from lib.placement import Config, _p, belongs_to_other_device, config, inside, work_dir
+from lib.placement import LOOSE_ALLOWED, LOOSE_PLACES, Config, _p, belongs_to_other_device, config, inside
 
 # A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.
 SCRATCH_NAME = re.compile(r"(out-.*|scratch-.*|tmp-.*|.*-copy|.*-backup.*)", re.IGNORECASE)
 _WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
 
 
+def loose_violation(dest: Path, cfg: Config, request: Callable[[], str] = lambda: "") -> str:
+    """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''.
+    A place the user's `request` (their messages in this chat, read only when needed) asks for is allowed: a folder as "my NAME", "to NAME", "on (the) NAME", "NAME folder" or a path ending in it, a file by its full name."""
+    dest = dest.resolve()
+    places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
+    home = next((p for p in places if inside(dest, p)), None)
+    if home is None or dest.relative_to(home).parts[:1] and dest.relative_to(home).parts[0] in LOOSE_ALLOWED or any(inside(dest, k) for k in (cfg.root, cfg.work, cfg.worktrees, *cfg.allow)):
+        return ""
+    if any((folder / ".git").exists() for folder in (dest, *dest.parents)):
+        return ""
+    asked = request()
+    folders = (home.name, *dest.relative_to(home).parts[:-1])
+    if any(re.search(rf"(?:(?<![\w-])(?:my|to|on(?:\s+the)?)\s+|/){re.escape(n)}(?![\w-])|(?<![\w-]){re.escape(n)}\s+folder", asked, re.I) for n in folders) \
+            or re.search(rf"(?<![\w-]){re.escape(dest.name)}(?![\w-])", asked, re.I):
+        return ""
+    return f"{dest.name} is outside every repo, so write it in {cfg.work}/ instead, or the user can name the place to allow it. See docs/RULES.md, Work folder."
+
+
+def write_violation(tool_input: dict, cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
+    """The refusal text when the Write or Edit tool names a file that is loose (see loose_violation), or ''."""
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    return loose_violation(cwd / _p(path), cfg or config(), request) if path else ""
+
+
 def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
-    """The refusal text when a command writes or redirects a scratch-named file into the session folder, ~/Documents or the worktrees folder, or ''.
-    A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
+    """The refusal text when a command writes or redirects a scratch-named file into the session folder, ~/Documents or the worktrees folder,
+    or any file that is loose (see loose_violation), or ''. A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
     cfg = cfg or config()
     words = list(command_words)
     targets = policy.redirect_targets(words, own=True)
@@ -28,9 +51,14 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
         targets += args[-1:] if Path(words[0]).name in ("cp", "mv") else args  # a cp or mv source is read, not written
     guarded = [cwd.resolve(), (Path.home() / "Documents").resolve(), cfg.worktrees.resolve()]
     for target in targets:
+        target = os.path.expandvars(target)
+        if "$" in target:  # an unexpanded variable names no known place
+            continue
         dest = (cwd / _p(target)).resolve()
+        if loose := loose_violation(dest, cfg, request):
+            return loose
         if SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
-            return f"{dest.name} is a scratch file, so write it in {work_dir()}/ instead. See docs/RULES.md, File locations."
+            return f"{dest.name} is a scratch file, so write it in {cfg.work}/ instead. See docs/RULES.md, File locations."
     return ""
 
 
@@ -87,7 +115,6 @@ def violation(command_words: list[str], cwd: Path, cfg: Config | None = None) ->
 
 def repo_create_violation(command_words: list[str], cwd: Path) -> str:
     """The refusal text when `gh repo create` would publish a folder that has no origin, or ''.
-
     An agent never creates a GitHub repo for a folder: a folder without an origin is reported to the owner (#637)."""
     words = list(command_words)
     if "gh" not in words:

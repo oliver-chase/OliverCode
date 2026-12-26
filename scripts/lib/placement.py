@@ -1,18 +1,10 @@
-"""One home for repos: every checkout, worktree and backup lives under repoRoot.
-
-`olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
-the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
-and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
-`<repoRoot>/_worktrees.noindex` and backups in `<repoRoot>/_archive`.
-Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
-
-`health`, `place` and the session-start hook read findings from here, placement_gate.py holds
-what `placement_guard.py` refuses, and `clean` removes what is reclaimable.
-"""
+"""One home for repos: every checkout, worktree and backup lives under repoRoot, whose layout `olivercode.local.json` names (`repoRoot`, `watchRoots`, `scanOutside`, `allowOutside`, `workRoot`).
+Worktrees live in `<repoRoot>/_worktrees.noindex`, backups in `<repoRoot>/_archive`, and `health`, `place` and the session-start hook read findings from here while placement_gate.py holds what `placement_guard.py` refuses."""
 
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import subprocess
 import time
@@ -27,16 +19,19 @@ from lib.gitfiles import is_worktree
 from lib.repo_state import MAX_DEPTH, SKIP_DIRS, WORKTREES, Config, _p, checkouts, config, main_checkout  # noqa: F401
 
 FRESH_HOURS = 2
+# Folder besides the watch roots that the write guard also guards: the iCloud Drive root. The session folder is the work folder, where sessions open.
+LOOSE_PLACES = ("Library/Mobile Documents/com~apple~CloudDocs",)
+LOOSE_ALLOWED = {".DS_Store", ".claude", "Library", ".localized"}
 
 STORY_BRANCH = re.compile(r"story/(\d+)")
-CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?)(\d+)")  # a story's, never a date's
+CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?|stash/story-)(\d+)(?:-[0-9a-f]{8})?")  # a story's, never a date's
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 LEGACY_WORKTREES = "_worktrees"
 
 
 @dataclass
 class Finding:
-    kind: str  # repo, worktree, backup, broken-link, other-device, worktree-hooks
+    kind: str  # repo, worktree, backup, loose, broken-link, other-device, worktree-hooks
     path: Path
     fix: str
 
@@ -47,8 +42,10 @@ def worktree_folders(cfg: Config) -> list[Path]:
 
 
 def work_dir() -> Path:
-    """The one home for scratch, output and backup files a session makes; maintain clears what sits unchanged for 7 days."""
-    return Path.home() / ".olivercode" / "work"
+    """The work folder (workRoot): the one home for every file that is not part of a repo, made on first use."""
+    work = config().work
+    work.mkdir(parents=True, exist_ok=True)
+    return work
 
 
 def inside(path: Path, parent: Path) -> bool:
@@ -56,7 +53,9 @@ def inside(path: Path, parent: Path) -> bool:
 
 
 # Folders a sync service mirrors and can evict when the disk fills, which takes a repo's working files away.
-SYNCED_PLACES = ("Documents", "Desktop", "Library/Mobile Documents", "Library/CloudStorage", "Dropbox", "OneDrive", "Google Drive")
+SYNCED_PLACES = ("Library/Mobile Documents", "Library/CloudStorage", "Dropbox", "OneDrive", "Google Drive")
+# macOS only mirrors these through iCloud Drive when the owner turns on Desktop & Documents sync, marked by the File Provider xattr.
+ICLOUD_PLACES = ("Documents", "Desktop")
 FILE_PROVIDER_XATTR = "com.apple.file-provider-domain-id"
 SAFE_ROOT = "~/Developer/Repos"  # the suggested default for the fix text; the owner's own repoRoot is what counts
 # Ignored files a worktree may hold that exist nowhere else: environment files, secrets and local settings.
@@ -73,12 +72,16 @@ def has_file_provider_xattr(path: Path) -> bool:
 
 
 def synced_place(path: Path, home: Path | None = None) -> str:
-    """The synced folder that holds path, or "" when none: a known synced place under home, or a File Provider folder."""
+    """The synced folder that holds path, or "" when none: a known synced place under home, ~/Documents or ~/Desktop when iCloud
+    Drive's Desktop & Documents sync marks them, or a File Provider folder."""
     home = home or Path.home()
     real = Path(path).expanduser().resolve()
     for place in SYNCED_PLACES:
         if inside(real, home / place):
             return f"~/{place}"
+    for place in ICLOUD_PLACES:
+        if inside(real, home / place) and has_file_provider_xattr(home / place):
+            return f"iCloud Drive (~/{place})"
     for folder in (real, *real.parents):
         if folder == Path(folder.anchor):
             break
@@ -106,7 +109,7 @@ def findings(cfg: Config | None = None) -> list[Finding]:
     cfg = cfg or config()
     out: list[Finding] = []
     seen: set[Path] = set()
-    for base in cfg.watch:
+    for base in cfg.scan_outside:
         for repo in checkouts(base):
             real = repo.resolve()
             if real in seen or inside(repo, cfg.root) or any(inside(repo, a) for a in cfg.allow):
@@ -143,7 +146,26 @@ def findings(cfg: Config | None = None) -> list[Finding]:
                 out.append(Finding("repo", child, f"only linked worktrees belong in {folder.name}"))
             elif repo_gates.has_gates(child) and repo_gates.gate_problem(child):
                 out.append(Finding("worktree-hooks", child, f"run `{repo_gates.fix_command(child)}`, so its first commit is not refused ({repo_gates.gate_problem(child)})"))
+    for place in dict.fromkeys(cfg.scan_outside):
+        out += [Finding("loose", child, f"{_megabytes(child)}. Recommended: move it into {cfg.work}, or into a repo under {cfg.root} when it belongs to one. Nothing here is moved for you")
+                for child in _loose(place, cfg)]
     return out
+
+
+def _megabytes(path: Path) -> str:
+    """The size of the file or folder in whole megabytes, 'under 1 MB' below one, so a small change names no new size."""
+    total = sum(f.lstat().st_size for f in [path, *path.rglob("*")] if not f.is_symlink() and f.is_file()) if path.is_dir() else path.lstat().st_size
+    return f"{total >> 20} MB" if total >> 20 else "under 1 MB"
+
+
+def _loose(place: Path, cfg: Config) -> list[Path]:
+    """The entries directly in `place` that are no repo, no allowed name, not the repo root, work folder or an allowOutside folder, and hold none of them."""
+    if not place.is_dir():
+        return []
+    keep = [cfg.root, cfg.work, *cfg.allow]
+    return [c for c in sorted(place.iterdir())
+            if c.name not in LOOSE_ALLOWED and not (c / ".git").exists()
+            and not any(inside(k, c) or inside(c, k) for k in keep)]
 
 
 @dataclass
@@ -162,22 +184,31 @@ def _status(path: Path) -> list[str] | None:
     return None if status.returncode else [line for line in status.stdout.splitlines() if line.strip()]
 
 
-def _local_only(lines: list[str]) -> bool:
-    """True when a line names an ignored env, secrets or local-settings file: no patch carries those, so removing a worktree would lose them."""
-    return any(line.startswith("!!") and LOCAL_ONLY.search(line[3:]) for line in lines)
+def _local_only(path: Path, lines: list[str]) -> bool:
+    """True when a line names an ignored env, secrets or local-settings file, or an ignored folder holds one: no patch carries those, so removing
+    a worktree would lose them. git reports a matching ignored folder as the folder alone, so each is walked."""
+    for line in lines:
+        if not line.startswith("!!"):
+            continue
+        if LOCAL_ONLY.search(line[3:]):
+            return True
+        if line.endswith("/") and any(LOCAL_ONLY.search(f"{line[3:]}{(Path(root) / f).relative_to(path / line[3:]).as_posix()}")
+                                      for root, _, files in os.walk(path / line[3:]) for f in files):
+            return True
+    return False
 
 
 def uncommitted(path: Path) -> bool | None:
     """True when the checkout holds a change, an untracked file or an ignored file with local secrets or settings, which removing a worktree would
     delete. None when git cannot say."""
     lines = _status(path)
-    return None if lines is None else any(not line.startswith("!!") for line in lines) or _local_only(lines)
+    return None if lines is None else any(not line.startswith("!!") for line in lines) or _local_only(path, lines)
 
 
 def _holds_local_files(path: Path) -> bool:
     """True when an ignored env, secrets or local-settings file is in `path`, or git cannot say."""
     lines = _status(path)
-    return lines is None or _local_only(lines)
+    return lines is None or _local_only(path, lines)
 
 
 def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
@@ -188,10 +219,8 @@ def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
 
 
 def remove_checkout(path: Path) -> str:
-    """The one removal of a worktree, as one line: `REMOVE path`, `KEEP   path (why)` or `FAILED path: why`.
-    It stays when OliverCode runs from it or an ignored env, secrets or local file is there, which no patch holds. Its tracked and untracked changes are
-    saved as one patch under ~/.olivercode/rescued, named for its story, and it is removed only once the patch is written. The patch is git's bytes,
-    binary files included, so `git apply` restores them exactly. Whether its commits are landed or a builder is using it stays with the caller."""
+    """The one removal of a worktree, as one line: `REMOVE path`, `KEEP   path (why)` or `FAILED path: why`; it stays when OliverCode runs from it or an ignored env, secrets or local file is there, which no patch holds.
+    Its tracked and untracked changes are saved as one patch under ~/.olivercode/rescued, in git's bytes so `git apply` restores them exactly, and it is removed only once the patch is written."""
     if runs_olivercode(path):
         return f"KEEP   {path} (OliverCode runs from it)"
     common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
@@ -223,9 +252,8 @@ def remove_landed(path: Path) -> bool:
 
 
 def remove_branch(repo: Path, name: str, where: str, saved: bool = False) -> str:
-    """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s. It stays when git cannot list the worktrees,
-    the name is the default, `main`, `master`, `develop` or the engineBranch, a worktree has it checked out, the default branch lacks a commit of it
-    (unless `saved`: the caller wrote a bundle of its refs first), or, on origin, a pull request is open or GitHub cannot say. The origin delete carries a lease on the sha just read, so a branch that moved stays."""
+    """The one removal of a branch, `where` "local" or "origin", as one line like `remove_checkout`'s; it stays when git cannot list the worktrees, the name is the default, `main`, `master`, `develop` or the engineBranch, or a worktree has it checked out.
+    It also stays when the default branch lacks a commit of it (unless `saved`: a bundle of its refs was written first), and on origin when a pull request is open or GitHub cannot say; the origin delete carries a lease on the sha just read."""
     from lib import local_config  # local import: local_config imports modules that import this one
     default = _default_ref(repo)
     ref = f"origin/{name}" if where == "origin" else name
@@ -286,7 +314,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
     found = []
     seen: set[Path] = set()
     candidates = [path for path, _ in linked_worktrees(cfg)]
-    for base in cfg.watch:
+    for base in cfg.scan_outside:
         candidates += [r for r in checkouts(base) if is_worktree(r)]
     for repo in candidates:
         if repo.resolve() in seen or not repo.is_dir():
@@ -299,6 +327,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
         branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
         story = STORY_BRANCH.fullmatch(branch.stdout.strip())
         merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
+        merged = merged or held_by_default(repo, "HEAD", default)  # every commit has an equal change by patch id on default
         if not merged:  # landed under another name or branch: every file it touched since the merge base already matches default
             fork = gitfiles.run(repo, "merge-base", "HEAD", default, timeout=30).stdout.strip()
             touched = gitfiles.run(repo, "diff", "--name-only", fork, "HEAD", timeout=30).stdout.split() if fork else []
@@ -353,20 +382,25 @@ def sweeps(wt: Worktree, swept: set[Path]) -> bool:
     return bool(CLOSED_BRANCH.fullmatch(wt.branch or "")) and wt.common in swept
 
 
+def keep_reason(wt: Worktree) -> tuple[str, bool]:
+    """Why a worktree stays and whether the owner must decide: (reason, True) for uncommitted or unlanded work, (reason, False) for a live run or a hold, ("", False) when it may go."""
+    if runs_olivercode(wt.path):
+        return "OliverCode runs from it", False
+    if wt.dirty:
+        return "uncommitted changes", True
+    if not wt.merged:
+        return f"finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on {_default_ref(wt.path)}", True
+    return held_reason(wt), False
+
+
 def clean(swept: set[Path], cfg: Config | None = None, apply: bool = False) -> list[str]:
     """What happens to each worktree `sweeps` leaves, in the repos outside `swept`, and why, then the merged origin branches."""
     cfg, lines = cfg or config(), []
     for wt in list(worktrees(cfg)):
         if sweeps(wt, swept):
             continue
-        if runs_olivercode(wt.path):
-            lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
-        elif wt.dirty:
-            lines.append(f"KEEP   {wt.path} (uncommitted changes)")
-        elif not wt.merged:
-            lines.append(f"KEEP   {wt.path} (finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on {_default_ref(wt.path)})")
-        elif held := held_reason(wt):
-            lines.append(f"KEEP   {wt.path} ({held})")
+        if why := keep_reason(wt)[0]:
+            lines.append(f"KEEP   {wt.path} ({why})")
         elif apply:
             lines.append(removed := remove_checkout(wt.path))
             if removed.startswith("REMOVE"):
@@ -417,12 +451,13 @@ def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
             elif dirty:
                 if not apply:
                     why = f"story #{n} is closed, with uncommitted changes"
-                elif remove_checkout(path).startswith("REMOVE"):
+                else:
+                    line = remove_checkout(path)
+                    if not line.startswith("REMOVE"):
+                        lines.append(line)
+                        continue
                     _forget(path)
                     path = None  # already saved as a rescued patch and removed; the branch below still goes
-                else:
-                    lines.append(f"FAILED {path}: story #{n} is closed, but its uncommitted changes could not be saved")
-                    continue
             elif n != done:
                 why = held_reason(Worktree(path, branch, False, False, main))
         if not why and f"refs/remotes/origin/{branch}" in refs and _open_pr(repo, branch):

@@ -1,23 +1,21 @@
-"""`olivercode maintain`: check this machine's harness and repair what is safe to repair.
-
-Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work.
-The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance.
-"""
+"""`olivercode maintain`: check this machine's harness and repair what is safe to repair; each step returns the problems it found and, with --fix, repairs the ones that cannot lose work.
+The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance."""
 
 from __future__ import annotations
 
 import contextlib
 import getpass
 import io
+import json
 import os
 import platform
 import re
-import signal
 import subprocess
 import sys
 import time
 import types
-from datetime import date, datetime, timedelta, timezone
+from functools import partial
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from lib import gh_budget
@@ -25,37 +23,34 @@ from lib import agent_loop, board_api, failure_log, health_machine, hygiene, int
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, saved_state, update_state
 from lib.local_config import OC_ROOT, claude_dir
-from lib import gitfiles, storage
+from lib import gitfiles, limits, storage
 from lib.health_report import NO_ADVICE
+from lib.health_standards import HOOKS_MARK
 from lib.main_checkout import fast_forward
 from lib.repo_state import Problem
 from lib.storage import STORAGE_STEP
-from lib.maintain_state import _free_lock, _gone, check_run_folders, check_state, stray_worktree_files
+from lib.maintain_state import _free_lock, _gone, check_plans, check_run_folders, check_state, stray_worktree_files
 
 LABEL = launchd.MAINTAIN_LABEL
-DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it
 HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP
 TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
-REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
-# The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
-STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "tidy", "synced",
-         "placement", "docs", "hooks")
+REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
+# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran, and suite, which no longer runs, so a leftover line of it closes.
+# The last five no longer run either, so a leftover line of each closes too.
+STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "synced",
+         "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
                  "temp sweep", "backups", "update")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
-                     r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more")
+                     r"|, and origin has \d+ more"
+                     r"|(?<=oldest )\d+(?= hours old)|(?<=\. )(?:\d+|under 1) MB(?=\. Recommended)")
+KEEP_ONLY = {"tidy", "branches"}  # steps whose one answer is keep: the log holds them and the owner queue none
 GONE_REASON = "the daily job no longer reports it"
-
-
-def dataless_files(repo: Path) -> list[Path]:
-    """Files in the repo's .git that iCloud evicted: they read as empty until downloaded, and git hangs on them."""
-    ran = subprocess.run(["find", str((repo / ".git").resolve()), "-type", "f", "-flags", "+dataless"], capture_output=True, text=True)
-    return [Path(line) for line in ran.stdout.splitlines() if line]
 
 
 def check_links(fix: bool, install) -> list[Problem]:
@@ -82,9 +77,8 @@ def _missing(repo: Path) -> list[str]:
 
 
 def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A worktree whose folder is gone leaves metadata that git keeps listing. `git worktree prune` drops only that. A worktree in the older _worktrees
-    folder, which Spotlight indexes, is named, and with --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo,
-    and the emptied older folder goes."""
+    """A worktree whose folder is gone leaves metadata that git keeps listing, and `git worktree prune` drops only that; a worktree in the older _worktrees folder, which Spotlight indexes, is named.
+    With --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo, and the emptied older folder goes."""
     found = []
     for repo in repo_state.fleet_repos(cfg.root):
         if not (gone := _missing(repo)):
@@ -135,9 +129,30 @@ def _open_story_numbers(repo: Path) -> set[int] | None:
         return None
 
 
+def _oldest(now: float, stamps: dict[str, int], names: list[str]) -> str:
+    return f"{int(now - min(stamps[n] for n in names)) // 3600} hours old"
+
+
+def _story_landed(repo: Path, base: str, text: str, open_now: set[int] | None) -> bool:
+    """True when `text` (a branch name or stash subject) names a story that is closed and has its landing commit on `base`. open_now None: not read, so false."""
+    story = placement.STORY_BRANCH.search(text)
+    return bool(story and open_now is not None and int(story[1]) not in open_now and placement.landing_sha(repo, base, story[1]))
+
+
+def _save_bundle(repo: Path, sha: str, base: str, kind: str) -> Path | None:
+    """Bundle the history of commit SHA that `base` lacks under backups/KIND, once git has written it. None when it did not."""
+    ref = f"refs/olivercode/{kind}/{sha}"  # a bundle takes refs, not bare commits
+    bundle = failure_log.home() / "backups" / kind / f"{repo.name}-{sha[:12]}.bundle"
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    gitfiles.run(repo, "update-ref", ref, sha, timeout=60)
+    made = gitfiles.run(repo, "bundle", "create", str(bundle), ref, "--not", base, timeout=60)
+    gitfiles.run(repo, "update-ref", "-d", ref, timeout=60)
+    return bundle if made.returncode == 0 else None
+
+
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
     """Merged local branches are clutter, and with --fix only those are deleted, each through `placement.remove_branch`, which keeps one it cannot clear.
-    An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
+    An unmerged branch older than 24 hours that no worktree has checked out has no live session: with --fix one proven landed is bundled and removed, and an unproven one is reported and left."""
     now = time.time() if now is None else now
     found, swept = [], swept_repos(cfg)
     for repo in repo_state.fleet_repos(cfg.root):
@@ -151,25 +166,34 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             text = f"{len(mergeable)} merged local branch(es) ({', '.join(mergeable[:4])})"
             problem = Problem("branches", f"{repo.name}: {text}", fixable=True)
             if fix:
-                for name in mergeable:
-                    placement.remove_branch(repo, name, "local")
-                after = set(gitfiles.run(repo, "branch", "--format=%(refname:short)", timeout=60).stdout.split())
-                problem.fixed = not (set(mergeable) & after)
-                if deleted := [name for name in mergeable if name not in after]:
+                deleted = [n for n in mergeable if placement.remove_branch(repo, n, "local").startswith("REMOVE")]
+                problem.fixed = len(deleted) == len(mergeable)
+                if deleted:
                     problem.removed = f"{repo.name}: {len(deleted)} merged local branch(es): {', '.join(deleted[:4])}"
             found.append(problem)
-        stale = []
+        stale = {}  # name -> commit time
         for line in gitfiles.run(repo, "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads", timeout=60).stdout.splitlines():
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
-                stale.append(name)
-        open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
+                stale[name] = int(stamp)
+        open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.search(n) for n in stale) else None  # None: not read, so nothing is judged closed
+        proven = sorted(n for n in stale if not theirs(n) and (placement.held_by_default(repo, n, base) or _story_landed(repo, base, n, open_now)))
+        if proven:
+            problem = Problem("branches", f"{repo.name}: {len(proven)} landed local branch(es) ({', '.join(proven[:4])})", fixable=True)
+            if fix:
+                deleted = [n for n in proven if _save_bundle(repo, gitfiles.out(repo, "rev-parse", n, timeout=60).strip(), base, "branches")
+                           and placement.remove_branch(repo, n, "local", saved=True).startswith("REMOVE")]
+                problem.fixed = len(deleted) == len(proven)
+                if deleted:
+                    problem.removed = f"{repo.name}: {len(deleted)} landed local branch(es), bundled first: {', '.join(deleted[:4])}"
+            found.append(problem)
+        stale = {n: t for n, t in stale.items() if n not in proven and not theirs(n)}
         waiting = sorted(n for n in stale if open_now is not None and (m := placement.STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed
-            found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
-        stale = [n for n in stale if n not in waiting and not theirs(n)]
-        if stale:
-            found.append(Problem("branches", f"{repo.name}: {len(stale)} unmerged branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree: {', '.join(sorted(stale)[:4])}"))
+            found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open, oldest {_oldest(now, stale, waiting)} ({', '.join(waiting[:4])}): land when validation passes"))
+        unproven = sorted(n for n in stale if n not in waiting)
+        if unproven:
+            found.append(Problem("branches", f"{repo.name}: {len(unproven)} unproven branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree, oldest {_oldest(now, stale, unproven)}: {', '.join(unproven[:4])}"))
     return found
 
 
@@ -178,61 +202,6 @@ def drop_stash(repo: Path, sha: str) -> bool:
     held = gitfiles.run(repo, "stash", "list", "--format=%H", timeout=60).stdout.split()
     return sha in held and gitfiles.run(repo, "stash", "drop", "-q",
                                         f"stash@{{{held.index(sha)}}}", timeout=60).returncode == 0
-
-
-def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A stash that adds nothing to the base branch is clutter, and with --fix it is saved to a
-    bundle and dropped. One that holds other work is named for the owner and stays.
-    shortcut: merge-tree --merge-base needs git 2.40, so an older git keeps every stash;
-    upgrade when a machine on an older git piles them up."""
-    found = []
-    for repo in repo_state.fleet_repos(cfg.root):
-        if (base := _base_ref(repo)) is None:
-            continue
-        tree = gitfiles.out(repo, "rev-parse", f"{base}^{{tree}}", timeout=60).split() or [None]
-        held = set(gitfiles.out(repo, "ls-tree", "-r", base, timeout=60).splitlines())
-        listed = gitfiles.out(repo, "stash", "list", "--format=%H %gs", timeout=60).splitlines()
-        for sha, _, subject in (line.partition(" ") for line in listed):
-            name = f"{repo.name}: stash {sha[:8]} ({subject})"
-            # the working and staged changes each merge into base, and ^3 holds the untracked files
-            merged = [gitfiles.out(repo, "merge-tree", "--write-tree", f"--merge-base={sha}^1",
-                                   base, side, timeout=60).split()[:1]
-                      for side in (sha, f"{sha}^2")]
-            untracked = gitfiles.out(repo, "ls-tree", "-r", f"{sha}^3", timeout=60).splitlines()
-            if merged != [tree, tree] or not held.issuperset(untracked):
-                files = gitfiles.out(repo, "stash", "show", "--include-untracked",
-                                     "--name-only", sha, timeout=60).splitlines()
-                more = f" and {len(files) - 10} more" if len(files) > 10 else ""
-                found.append(Problem("stashes", f"{name} holds changes not on {base}: "
-                                                f"{', '.join(files[:10])}{more}"))
-                continue
-            problem = Problem("stashes", f"{name} adds nothing to {base}", fixable=True)
-            if fix:
-                ref = f"refs/olivercode/stash/{sha}"  # a bundle takes refs, not bare commits
-                folder = failure_log.home() / "backups" / "stashes"
-                bundle = folder / f"{repo.name}-{sha[:12]}.bundle"
-                bundle.parent.mkdir(parents=True, exist_ok=True)
-                gitfiles.run(repo, "update-ref", ref, sha, timeout=60)
-                made = gitfiles.run(repo, "bundle", "create", str(bundle), ref, "--not", base,
-                                    timeout=60)
-                gitfiles.run(repo, "update-ref", "-d", ref, timeout=60)
-                problem.fixed = made.returncode == 0 and drop_stash(repo, sha)
-                problem.removed = f"{name}, saved to {bundle}" if problem.fixed else ""
-            found.append(problem)
-    return found
-
-
-def check_icloud(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Evicted .git files make git hang. Reading them downloads them."""
-    found = []
-    for repo in repo_state.fleet_repos(cfg.root):
-        if not (files := dataless_files(repo)):
-            continue
-        found.append(problem := Problem("icloud", f"{repo.name}: {len(files)} git file(s) evicted by iCloud", fixable=True))
-        if fix:
-            hygiene.download(files, DOWNLOAD_SECONDS)
-            problem.fixed = not dataless_files(repo)
-    return found
 
 
 def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
@@ -265,39 +234,6 @@ def check_placement(cfg: placement.Config) -> list[Problem]:
     return [Problem("placement", f"{f.kind} out of place: {f.path}. {f.fix}") for f in placement.findings(cfg)]
 
 
-def check_copies(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Numbered sync-conflict copies: identical ones are deleted, older ones archived, newer ones left for the owner."""
-    found = []
-    for repo in repo_state.fleet_repos(cfg.root):
-        if not (copies := hygiene.stray_copies(repo, fetch=hygiene.download if fix else None)):
-            continue
-        keep = [c for c in copies if c.verdict == "newer"]
-        found.append(problem := Problem("copies", f"{repo.name}: {len(copies)} numbered sync copy(ies), {len(keep)} newer than the original", fixable=not keep))
-        if fix:
-            hygiene.clear_copies(repo, cfg.archive, copies)
-            problem.fixed = not keep and not hygiene.stray_copies(repo)
-            cleared = [c.verdict for c in copies if c.verdict != "newer" and not c.path.exists()]
-            if cleared:
-                problem.removed = (f"{repo.name}: {cleared.count('identical')} identical sync copy(ies) deleted and "
-                                   f"{cleared.count('older')} older one(s) moved to the archive")
-    return found
-
-
-def check_git_sync(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Under a synced repoRoot, a plain .git folder can be evicted, duplicated or half-synced. Moving it out of the sync is safe."""
-    found, marker = [], placement.synced_place(cfg.root)
-    for repo in repo_state.fleet_repos(cfg.root) if marker else []:
-        if hygiene.git_protected(repo):
-            continue
-        found.append(problem := Problem("gitsync", f"{repo.name}: .git is inside {marker}", fixable=True))
-        if fix:
-            copies = list(repo.glob(".git [0-9]*"))
-            problem.fixed = not (why := hygiene.protect_git(repo, cfg.archive))
-            problem.removed = _gone(copies, f"sync copy(ies) of .git in {repo.name}")[1]
-            problem.text += f" ({why})" if why else ""
-    return found
-
-
 def check_synced(cfg: placement.Config, fleet: list[Path] | None = None, home: Path | None = None) -> list[Problem]:
     """A repo inside a synced folder loses working files whenever the sync service evicts them, so it is reported with the move."""
     if fleet is None:
@@ -326,16 +262,16 @@ def check_docs(cfg: placement.Config) -> list[Problem]:
 MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to upgrade: a last-asked stamp
 
 
-def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
-    """On the monthly day of a --fix run, one owner question per repo that names its blank CSV columns, unread files and replaced v1 twins with a
-    recommendation each. Nothing is removed."""
+def check_test_growth(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
+    """On the monthly day of a --fix run, one owner line per repo whose test lines pass twice its other lines, naming the ratio and asking for a cut."""
     now = now or datetime.now()
     if not fix or now.day != MONTHLY_DAY:
         return []
     found = []
     for repo in repo_state.fleet_repos(cfg.root):
-        if lines := hygiene.dead_weight(repo, now.timestamp()):
-            found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
+        code, tests = limits.line_totals(repo)
+        if tests > 2 * code:
+            found.append(Problem("test growth", f"{repo.name}: {tests} test lines against {code} code lines, {tests / max(code, 1):.1f} times; run \"do a cut\"", fixable=False))
     return found
 
 
@@ -366,9 +302,8 @@ def _building() -> list[str]:
 
 
 def check_update(start: str) -> list[Problem]:
-    """Runs `olivercode update` when the tracked branch has new commits and no drain or landing runs
-    here. `start` is the commit the daily run began on: check_main_checkout may have fast-forwarded
-    past it, and install still has to run. A refused update is the owner's to fix."""
+    """Runs `olivercode update` when the tracked branch has new commits and no drain or landing runs here.
+    `start` is the commit the daily run began on, since check_main_checkout may have fast-forwarded past it and install still has to run; a refused update is the owner's to fix."""
     root = OC_ROOT
     if stuck := update_state.problem(root):
         return [Problem("update", f"{platform.node()}: OliverCode at {root} was not updated: "
@@ -434,12 +369,11 @@ def _stray_processes(ps_text: str, own_pid: int) -> list[str]:
 
 
 def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tasks_dir: Path | None = None, today: str | None = None) -> list[Problem]:
-    """The daily tidy: with --fix, remove merged and clean worktrees (the `olivercode clean --apply` step). List, and delete none of, the
-    worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day,
-    and one-time scheduled tasks whose dated name has passed."""
+    """The daily tidy: with --fix, remove merged and clean worktrees (the `olivercode clean --apply` step).
+    It lists, and deletes none of, the worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day, and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
-    removed, kept = [], []
-    found += stray_worktree_files(cfg, fix)
+    removed, kept = [], {}  # kept: repo name -> (path, commit time) of each worktree held for the owner
+    found += [*stray_worktree_files(cfg, fix), *check_plans(cfg, fix)]
     for repo in sorted(swept_repos(cfg)) if fix else []:  # before the read
         swept = placement.sweep(repo)
         found += [Problem("tidy", l, fixable=False) for l in swept if l.startswith("FAILED")]
@@ -449,14 +383,17 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     trees = placement.worktrees(cfg)
     sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
+        for wt in trees:  # a proven-landed worktree's commits are bundled before its checkout goes
+            if wt.merged and not wt.dirty and (base := _base_ref(wt.common)) and (head := gitfiles.out(wt.path, "rev-parse", "HEAD", timeout=60).strip()):
+                _save_bundle(wt.common, head, base, "worktrees")  # no bundle when base holds every commit: nothing to save
         lines = placement.clean(swept_repos(cfg), cfg, apply=True)  # a branch whose changes main holds loses nothing
         removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
-        if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
+        if branches := [l.partition(": ")[2].partition(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
             found.append(Problem("tidy", f"deleted {len(branches)} origin branch(es) whose changes main holds: " + "; ".join(branches), fixable=True, fixed=True, removed=f"{len(branches)} origin branch(es)"))
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
     busy = []  # kept while in use: the report names them, the owner is never asked
-    unlanded = {}  # key -> owner line for each unmerged worktree not in use
+    unlanded = {}  # key -> each unmerged worktree not in use
     stranded = set()  # keys of every unmerged worktree, in use or not, so a running drain's line stays open
     for wt in trees:
         if str(wt.path) in gone:
@@ -467,25 +404,23 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         if placement.runs_olivercode(wt.path):
             continue
         if key in stranded:
-            newest = gitfiles.run(wt.path, "log", "-1", "--format=%h %s", timeout=60).stdout.strip() or "no commits"
-            unlanded[key] = f"{placement._story_of(wt)} in {wt.common.name}: branch {wt.branch} holds commits not on the default branch, newest {newest}"
-        if wt.dirty:
-            why, owner = "uncommitted changes", True
-        elif not wt.merged:
-            why, owner = f"commits not on the default branch ({wt.branch or 'detached'})", True
-        else:
-            why, owner = placement.held_reason(wt), False
+            unlanded[key] = wt
+        why, owner = placement.keep_reason(wt)
         if why:
-            age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
-            (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
+            stamp, _, age = gitfiles.run(wt.path, "log", "-1", "--format=%ct %cr", timeout=60).stdout.strip().partition(" ")
+            if owner:
+                kept.setdefault(wt.common.name, []).append((str(wt.path), int(stamp) if stamp.isdigit() else time.time()))
+            else:
+                busy.append(f"{wt.path} ({why}; last commit {age or 'no commits'})")
     if fix:
         _sync_unlanded(unlanded, stranded)
     if removed:
         freed = storage.readable(sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed))
         what = f"{len(removed)} merged or landed and clean worktree(s), {freed} freed"
         found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
-    if kept:
-        found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
+    for name, rows in sorted(kept.items()):  # one line per repo: its count and oldest age
+        old = int(time.time() - min(t for _, t in rows)) // 3600
+        found.append(Problem("tidy", f"{name}: {len(rows)} unproven worktree(s) hold uncommitted or unlanded work, oldest {old} hours old ({', '.join(p for p, _ in rows[:4])})"))
     if busy:
         found.append(Problem(IN_USE_STEP, f"{len(busy)} worktree(s) stay while in use:\n    " + "\n    ".join(busy)))
     if ps_text is None:
@@ -583,9 +518,8 @@ STALE_PULL = timedelta(days=7)
 
 
 def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem | None:
-    """The problem for an idle pull request OliverCode or a bot opened: a story to land or close it,
-    filed with `fix` and commented on the pull request. None when an open story already names it.
-    A failed read of the open stories is unread."""
+    """The problem for an idle pull request OliverCode or a bot opened: a story to land or close it, filed with `fix` and commented on the pull request.
+    None when an open story already names it, and a failed read of the open stories is unread."""
     try:
         opened = intake.open_stories(slug)
     except RuntimeError as error:
@@ -613,10 +547,8 @@ def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem
 
 
 def check_pull_requests(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each open pull request with no update for 7 days, of each repo with a backlog config that
-    names the checkout's origin. An idle one that OliverCode or a bot opened gets a story to land
-    or close it (_idle_story). A person's gets one owner line that recommends. Nothing is merged
-    or closed."""
+    """Each open pull request with no update for 7 days, of each repo with a backlog config that names the checkout's origin.
+    An idle one that OliverCode or a bot opened gets a story to land or close it (_idle_story), a person's gets one owner line that recommends, and nothing is merged or closed."""
     from lib import outsiders
     now, found = datetime.now(timezone.utc), []
     for repo, board, slug in _backlog_repos(cfg):
@@ -652,8 +584,22 @@ def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
     return [Problem(HELD_STEP, f"{p.text.removesuffix(' (run with --fix)')}. {TURN_ON}") for p in repo_repair.check(cfg, False)]
 
 
+def readme_summary(path) -> str:
+    """The first sentence of the README's first plain paragraph, or empty."""
+    from lib.cli import first_sentence
+    try:
+        text = (Path(path) / "README.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for block in re.split(r"\n\s*\n", text):
+        block = " ".join(block.split())
+        if block and not block.startswith(("#", "<", "![", "[![", "|", "```", ">", "-", "*")):
+            return first_sentence(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", block))[:350]
+    return ""
+
+
 def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855).
+    """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855), and fill an empty repository description from the README (#3584).
     Without it, name each one and write nothing."""
     from lib import board_api, health_standards
     found = []
@@ -662,7 +608,7 @@ def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
         if not slug or "delete-on-merge" in health_standards.contract_exceptions(path):
             continue
         try:
-            if board_api.delete_on_merge(*slug.split("/"), apply=fix) is False:
+            if board_api.delete_on_merge(*slug.split("/"), apply=fix, description=readme_summary(path) if fix else "") is False:
                 said = "turned on delete branch after merge" if fix else "delete branch after merge is off (run with --fix)"
                 found.append(Problem("delete-on-merge", f"{slug}: {said}", fixable=True, fixed=fix))
         except ValueError as error:
@@ -673,9 +619,8 @@ def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
-    each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
-    returns no problem, since each close and failed check prints its own line and the next run tries again."""
+    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config and each adopted private repo, only where the config names the checkout's origin.
+    A user's install leaves its OliverCode checkout out, and it returns no problem, since each close and failed check prints its own line and the next run tries again."""
     if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
@@ -690,103 +635,76 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-# shortcut: a longer undo counts as failed, upgrade to a limit per record when one needs more
-UNDO_SECONDS = 600
-
-
-def _drop_temporary(record: dict) -> None:
-    """Remove `record` from the saved temporary changes. Read again before dropping, since the undo may itself have edited the local file."""
-    kept = [r for r in local_config.temporary() if r != record]
-    local_config.save_local({"temporary": kept})
+def check_readbacks(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """With --fix, read back each closed story's Measure whose window has passed (complete_story.readback_due, complete_story.readback), only where the config names the checkout's origin.
+    A miss queues one owner item naming the story and its gap, and a source that could not be read is reported and tried again the next day; it returns no problem."""
+    if not fix:
+        return []
+    import complete_story  # intake puts the backlog skill's scripts on the path
+    from lib import owner_queue
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            print(f"maintain: the measure readback for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
+            continue
+        try:
+            due = complete_story.readback_due(slug, board_api.gh_api, board.get("measureCommands", ()))
+        except Exception as exc:  # noqa: BLE001 -- one repo's readback never stops the daily repair
+            print(f"maintain: the measure readback for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+            continue
+        for number, body in due:
+            try:
+                state = complete_story.readback(board, number, body, repo, board_api.gh_api)
+            except Exception as exc:  # noqa: BLE001 -- one story's failed readback never stops the rest
+                print(f"maintain: {slug}#{number} was not read back: {type(exc).__name__}: {exc}", file=sys.stderr)
+                continue
+            if state == "missed":
+                _, _, target, by = complete_story.measure_line(body)
+                with contextlib.suppress(ValueError):
+                    owner_queue.add("maintain", f"measure missed: {slug}#{number} did not reach its target of {target:g} by {by}",
+                                    key=f"measure:{slug}:{number}", decision=None)
+    return []
 
 
 def check_temporary(fix: bool) -> list[Problem]:
-    """With --fix, runs the undo of each temporary change whose condition is met and drops its
-    record. A failed undo keeps the record. An issue closed as not planned keeps the record's fix
-    for good: it is dropped with --fix, but never undone, and the report names it as kept."""
-    found, today = [], local_config.local_time(time.time(), "%Y-%m-%d")
-    for record in local_config.temporary():
-        change, undo, until = (str(record.get(key, "")) for key in ("change", "undo", "until"))
-        issue = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", until)
-        try:
-            if issue:
-                if int(issue[2]) in intake.open_stories(issue[1]):
-                    continue
-                if intake.api_json(board_api.gh_api, f"repos/{issue[1]}/issues/{issue[2]}").get("state_reason") == "not_planned":
-                    found.append(problem := Problem("temporary", f"{change}: {until} closed as not planned, so {change} is a gap you keep", fixable=True))
-                    if fix:
-                        _drop_temporary(record)
-                        problem.fixed = True
-                    continue
-            elif str(date.fromisoformat(until)) >= today:
-                continue
-        except (ValueError, RuntimeError) as error:
-            text = f"{change}: its condition {until!r} could not be checked: {error}"
-            found.append(Problem("temporary", text, unread=True))
-            continue
-        text = f"{change}: its condition {until} is met, undo with `{undo}`"
-        found.append(problem := Problem("temporary", text, fixable=True))
-        if not fix:
-            continue
-        try:
-            ran = subprocess.run(undo, shell=True, cwd=OC_ROOT, stdin=subprocess.DEVNULL,
-                                 capture_output=True, text=True, timeout=UNDO_SECONDS)
-            said = " ".join((ran.stderr or ran.stdout).split())[-200:]
-            error = f"exit {ran.returncode}: {said}" if ran.returncode else ""
-        except subprocess.TimeoutExpired:
-            error = f"still running after {UNDO_SECONDS} seconds"
-        if error:
-            problem.text, problem.fixable = f"{change}: undo `{undo}` failed with {error}", False
-            continue
-        _drop_temporary(record)
-        problem.fixed = True
-        problem.text = f"restored {change} with `{undo}`, since {until} was met"
+    """A `temporary` record saved by the removed gap command is named with its undo command, and --fix then drops the key."""
+    path, data = local_config.local_path(), local_config.load_local()
+    if "temporary" not in data:
+        return []
+    records = [r for r in data["temporary"] if isinstance(r, dict)] if isinstance(data["temporary"], list) else []
+    found = [Problem("temporary", f"{r.get('change')}: no longer tracked, so undo it yourself with `{r.get('undo')}` when {r.get('until')} is met", fixable=True) for r in records]
+    if fix:
+        del data["temporary"]
+        failure_log.write_private(path, json.dumps(data, indent=2) + "\n")
+        for problem in found:
+            problem.fixed = True
     return found
 
 
-def suite_record(code: int, out: str) -> dict:
-    """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
-    The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""
-    commit = re.search(r"on commit (\w+)", out)
-    ran = re.findall(r"Ran (\d+) tests across", out)
-    return {"commit": commit.group(1) if commit else "", "exit": code, "tests": int(ran[-1]) if ran else 0,
-            "failed": re.findall(r"^--- (.+) ---$", out, re.M), "at": datetime.now(timezone.utc).timestamp()}
-
-
-SUITE_LIMIT = 3600  # shortcut: one hour for the clean-clone run, so a hung test cannot hold the daily job; upgrade to a per-module limit if a slow module needs more
-
-
-def run_clean_clone_suite(root: Path) -> dict:
-    """Runs scripts/run-tests.sh on root, which tests a fresh clone of its HEAD, so uncommitted edits and this machine's branch names cannot pass it.
-    A run past SUITE_LIMIT is stopped with its child processes and recorded as a failure that timed out."""
-    proc = subprocess.Popen(["bash", str(root / "scripts" / "run-tests.sh"), str(root)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True)  # its own process group, so a kill reaches the tests it started
-    try:
-        out, err = proc.communicate(timeout=SUITE_LIMIT)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        out, err = proc.communicate()
-        return dict(suite_record(1, out + err), note=f"the suite timed out after {SUITE_LIMIT // 60} minutes")
-    return suite_record(proc.returncode, out + err)
-
-
-def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
-    """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
-    names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests. `daily` is given the tested
-    commit, the exit code and the test count."""
-    if not fix or not local_config.is_maintainer():
+def check_engine_failures(fix: bool) -> list[Problem]:
+    """A hook crash of the last 24 hours is one owner line. On a maintainer's install, CI that failed on the engine branch with no open story
+    carrying its failing line gets one P0 through intake.file_base_story, with that line."""
+    if not fix:
         return []
-    from lib.health_checks import suite_record_path
-    result = run_clean_clone_suite(OC_ROOT)
-    if daily is not None:
-        daily.update(suite_exit=result["exit"], tests=result["tests"])
-        if result["commit"]:  # a clone that failed names none, so the row keeps the checkout's own
-            daily["commit"] = result["commit"]
-    record = record or suite_record_path()
-    saved_state.write(record, result)
-    if not result["exit"]:
-        return []
-    return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or result.get('note') or 'no module was named'}")]
+    found = []
+    since = failure_log.stamp(time.time() - 86400)
+    crashes = [reason for when, _, gate, reason in failure_log.entries() if gate == "hook-crash" and when >= since]
+    if crashes:
+        found.append(Problem("hook-crash", f"{len(crashes)} guard(s) raised and failed open in the last day, the latest: {intake.public_text(crashes[-1], 300)}", fixable=False))
+    if not (local_config.is_maintainer() and local_config.has_backlog_config(OC_ROOT)):
+        return found
+    cfg = local_config.backlog_config(OC_ROOT)
+    slug, gh = f"{cfg['repoOwner']}/{cfg['repoName']}", partial(board_api.gh_api, lane="maintain")
+    run = intake.failed_ci_run(slug, gh, agent_loop.default_branch(OC_ROOT))
+    jobs = intake.api_json(gh, f"repos/{slug}/actions/runs/{run['id']}/jobs").get("jobs") or [] if run else []
+    bad = next((j for j in jobs if j.get("conclusion") == "failure" and j.get("id")), None)
+    log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs", "--allow-escape-sequences"]) if bad else None
+    out = log.stdout if log and log.returncode == 0 else ""
+    line = next((x for x in out.splitlines() if re.search(r"\bFAIL|\bAssertionError", x)), "") or (f"CI run {run.get('html_url', '')} failed" if run else "")
+    issues = intake.open_issues.fetch(slug) if line else None
+    if issues is not None and not intake.covering_base(line, issues):
+        number, why = intake.file_base_story(OC_ROOT, line, out, gh, gh, "")
+        found.append(Problem("ci", f"filed #{number} for CI failing on the engine branch: {intake.public_text(line, 200)}" if number else f"no story was filed for CI failing on the engine branch: {why}", fixable=False))
+    return found
 
 
 def check_failure_gaps(fix: bool) -> list[Problem]:
@@ -801,9 +719,8 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
 
 
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, install=None, health_results=None) -> list[Problem]:
-    """Every maintain step. `cfg` and `health=False` are test seams: a given config checks only its repoRoot and skips the machine steps,
-    memory and restart, and health=False skips the health step. `command_maintain` passes neither. `install` and `health_results` are
-    the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
+    """Every maintain step; `cfg` and `health=False` are test seams (a given config checks only its repoRoot and skips the machine steps, and health=False skips the health step), and `command_maintain` passes neither.
+    `install` and `health_results` are the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
     with placement.one_reading():  # the tidy, the hooks step and health read the worktree list once between them
         return _run(fix, cfg, health, install, health_results)
 
@@ -811,19 +728,18 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, ins
 def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_results) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
-    daily: dict = {}  # what the suite and health found, filled for the daily run-log row
+    daily: dict = {}  # what health found, filled for the daily run-log row
     before = health_machine.memory_pressure() if fix and fleet is None else None
     start = ""
     if fix and fleet is None:
         start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
     always = [*check_links(fix, install), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
-              *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix),
-              *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
+              *check_run_folders(fix), *check_hooks_path(cfg, fix),
+              *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_test_growth(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
-               *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_outsiders(fix),
-               *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
-               *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
+               *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
+               *check_pull_requests(cfg, fix), *check_queues(fix),
+               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:
@@ -831,13 +747,12 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(health_results, daily, cfg if fix else None) if p.text not in seen]
-        if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
+        if fix:  # the row carries what health found
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ()),
-               *(("dead weight",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("test growth",) if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 
@@ -856,57 +771,68 @@ def _owner_step(p: Problem) -> str:
     return head if owner_queue.holds_secret(joined) else joined
 
 
-def _hooks_step(problems: list[Problem]) -> str:
-    """The one owner line for every worktree whose commit hooks predate origin/main, naming each and the fix, so the owner answers once.
-    "" when none differs or the read failed."""
-    places = [p.text.partition(" runs commit hooks")[0] for p in problems if p.step == "hooks" and not p.unread]
-    if not places:
-        return ""
-    base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
-    return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: "
-            f"{', '.join(places)}. Rebase each with `git -C \"<path>\" rebase {base}`, "
-            "then run `olivercode worktree fix \"<path>\"` on each")
+def _folded(p: Problem) -> bool:
+    """A finding that asks once for all its kind: a stale-hooks worktree, or a loose file, which only `olivercode place` lists and the owner moves."""
+    return p.step == "hooks" or (p.step == "placement" and p.text.startswith("loose out of place:"))
 
 
+def _folded_step(problems: list[Problem]) -> list[str]:
+    """The owner lines that fold many findings into one text that stays the same as the set changes: one naming every worktree
+    whose commit hooks predate origin/main and the fix (none when it differs nowhere or the read failed), and one for the loose files."""
+    lines = []
+    if places := [p.text.split(HOOKS_MARK)[0] for p in problems if p.step == "hooks" and not p.unread]:
+        base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
+        lines.append(f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: {', '.join(places)}. "
+                     f"Rebase each with `git -C \"<path>\" rebase {base}`, then run `olivercode worktree fix \"<path>\"` on each")
+    if any(p.step == "placement" and _folded(p) for p in problems):
+        lines.append(LOOSE_STEP)
+    return lines
+
+
+LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
-OWN_CODE_STEPS = ("docs", "dead weight")  # steps whose advice edits the repo a line names
-USER_ADVICE = "run `olivercode update`, and if the line stays, run `olivercode gap`, since a user's install never edits OliverCode"
-KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
+DECISION = {"pull requests": "public change"}  # the steps whose answer is an owner decision, by name; every other step is logged only
+OWN_CODE_STEPS = ("docs",)  # steps whose advice edits the repo a line names
+USER_ADVICE = "run `olivercode update`, and if the line stays, file an issue in the OliverCode repo, since a user's install never edits OliverCode"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
-    "tidy": KEEP, "branches": KEEP, "stashes": KEEP,
     "docs": "update the document to match the code, since the code is what runs",
-    "dead weight": "archive them, since an archive can be undone and a delete cannot",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",
     "sync-hooks": "commit or stash the edit, then the next update syncs and commits the hooks; update never discards it",
-    "restart": "restart once your work is saved, since only a restart clears it",
 }
 
 
 def sync_restart(text: str) -> None:
-    """The one owner line that says a restart is required: added when `text` is not empty and none is open, closed when it is empty. Its figures are
-    not compared, so a second reading while it is open adds none (#2157)."""
-    from lib import owner_queue
-    opened = [i for i in owner_queue.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
-    if text and not opened:
-        with contextlib.suppress(ValueError):
-            owner_queue.add("maintain", f"{RESTART_STEP} {text}",
-                          extra={"recommend": RECOMMEND["restart"]})
-    for item in opened if not text else []:
-        owner_queue.close(item["id"], GONE_REASON)
+    """Log the line that says a restart is required, when `text` is not empty. The caller says it once, so a second reading logs none (#2157)."""
+    if text:
+        failure_log.record("owner-queue", f"{RESTART_STEP} {text}")
 
 
-def _sync_unlanded(lines: dict[str, str], held: set[str]) -> None:
-    """One owner line per story branch with commits not on the default branch, keyed by repo and branch; closed once the branch lands or goes."""
+def _sync_unlanded(idle: dict[str, placement.Worktree], held: set[str]) -> None:
+    """Send the card of each open story whose unmerged branch nothing uses back to Ready once, so a drain resumes the branch through every landing check.
+    A branch already retried, one with no open story and one whose story has an open owner question stay as they are, and HELD is every unmerged branch's key so a retry's record outlives a running drain."""
     from lib import owner_queue
-    for key, text in lines.items():
-        with contextlib.suppress(ValueError):
-            owner_queue.add("maintain", f"unlanded work: {text}", key=key,
-                            extra={"recommend": "land it or delete the branch, since built work on a branch alone is never seen"})
+    import batch_project  # noqa: PLC0415 -- it loads modules that import this one
+    record = saved_state.path("unlanded-retried.json")
+    tried = saved_state.read(record)
+    asked = {str(i.get("key", "")).rpartition(":")[2] for i in owner_queue.open_items()}  # each open question ends in its story's slug#N
+    for key, wt in idle.items():
+        story = placement.STORY_BRANCH.fullmatch(wt.branch or "")
+        slug = repo_state.origin(wt.common, timeout=30)
+        tag = f"{slug}#{story[1]}" if story and slug else ""
+        if not tag or tag in tried or tag in asked or placement._claimed(story[1]) or board_api.epic_state(slug, int(story[1])) != "open":
+            continue
+        try:
+            cfg = local_config.backlog_config(wt.common)
+        except (OSError, ValueError, KeyError):
+            continue
+        batch_project.with_queue(lambda q, cfg=cfg, n=int(story[1]): (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": "Ready"}}]}]))
+        tried[tag] = key
+    saved_state.write(record, {t: k for t, k in tried.items() if k in held})
     for item in owner_queue.open_items():
-        if str(item.get("key", "")).startswith("unlanded:") and item["key"] not in held:
+        if str(item.get("key", "")).startswith("unlanded:"):
             owner_queue.close(item["id"], GONE_REASON)
 
 
@@ -917,15 +843,18 @@ def _queue_decision(step: str) -> None:
     same = [i for i in owner_queue.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
-    advice = _advice(step)
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
-        owner_queue.add("maintain", step, extra={"recommend": advice})
+        owner_queue.add("maintain", step, extra={"recommend": _advice(step)}, decision=DECISION.get(_step_name(step)))
+
+
+def _step_name(step: str) -> str:
+    return step.removeprefix("maintain ").partition(":")[0]
 
 
 def _advice(step: str) -> str:
     """What to do about an owner line: its step's RECOMMEND text, or the fix its own text names."""
     from lib import owner_queue
-    name = step.removeprefix("maintain ").partition(":")[0]
+    name = _step_name(step)
     advice = RECOMMEND.get(name, NO_ADVICE)
     if fix := owner_queue._FIX.search(step):
         advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"
@@ -946,9 +875,8 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks"}
-    if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does
-        carried.add(_same(hooks))
+    carried = {_same(_owner_step(p)) for p in problems if p.step not in KEEP_ONLY and not _folded(p)}
+    carried.update(_same(line) for line in _folded_step(problems))  # each folded line stays while any finding it holds does
     for item in owner_queue.items():
         step = str(item.get("step", ""))
         if item.get("session") != "maintain" or not step.startswith(read) or _same(step) in carried:
@@ -970,20 +898,20 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block or low memory; a check only run asks nothing about a kept worktree
+        elif p.step in REPORT_ONLY or p.unread or p.step in KEEP_ONLY:  # no owner decision settles a repeat gate block, low memory, a read that did not happen, or a leftover that is only kept
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below
+        if state == "NEEDS A DECISION" and not _folded(p):  # the hooks and loose-file steps ask once for all, below
             asked.append(_owner_step(p))
             _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
-    if hooks := _hooks_step(problems):
-        asked.append(hooks)
-        _queue_decision(hooks)
+    for line in _folded_step(problems):
+        asked.append(line)
+        _queue_decision(line)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)

@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """Checks the live GitHub Project board for hygiene findings. Never auto-fixes. Needs `gh` on PATH.
-`references/project-fields.md` ("Sweep dimensions") states what each dimension checks.
-
-Usage:
-    check_board_hygiene.py --config path/to/backlog-config.json                       # every dimension
-    check_board_hygiene.py --config CFG --dimension X [--dimension Y]  # only these: fields, drift, duplicates, close-gate, groom
-    check_board_hygiene.py --config CFG --verify-config  # stop after the placeholder, fork and push access checks, writing nothing
-    check_board_hygiene.py --config CFG --verify-baseline [--fields-file F]  # compare the board's fields with shared/kanban-baseline.json
-The config is the `docs/backlog-config.json` of the repo whose board you check. This script only reads.
+Usage: check_board_hygiene.py --config CFG [--dimension fields|drift|duplicates|close-gate|groom] [--verify-config] [--verify-baseline [--fields-file F]]
 """
 
 import argparse
@@ -67,11 +60,7 @@ def fetch_items(config):
 
 
 def resolve_statuses(config, live_names):
-    """(finished name, open names) as the board spells them. `live_names` maps option ID to live name.
-
-    Boards name the finished column "Complete" or "Done" and spell "In progress" either way, and a
-    config key can differ from the live name, so the option ID decides.
-    """
+    """(finished name, open names) as the board spells them; `live_names` maps option ID to live name, and the option ID decides."""
     options = config["fields"].get("status", {}).get("options")
     if not options:
         return "Complete", REQUIRED_STATUSES
@@ -174,11 +163,8 @@ def closed_as_not_planned(repo, number, runner):
 
 
 def check_close_gate(items, config, finished="Complete", runner=gh_api):
-    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
-    own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
-    or the web has none, and skipped the QA, live and hook or job checks. An issue closed as not planned is a
-    duplicate whose findings moved to a surviving story, so it needs no such comment, only a reason: its last own comment names a replacement story or a finding. A null or absent key switches the
-    dimension off, and a failed read exits so a cut-short read can never pass as clean."""
+    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's own people, holding the line complete_story.py ends its evidence with.
+    A null or absent key switches the dimension off, and a failed read exits so a cut-short read can never pass as clean."""
     start = config.get("closeGateFromIssue")
     if start is None:
         return []
@@ -215,9 +201,7 @@ def is_foreign(item, config):
 
 
 def open_issue_comments(items, config, runner=run_gh):
-    """The own people's comments for the open items still in a waiting lane, the only ones built_not_moved reads.
-    Each read is one REST call, so the shared GraphQL budget stays untouched. A card of another repo
-    is skipped: its number belongs to that repo, so the lookup here would be a 404."""
+    """The own people's comments for the open items still in a waiting lane, over REST; a card of another repo is skipped, since its number would be a 404 here."""
     repo = own_repo(config)
     out = {}
     for i in items:
@@ -262,9 +246,7 @@ def placeholder_values(config):
 
 
 def verify_config(config, path):
-    """Stop a run that would reach a Project this checkout does not own. Two cases are refused:
-    a config that still holds placeholders, and a config whose repo is not the git origin of the
-    folder it sits in, which is what a fork inherits from the owner."""
+    """Stop a run that would reach a Project this checkout does not own: a config that still holds placeholders, or whose repo is not the git origin of its folder."""
     if placeholder_values(config):
         sys.exit(f"{path} still holds the example's placeholder values, so it names no Project. "
                  "Run `olivercode backlog-setup --apply` from your own repo.")

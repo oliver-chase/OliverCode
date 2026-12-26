@@ -1,9 +1,5 @@
-"""The GitHub Project side of `olivercode backlog-setup`: GraphQL reads of a board, the plan that brings its
-fields to the baseline, the item snapshot, the value restore and count check, and the field writes.
-
-`lib/backlog_setup.py` runs the command and imports these. Every call goes through an injectable `Api`, so the
-unit tests run with a fake runner and no network.
-"""
+"""The GitHub Project side of `olivercode backlog-setup`: GraphQL reads of a board, the field plan, the item snapshot, the value restore and count check, and the field writes.
+Every call goes through an injectable `Api`, so the unit tests run with a fake runner and no network."""
 
 from __future__ import annotations
 
@@ -101,9 +97,9 @@ def create_labels(api: Api, slug: str, labels) -> None:
             raise SetupError(f"gh could not create the label {name} in {slug}: {(err or out).strip() or 'no output'}")
 
 
-def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> bool | None:
+def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None, description: str = "") -> bool | None:
     """Whether GitHub already deletes a merged pull request's branch, turning that on first with `apply` (#2855). None when this account
-    cannot see the setting. Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
+    cannot see the setting. With `apply` and a `description`, an empty repository description is set to it first and a written one is left alone (#3584). Raises ValueError on a GitHub hold, a spent write budget or a failed call."""
     def call(*args) -> str:
         if why := gh_budget.refusal("rest") or ("-X" in args and gh_budget.reserve_write()):
             raise ValueError(why)
@@ -114,6 +110,8 @@ def delete_on_merge(owner: str, name: str, apply: bool = False, runner=None) -> 
             raise ValueError(err.strip() or "gh api gave no setting")
         return out.strip()
 
+    if apply and description and not call("--jq", ".description // empty"):
+        call("-X", "PATCH", "-f", f"description={description[:350]}")
     state = call("--jq", ".delete_branch_on_merge")
     if state == "null":
         return None
@@ -180,12 +178,8 @@ def gh_field_list(board: dict) -> dict:
 
 
 def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, str]) -> dict:
-    """Decide the final option list of one single-select field.
-
-    Returns {final, added, renamed, dropped, remap}. `final` keeps the id of every option it
-    carries over, which is what keeps item values attached. An existing option the baseline does not name is
-    renamed or merged only for Status, through GitHub's Todo and Done defaults, and otherwise stays and is
-    reported by the baseline check."""
+    """Decide the final option list of one single-select field: {final, added, renamed, dropped, remap}, where `final` keeps the id of every option it carries over so item values stay attached.
+    An existing option the baseline does not name is renamed or merged only for Status, and otherwise stays and is reported by the baseline check."""
     names = {d.lower(): d for d in desired}
     claimed = {o["name"].lower(): o for o in existing if o["name"].lower() in names}
     renamed, dropped, remap, extras = [], [], {}, []

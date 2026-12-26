@@ -1,8 +1,5 @@
 """Open stories from gh REST with no model call: the priority, owner-gate and rank rules `olivercode drain` shares.
-
-Priority is the "Priority: P0..P3" line of the issue body, else a label such as P1 or "priority: P1". A story is owner-gated only when a label contains "owner"
-(owner-action, owner-gate). A GitHub hold skips the reads.
-"""
+Priority is the "Priority: P0..P2" line of the issue body, else a label such as P1 or "priority: P1"; a story is owner-gated only when a label contains "owner", and a GitHub hold skips the reads."""
 
 from __future__ import annotations
 
@@ -38,6 +35,14 @@ def priority(issue: dict) -> str:
 def owner_gated(issue: dict) -> bool:
     names = [str(l.get("name", "") if isinstance(l, dict) else l) for l in issue.get("labels") or []]
     return any("owner" in n.lower() for n in names)  # a label marks owner work; prose that describes an owner step never gates a story (#1075)
+
+
+HELD_LABEL = "held-in-backlog"  # the audit's deletion or merge story, which stays in Backlog until the owner moves it to Ready
+
+
+def held_in_backlog(issue: dict) -> bool:
+    """True when the audit filed the story to delete or merge code, and a heads down pass must leave it in Backlog."""
+    return any((l.get("name", "") if isinstance(l, dict) else l) == HELD_LABEL for l in issue.get("labels") or [])
 
 
 def fetch(slug: str) -> list[dict] | None:

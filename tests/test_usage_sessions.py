@@ -1,10 +1,8 @@
 import json
-import sys
 import unittest
 
-from _support import REPO_ROOT, temp_dir
+from _support import temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import usage_sessions  # noqa: E402
 
 
@@ -58,6 +56,8 @@ class TestPrice(unittest.TestCase):  # #1661
 
     def test_a_model_or_speed_with_no_rate_has_no_price(self):
         self.assertIsNone(self.price("claude-unknown-1", input_tokens=5))
+        for model, dollars in (("claude-opus-5-6", 4), ("claude-sonnet-5-6", 2)):
+            self.assertAlmostEqual(dollars, self.price(model, input_tokens=1_000_000))
         self.assertIsNone(self.price(input_tokens=5, speed="fast"))
 
 
@@ -148,7 +148,3 @@ class TestRowShape(unittest.TestCase):  # #3074: each kind of row is read in one
         self.assertEqual(1767225605, usage_sessions.epoch(ROWS["reply"]))
         self.assertIsNone(usage_sessions.epoch(ROWS["isMeta row"]))
         self.assertIsNone(usage_sessions.epoch({"timestamp": "soon"}))
-
-
-if __name__ == "__main__":
-    unittest.main()

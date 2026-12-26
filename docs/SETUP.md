@@ -22,10 +22,9 @@ Each must exit 0. Steps for the owner's own computer, which develops OliverCode 
 ```bash
 ls ~/.claude/ && cat ~/.claude/CLAUDE.md 2>/dev/null
 ls -la ~/.claude/skills/ 2>/dev/null
-scripts/olivercode discover --root ~/dev --root ~/work
 ```
 
-`discover` reports each repo's agent-rules file, `core.hooksPath`, and what `~/.claude` holds. It changes nothing. Watch for:
+Then run `scripts/olivercode repos` to choose which repos OliverCode governs; it warns about rules files that never load. Watch for:
 - Rules files not named `CLAUDE.md` (`AGENTS.md`, `.cursorrules` don't auto-load)
 - Repos with `hooksPath=unset` (no gates)
 - Real directories in `~/.claude/skills/` (install leaves them alone)
@@ -40,7 +39,7 @@ scripts/olivercode health
 
 `install` backs up existing `~/.claude/CLAUDE.md` and never deletes `~/.claude/skills/`. Before installing, run `scripts/olivercode install --show-allow` to review permissions.
 
-The install turns auto memory off only on a fresh setup that keeps OliverCode's memory; otherwise it prints why it left the setting. It sets `autoCompactWindow: 150000` to manage chat context unless auto-compaction is already set. It adds this checkout's status band mod to `env.CLAUDE_CODE_PLUGIN_DIRS`, and `uninstall` removes it. See `~/.claude/settings.json` to adjust.
+The install turns auto memory off only on a fresh setup that keeps OliverCode's memory; otherwise it prints why it left the setting. It sets `autoCompactWindow: 250000` to manage chat context unless auto-compaction is already set. To use your own numbers, set `autoCompactWindow` (100000 or more) or `handoffSummaries` (5, the auto compactions before a young chat is asked for a handoff) in `olivercode.local.json`, then run `olivercode install`. It adds this checkout's status band mod to `env.CLAUDE_CODE_PLUGIN_DIRS`, and `uninstall` removes it. See `~/.claude/settings.json` to adjust.
 
 ## Step 3: merge your global rules in
 
@@ -126,7 +125,7 @@ Confirm moved files exist, tell the user what could not be classified, and remov
 
 ## Staying current
 
-To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/tags/stable` in the OliverCode checkout. From then on `olivercode update` moves the checkout to the tag and not by a pull. On a branch, it fast-forwards. Either way it re-runs install and re-syncs hooks.
+To track the `stable` tag, run `git fetch --tags && git checkout --detach refs/tags/stable` in the OliverCode checkout. From then on `olivercode update` moves the checkout to the tag by checking it out. On a branch, it fast-forwards. Either way it re-runs install and re-syncs hooks.
 
 ## Keep the machine awake
 

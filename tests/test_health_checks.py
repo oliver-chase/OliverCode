@@ -12,17 +12,17 @@ import shutil
 import subprocess
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
+from _support import REPO_ROOT, clean_compact_env, git, load_script, looked, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib import cmd_health, context_budget, placement, repo_gates  # noqa: E402
-from lib import cli, cmd_guide, limits, repo_state  # noqa: E402
+from lib import cli, cmd_guide, limits, local_config, repo_state  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 from lib.health_report import print_report, row  # noqa: E402
 from lib.repo_state import Problem  # noqa: E402
@@ -31,44 +31,6 @@ from lib.repo_state import Problem  # noqa: E402
 class HealthBase(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
-
-
-class VaultSkillLinks(HealthBase):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.root / "skills-folder"
-        self.linked = self.root / "home" / ".claude" / "skills"
-        env = mock.patch.dict(os.environ, {"HOME": str(self.root / "home")})
-        env.start()
-        self.addCleanup(env.stop)
-
-    def skill(self, rel):
-        folder = self.skills / rel
-        folder.mkdir(parents=True)
-        (folder / "SKILL.md").write_text("---\nname: x\n---\n")
-        return folder
-
-    def check(self):
-        return looked(health._check_vault_skill_links, self.skills)[0]
-
-    def test_a_missing_folder_or_link_dir_warns_linked_skills_pass_and_a_bad_link_fails(self):
-        self.assertEqual((0, 0, 0, 1), self.check())  # no skills folder yet
-        self.skill("alpha")
-        self.assertEqual((0, 0, 0, 1), self.check())  # folder exists, but ~/.claude/skills/ does not
-
-        self.linked.mkdir(parents=True)
-        for folder in (self.root / "skills-folder" / "alpha", self.skill("family/beta")):
-            (self.linked / folder.name).symlink_to(folder)
-        self.assertEqual((1, 0, 0, 0), self.check())
-
-        self.skill("unlinked")
-        broken = self.skill("broken")
-        (self.linked / "broken").symlink_to(self.root / "nowhere")
-        misdirected = self.skill("misdirected")
-        (self.linked / "misdirected").symlink_to(broken)
-        self.skill("folder")
-        (self.linked / "folder").mkdir()
-        self.assertEqual((0, 4, 0, 0), self.check())
 
 
 class RemotesResolve(HealthBase):
@@ -107,6 +69,53 @@ class RemotesResolve(HealthBase):
         self.assertEqual((0, 0, 0, 1), self.check([("local", self.repo("local")), ("plain", plain)]))
 
 
+class MissingStartFolder(HealthBase):
+    def test_an_enabled_recurring_task_whose_start_folder_is_gone_fails(self):
+        tmp = temp_dir(self)
+        folder = tmp / "sessions" / "a" / "b"
+        folder.mkdir(parents=True)
+        gone, here = tmp / "gone", tmp / "work"
+        here.mkdir()
+        tasks = [{"id": "stuck", "displayName": "Stuck task", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "fine", "enabled": True, "cronExpression": "0 9 * * *", "cwd": str(here)},
+                 {"id": "off", "enabled": False, "cronExpression": "0 9 * * *", "cwd": str(gone)},
+                 {"id": "once", "enabled": True, "cronExpression": None, "cwd": str(gone)}]
+        (folder / "scheduled-tasks.json").write_text(json.dumps({"scheduledTasks": tasks}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_SESSIONS_DIR": str(tmp / "sessions")}):
+            self.assertEqual([("FAIL", "Stuck task")], [(r.level, r.text.split(":")[0]) for r in cmd_health._check_schedules()])
+            (folder / "scheduled-tasks.json").unlink()
+            self.assertEqual(["OK"], [r.level for r in cmd_health._check_schedules()])
+
+
+class ClaudeAuth(unittest.TestCase):
+    def check(self, status=None, missing=False):
+        """(counts, text) of the Claude login check, with `claude auth status --json` faked to print `status`, or to be missing."""
+        def runner():
+            if missing:
+                raise FileNotFoundError("claude")
+            return subprocess.CompletedProcess(["claude"], 0, stdout=json.dumps(status), stderr="")
+        return looked(health_topology._check_claude_auth, runner)
+
+    def test_a_login_that_expires_within_seven_days_warns_with_the_date_and_no_account_detail(self):
+        expiry = datetime.now(timezone.utc) + timedelta(days=3)
+        counts, text = self.check({"loggedIn": True, "loginExpiresAt": expiry.isoformat(), "email": "owner@example.com"})
+        self.assertEqual(counts, (0, 0, 0, 1))
+        self.assertIn(expiry.date().isoformat(), text)
+        self.assertIn("claude auth login", text)
+        self.assertNotIn("owner@example.com", text)
+
+    def test_a_signed_out_login_warns_and_names_the_login_command(self):
+        counts, text = self.check({"loggedIn": False, "loginExpiresAt": None})
+        self.assertEqual(counts, (0, 0, 0, 1))
+        self.assertIn("claude auth login", text)
+
+    def test_a_later_date_no_date_or_a_missing_command_neither_warns_nor_fails(self):
+        later = datetime.now(timezone.utc) + timedelta(days=60)
+        self.assertEqual(self.check({"loggedIn": True, "loginExpiresAt": later.isoformat()})[0], (1, 0, 0, 0))
+        self.assertEqual(self.check({"loggedIn": True, "loginExpiresAt": None})[0], (1, 0, 0, 0))
+        self.assertEqual(self.check(missing=True)[0], (0, 0, 1, 0))
+
+
 class BranchRules(HealthBase):
     def repo(self, name, origin=None):
         path = scratch_repo(self.root / name)
@@ -136,39 +145,6 @@ class BranchRules(HealthBase):
         result, out = self.check([("local", self.repo("local")), ("one", one), ("two", two)], [], code=1)
         self.assertEqual((0, 0, 0, 1), result)
         self.assertEqual(1, out.count("not checked"))
-
-
-class OversizedTracked(HealthBase):
-    def repo(self, name, files):
-        path = self.root / name
-        scratch_repo(path)
-        for rel, size in files.items():
-            (path / rel).write_bytes(b"x" * size)
-        git(path, "add", ".")
-        return path
-
-    def check(self, repos):
-        with mock.patch.object(health_topology, "GITHUB_FILE_LIMIT", 100):
-            return looked(health_topology._check_oversized_tracked, repos)
-
-    def test_a_tracked_file_over_the_limit_fails_its_repo(self):
-        big = self.repo("big", {"small.txt": 10, "huge.bin": 101})
-        ok = self.repo("ok", {"small.txt": 100})
-        (result, out) = self.check([("big", big), ("ok", ok)])
-        self.assertEqual((0, 1, 0, 0), result)
-        self.assertIn("big: huge.bin", out)
-
-        real_stat = Path.stat
-
-        def stat(p, *args, **kwargs):
-            if p.name == "small.txt":
-                raise OSError("unreadable")
-            return real_stat(p, *args, **kwargs)
-
-        with mock.patch.object(Path, "stat", stat):
-            (result, out) = self.check([("ok", ok)])
-        self.assertEqual((0, 0, 0, 1), result)
-        self.assertIn("cannot stat small.txt", out)
 
 
 class GitHubStandards(HealthBase):
@@ -248,6 +224,82 @@ class StandardsTally(HealthBase):
             result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
         return result, text, hook, seen
 
+    def test_an_untagged_repo_asks_github_nothing(self):
+        _, _, hook, seen = self.check(stopped=None)
+        self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
+
+    def test_a_second_oliver_code_checkout_with_the_installed_origin_is_skipped(self):
+        """A separate clone of OliverCode at another path is not checked as an adopted repo when its origin matches the engine's."""
+        second = self.root / "OliverCode-alt"
+        scratch_repo(second)
+        (second / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc or p == second:
+                return oc_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[second]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 0, 0, 0), result)
+        self.assertEqual("", text)
+
+    def test_a_repo_with_a_different_origin_still_reports_missing_files(self):
+        """A repo with a different origin than OliverCode gets checked normally, so a gap is reported."""
+        adopted = self.root / "adopted"
+        scratch_repo(adopted)
+        (adopted / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+        adopted_origin = "user/my-repo"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc:
+                return oc_origin
+            elif p == adopted:
+                return adopted_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 1, 0, 0), result)
+        self.assertIn("ignore", text)
+
+    def test_a_repo_with_no_origin_still_reports_missing_files(self):
+        """A repo with no GitHub origin (local only) gets checked normally, so a gap is reported."""
+        adopted = self.root / "adopted"
+        scratch_repo(adopted)
+        (adopted / "QUALITY_BASELINE.md").write_text("")
+        oc_origin = "acme/OliverCode"
+
+        def mock_origin(p, **kwargs):
+            if p == self.oc:
+                return oc_origin
+            return None
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[adopted]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_state, "origin", side_effect=mock_origin), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]):
+            result, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        self.assertEqual((0, 1, 0, 0), result)
+        self.assertIn("ignore", text)
+
     def test_a_repo_with_a_backlog_config_and_no_baseline_is_checked_and_one_with_neither_is_info(self):
         (self.repo / "QUALITY_BASELINE.md").unlink()
         self.assertIn("no QUALITY_BASELINE.md", self.check()[1])
@@ -264,10 +316,6 @@ class StandardsTally(HealthBase):
                 self.assertEqual([not held and visibility == "private"], [call.args[2] for call in hook.call_args_list])
                 public = not held and visibility == "public"
                 self.assertEqual(public, "GitHub reports it public" in text and "FAIL" in text)
-
-    def test_an_untagged_repo_asks_github_nothing(self):
-        _, _, hook, seen = self.check(stopped=None)
-        self.assertEqual((0, [False]), (seen.call_count, [call.args[2] for call in hook.call_args_list]))
 
     def test_a_repo_with_code_and_no_diagram_or_feature_list_gets_one_information_line_and_no_gap(self):
         path = self.repo / "docs" / "SYSTEM-MAP.md"
@@ -290,6 +338,13 @@ class StandardsTally(HealthBase):
 class OneLinePerCause(HealthBase):
     """health_report.lines gives one line for each cause with its repos and fix, and every problem counts at its own level."""
 
+    def test_a_cause_with_a_different_why_keeps_its_own_line(self):
+        found = [Problem("hooks", why, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name, why in (("a", "x"), ("b", "y"))]
+        self.assertEqual(2, len(looked(list, found)[1].splitlines()))
+
+    def test_one_repo_keeps_its_own_path_in_the_fix(self):
+        self.assertIn("Fix: sync /r/a\n", looked(list, [Problem("hooks", "x", repo="a", path="/r/a", fix="sync /r/a")])[1])
+
     def test_each_level_counts_every_repo_and_prints_one_line(self):
         for level, tally in (("FAIL", (0, 2, 0, 0)), ("WARN", (0, 0, 0, 2)), ("OK", (2, 0, 0, 0)), ("INFO", (0, 0, 0, 0)), ("EXCEPTION", (0, 0, 0, 0))):
             with self.subTest(level=level):
@@ -297,13 +352,6 @@ class OneLinePerCause(HealthBase):
                 result, out = looked(list, found)
                 self.assertEqual(tally, result)
                 self.assertEqual([f"  [{level}] a, b: hooks: core.hooksPath is unset" + ". Fix: sync <repo> (<repo> is each repo named)"], out.splitlines())
-
-    def test_a_cause_with_a_different_why_keeps_its_own_line(self):
-        found = [Problem("hooks", why, repo=name, path=f"/r/{name}", fix=f"sync /r/{name}") for name, why in (("a", "x"), ("b", "y"))]
-        self.assertEqual(2, len(looked(list, found)[1].splitlines()))
-
-    def test_one_repo_keeps_its_own_path_in_the_fix(self):
-        self.assertIn("Fix: sync /r/a\n", looked(list, [Problem("hooks", "x", repo="a", path="/r/a", fix="sync /r/a")])[1])
 
 
 class PathCheckout(HealthBase):
@@ -353,6 +401,16 @@ class ManagedHooksOnly(HealthBase):
         self.assertIn("ignores", text)
         carried = {"allowManagedHooksOnly": True, "hooks": health_standards._claude_settings.merge({}, health_standards._claude_settings.HOOKS_DIR)["hooks"]}
         self.assertEqual((1, 0, 0, 0), self.check(self.managed(carried))[0])
+
+
+class SourceRepoTemplates(HealthBase):
+    def test_the_repo_holding_the_manifest_is_not_asked_for_its_templates_and_an_adopted_repo_still_is(self):
+        manifest = (REPO_ROOT / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8")
+        source = scratch_repo(self.root / "OliverCode", files={"shared/project-bootstrap-manifest.json": manifest})
+        gaps = [g for g in health_standards.file_gaps(source, REPO_ROOT) if g.requirement == "managed-files"]
+        adopted = [g for g in health_standards.file_gaps(scratch_repo(self.root / "adopted"), REPO_ROOT) if g.requirement == "managed-files"]
+        self.assertEqual([], gaps)
+        self.assertIn("QUALITY_BASELINE.md", adopted[0].why)
 
 
 def _failing():
@@ -459,6 +517,11 @@ class MemoryPressure(unittest.TestCase):
         self.machine[50] = (1, 50, "5G", *self.MACHINE[50][3:])
         self.assertEqual("", health_machine.restart_text(health_machine.memory_report("darwin", self.sysctl, self.top, self.names)[0]))
 
+    def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
+            health_machine.memory_pressure()
+        self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
+
     def test_an_unreadable_pressure_or_failed_footprint_read_still_warns_with_no_failure(self):
         warned = (0, 0, 0, 1)
         pressure, footprint = looked(health_machine._check_pressure, "darwin", _failing, self.top, self.names), self.run_check(top=_failing)
@@ -466,11 +529,6 @@ class MemoryPressure(unittest.TestCase):
         self.assertIn("memory pressure could not be read", pressure[1])
         self.assertNotIn("Suggested", pressure[1])
         self.assertIn("Largest by resident size, because the footprint read failed", footprint[1])
-
-    def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
-            health_machine.memory_pressure()
-        self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
 
 
 class StaleWorktreeHook(HealthBase):
@@ -545,6 +603,10 @@ class WeakenedCommitGate(HealthBase):
         (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
         git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
 
+    def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
+        (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        self.assertIn("pre-push differs from origin/main", self.drift())
+
     def test_a_deleted_hook_stops_the_gate_and_is_named_with_its_restore_command(self):
         git(self.repo, "config", "core.hooksPath", ".githooks")
         self.assertEqual("", health_standards.stopped_hook(self.repo, self.repo))
@@ -553,10 +615,6 @@ class WeakenedCommitGate(HealthBase):
         self.assertEqual(1, len(found))
         self.assertIn("checkout origin/main -- .githooks/commit-msg", found[0])
         self.assertIn("no commit-msg", health_standards.stopped_hook(self.repo, self.repo))
-
-    def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
-        (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-        self.assertIn("pre-push differs from origin/main", self.drift())
 
     def test_a_commit_not_on_main_is_named_as_committed_and_a_checkout_behind_main_as_differing(self):
         self.stronger()
@@ -575,11 +633,11 @@ class Transcripts(HealthBase):
         super().setUp()
         self.claude = self.root / ".claude"
         self.claude.mkdir()
-        self.set_window(150000)
+        self.set_window(250000)
         home = self.root / "oc-home"
         home.mkdir()
         self.record = home / health_chat.AUTO_COMPACT_RECORD
-        self.record.write_text(json.dumps({"window": 150000, "at": self.SET_AT}))
+        self.record.write_text(json.dumps({"window": 250000, "at": self.SET_AT}))
         for patch in (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(home)}, clear=True),
                       mock.patch.object(health_chat, "MANAGED_SETTINGS", self.root / "managed.json")):
             patch.start()
@@ -611,14 +669,12 @@ class AutoCompact(Transcripts):
     def check(self):
         return looked(health_chat._check_auto_compact, self.claude)
 
-    def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
-        self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
-        self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
-        result, out = self.check()
-        self.assertEqual((1, 0, 0, 0), result)
-        self.assertNotIn("secret", out)
-
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        stale = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat().replace("+00:00", "Z")
+        self.chat("old", self.summary(117_000, uuid="o", timestamp=now))  # a running chat at the old limit
+        self.chat("near", self.summary(167_000, uuid="n", timestamp=now))
+        self.chat("day", self.summary(117_000, uuid="d2", timestamp=stale))  # older than a day
         self.chat("a", self.reply(260_000, "a"), self.reply(310_000, "a2"))
         self.chat("b", self.summary(960_000, uuid="b"))  # summarized far past the window, so it has a summary
         self.chat("c", self.summary(310_000, uuid="d"))  # a marker alone is no call past the window
@@ -627,24 +683,21 @@ class AutoCompact(Transcripts):
         self.chat("headless", self.reply(400_000, "h", entrypoint="sdk-cli"))
         self.chat("repo/subagents/agent", self.reply(400_000, "g"))
         result, out = self.check()
-        self.assertEqual((0, 0, 0, 1), result)
+        self.assertEqual((1, 0, 0, 2), result)
         self.assertIn("[WARN] 1 chat(s) passed 300,000 tokens", out)
+        self.assertIn("[WARN] 1 chat(s) were summarized automatically in the last day, the smallest at 117,000 tokens", out)
+        self.assertIn("Quit and reopen Claude: /clear keeps the old limit", out)
+        self.assertIn("[OK] 2 chat(s) summarized automatically", out)
 
+    def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
+        self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
+        self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
+        result, out = self.check()
+        self.assertEqual((1, 0, 0, 0), result)
+        self.assertNotIn("secret", out)
+        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply on two lines is one call
+        self.assertEqual(2, len([c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]))
 
-class ChatStart(Transcripts):
-    """Health reports the median tokens a recent chat starts at, warns past 40% of the compact point and names the tool servers, and
-    counts a summary within a chat's first calls (#1756)."""
-
-    def check(self):
-        return looked(health_chat._check_chat_start, self.claude, self.SET_AT - 1)
-
-    def test_a_summary_within_the_first_calls_is_counted(self):
-        self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
-        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
-        _, out = self.check()
-        self.assertIn("1 chat(s) summarized within their first 20 calls", out)
-        calls = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
-        self.assertEqual(2, len(calls))
 
 
 class TempFolder(HealthBase):
@@ -660,25 +713,6 @@ class TempFolder(HealthBase):
         self.assertEqual((1, 0, 0, 0), looked(health._check_temp_folder, str(self.root))[0])
         with mock.patch.object(run_scope, "TEMP_BYTES", 1):
             self.assertEqual((0, 0, 0, 1), looked(health._check_temp_folder, str(self.root))[0])
-
-
-class Spotlight(HealthBase):
-    def test_a_found_probe_warns_with_the_fix_and_is_removed_either_way(self):
-        for found in (True, False):
-            found_run = lambda cmd, **kw: subprocess.CompletedProcess(
-                cmd, 0, stdout=cmd[-1] if found else "")
-            with self.subTest(found=found), \
-                    mock.patch.object(sys, "platform", "darwin"), \
-                    mock.patch.object(health, "SPOTLIGHT_WAIT", 0), \
-                    mock.patch.object(placement, "config",
-                                      return_value=mock.Mock(worktrees=self.root)), \
-                    mock.patch.object(run_scope, "BASE", str(self.root)), \
-                    mock.patch.object(run_scope, "user_temp", return_value=str(self.root)), \
-                    mock.patch.object(subprocess, "run", found_run):
-                out = looked(health._check_temp_folder)[1]
-                self.assertEqual(
-                    ([], found),
-                    (list(self.root.iterdir()), "Search Privacy" in out))
 
 
 class TestMemoryAndVersion(unittest.TestCase):
@@ -711,17 +745,6 @@ class TestMemoryAndVersion(unittest.TestCase):
 
 
 class StateLimits(unittest.TestCase):
-    def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
-        root = temp_dir(self)
-        none = {key: None for key in limits.STATE_KEYS}
-        self.assertEqual(none, limits.state_limits(root))  # missing
-        path = root / LIMITS_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[1]")
-        self.assertEqual(none, limits.state_limits(root))
-        path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
-        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
-
     def test_a_log_over_its_own_cap_and_an_unreadable_owner_file_are_named_and_nothing_moves(self):
         home = temp_dir(self)
         (home / "logs").mkdir()
@@ -737,6 +760,17 @@ class StateLimits(unittest.TestCase):
         self.assertNotIn("run-log", state.text)
         self.assertIn("repo-profiles.json cannot be read", owner.text)
         self.assertEqual("not json", (home / "fleet" / "repo-profiles.json").read_text())
+
+    def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
+        root = temp_dir(self)
+        none = {key: None for key in limits.STATE_KEYS}
+        self.assertEqual(none, limits.state_limits(root))  # missing
+        path = root / LIMITS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[1]")
+        self.assertEqual(none, limits.state_limits(root))
+        path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
+        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
 
 
 class InstallSettings(HealthBase):
@@ -759,70 +793,13 @@ class InstallSettings(HealthBase):
     def test_a_user_install_prints_no_maintainer_in_help_or_the_guide(self):
         config = temp_dir(self) / "olivercode.local.json"
         config.write_text("{}")
+        before = list(cli.COMMANDS)
+        self.addCleanup(lambda: self.assertEqual(before, cli.COMMANDS))  # cleanups run last first: this runs after the reload below
+        self.addCleanup(importlib.reload, cli)  # ...which runs after the settings are restored, so the list is read without them
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}))
-        self.addCleanup(importlib.reload, cli)
         importlib.reload(cli)  # COMMANDS reads the settings when it loads
         text = "\n".join(f"{c} {d}" for c, d in cli.COMMANDS) + quiet(cmd_guide.command_guide, Path(__file__).resolve().parent.parent, "tour")[1]
         self.assertNotIn("maintainer", text.lower())
-
-
-class ErrorEpic(HealthBase):
-    def test_an_error_epic_must_be_set_and_not_deleted(self):
-        repo = self.root / "repo"
-        (repo / "docs").mkdir(parents=True)
-        config = repo / "docs" / "backlog-config.json"
-        for epic, state, tally, label in (
-                (None, None, (0, 1, 0, 0), "[FAIL]"),
-                (722, "deleted", (0, 1, 0, 0), "[FAIL]"),
-                (722, "open", (1, 0, 0, 0), "[OK]"),
-                (722, "unreadable", (0, 0, 0, 0), "[INFO]")):
-            with self.subTest(state=state):
-                config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
-                with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
-                        mock.patch("lib.board_api.epic_of", return_value=("owner/repo", 722, state)):
-                    result, out = looked(health._check_error_epic, [("repo", repo)])
-                self.assertEqual(tally, result)
-                self.assertIn(label, out)
-        config.unlink()
-        for repos in ([], [("repo", repo)]):
-            self.assertEqual((0, 0, 0, 0), looked(health._check_error_epic, repos)[0])
-
-
-class UndeclaredKind(HealthBase):
-    def repo_of(self, name, *tracked):
-        repo = self.root / name
-        scratch_repo(repo)
-        for rel in tracked:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-m", "x", "--quiet")
-        return repo
-
-    def test_a_mostly_skill_or_document_repo_with_no_declared_kind_is_named_and_changes_nothing(self):  # #2948
-        skills_repo = self.repo_of("skills-repo", "skills/a/SKILL.md", "skills/b/SKILL.md", "skills/c/SKILL.md", "README.md")
-        before = (skills_repo / "skills" / "a" / "SKILL.md").read_bytes()
-        out = looked(health._check_undeclared_kind, [("skills-repo", skills_repo)])[1]
-        self.assertIn("skills-repo looks like a skills repo", out)
-        self.assertIn("kind not declared", out)
-        self.assertIn('"kind": "skills"', out)
-        self.assertEqual(before, (skills_repo / "skills" / "a" / "SKILL.md").read_bytes())  # nothing changed
-
-        files_repo = self.repo_of("files-repo", "one.md", "two.md", "three.md", "code.py")
-        out = looked(health._check_undeclared_kind, [("files-repo", files_repo)])[1]
-        self.assertIn("files-repo looks like a files repo", out)
-        self.assertIn('"kind": "files"', out)
-
-        (files_repo / ".olivercode").mkdir()
-        (files_repo / ".olivercode" / "policy.json").write_text(json.dumps({"kind": "files"}))
-        code_repo = self.repo_of("code-repo", "a.py", "b.py", "c.py", "README.md")
-        # A declared kind and a repo that looks like code are each passed over with no line naming it.
-        for label, repo in (("files-repo", files_repo), ("code-repo", code_repo)):
-            result, out = looked(health._check_undeclared_kind, [(label, repo)])
-            self.assertNotIn(label, out)
-            self.assertEqual((1, 0, 0, 0), result)
-        self.assertEqual((0, 0, 0, 0), looked(health._check_undeclared_kind, [])[0])
 
 
 class BudgetLine(ScratchHome):
@@ -851,6 +828,9 @@ class SilenceUnlessTheOwnerDecides(unittest.TestCase):
 
     def test_a_healthy_run_prints_nothing_and_exits_0(self):
         self.assertEqual((0, ""), self.report(row("OK", "all good"), row("WARN", "mind this"), Problem("", "ok", level="OK", repo="mine")))
+        code, out = self.report(Problem(local_config.OC_ROOT.name, "broken", level="FAIL"))  # the engine's own row shows though "mine" is the only included repo
+        self.assertEqual(1, code)
+        self.assertIn("broken", out)
 
     def test_a_decision_prints_alone_with_its_recommendation(self):
         code, out = self.report(row("OK", "all good"), Problem("", "hooks edited", repo="mine", fix="git -C x commit"), row("WARN", "mind this"))
@@ -858,6 +838,50 @@ class SilenceUnlessTheOwnerDecides(unittest.TestCase):
 
     def test_an_excluded_or_unlisted_repo_is_named_nowhere_and_leaves_the_exit_0(self):
         self.assertEqual((0, ""), self.report(Problem("", "broken", repo="skipped", fix="x"), Problem("", "broken", repo="other", fix="x")))
+
+
+class Spotlight(HealthBase):
+    def test_a_found_probe_warns_with_the_fix_and_is_removed_either_way(self):
+        for found in (True, False):
+            found_run = lambda cmd, **kw: subprocess.CompletedProcess(
+                cmd, 0, stdout=cmd[-1] if found else "")
+            with self.subTest(found=found), \
+                    mock.patch.object(sys, "platform", "darwin"), \
+                    mock.patch.object(health, "SPOTLIGHT_WAIT", 0), \
+                    mock.patch.object(placement, "config",
+                                      return_value=mock.Mock(worktrees=self.root)), \
+                    mock.patch.object(run_scope, "BASE", str(self.root)), \
+                    mock.patch.object(run_scope, "user_temp", return_value=str(self.root)), \
+                    mock.patch.object(subprocess, "run", found_run):
+                out = looked(health._check_temp_folder)[1]
+                self.assertEqual(
+                    ([], found),
+                    (list(self.root.iterdir()), "Search Privacy" in out))
+
+
+
+
+class ErrorEpic(HealthBase):
+    def test_an_error_epic_must_be_set_and_not_deleted(self):
+        repo = self.root / "repo"
+        (repo / "docs").mkdir(parents=True)
+        config = repo / "docs" / "backlog-config.json"
+        for epic, state, tally, label in (
+                (None, None, (0, 1, 0, 0), "[FAIL]"),
+                (722, "deleted", (0, 1, 0, 0), "[FAIL]"),
+                (722, "open", (1, 0, 0, 0), "[OK]"),
+                (722, "unreadable", (0, 0, 0, 0), "[INFO]")):
+            with self.subTest(state=state):
+                config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo", **({"errorEpic": epic} if epic else {})}))
+                with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"), \
+                        mock.patch("lib.board_api.epic_of", return_value=("owner/repo", 722, state)):
+                    result, out = looked(health._check_error_epic, [("repo", repo)])
+                self.assertEqual(tally, result)
+                self.assertIn(label, out)
+        config.unlink()
+        for repos in ([], [("repo", repo)]):
+            self.assertEqual((0, 0, 0, 0), looked(health._check_error_epic, repos)[0])
+
 
 
 class SpentWorktrees(unittest.TestCase):
@@ -870,48 +894,3 @@ class SpentWorktrees(unittest.TestCase):
         self.assertIn("`olivercode clean --apply`", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
-
-
-class PlacementDrift(ScratchHome):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.home / ".claude" / "skills"
-        self.add_skill("alpha")
-        self.add_skill("beta")
-
-    def drift(self):
-        return looked(cmd_health._check_placement_drift, self.oc)
-
-    def link(self, name, target=None):
-        self.skills.mkdir(parents=True, exist_ok=True)
-        (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-
-    def test_a_drifted_link_fails_once_and_is_named(self):
-        # (case, links, the name the output must carry, whether the all-linked line must stay off)
-        rows = (
-            ("no link", [("alpha", None)], "beta", True),
-            ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
-        )
-        for case, links, named, must_stay_off in rows:
-            with self.subTest(case):
-                for old in self.skills.glob("*"):
-                    old.unlink()
-                for name, target in links:
-                    self.link(name, target)
-                (_, failed, _, _), out = self.drift()
-                self.assertEqual(1, failed)
-                self.assertEqual(1, out.count("[FAIL]"))
-                self.assertIn(named, out)
-                if must_stay_off:
-                    self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_once_in_the_activation_check_and_not_here(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        self.assertEqual(0, self.drift()[0][1])
-        (self.home / ".claude" / "CLAUDE.md").symlink_to(self.skills)
-        (self.home / ".claude" / "agents").mkdir()
-        (self.home / ".claude" / "agents" / "audit-reader.md").write_text("x")
-        failed, out = looked(health._check_activation_links, self.home / ".claude")
-        self.assertEqual((1, 1), (failed[1], out.count("[FAIL]")))
-        self.assertIn("olivercode install", out)

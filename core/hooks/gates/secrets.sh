@@ -8,7 +8,7 @@ SECRET_GREP_ARGS=()
 for pattern in "${SECRET_PATTERNS[@]}"; do SECRET_GREP_ARGS+=(-e "$pattern"); done
 SECRET_CANDIDATES="$(search_snapshot -E "${SECRET_GREP_ARGS[@]}")"
 if [ -n "$SECRET_CANDIDATES" ]; then
-  secret_tmp=$(mktemp)
+  secret_tmp=$(mktemp "${TMPDIR:-/tmp}/oc-secret-scan.XXXXXX")
   while IFS= read -r file; do
     [ -n "$file" ] || continue
     # No path is exempt: a fake key in a test file still reaches the remote. secret_filter

@@ -14,13 +14,11 @@ from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
-from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, health_machine, limits, model, settle_stopped, slowdowns  # noqa: E402
-
+from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, health_machine, limits, model, settle_stopped  # noqa: E402
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
     answer = {"structured": {"verdict": "pass"}} if text == "PASS" else {}  # a reader's pass is a field of its reply, not its text
     return {"code": code, "text": text, "tokens": tokens, "session_id": session_id, **answer}
-
 
 def repo_with_validation(case, script="exit 0\n", repo=None):
     """A repo whose scripts/validate.sh holds `script`: a new temp dir, or the one given."""
@@ -28,7 +26,6 @@ def repo_with_validation(case, script="exit 0\n", repo=None):
     (repo / "scripts").mkdir(exist_ok=True)
     (repo / "scripts" / "validate.sh").write_text(script)
     return repo
-
 
 class Scripted:
     """A Claude Code that returns its replies in order and keeps the prompts and resume ids it was given."""
@@ -45,7 +42,6 @@ class Scripted:
             raise item
         return item
 
-
 class TestValidationCommand(unittest.TestCase):
     """The audit's done check and fleet check run this same rule, so its order is pinned here."""
 
@@ -56,7 +52,6 @@ class TestValidationCommand(unittest.TestCase):
         self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))
         (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
         self.assertEqual(["npm", "run", "verify"], agent_loop.validation_command(repo))
-
 
 class TestValidateOnce(unittest.TestCase):
     """The runner's pass is recorded so land never repeats it."""
@@ -81,7 +76,7 @@ class TestValidateOnce(unittest.TestCase):
             record.assert_not_called()
 
     def test_a_timeout_exit_and_a_runner_timeout_both_report_the_timed_out_code(self):
-        """#1436: exit 124 from the gates and a runner timeout are the same code, and neither records a pass."""
+        """Exit 124 from the gates and a runner timeout are the same code, and neither records a pass."""
         ran = agent_loop.subprocess.CompletedProcess([], 124, "", "gate stopped")
         with mock.patch.object(agent_loop.run_scope, "run", return_value=ran), mock.patch.object(agent_loop.validated, "record") as record:
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
@@ -95,7 +90,6 @@ class TestValidateOnce(unittest.TestCase):
             with self.subTest(mode=mode), mock.patch.object(agent_loop, "validate", return_value=(False, "bad")) as check:
                 agent_loop.run_loop("do it", self.repo, "s1", run=Scripted(reply("built"), model.ModelError("stop")), say=lambda *_: None, review_mode=mode)
             check.assert_called_once_with(str(self.repo))
-
 
 class TestValidationRow(unittest.TestCase):
     """#1702: each validation the runner starts leaves one row in the run log."""
@@ -117,41 +111,41 @@ class TestValidationRow(unittest.TestCase):
         with mock.patch.object(agent_loop.run_scope, "run", return_value=ran, side_effect=raises):
             return agent_loop.validate_code(self.repo)
 
-    def test_a_holder_is_named_and_a_recorded_pass_takes_no_turn_unless_fresh(self):
-        with agent_loop.holding("builder"):
-            self.validate()
-        self.assertEqual("builder", agent_loop.run_log_rows()[0]["holder"])
-        with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}), mock.patch.object(agent_loop.run_scope, "run") as ran:
-            git(self.repo, "add", "-A")
-            git(self.repo, "commit", "-qm", "all")
-            result, said = quiet(agent_loop.validate_code, self.repo)
-            self.assertEqual((0, ""), result)
-            self.assertIn("already passed, so it takes no turn", said)
-            ran.assert_not_called()
-            with agent_loop.holding("drain", fresh=True):
-                ran.return_value = agent_loop.subprocess.CompletedProcess([], 0, self.OUTPUT, None)
-                agent_loop.validate_code(self.repo)
-            ran.assert_called_once()
-
     def test_status_intake_the_next_model_and_spend_read_the_same_with_the_rows(self):
         agent_loop.log_stage("story-17", "widgets", "validating")
         agent_loop.log_round("story-17", agent_loop.RESTART_ROUND, "sonnet", {"cost_usd": 1.5})
         agent_loop.log_stage("story-17", "widgets", "landing")
 
         def read():
-            return (cmd_status.run_log(), cmd_status.kept_rows(), slowdowns.counted_validations(agent_loop.run_log_rows(), "widgets", "owner/widgets"),
-                    agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
+            return (cmd_status.run_log(), cmd_status.kept_rows(), agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
 
         before = read()
         self.validate(code=1)
         self.assertEqual(4, len(agent_loop.run_log_rows()))
         self.assertEqual(before, read())
 
+    def test_a_holder_is_named_and_a_recorded_pass_takes_no_turn_unless_fresh(self):
+        with agent_loop.holding("builder"):
+            self.validate()
+        self.assertEqual("builder", agent_loop.run_log_rows()[0]["holder"])
+        with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}) as passed, mock.patch.object(agent_loop.run_scope, "run") as ran:
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", "all")
+            result, said = quiet(agent_loop.validate_code, self.repo)
+            self.assertEqual((0, "This tree passed the full validation at t."), result)
+            self.assertIn("already passed, so it takes no turn", said)
+            passed.return_value = {"time": "t", "output": "14 passed"}
+            self.assertEqual((0, "14 passed"), quiet(agent_loop.validate_code, self.repo)[0])
+            ran.assert_not_called()
+            with agent_loop.holding("drain", fresh=True):
+                ran.return_value = agent_loop.subprocess.CompletedProcess([], 0, self.OUTPUT, None)
+                agent_loop.validate_code(self.repo)
+            ran.assert_called_once()
+
     def test_a_run_log_that_cannot_be_written_leaves_the_result_unchanged(self):
         (self.home / "run-log.jsonl").mkdir()
         code, tail = self.validate("done\n", code=3)
         self.assertEqual((3, "done"), (code, tail))
-
 
 class TestValidationTurns(unittest.TestCase):
     """#1714: a computer runs only as many validations as it has turns."""
@@ -179,27 +173,6 @@ class TestValidationTurns(unittest.TestCase):
 
         fake = mock.Mock(monotonic=lambda: self.now, sleep=sleep, time=lambda: self.now)
         return mock.patch.object(agent_loop, "time", fake)
-
-    def test_a_second_validation_waits_for_the_first_says_so_once_and_then_runs(self):
-        release, ran, pauses = self.hold(), [], []
-
-        def pause():
-            pauses.append(len(ran))
-            if len(pauses) == 3:
-                release()
-
-        run = agent_loop.run_scope.run
-        with self.clock(pause), mock.patch.object(agent_loop.run_scope, "run", side_effect=lambda *a, **k: ran.append(1) or run(*a, **k)):
-            _, said = quiet(agent_loop.validate_code, self.repo)
-        self.assertEqual(([0, 0, 0], [1]), (pauses, ran))
-        self.assertEqual(1, said.count("\n"))  # said once, not on every pause
-
-    def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
-        with mock.patch.object(agent_loop, "turns", return_value=2):
-            first = self.hold()
-            self.hold()
-            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
-                self.assertEqual((100, 1), (waited, len(self.said)))
 
     def test_the_time_limit_and_the_recorded_seconds_start_at_the_turn(self):
         git_repo = scratch_repo(self.repo, branch="story/17")
@@ -239,6 +212,27 @@ class TestValidationTurns(unittest.TestCase):
         self.assertIn("is waiting", said)
         os.kill(child, 0)  # still alive
 
+    def test_a_second_validation_waits_for_the_first_says_so_once_and_then_runs(self):
+        release, ran, pauses = self.hold(), [], []
+
+        def pause():
+            pauses.append(len(ran))
+            if len(pauses) == 3:
+                release()
+
+        run = agent_loop.run_scope.run
+        with self.clock(pause), mock.patch.object(agent_loop.run_scope, "run", side_effect=lambda *a, **k: ran.append(1) or run(*a, **k)):
+            _, said = quiet(agent_loop.validate_code, self.repo)
+        self.assertEqual(([0, 0, 0], [1]), (pauses, ran))
+        self.assertEqual(1, said.count("\n"))  # said once, not on every pause
+
+    def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
+        with mock.patch.object(agent_loop, "turns", return_value=2):
+            first = self.hold()
+            self.hold()
+            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
+                self.assertEqual((100, 1), (waited, len(self.said)))
+
     def test_a_validation_inside_a_validation_takes_no_turn(self):
         self.hold()
         with mock.patch.dict(os.environ, {agent_loop.TURN_MARK: "1"}), self.clock(lambda: self.fail("it waited")):
@@ -256,7 +250,6 @@ class TestValidationTurns(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(blocked)}), self.clock(lambda: self.fail("it waited")):
             self.assertEqual(((0, ""), ""), quiet(agent_loop.validate_code, self.repo))
 
-
 class TestTurnCount(unittest.TestCase):
     """The ceiling is the smaller of cores over 3 and GB over 5, at least 1."""
 
@@ -272,7 +265,6 @@ class TestTurnCount(unittest.TestCase):
             for pinned, expected in pins:  # a value that does not fit is unset
                 with self.subTest(pinned=pinned), mock.patch.object(limits, "setting", return_value=pinned):
                     self.assertEqual(expected, agent_loop.turns())
-
 
 class TestTurnGrowth(unittest.TestCase):
     """An unpinned limit starts at 1, rises one step after 2 minutes of room up to its ceiling,
@@ -332,8 +324,9 @@ class TestTurnGrowth(unittest.TestCase):
         limits.setting.side_effect = fixed.get
         self.assertEqual(3, agent_loop.builders())
 
-
 class TestEasedLoad(unittest.TestCase):
+    pass
+
     def test_the_builds_own_overload_lowers_its_processes_holds_starts_and_puts_them_back_within_the_cores(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         load = mock.Mock(return_value=(13.0, 0, 0))
@@ -358,7 +351,6 @@ class TestEasedLoad(unittest.TestCase):
         self.assertEqual([mock.call(41, False), mock.call(42, False)], lower.call_args_list[2:])
         self.assertEqual(({}, 2), (agent_loop.EASED, agent_loop.run_log_rows()[-1]["restored"]))
 
-
 class TestRunLogRounds(unittest.TestCase):
     """What a headless run costs (docs/REFERENCE.md), #878: one JSON line per round under the OliverCode home folder."""
 
@@ -367,7 +359,6 @@ class TestRunLogRounds(unittest.TestCase):
         with mock.patch.object(agent_loop.failure_log, "home", side_effect=OSError("read-only")):
             out = agent_loop.run_loop("do it", repo, "s", run=Scripted(reply(), reply("PASS")), check=lambda cwd: (True, ""), say=lambda *_: None)
         self.assertTrue(out["done"])
-
 
 class TestExitOne(unittest.TestCase):
     """A session that stops on the turn cap or the timeout is resumed up to RESUME_LIMIT times, and
@@ -406,7 +397,33 @@ class TestExitOne(unittest.TestCase):
         self.loop(Scripted(stopped, {**reply("committed"), "cost_usd": report}), review_mode="none")
         return [r["cost_usd"] for r in self.rows()]
 
-    def test_a_resume_records_only_what_it_added_or_the_report_as_reported(self):  # #1759
+    def test_a_round_that_resumes_nothing_records_its_cost(self):  # #1759
+        capped = {**reply("", code=1), "stop": "max_turns", "cost_usd": 2.00}
+        checks = [(False, "a"), (True, "")]  # the fix round after the resumed one is a new session
+        agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted(capped, {**reply(), "cost_usd": 2.30}, {**reply(), "cost_usd": 2.50}),
+                            check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
+        self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
+
+    def test_a_turn_cap_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
+        limit = agent_loop.RESUME_LIMIT
+        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
+        run = Scripted(*([capped] * (limit + 1)))  # the reader never runs
+        out = self.loop(run)
+        self.assertFalse(out["done"])
+        self.assertEqual(limit + 1, len(run.prompts))
+        for text in (f"stop reason max_turns after {limit} resumes", "boom"):
+            self.assertIn(text, out["reason"])
+
+    def test_any_other_exit_is_not_resumed_and_keeps_its_stop_reason_and_stderr(self):
+        run = Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"})
+        out = self.loop(run)
+        self.assertEqual(1, len(run.prompts))
+        self.assertEqual((False, 1), (out["done"], out["rounds"]))
+        self.assertEqual("claude exited 1 in round 1, stop reason error_during_execution. stderr: auth expired", out["reason"])
+        self.assertEqual(("error_during_execution", "auth expired"), (self.rows()[0]["stop"], self.rows()[0]["stderr_tail"]))
+        self.assertNotIn("usage_limit", out)  # #1299
+
+    def test_a_resume_records_only_what_it_added_or_the_report_as_reported(self):
         cases = (
             # stopped cost, report, the two rows' costs: a turn limit records what the resume added, a time limit (no cost) the report, a lower report as reported
             (2.00, 2.30, [2.00, 0.30]),
@@ -428,23 +445,6 @@ class TestExitOne(unittest.TestCase):
                            {**reply(), "cost_usd": 3.50}), review_mode="none")
         self.assertEqual([2.00, 1.00, 0.50], [r["cost_usd"] for r in self.rows()])
 
-    def test_a_round_that_resumes_nothing_records_its_cost(self):  # #1759
-        capped = {**reply("", code=1), "stop": "max_turns", "cost_usd": 2.00}
-        checks = [(False, "a"), (True, "")]  # the fix round after the resumed one is a new session
-        agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted(capped, {**reply(), "cost_usd": 2.30}, {**reply(), "cost_usd": 2.50}),
-                            check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
-        self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
-
-    def test_a_turn_cap_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
-        limit = agent_loop.RESUME_LIMIT
-        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
-        run = Scripted(*([capped] * (limit + 1)))  # the reader never runs
-        out = self.loop(run)
-        self.assertFalse(out["done"])
-        self.assertEqual(limit + 1, len(run.prompts))
-        for text in (f"stop reason max_turns after {limit} resumes", "boom"):
-            self.assertIn(text, out["reason"])
-
     def test_the_second_timeout_of_a_story_warns_and_resumes_and_the_third_stops_it_in_any_round_or_restart(self):
         slow = model.ModelTimeout("slow", "sid-9")
         warned = []
@@ -455,17 +455,6 @@ class TestExitOne(unittest.TestCase):
         out = self.loop(run, warn=lambda: warned.append(1))
         self.assertEqual((False, True, True, 1, 1), (out["done"], out["stuck"], out["timed_out"], len(run.prompts), len(warned)))
         self.assertEqual(3, agent_loop.TIMEOUTS["story-1"])
-
-
-    def test_any_other_exit_is_not_resumed_and_keeps_its_stop_reason_and_stderr(self):
-        run = Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"})
-        out = self.loop(run)
-        self.assertEqual(1, len(run.prompts))
-        self.assertEqual((False, 1), (out["done"], out["rounds"]))
-        self.assertEqual("claude exited 1 in round 1, stop reason error_during_execution. stderr: auth expired", out["reason"])
-        self.assertEqual(("error_during_execution", "auth expired"), (self.rows()[0]["stop"], self.rows()[0]["stderr_tail"]))
-        self.assertNotIn("usage_limit", out)  # #1299
-
 
 NY = ZoneInfo("America/New_York")
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=NY).timestamp()  # the moment a reset is read at
@@ -486,7 +475,6 @@ NOT_LIMITS = ("Context limit reached · /compact or /clear to continue",
               "Prompt is too long",
               "API Error: 500 internal server error",
               "The test printed: you've hit your target")
-
 
 class TestUsageLimit(unittest.TestCase):
     """#1677: every wording of a usage limit stops the loop, from a builder or a reader, with the reset when one can be read."""
@@ -518,7 +506,10 @@ class TestUsageLimit(unittest.TestCase):
         run = Scripted(reply("built"), {**reply("", code=1), "stderr": LIMITS[0]})
         self.assertEqual(4000000000, self.loop(run)["reset"])
 
-    def test_a_reader_stopped_by_a_closed_story_ends_the_loop_as_stopped_not_as_a_failed_reader(self):  # #3113
+    def test_a_reply_that_succeeded_marks_no_limit(self):
+        self.assertEqual({}, agent_loop.usage_limit(reply(LIMITS[0])))
+
+    def test_a_reader_stopped_by_a_closed_story_ends_the_loop_as_stopped_not_as_a_failed_reader(self):
         run = Scripted(reply("built"), model.ModelStopped("closed"))
         out = self.loop(run)
         self.assertEqual((False, True, 2), (out["done"], out.get("stopped"), len(run.prompts)))
@@ -535,9 +526,6 @@ class TestUsageLimit(unittest.TestCase):
                 self.assertEqual(3, len(run.prompts))
                 self.assertIn("reader_failed", reader)
                 self.assertNotIn("usage_limit", reader)
-
-    def test_a_reply_that_succeeded_marks_no_limit(self):
-        self.assertEqual({}, agent_loop.usage_limit(reply(LIMITS[0])))
 
     def test_a_reset_is_read_as_the_next_such_moment_in_its_zone(self):
         for message, expected in (
@@ -561,7 +549,6 @@ class TestUsageLimit(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIsNone(agent_loop.reset_time(message, NOON))
                 self.assertEqual({"usage_limit": True}, agent_loop.usage_limit(reply(f"Weekly limit reached. {message}", code=1)))
-
 
 class TestTimedOutUsage(unittest.TestCase):
     """#1553: a session stopped at its time limit records the tokens its transcript holds from that run."""
@@ -615,7 +602,6 @@ class TestTimedOutUsage(unittest.TestCase):
         rows = self.loop(*[self.times_out((f"m{size}", size)) for size in sizes])
         self.assertEqual([(s, s + 1, s + 2, s + 3) for s in sizes], [self.counts(r) for r in rows])
 
-
 class TestRunLogHistory(unittest.TestCase):
     """A roll keeps one backup, and each new row names the commit that wrote it."""
 
@@ -627,11 +613,6 @@ class TestRunLogHistory(unittest.TestCase):
     def full(self, name):
         return json.dumps({"story": name, "pad": "x" * failure_log.log_cap(True)}) + "\n"
 
-    def test_the_first_roll_moves_the_full_log_to_its_backup(self):
-        self.log.write_text(self.full("first"))
-        agent_loop.append_run_log({"story": "second"})
-        self.assertEqual(self.full("first"), self.backup.read_text())
-
     def test_a_plain_log_rolls_at_its_own_cap_and_its_replaced_backup_moves_to_backups(self):
         log = self.home / "drain-x.log"
         log.write_text("n" * (failure_log.log_cap() + 1))
@@ -642,6 +623,11 @@ class TestRunLogHistory(unittest.TestCase):
         [moved] = (self.home / "backups").glob("drain-x.log.*")
         self.assertEqual("old", moved.read_text())
 
+    def test_the_first_roll_moves_the_full_log_to_its_backup(self):
+        self.log.write_text(self.full("first"))
+        agent_loop.append_run_log({"story": "second"})
+        self.assertEqual(self.full("first"), self.backup.read_text())
+
     def test_a_written_row_is_not_changed(self):
         old = '{"story": "old"}\n'
         self.log.write_text(old)
@@ -649,8 +635,9 @@ class TestRunLogHistory(unittest.TestCase):
         self.assertTrue(self.log.read_text().startswith(old))
         self.assertEqual(1, json.loads(self.log.read_text().splitlines()[-1])["v"])  # the new row carries its version, the old one stays without
 
-
 class TestLoop(unittest.TestCase):
+    CHECK_TASK = "Scenario: x\n  Then `grep -c match data.txt` prints 29\n"  # #3359: a count check that states its value
+
     def setUp(self):
         self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
@@ -659,16 +646,6 @@ class TestLoop(unittest.TestCase):
     def loop(self, run, results, **kw):
         checks = iter(results)
         return agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: next(checks), say=lambda *_: None, **kw)
-
-    def test_each_changed_failure_starts_another_fix_session_on_the_same_worktree(self):  # #1513
-        seen, replies = [], [reply() for _ in range(5)]
-
-        def run(prompt, cwd, **kw):
-            seen.append(cwd)
-            return replies.pop(0)
-
-        out = self.loop(run, [(False, "a"), (False, "b"), (False, "a"), (False, "c"), (True, "")], review_mode="none")
-        self.assertEqual((True, 5, [str(self.repo)] * 5), (out["done"], out["rounds"], seen))
 
     def repo_run(self, *effects):
         """A git worktree and a Claude Code whose rounds each run one effect on it, then reply."""
@@ -705,29 +682,6 @@ class TestLoop(unittest.TestCase):
         self.assertTrue(out["idle"])
         self.assertEqual(["s1", "s1-review", "s1"], calls)
 
-    def test_a_round_with_no_commit_on_the_branch_starts_no_reader_and_returns_to_the_drain(self):  # #1547
-        run, calls = self.repo_run(lambda: (self.repo / "half.py").write_text("x = 1\n"))  # changed and never committed
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        out = self.loop(run, [(True, "")])
-        self.assertEqual((True, 1, ["s1"]), (out["done"], out["rounds"], calls))  # done sends it to the drain's landing step
-        self.assertIn("no commit on the branch", out["reason"])
-
-    def test_a_builder_with_no_commit_and_no_changed_file_is_stopped_before_any_validation(self):  # #1582
-        run, calls = self.repo_run(self.nothing)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        checks = []
-        out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
-        self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader (#1793)
-        self.assertIn("reply 1", out["reason"])  # the builder's own reason
-
-    def test_a_round_with_a_commit_on_the_branch_starts_the_reader(self):  # #1547
-        run, calls = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))  # an empty diff, yet a commit that could land
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
-            out = self.loop(run, [(True, "")])
-        self.assertEqual((True, 1, ["s1"]), (out["done"], read.call_count, calls))
-        self.assertIn("The commit messages:\nwork", read.call_args.args[3])  # the reader sees a quoted sweep row (#2555)
-
     def test_a_changed_safety_file_is_read_even_after_the_fix_round_removes_it(self):  # #1760
         def commits():
             (self.repo / "scripts" / "lib").mkdir()
@@ -756,7 +710,229 @@ class TestLoop(unittest.TestCase):
                     out = self.loop(run, [(True, "")], gate=lambda cwd: refused)
                 self.assertEqual((done, refused, readers, calls), (out["done"], out.get("refused", ""), read.call_count, ran))
 
-    def test_a_round_that_commits_edits_or_adds_a_file_is_progress_and_resets_the_count(self):  # #1531
+    def test_a_story_whose_failures_keep_changing_stops_at_the_backstop_and_names_it(self):  # #1513
+        self.addCleanup(agent_loop.SPEND.pop, "s1", None)
+        costly = {**reply(), "cost_usd": 12.10}  # one round alone can jump straight past the backstop
+        agent = Scripted(costly)
+        out = self.loop(agent, [(False, "a")])
+        self.assertEqual((True, 1), (out["capped"], len(agent.prompts)))
+        self.assertEqual("Spend $12.10 (API-price equivalent, not billed) reached the backstop of $12.00, so no further round starts.", out["reason"])  # #1527
+        again = self.loop(agent, [])
+        self.assertEqual((True, 0, 1), (again["capped"], again["rounds"], len(agent.prompts)))
+
+    def test_one_named_check_failing_with_different_output_in_three_rounds_stops_the_build(self):  # #3359
+        scratch_repo(self.repo)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        counts = iter([32, 36, 40])
+
+        def run(prompt, cwd, **kw):
+            (self.repo / "data.txt").write_text("match\n" * next(counts))
+            return reply("built")
+
+        out = agent_loop.run_loop(self.CHECK_TASK, self.repo, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
+        self.assertEqual((False, True, "grep -c match data.txt", 3), (out["done"], out["stuck"], out["check_repeats"], out["rounds"]))
+        for n in (32, 36, 40):
+            self.assertIn(str(n), out["reason"])
+
+    def test_the_judge_brief_starts_one_reviewer_whose_cost_counts_for_the_story_only_when_it_answers(self):  # #1655
+        self.addCleanup(agent_loop.STORY_SLUG.pop, "story-5", None)
+        self.addCleanup(agent_loop.SPEND.pop, "story-5", None)
+        agent_loop.STORY_SLUG["story-5"] = "o/r"
+        failed = Scripted({**reply("", code=1), "cost_usd": 0.4}, reply("never asked"))
+        answered = Scripted({**reply("VERDICT: leave\nRECOMMENDED: Split it {here}.\nREASON: It is wide."), "cost_usd": 0.3})
+        for run, verdict, spent in ((failed, "none", 0.0), (answered, "findings", 0.3)):
+            out = agent_loop.review("Story {5}", self.repo, "story-5", "- stopped", run=run, say=lambda *_: None, brief=settle_stopped.JUDGE_BRIEF, attempts=1)
+            self.assertEqual((verdict, 1), (out["verdict"], len(run.prompts)))
+            self.assertEqual(spent, agent_loop.logged_spend("story-5", "o/r"))
+        self.assertIn("The story:\nStory {5}", run.prompts[0])
+        self.assertIn("Why it stopped, oldest first:\n- stopped", run.prompts[0])
+        self.assertEqual({"verdict": "leave", "recommended": "Split it {here}.", "reason": "It is wide."}, settle_stopped.parse(out["text"]))
+
+    def reader_turns(self, diff, *replies):
+        """The verdict, and the turns each reader attempt got on `diff`."""
+        replies, turns = list(replies), []
+
+        def run(prompt, cwd, **kw):
+            turns.append(kw["max_turns"])
+            return replies.pop(0)
+
+        with mock.patch.object(agent_loop, "branch_diff", return_value=diff):
+            out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+        return out["verdict"], turns
+
+    def reader_seen(self):
+        """A reader that replies PASS, and the prompt and options of its call in `seen`."""
+        seen = {}
+
+        def run(prompt, cwd, **kw):
+            seen.update(prompt=prompt, **kw)
+            return reply("PASS")
+
+        return run, seen
+
+    def test_each_failed_reader_attempt_logs_its_stop_reason_stderr_and_cost_and_counts_against_no_ceiling(self):  # #1489
+        self.addCleanup(agent_loop.SPEND.pop, "s1", None)
+        agent_loop.SPEND.pop("s1", None)
+        failed = {**reply("", code=1), "stop": "api_error", "stderr": "rate limited", "cost_usd": 0.4}
+        out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(failed, model.ModelTimeout("too slow", "sid")), say=lambda *_: None)
+        first, second = [r for r in agent_loop.run_log_rows() if r["story"] == "s1-review"]
+        self.assertEqual((1, "api_error", "rate limited", 0.4), tuple(first[k] for k in ("round", "stop", "stderr_tail", "cost_usd")))
+        self.assertEqual((2, "timeout", "too slow"), tuple(second[k] for k in ("round", "stop", "stderr_tail")))
+        self.assertEqual(0.0, agent_loop.SPEND.get("s1", 0.0))
+        self.assertEqual("too slow", out["text"])
+
+    def test_the_reader_gets_a_diff_over_the_limit_whole_and_a_prompt_the_system_refuses_is_its_failure(self):
+        full = "diff --git a/scripts/a.py b/scripts/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n+the last line\n"
+        run, seen = self.reader_seen()
+        with mock.patch.object(agent_loop, "branch_diff", return_value=full):
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+            self.assertIn(full, seen["prompt"])
+            self.assertNotIn("The diff was cut", seen["prompt"])
+            self.assertEqual("Read,Grep,Glob", seen["allowed_tools"])  # the reader never edits
+            refused = mock.Mock(side_effect=OSError(7, "Argument list too long"))
+            (self.home / "run-log.jsonl").unlink(missing_ok=True)
+            out = agent_loop.review("the story", self.repo, "s1", "gate", run=refused, say=lambda *_: None)
+        self.assertEqual("none", out["verdict"])
+        self.assertIn("Argument list too long", out["text"])
+
+    def test_the_reader_is_never_weaker_than_the_builder_and_the_run_log_names_its_model(self):
+        self.assertEqual(["sonnet", "sonnet", "opus"], [agent_loop.reader_for(m) for m in ("haiku", "sonnet", "opus")])
+        run = Scripted(reply("built"), reply("PASS"))
+        self.loop(run, [(True, "")], model_name="haiku")
+        self.assertEqual(["haiku", "sonnet"], run.models)
+        rows = agent_loop.run_log_rows()
+        self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
+
+    def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
+        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),
+                 ("Scenario: x\n  Then it works\n", None))
+        for task, listed in cases:
+            with self.subTest(task=task):
+                run, seen = self.reader_seen()
+                out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertEqual("pass", out["verdict"])
+                (self.assertIn if listed else self.assertNotIn)(listed or "named checks", seen["prompt"])
+
+    def test_a_stated_printed_value_that_differs_fails_the_check_and_a_matching_one_passes(self):  # #3359
+        (self.repo / "data.txt").write_text("match\n" * 32)
+        self.assertEqual("`grep -c match data.txt` fails:\nprints 32, the story says 29", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
+        (self.repo / "data.txt").write_text("match\n" * 29)
+        self.assertEqual("", agent_loop.story_checks(self.CHECK_TASK, self.repo)[0])
+        for command in ("wc -l data.txt", "git grep --no-index -c match data.txt"):  # these print the file name beside the count
+            self.assertEqual("", agent_loop.story_checks(f"Scenario: x\n  Then `{command}` prints 29\n", self.repo)[0], command)
+
+    def test_a_diff_adding_test_functions_lists_them_beside_the_storys_tests_line_and_adding_none_adds_no_list(self):  # #3356
+        added = "+    def test_one(self):\n+        pass\n+\n+    def test_two(self):\n+        pass\n"
+        task = "Tests: change tests/test_a.py, the case: a diff adding two test functions lists both in the brief"
+        cases = ((added, "tests/test_a.py::test_one\ntests/test_a.py::test_two"), ("+    x = 1\n", None))
+        for added_lines, listed in cases:
+            with self.subTest(added_lines=added_lines):
+                diff = f"diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@\n{added_lines}"
+                run, seen = self.reader_seen()
+                with mock.patch.object(agent_loop, "branch_diff", return_value=diff):
+                    out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertEqual("pass", out["verdict"])
+                if listed:
+                    self.assertIn(listed + "\n" + task, seen["prompt"])
+                else:
+                    self.assertNotIn("new test functions", seen["prompt"])
+
+    def story_commit(self, text):
+        """A story's one commit on a branch ahead of origin's default branch."""
+        if not (self.repo / ".git").exists():
+            scratch_repo(self.repo)
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", "base")
+            git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.repo / "a.py").write_text(text)
+        git(self.repo, "add", "a.py")
+        git(self.repo, "commit", "-qm", "work")
+
+    def read(self, *replies, story="s1"):
+        """One call of the reader on the worktree: (its verdict, the readers it started)."""
+        run = Scripted(*replies)
+        out = agent_loop.review("the story", self.repo, story, "gate", run=run, say=lambda *_: None)
+        return out["verdict"], len(run.prompts)
+
+    def test_a_findings_verdict_is_never_reused_even_after_a_pass_of_the_same_diff(self):  # #1549
+        self.story_commit("x = 1\n")
+        self.assertEqual(("findings", 1), self.read(reply("a.py: wrong")))
+        self.assertEqual(("findings", 1), self.read(reply("a.py: still wrong")))
+        rows = [r for r in agent_loop.run_log_rows() if "review" in r]
+        agent_loop.append_run_log({**rows[0], "review": "pass"})
+        agent_loop.append_run_log(rows[0])  # the last verdict for this diff is findings
+        self.assertEqual(("pass", 1), self.read(reply("PASS")))
+
+    def test_a_worktree_that_lost_its_validate_script_is_not_read_as_done(self):  # #1011
+        def deletes(prompt, cwd, **kw):
+            (self.repo / "scripts" / "validate.sh").unlink(missing_ok=True)
+            return reply("Done.")
+
+        self.assertFalse(agent_loop.run_loop("do it", self.repo, "s1", run=deletes, say=lambda *_: None)["done"])
+        out = self.loop(Scripted(reply()), [])  # a repo with no script at the start is reported unverified
+        self.assertFalse(out["done"])
+        self.assertIn("nothing checked", out["reason"])
+
+    def test_a_refused_call_stops_the_loop_with_its_reason(self):
+        out = self.loop(Scripted(model.ModelError("The call was refused. Over its budget.")), [])
+        self.assertEqual((False, 0), (out["done"], out["rounds"]))
+        self.assertIn("Over its budget", out["reason"])
+
+    def test_each_changed_failure_starts_another_fix_session_on_the_same_worktree(self):
+        seen, replies = [], [reply() for _ in range(5)]
+
+        def run(prompt, cwd, **kw):
+            seen.append(cwd)
+            return replies.pop(0)
+
+        out = self.loop(run, [(False, "a"), (False, "b"), (False, "a"), (False, "c"), (True, "")], review_mode="none")
+        self.assertEqual((True, 5, [str(self.repo)] * 5), (out["done"], out["rounds"], seen))
+
+    def test_a_round_with_no_commit_on_the_branch_starts_no_reader_and_returns_to_the_drain(self):
+        run, calls = self.repo_run(lambda: (self.repo / "half.py").write_text("x = 1\n"))  # changed and never committed
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        out = self.loop(run, [(True, "")])
+        self.assertEqual((True, 1, ["s1"]), (out["done"], out["rounds"], calls))  # done sends it to the drain's landing step
+        self.assertIn("no commit on the branch", out["reason"])
+
+    def test_a_builder_with_no_commit_and_no_changed_file_is_stopped_before_any_validation(self):
+        run, calls = self.repo_run(self.nothing)
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        checks = []
+        out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
+        self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader
+        self.assertIn("reply 1", out["reason"])  # the builder's own reason
+
+    def test_a_round_with_a_commit_on_the_branch_starts_the_reader_after_one_question_about_a_new_test_function(self):
+        def commit(body="x = 1\n", name="tests/test_a.py"):
+            def effect():
+                (self.repo / name).parent.mkdir(exist_ok=True)
+                (self.repo / name).write_text(body)
+                git(self.repo, "add", name)
+                git(self.repo, "commit", "-qm", "work", "--allow-empty")
+            return effect
+        add = "def test_new(self):\n    pass\n"
+        for name, effects, mode, want, reason in (
+                ("an empty diff, yet a commit that could land", (lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"),), "full", ["s1"], ""),
+                ("a kept test function goes to the reader with its reason", (commit(add), self.nothing), "full", ["s1", "s1"], "Its reason: reply 2"),
+                ("a folded one is not held", (commit(add), commit()), "full", ["s1", "s1"], ""),
+                ("no test function", (commit(name="a.py"),), "full", ["s1"], ""),
+                ("no reader", (commit(add),), "none", ["s1"], "")):
+            with self.subTest(name):
+                self.setUp()
+                run, calls = self.repo_run(*effects)
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
+                    out = self.loop(run, [(True, "")], review_mode=mode)
+                self.assertEqual((True, want, int(mode == "full")), (out["done"], calls, read.call_count))
+                if read.called:
+                    self.assertIn("The commit messages:\nwork", read.call_args.args[3])  # the reader sees a quoted sweep row
+                    self.assertEqual(bool(reason), "Its reason" in read.call_args.args[3])
+                    self.assertIn(reason, read.call_args.args[3])
+
+    def test_a_round_that_commits_edits_or_adds_a_file_is_progress_and_resets_the_count(self):
         def commit():
             git(self.repo, "commit", "-qm", "more", "--allow-empty")
 
@@ -774,7 +950,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 10, 10), (out["idle"], out["rounds"], len(calls)))
         self.assertIn("rounds 9 and 10 changed nothing", out["reason"])
 
-    def test_the_same_failing_test_names_twice_in_a_row_stop_the_builder_whatever_the_timestamps_and_line_order(self):  # #1513
+    def test_the_same_failing_test_names_twice_in_a_row_stop_the_builder_whatever_the_timestamps_and_line_order(self):
         first = "2026-11-27T01:00:00Z start\nFAIL: test_b (m.T.test_b)\n  line 4\nERROR: test_a (m.T.test_a)\nRan 2 tests in 0.512s"
         second = "ERROR: test_a (m.T.test_a)\n  line 9, another message\nFAIL: test_b (m.T.test_b)\nRan 3 tests in 12.1s"
         out = self.loop(Scripted(reply(), reply()), [(False, first), (False, second)])
@@ -782,8 +958,10 @@ class TestLoop(unittest.TestCase):
         self.assertIn("rounds 1 and 2 failed validation the same way", out["reason"])
         self.assertIn("test_a (m.T.test_a); test_b (m.T.test_b)", out["reason"])
         self.assertNotIn("capped", out)
+        out = self.loop(Scripted(reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 2)  # a bare FAIL names its cause
+        self.assertIn("Repeated: FAIL; cause: docs check: bad link in README.md", out["reason"])
 
-    def test_output_that_names_no_test_is_compared_by_its_lines_without_timestamps_order_or_gate_progress(self):  # #1513
+    def test_output_that_names_no_test_is_compared_by_its_lines_without_timestamps_order_or_gate_progress(self):
         first = (f"{agent_loop.PROGRESS}'refs' passed in 3s ===\n10:01:02 BLOCKED: broken link in docs/a.md\n"
                  "log at /var/folders/ab/T/tmp1x/out after 4.2s\nvalidate: gates took 9s in all, load 3.1")
         second = (f"log at /var/folders/cd/T/tmp9z/out after 11s\n2026-11-27 10:09:59 BLOCKED: broken link in docs/a.md\n"
@@ -792,7 +970,7 @@ class TestLoop(unittest.TestCase):
         self.assertTrue(out["stuck"])
         self.assertIn("BLOCKED: broken link in docs/a.md", out["reason"])
 
-    def test_failures_compare_by_what_failed_and_not_by_timing_progress_or_cut_lines(self):  # #1513
+    def test_failures_compare_by_what_failed_and_not_by_timing_progress_or_cut_lines(self):
         long, progress = "x" * agent_loop.TAIL_CHARS, f"\n{agent_loop.PROGRESS}'docs' passed in 3s ==="
         body = "\n".join(f"line {i} " + "x" * 200 for i in range(agent_loop.TAIL_LINES))
         same = (("FAILED t.py::test_a - boom", "FAILED t.py::test_a - another"), (body + "\nafter 1s", body + "\nafter 12.5s" + progress * 3))
@@ -803,22 +981,12 @@ class TestLoop(unittest.TestCase):
         for first, second in differ:
             self.assertNotEqual(agent_loop.failure_key(first), agent_loop.failure_key(second))
 
-    def test_a_failing_test_named_above_the_tail_still_counts_as_a_change(self):  # #1513
+    def test_a_failing_test_named_above_the_tail_still_counts_as_a_change(self):
         z = "FAIL: test_z (m.T.test_z)\n" + "x\n" * agent_loop.TAIL_LINES
         first, second = agent_loop.gate_tail("FAIL: test_a (m.T.test_a)\n" + z), agent_loop.gate_tail(z)
         self.assertEqual(first, second)  # the fix session sees the same tail both times
         out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (True, "")], review_mode="none")
         self.assertEqual((True, 3), (out["done"], out["rounds"]))
-
-    def test_a_story_whose_failures_keep_changing_stops_at_the_backstop_and_names_it(self):  # #1513
-        self.addCleanup(agent_loop.SPEND.pop, "s1", None)
-        costly = {**reply(), "cost_usd": 12.10}  # one round alone can jump straight past the backstop
-        agent = Scripted(costly)
-        out = self.loop(agent, [(False, "a")])
-        self.assertEqual((True, 1), (out["capped"], len(agent.prompts)))
-        self.assertEqual("Spend $12.10 (API-price equivalent, not billed) reached the backstop of $12.00, so no further round starts.", out["reason"])  # #1527
-        again = self.loop(agent, [])
-        self.assertEqual((True, 0, 1), (again["capped"], again["rounds"], len(agent.prompts)))
 
     def test_the_model_follows_the_size_and_only_a_design_label_takes_the_largest(self):
         cases = (
@@ -878,37 +1046,60 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("haiku", agent_loop.escalate("haiku", 1))
 
     def test_a_finding_sends_the_story_back_once_with_the_finding_and_the_reader_reads_again(self):
-        run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
         real = agent_loop.gitfiles.out
         head = lambda repo, *args, **kw: "held1\n" if args[:1] == ("rev-parse",) else real(repo, *args, **kw)  # the test's repo has no commit
-        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF") as diff, mock.patch.object(agent_loop.gitfiles, "out", head):
-            out = self.loop(run, [(True, ""), (True, "")])
-        self.assertEqual((True, 2), (out["done"], out["rounds"]))
-        self.assertEqual(4, len(run.prompts))
-        self.assertIn("scripts/a.py: no test", run.prompts[3])  # the second read gets the finding and the fix's diff, not the story
-        self.assertNotIn("do it", run.prompts[3])
-        self.assertEqual("held1", diff.call_args_list[-1].kwargs["since"])  # the diff since the held commit
-        for text in ("do it", "THE-DIFF", "scripts/a.py: no test"):
-            self.assertIn(text, run.prompts[2])  # the fix session gets the story, the diff and the finding
-        self.assertNotIn("held", out)
-        self.assertEqual("", run.resumes[2])  # a new session, never the builder's resumed one (#1064)
-        self.assertIn("one commit", run.prompts[2])
-        rows = agent_loop.run_log_rows()
-        self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
+        real_run = agent_loop.gitfiles.run
+        scratch_repo(self.repo)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        expected, rounds = [], []
 
-    def test_a_second_findings_verdict_holds_the_story_in_any_wording_and_the_comment_names_both(self):  # #1548
+        def worked(scripted):  # each builder round changes the worktree, so none is idle
+            def run(prompt, cwd, **kw):
+                if not kw["session"].endswith("-review"):
+                    rounds.append(1)
+                    (self.repo / f"w{len(rounds)}.py").write_text("x = 1\n")
+                return scripted(prompt, cwd, **kw)
+            run.prompts, run.resumes = scripted.prompts, scripted.resumes
+            return run
+        # a rebase leaves the held commit out of HEAD's history: a whole read. A failed named check is no reader's finding: the first reader reads whole
+        for check, ancestor, short in ((False, 0, True), (False, 1, False), (True, 0, False)):
+            finding = "`test -f ok.txt` fails" if check else "scripts/a.py: no test"
+            run = worked(Scripted(reply("built"), reply("fixed"), reply("PASS")) if check else Scripted(reply("built"), reply(finding), reply("fixed"), reply("PASS")))
+            held = lambda repo, *args, **kw: subprocess.CompletedProcess([], ancestor) if args[:1] == ("merge-base",) else real_run(repo, *args, **kw)  # "held1" is not a real commit
+            failed = iter((finding,) if check else ())
+            with self.subTest(check=check, ancestor=ancestor), mock.patch.object(agent_loop, "branch_diff", return_value=f"THE-DIFF{int(check)}{ancestor}") as diff, \
+                    mock.patch.object(agent_loop.gitfiles, "out", head), mock.patch.object(agent_loop.gitfiles, "run", held), \
+                    mock.patch.object(agent_loop, "changes_risky", return_value=True), mock.patch.object(agent_loop, "story_checks", side_effect=lambda *a: (next(failed, ""), "")) as checks:
+                out = self.loop(run, [(True, ""), (True, "")])
+                self.assertEqual(2, checks.call_count)  # once per read, never again inside the reader
+                self.assertEqual((True, 2), (out["done"], out["rounds"]))
+                self.assertEqual(3 if check else 4, len(run.prompts))
+                self.assertEqual(short, "do it" not in run.prompts[-1])  # the short second read gets the finding and the fix's diff, not the story
+                self.assertIn(finding, run.prompts[-1]) if short else self.assertIn("do it", run.prompts[-1])
+                self.assertEqual("held1" if short else "", diff.call_args_list[-1].kwargs.get("since", ""))
+                for text in ("do it", "THE-DIFF", finding):
+                    self.assertIn(text, run.prompts[-2])  # the fix session gets the story, the diff and the finding
+                self.assertNotIn("held", out)
+                self.assertEqual("", run.resumes[-2])  # a new session, never the builder's resumed one
+                self.assertIn("one commit", run.prompts[-2])
+            expected += [("s1", "findings", finding), ("s1", "pass", "")]  # a failed check is held before any reader and logs its finding
+        rows = [r for r in agent_loop.run_log_rows() if "review" in r]
+        self.assertEqual(expected, [(r["story"], r["review"], r["findings"]) for r in rows])
+
+    def test_a_second_findings_verdict_holds_the_story_in_any_wording_and_the_comment_names_both(self):
         for second in ("scripts/a.py: no test", "scripts/b.py: still wrong"):
             with self.subTest(second=second):
                 run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply(second))
                 out = self.loop(run, [(True, ""), (True, "")])
-                self.assertEqual((False, True, True, 2, 4), (out["done"], out["stuck"], out["split"], out["rounds"], len(run.prompts)))  # no third fix session: it splits instead (#2956)
+                self.assertEqual((False, True, True, 2, 4), (out["done"], out["stuck"], out["split"], out["rounds"], len(run.prompts)))  # no third fix session: it splits instead
                 self.assertEqual((second, "scripts/a.py: no test"), (out["held"], out["earlier"]))
                 self.assertIn("a second time, so nothing is pushed", out["reason"])
                 comment = drain_story.held_comment(self.repo, out["held"], out["earlier"])
                 self.assertIn("Earlier finding:\nscripts/a.py: no test", comment)
                 self.assertEqual(second, comment.partition(drain_io.FINDING)[2])  # the next build reads back only the latest
 
-    def test_a_failed_validation_between_findings_changes_which_findings_hold_the_story(self):  # #1548
+    def test_a_failed_validation_between_findings_changes_which_findings_hold_the_story(self):
         for name, replies, checks, done, held in (
                 ("second finding after a failed gate", ("built", "scripts/a.py: no test", "fixed", "fixed again", "scripts/b.py: wrong"), [(True, ""), (False, "gate"), (True, "")], False, "scripts/b.py: wrong"),
                 ("same gate failure either side of a finding", ("built", "fixed", "scripts/a.py: no test", "fixed", "fixed again", "PASS"), [(False, "gate"), (True, ""), (False, "gate"), (True, "")], True, None)):
@@ -938,20 +1129,6 @@ class TestLoop(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(word, agent_loop.verdict_line(text, "verdict nothing")[0])
 
-    def test_the_judge_brief_starts_one_reviewer_whose_cost_counts_for_the_story_only_when_it_answers(self):  # #1655
-        self.addCleanup(agent_loop.STORY_SLUG.pop, "story-5", None)
-        self.addCleanup(agent_loop.SPEND.pop, "story-5", None)
-        agent_loop.STORY_SLUG["story-5"] = "o/r"
-        failed = Scripted({**reply("", code=1), "cost_usd": 0.4}, reply("never asked"))
-        answered = Scripted({**reply("VERDICT: leave\nRECOMMENDED: Split it {here}.\nREASON: It is wide."), "cost_usd": 0.3})
-        for run, verdict, spent in ((failed, "none", 0.0), (answered, "findings", 0.3)):
-            out = agent_loop.review("Story {5}", self.repo, "story-5", "- stopped", run=run, say=lambda *_: None, brief=settle_stopped.JUDGE_BRIEF, attempts=1)
-            self.assertEqual((verdict, 1), (out["verdict"], len(run.prompts)))
-            self.assertEqual(spent, agent_loop.logged_spend("story-5", "o/r"))
-        self.assertIn("The story:\nStory {5}", run.prompts[0])
-        self.assertIn("Why it stopped, oldest first:\n- stopped", run.prompts[0])
-        self.assertEqual({"verdict": "leave", "recommended": "Split it {here}.", "reason": "It is wide."}, settle_stopped.parse(out["text"]))
-
     def test_a_reader_is_asked_twice_and_only_a_second_failure_holds_the_story_unpushed(self):
         for name, replies, done in (("fails once", (reply("built"), model.ModelError("no reader"), reply("PASS")), True),
                                     ("gives no verdict twice", (reply("built"), reply(""), reply("PASS", code=1)), False)):
@@ -964,9 +1141,9 @@ class TestLoop(unittest.TestCase):
                     self.assertEqual("claude exited 1 in attempt 2.", out["reader_failed"])
                     self.assertNotIn("held", out)
 
-    def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):  # #1489, #1550
+    def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):
         turns, capped = agent_loop.READER_TURNS, {**reply("", code=1), "stop": "max_turns"}
-        cut, whole = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1)), agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
+        cut, whole = "y" * (agent_loop.DIFF_LIMIT + 1), "y" * agent_loop.DIFF_LIMIT
         cases = (
             ("turn-cap stop", "", (capped, reply("PASS")), [turns, 2 * turns]),
             ("another failure", "", ({**reply("", code=1), "stop": "error_during_execution"}, reply("PASS")), [turns, turns]),
@@ -981,65 +1158,12 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual("pass", verdict)
                 self.assertEqual(expected, got)
 
-    def reader_turns(self, diff, *replies):
-        """The verdict, and the turns each reader attempt got on `diff`."""
-        replies, turns = list(replies), []
-
-        def run(prompt, cwd, **kw):
-            turns.append(kw["max_turns"])
-            return replies.pop(0)
-
-        with mock.patch.object(agent_loop, "branch_diff", return_value=diff):
-            out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
-        return out["verdict"], turns
-
-    def reader_seen(self):
-        """A reader that replies PASS, and the prompt and options of its call in `seen`."""
-        seen = {}
-
-        def run(prompt, cwd, **kw):
-            seen.update(prompt=prompt, **kw)
-            return reply("PASS")
-
-        return run, seen
-
-    def test_each_failed_reader_attempt_logs_its_stop_reason_stderr_and_cost_and_counts_against_no_ceiling(self):  # #1489
-        self.addCleanup(agent_loop.SPEND.pop, "s1", None)
-        agent_loop.SPEND.pop("s1", None)
-        failed = {**reply("", code=1), "stop": "api_error", "stderr": "rate limited", "cost_usd": 0.4}
-        out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(failed, model.ModelTimeout("too slow", "sid")), say=lambda *_: None)
-        first, second = [r for r in agent_loop.run_log_rows() if r["story"] == "s1-review"]
-        self.assertEqual((1, "api_error", "rate limited", 0.4), tuple(first[k] for k in ("round", "stop", "stderr_tail", "cost_usd")))
-        self.assertEqual((2, "timeout", "too slow"), tuple(second[k] for k in ("round", "stop", "stderr_tail")))
-        self.assertEqual(0.0, agent_loop.SPEND.get("s1", 0.0))
-        self.assertEqual("too slow", out["text"])
-
-    def test_a_build_the_reader_failed_on_steps_no_later_build_up(self):  # #1489
+    def test_a_build_the_reader_failed_on_steps_no_later_build_up(self):
         self.loop(Scripted(reply(), reply(), reply(), reply(code=1), reply(code=1)), [(False, "a"), (False, "b"), (True, "")], model_name="haiku")
         self.assertEqual("haiku", agent_loop.restart_model("s1", "haiku"))
 
-    def test_a_diff_over_the_limit_is_cut_and_the_marker_names_each_file_the_reader_did_not_see(self):
-        full = ("diff --git a/scripts/a.py b/scripts/a.py\n+ok\n" "diff --git a/scripts/b.py b/scripts/b.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
-                "diff --git a/scripts/c.py b/scripts/c.py\n+z\n")
-        cut = agent_loop.cut_diff(full)
-        self.assertTrue(cut.startswith(full[:agent_loop.DIFF_LIMIT]))
-        self.assertIn("The reader did not see these files in full: scripts/b.py, scripts/c.py.", cut)
-        self.assertEqual(full[:agent_loop.DIFF_LIMIT], agent_loop.cut_diff(full[:agent_loop.DIFF_LIMIT]))
-        run, seen = self.reader_seen()
-        with mock.patch.object(agent_loop, "branch_diff", return_value=full):
-            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, rewrite=True)
-        self.assertIn(full, seen["prompt"])
-
-    def test_the_reader_is_never_weaker_than_the_builder_and_the_run_log_names_its_model(self):
-        self.assertEqual(["sonnet", "sonnet", "opus"], [agent_loop.reader_for(m) for m in ("haiku", "sonnet", "opus")])
-        run = Scripted(reply("built"), reply("PASS"))
-        self.loop(run, [(True, "")], model_name="haiku")
-        self.assertEqual(["haiku", "sonnet"], run.models)
-        rows = agent_loop.run_log_rows()
-        self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
-
     def test_the_reader_can_read_and_search_but_not_edit_and_gets_at_least_ten_turns(self):
-        """#1079: a one-turn reader with no tool call held #1024 for a helper it could not look up."""
+        """A one-turn reader with no tool call held for a helper it could not look up."""
         run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
         self.assertGreaterEqual(seen["max_turns"], 10)
@@ -1047,7 +1171,7 @@ class TestLoop(unittest.TestCase):
             self.assertIn(tool, seen["allowed_tools"])
         self.assertNotIn("Edit", seen["allowed_tools"])
 
-    def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):  # #2964
+    def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):
         task = "Scenario: x\n  Then `test -f ok.txt` exists\n"
         run = mock.Mock()
         out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
@@ -1056,7 +1180,7 @@ class TestLoop(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(["findings"], [r["review"] for r in agent_loop.run_log_rows() if r.get("story") == "s1"])
 
-    def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):  # #2972
+    def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):
         marker = self.repo / "pwned"
         cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
                  ("Then `test -f nope.txt` exists", "findings", True),
@@ -1076,14 +1200,15 @@ class TestLoop(unittest.TestCase):
                     if verdict == "pass" and "wc" in line:
                         self.assertIn("evidence only", seen["prompt"])
 
-    def test_a_check_line_is_judged_by_its_words_outside_the_backticks(self):  # #3286
-        for line, wanted in (('And `grep -c "log could not be read" f.py` finds one match', 0), ('And `grep -c "phrase" f.py` finds no match', 1),
-                             ('Then `grep -c "^## Upward imports" docs/SYSTEM-MAP.md` prints 0', 1), ('Then `grep -c "x" f.py` count is 0', 1),
-                             ('Then `grep -c "x" f.py` exits 0', 0), ('Then `grep -c "x" f.py` exit code is 0', 0), ('Then `grep -c "x" f.py` returns 0', 0),
-                             ('Then `grep -c "x" f.py` prints 10', 0), ('Then `grep -c "x" f.py` count is 100', 0), ('Then `wc -l f.py` count is 0', None)):
-            self.assertEqual([(line.split("`")[1], wanted)], agent_loop.named_checks(line))
 
-    def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):  # #3140
+    def test_a_check_line_is_judged_by_its_words_outside_the_backticks(self):
+        for line, code, value in (('And `grep -c "log could not be read" f.py` finds one match', 0, None), ('And `grep -c "phrase" f.py` finds no match', 1, None),
+                                  ('Then `grep -c "^## Upward imports" docs/SYSTEM-MAP.md` prints 0', 1, "0"), ('Then `grep -c "x" f.py` count is 0', 1, "0"),
+                                  ('Then `grep -c "x" f.py` exits 0', 0, None), ('Then `grep -c "x" f.py` exit code is 0', 0, None), ('Then `grep -c "x" f.py` returns 0', 0, None),
+                                  ('Then `grep -c "x" f.py` prints 10', 0, "10"), ('Then `grep -c "x" f.py` count is 100', 0, "100"), ('Then `wc -l f.py` count is 0', None, "0")):
+            self.assertEqual([(line.split("`")[1], code, value)], agent_loop.named_checks(line))
+
+    def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):
         for line, done in (("Then `grep -c exit scripts/validate.sh` finds no match", False), ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", True)):
             with self.subTest(line=line):
                 run = mock.Mock()
@@ -1096,34 +1221,7 @@ class TestLoop(unittest.TestCase):
                     self.assertIn("`grep -c exit scripts/validate.sh` fails", out["finding"])
                 run.assert_not_called()
 
-    def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
-        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),
-                 ("Scenario: x\n  Then it works\n", None))
-        for task, listed in cases:
-            with self.subTest(task=task):
-                run, seen = self.reader_seen()
-                out = agent_loop.review(task, self.repo, "s1", "gate", run=run, say=lambda *_: None)
-                self.assertEqual("pass", out["verdict"])
-                (self.assertIn if listed else self.assertNotIn)(listed or "named checks", seen["prompt"])
-
-    def story_commit(self, text):
-        """A story's one commit on a branch ahead of origin's default branch."""
-        if not (self.repo / ".git").exists():
-            scratch_repo(self.repo)
-            git(self.repo, "add", "-A")
-            git(self.repo, "commit", "-qm", "base")
-            git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        (self.repo / "a.py").write_text(text)
-        git(self.repo, "add", "a.py")
-        git(self.repo, "commit", "-qm", "work")
-
-    def read(self, *replies, story="s1"):
-        """One call of the reader on the worktree: (its verdict, the readers it started)."""
-        run = Scripted(*replies)
-        out = agent_loop.review("the story", self.repo, story, "gate", run=run, say=lambda *_: None)
-        return out["verdict"], len(run.prompts)
-
-    def test_a_rebuild_with_an_unchanged_diff_reuses_the_pass_and_logs_the_reuse(self):  # #1549
+    def test_a_rebuild_with_an_unchanged_diff_reuses_the_pass_and_logs_the_reuse(self):
         self.story_commit("x = 1\n")
         first = Scripted(reply("built"), reply("PASS"))
         self.loop(first, [(True, "")])
@@ -1140,29 +1238,20 @@ class TestLoop(unittest.TestCase):
         self.assertEqual([("pass", False), ("pass", True)], [(r["review"], r.get("reused", False)) for r in reviews])
         self.assertEqual(reviews[0]["diff"], reviews[1]["diff"])
 
-    def test_a_changed_diff_starts_a_fresh_reader_whose_verdict_decides(self):  # #1549
+    def test_a_changed_diff_starts_a_fresh_reader_whose_verdict_decides(self):
         self.story_commit("x = 1\n")
         self.assertEqual(("pass", 1), self.read(reply("PASS")))
         self.story_commit("x = 2\n")
         self.assertEqual(("findings", 1), self.read(reply("a.py: wrong")))
 
-    def test_a_change_past_the_cut_of_a_long_diff_starts_a_fresh_reader(self):  # #1549
+    def test_a_change_past_the_cut_of_a_long_diff_starts_a_fresh_reader(self):
         long = "y" * agent_loop.DIFF_LIMIT + "\n"
         self.story_commit(long + "x = 1\n")
         self.assertEqual(("pass", 1), self.read(reply("PASS")))
         self.story_commit(long + "x = 2\n")
         self.assertEqual(("pass", 1), self.read(reply("PASS")))
 
-    def test_a_findings_verdict_is_never_reused_even_after_a_pass_of_the_same_diff(self):  # #1549
-        self.story_commit("x = 1\n")
-        self.assertEqual(("findings", 1), self.read(reply("a.py: wrong")))
-        self.assertEqual(("findings", 1), self.read(reply("a.py: still wrong")))
-        rows = [r for r in agent_loop.run_log_rows() if "review" in r]
-        agent_loop.append_run_log({**rows[0], "review": "pass"})
-        agent_loop.append_run_log(rows[0])  # the last verdict for this diff is findings
-        self.assertEqual(("pass", 1), self.read(reply("PASS")))
-
-    def test_a_pass_is_not_reused_for_another_story_or_another_repos_story_of_the_same_number(self):  # #1549
+    def test_a_pass_is_not_reused_for_another_story_or_another_repos_story_of_the_same_number(self):
         self.story_commit("x = 1\n")
         self.addCleanup(agent_loop.STORY_SLUG.pop, "s1", None)
         agent_loop.STORY_SLUG["s1"] = "o/one"
@@ -1179,7 +1268,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["haiku", "haiku", "sonnet"], run.models[:3])
         self.assertEqual("sonnet", agent_loop.restart_model("s1", "haiku"))
 
-    def test_a_restart_steps_up_only_after_three_rounds_of_the_same_story_and_repo(self):  # #1489, #1860
+    def test_a_restart_steps_up_only_after_three_rounds_of_the_same_story_and_repo(self):
         three = [{"story": "story-7", "round": r} for r in (1, 2, 3, 1)] + [{"story": "story-7", "round": 1, "resumed": True}, {"story": "story-7", "review": "none"}]
         cases = (("a reader failure keeps the step the build earned", three, "story-7", None, "sonnet"),
                  ("a build that stopped before its third round", [{"story": "story-7", "round": r, "model": "haiku"} for r in (1, 2, 1)], "story-7", None, "haiku"),
@@ -1200,16 +1289,6 @@ class TestLoop(unittest.TestCase):
         out = agent_loop.run_loop("do it", self.repo, "s1", run=lands, say=lambda *_: None)  # the default check, which needs a command
         self.assertEqual((True, 1, "Landed."), (out["done"], out["rounds"], out["summary"]))
         self.assertEqual((False, agent_loop.NO_VALIDATION), agent_loop.validate(self.repo))
-
-    def test_a_worktree_that_lost_its_validate_script_is_not_read_as_done(self):  # #1011
-        def deletes(prompt, cwd, **kw):
-            (self.repo / "scripts" / "validate.sh").unlink(missing_ok=True)
-            return reply("Done.")
-
-        self.assertFalse(agent_loop.run_loop("do it", self.repo, "s1", run=deletes, say=lambda *_: None)["done"])
-        out = self.loop(Scripted(reply()), [])  # a repo with no script at the start is reported unverified
-        self.assertFalse(out["done"])
-        self.assertIn("nothing checked", out["reason"])
 
     def test_a_larger_story_gets_more_turns_per_round(self):
         for size, want, rewrite in (("S", agent_loop.BUILD_TURNS, False), ("M", 45, False), ("L", 60, False), ("XL", 90, False), ("S", 90, True), ("XL", 90, True)):
@@ -1282,9 +1361,4 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 2, 2), (two["done"], two["rounds"], read.call_count), "one plan read, then one read after the last planned commit")
         self.assertRegex(count[1][0], r"The commits so far:\n\w+ work")
         self.assertEqual("", count[1][2], "each planned commit starts a fresh session")
-
-    def test_a_refused_call_stops_the_loop_with_its_reason(self):
-        out = self.loop(Scripted(model.ModelError("The call was refused. Over its budget.")), [])
-        self.assertEqual((False, 0), (out["done"], out["rounds"]))
-        self.assertIn("Over its budget", out["reason"])
 

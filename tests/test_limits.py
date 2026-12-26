@@ -2,14 +2,12 @@
 
 import json
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT, commit_paths, quiet, scratch_repo, temp_dir
+from _support import commit_paths, quiet, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import limits  # noqa: E402
 
 
@@ -43,12 +41,17 @@ class Repo(unittest.TestCase):
 class TestWarning(Repo):
     def test_a_large_growth_diff_warns_and_still_exits_0(self):
         write(self.root, "scripts/lib/big.py", 400)
+        write(self.root, "scripts/lib/code.py", 50)
+        write(self.root, "config.toml", 15)
+        write(self.root, "tests/test_code.py", 20)
+        write(self.root, "data.csv", 10)
         commit_paths(self.root, "Grow a lot (#2)")
         code, out = self.run_cmd("check")
         self.assertEqual(0, code)
-        self.assertIn("520 tracked lines against a ceiling of 120", out)
-        self.assertIn("400 over. This is a warning and blocks nothing", out)
-        self.assertIn("By kind: code 400, docs 120, config 0, tests 0", out)
+        self.assertIn("595 tracked lines against a ceiling of 120", out)
+        self.assertIn("475 over. This is a warning and blocks nothing", out)
+        self.assertIn("By kind: code 460, docs 120, config 15, tests 20", out)
+        self.assertIn("Test files hold 20 lines", out)
 
     def test_a_missing_or_broken_ceiling_file_still_exits_0(self):
         write(self.root, "tests/test_big.py", 30)
@@ -74,16 +77,20 @@ class TestWarning(Repo):
         self.assertIn("Test files hold 350 lines", out)
         self.assertNotIn("warning", out)
 
-    def test_all_four_kinds_and_an_unnamed_type(self):
-        write(self.root, "scripts/lib/code.py", 50)
-        write(self.root, "config.toml", 15)
-        write(self.root, "tests/test_code.py", 20)
-        write(self.root, "data.csv", 10)
-        commit_paths(self.root, "All kinds (#2)")
-        code, out = self.run_cmd("check")
-        self.assertEqual(0, code)
-        self.assertIn("By kind: code 60, docs 120, config 15, tests 20", out)
-        self.assertIn("Test files hold 20 lines", out)
+    def test_a_work_folder_prints_only_the_ceilings_the_file_sets(self):
+        work = temp_dir(self) / "Work"
+        work.mkdir()
+        for name in ("a.txt", "b.txt"):
+            (work / name).write_text("x" * 100, encoding="utf-8")
+        with unittest.mock.patch.object(limits.repo_state, "config", return_value=unittest.mock.Mock(work=work)):
+            for data, want, over in (({}, "holds 2 entries and 0.0 MB.", False),
+                                     ({"workEntries": 1}, "against 1 entries.", True),
+                                     ({"workBytes": 2**20}, "against 1 MB.", False)):
+                with self.subTest(data=data), unittest.mock.patch.object(limits, "read_limits", return_value=data):
+                    line = limits.work_line(self.root)
+                    self.assertIn(want, line)
+                    self.assertNotIn("None", line)
+                    self.assertEqual(over, "It is over" in line)
 
 
 class TestUsage(unittest.TestCase):
@@ -91,7 +98,3 @@ class TestUsage(unittest.TestCase):
         self.assertEqual(1, quiet(limits.command_limits, [])[0])
         outside = str(temp_dir(self))
         self.assertEqual(1, quiet(limits.command_limits, ["check", "--root", outside])[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
 """Record an agent action on its story as an issue comment.
-
-Usage: log_action.py --config CONFIG --story N --check-claim
-       log_action.py --config CONFIG --story N --agent NAME --role builder
-                     --commit HASH --files N --result TEXT [--dry-run]
-       log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
---check-claim prints "claimed by NAME at TIME" or "free". --repo OWNER/NAME replaces --config.
-A builder entry is refused unless its commit is pushed and its message names #STORY.
-A comment that names another repo from the local registry is refused.
-Just before it posts, the account must be able to push to the repo and, with --config, the config's checkout must have it as origin; --dry-run checks neither.
-Exits 2 on a bad argument or commit, 1 on a refusal or a failed post.
+Usage: log_action.py --config CONFIG --story N (--check-claim | --agent NAME --role builder --commit HASH --files N --result TEXT) [--dry-run]; exits 2 on a bad argument or commit, 1 on a refusal or failed post.
 """
 import argparse
 import datetime
@@ -39,8 +30,7 @@ _guard_write_used = False  # True once this run has left out the one write the g
 
 
 def gh_api(args):
-    """Run `gh api ARGS` through `gh_budget.run` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
-    Outside the drain's lane the run's first write is left out, since the session guard counted one for the command.
+    """Run `gh api ARGS` through `gh_budget.run` and return the CompletedProcess. A write is recorded and never refused.
     shortcut: a run by hand in a terminal has no guard and records one write fewer, upgrade when the guard marks the commands it counted."""
     global _guard_write_used
     counted = not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(["gh", "api", *args])
@@ -133,9 +123,7 @@ def _expired(claimed_at, now):
 
 
 def claim_status(repo, story, runner=gh_api, now=None):
-    """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment, else 'free'
-    (no claim, a stale claim or a claim followed by a commit). Only comments by the repo's own people count.
-    Reads comments over REST. Raises RuntimeError."""
+    """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment by the repo's own people, else 'free'. Raises RuntimeError."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body, author_association}"])
     if done.returncode != 0:

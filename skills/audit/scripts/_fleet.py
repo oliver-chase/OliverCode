@@ -8,9 +8,9 @@ from pathlib import Path
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
-# sweep.py's kinds that are listed and never candidates: a recorded shortcut, and a cutoff or refusal with no test,
-# since a test is owed only where a failure does harm.
-LISTED = ("debt", "edge", "untested-refusal")
+# sweep.py's kinds that are listed and never candidates: a recorded shortcut, a cutoff or refusal with no test,
+# since a test is owed only where a failure does harm, and a fail-open gate, which the security gate judges.
+LISTED = ("debt", "edge", "untested-refusal", "fail-open")
 
 
 def fleet_root():
@@ -88,9 +88,7 @@ def scan_root(argv, default=FLEET_ROOT):
 
 
 def find_skills(root):
-    """Every skill folder under `root`, sorted: `root` itself when it holds a SKILL.md, a folder
-    directly in it, or a folder one level inside a family folder. Nothing deeper counts, so a
-    skill's own sub-folders never read as skills."""
+    """Every skill folder under `root`, sorted: `root` itself with a SKILL.md, a folder directly in it, or one level inside a family folder."""
     root = Path(root)
     if (root / "SKILL.md").is_file():
         return [root]

@@ -36,8 +36,17 @@ def with_fit(text):
 
 GOOD = body("story-good.body")
 GOOD_PATH = str(HERE / "fixtures" / "story-good.body")
+ROOT = HERE.parents[2]  # the repo root, where a new story's named checks run
 # the complete fixture, with a Fit line, a second-opinion result and a Repeatable line, so every flag passes at once
 FULL = with_fit(GOOD) + "\nRepeatable: yes, every nightly job can use this alert.\n"
+# a Discovery brief's parts, shared by the rows below and the DiscoveryBrief tests that need the complete brief
+DISCOVERY_CREATES = "\nCreates: skills/backlog/scripts/new_check.py\n"
+DISCOVERY_BRIEF = "\nDiscovery: a search of the repo and the closed stories for an existing measure check.\n"
+DISCOVERY_MEASURE = "\nMeasure: stories with a real measure line, from the closed-story sample, over 30 days, target every one.\n"
+DISCOVERY_OPTIONS = ("\nOptions considered: checking line count alone, versus checking the brief's own substance; substance was "
+                      "picked because a count can be gamed.\n")
+DISCOVERY_CANDIDATES = "\nExisting candidates: skills/backlog/scripts/check_story_format.py, skills/backlog/references/story-template.md.\n"
+DISCOVERY_COMPLETE = FULL + DISCOVERY_CREATES + DISCOVERY_BRIEF + DISCOVERY_MEASURE + DISCOVERY_OPTIONS + DISCOVERY_CANDIDATES
 
 
 class CheckBody(unittest.TestCase):
@@ -84,10 +93,41 @@ class CheckBody(unittest.TestCase):
                                                    + "\nUnsplittable: one migration that cannot run half-done.\n", {}, []),
             "size M needs no unsplittable line": (GOOD.replace("Size: S", "Size: M"), {}, []),
             "an epic may hold Size L with no unsplittable line": (body("epic-good.body").replace("Size: M", "Size: L"), {}, []),
+            "a named check that cannot run": (FULL.replace("Then no message is sent", "Then `git grep -c` prints 2"), {"new": True, "root": ROOT},
+                                              ["Named check `git grep -c` does not run"]),
+            "a count check with no stated value": (FULL.replace("Then no message is sent", "Then `grep -c old docs/RULES.md` lower than 98 by the number removed"),
+                                                   {"new": True}, ["Count check `grep -c old docs/RULES.md` has no fixed answer"]),
+            "a long analysis in a then line": (FULL.replace("Then no message is sent", "Then overlap.py lists no pair"), {"new": True},
+                                               ["Long analysis in a Change, When or Then line"]),
+            "a change that edits overlap.py passes": (FULL + "Change: edit skills/audit/scripts/overlap.py::main, one fix\n", {"new": True}, []),
+            "a Then line runs validate.sh": (FULL.replace("Then no message is sent", "Then `bash scripts/validate.sh` passes"), {"new": True},
+                                             ['Whole-suite run in "Then `bash scripts/validate.sh` passes"']),
+            "a Then line asks for the full suite": (FULL.replace("Then no message is sent", "Then the full test suite passes"), {"new": True},
+                                                    ['Whole-suite run in "Then the full test suite passes"']),
+            "a Then line runs a narrowed smoke test": (FULL.replace("Then no message is sent", "Then `python3 scripts/lib/smoke_runner.py . test_story_format.py` passes"),
+                                                       {"new": True}, []),
+            "a Change line edits validate.sh": (FULL + "Change: edit `scripts/validate.sh`, so it runs the new check\n", {"new": True}, []),
+            "the measure is complete": (DISCOVERY_COMPLETE, {"new": True}, []),
+            "a read-kind story with no measure": (FULL + DISCOVERY_CREATES + DISCOVERY_BRIEF + DISCOVERY_OPTIONS + DISCOVERY_CANDIDATES,
+                                                   {"new": True}, ["Measure line"]),
+            "an epic with no goal measure": (re.sub(r"^Measure:.*\n\n?", "", body("epic-good.body"), flags=re.M), {"new": True}, ["Measure line"]),
+            "a new file with no candidates examined": (FULL + DISCOVERY_CREATES + DISCOVERY_BRIEF + DISCOVERY_MEASURE + DISCOVERY_OPTIONS,
+                                                        {"new": True}, ["Existing candidates line"]),
         }
         for name, (text, flags, expect) in rows.items():
             with self.subTest(name):
                 self.assertEqual(expect, parts_of(text, **flags))
+
+    def test_a_named_check_that_cannot_run_prints_its_error_and_a_well_formed_count_passes(self):
+        """A new story's named check that errors prints its output, and a count check that runs in the repo and states its value passes."""
+        bad = FULL.replace("Then no message is sent", "Then `git grep -c` prints 2")
+        [fix] = [f for p, f in sf.check_body(bad, new=True, root=ROOT) if p.startswith("Named check")]
+        self.assertIn("no pattern given", fix)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "test_x.py").write_text("def a():\n    pass\ndef b():\n    pass\n", encoding="utf-8")
+            good = FULL.replace("Then no message is sent", r'Then `grep -c -E "def (a|b)\(" tests/test_x.py` prints 2')
+            self.assertEqual([], parts_of(good, new=True, root=Path(tmp)))
 
     def test_scenario_kind_and_value_checks(self):
         self.assertTrue(any("lacks Then" in p for p in parts_of(body("story-incomplete-scenario.body"))))
@@ -378,3 +418,40 @@ class HomeAndOrder(unittest.TestCase):
         self.assertEqual([], sf.order_problems(GOOD.replace("Blocked by: none.", "Blocked by: #6."), stories))
         self.assertEqual([], sf.order_problems(GOOD + "Builds first: the stage only renames a flag.\n", stories))
         self.assertEqual([], sf.order_problems(GOOD, {6: {**stories[6], "body": "Epic: #9\nFiles area: skills/backlog/scripts/check_story_format.py"}}))
+
+
+class DiscoveryBrief(unittest.TestCase):
+    """discovery_problems: a story that needs the read names its trigger, and once a Discovery line is there, its
+    Measure, Options considered, Existing candidates, cited files and open questions carry real substance (#3368)."""
+
+    ROOT = HERE.parents[2]
+
+    def test_a_story_that_needs_the_read_has_none(self):
+        """A Creates line, a size of M or more or an epic work type each trigger the read, and the refusal names it."""
+        [fix] = [f for p, f in sf.check_body(FULL + DISCOVERY_CREATES, new=True) if p == "Discovery line"]
+        self.assertIn("a Creates line", fix)
+        [fix] = [f for p, f in sf.check_body(FULL.replace("Size: S", "Size: M"), new=True) if p == "Discovery line"]
+        self.assertIn("a size of M", fix)
+        as_epic = FULL.replace("Work type: Story", "Work type: Epic").replace("Size: S", "Size: XS")  # isolate the epic trigger from size
+        [fix] = [f for p, f in sf.check_body(as_epic, new=True) if p == "Discovery line"]
+        self.assertIn("an epic work type", fix)
+
+    def test_a_repair_of_a_recently_repaired_function_triggers_the_read(self):
+        change = "\nChange: repair skills/backlog/scripts/check_story_format.py::check_body, one fix\n"
+        with mock.patch.object(sf, "recent_repairs", return_value=["Fix the gate"]):
+            [fix] = [f for p, f in sf.check_body(FULL + change, new=True, root=self.ROOT) if p == "Discovery line"]
+        self.assertIn("a repair of check_body", fix)
+
+    def test_an_open_question_with_no_search_or_no_recommendation(self):
+        bare = DISCOVERY_COMPLETE + "\nOpen question: which window of days best fits the owner's cadence?\n"
+        self.assertTrue(any(p.startswith("Open question") for p in parts_of(bare, new=True)))
+        answered = DISCOVERY_COMPLETE + ("\nOpen question: which window fits best? Searched `docs/RULES.md` and the "
+                                         "closed-story sample; recommend 30 days.\n")
+        self.assertEqual([], parts_of(answered, new=True))
+
+    def test_the_brief_cites_files_that_do_not_exist(self):
+        missing = (FULL + DISCOVERY_CREATES + "\nDiscovery: a read of `skills/backlog/scripts/does_not_exist.py` for the "
+                   "current check.\n" + DISCOVERY_MEASURE + DISCOVERY_OPTIONS + DISCOVERY_CANDIDATES)
+        self.assertTrue(any("does_not_exist.py which is not in the repo" in p for p in parts_of(missing, new=True, root=self.ROOT)))
+        real = missing.replace("does_not_exist.py", "check_story_format.py")
+        self.assertFalse(any("which is not in the repo" in p for p in parts_of(real, new=True, root=self.ROOT)))

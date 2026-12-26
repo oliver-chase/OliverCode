@@ -10,8 +10,8 @@ OliverCode is for changing software with agents so that each job is changed whol
 | --- | --- |
 | Plan | Files one story for the whole job, at or below size M, or an epic of stages above it. Large work states a short plan first |
 | Build | A fresh session finds every place that does the job, changes them together and proves what can do harm |
-| Read | A second fresh session checks the change against the story and the rules before it lands |
-| Audit | Maps each job to the places that do it, and files one rewrite for each scattered job |
+| Read | A second fresh session checks the change against the story and the rules before it lands. Medium and larger changes and changes to risky paths get this reader; a small routine change is checked by the validation and the commit gates |
+| Audit | Maps each job to the places that do it, groups the confirmed findings by root cause on a whole-target audit, and files one rewrite for each scattered job. A whole-repo audit includes the cut pass |
 
 ## How work runs
 
@@ -19,12 +19,14 @@ You say what you want in one thread, and each request becomes a story on the rep
 
 `olivercode drain REPO` works a repo's open stories in priority order. For each one, a script with no model picks the story, sets up a clean worktree and picks the model for the story's size. A fresh headless Claude session builds it, commits, and stops. The runner then validates the commit, lands it on the repo's release branch, logs the story and closes it. A fresh reviewer checks medium and larger changes against the story. `olivercode where` shows what is building and what has landed. The release branch and how a release is cut are in [docs/VERSIONING.md](docs/VERSIONING.md).
 
-A drain stops starting work after 100 US dollars of spend at API prices, or the cap you set, and waits for your word. For heads down work, give a drain hours and the repos, and it works them in the order you name them. You can also say heads down in a chat, and the run asks its questions there. With no chat open, the questions wait in the owner queue and the report.
+A drain stops starting work after 100 US dollars of spend at API prices, or the cap you set, and waits for your word. For heads down work, give a drain hours and the repos, and it works them in the order you name them. You can also say heads down in a chat, and the run asks its questions there. With no chat open, the questions wait in the owner queue and the report. `olivercode stop` ends every run without you and `olivercode resume` lets them start again, or with a repo named, lifts only that repo's stop. When a chat starts a heads down run with `--autonomous`, the run answers each owner question that has a recommendation with that recommendation, except owner-only ones, and holds the story of any other question.
 
 | Say | It covers | What runs underneath |
 | --- | --- | --- |
 | heads down | Start, stop or give a new cap to a run of queued stories | `olivercode drain`, which a chat runs for you |
 | where are we | What is building, what landed, what is next, what needs you, today's spend and any problem the last check found | `olivercode where` |
+| role read | Before a story is written for an ask that names a goal or spans jobs, one fresh agent (`read-roles`) reads it against the repo's goal and job map, and post one decision brief on the story | The backlog skill's step 3, with `scripts/lib/brief.py` building the facts file |
+| do a cut | Reports code, tests and settings the repo no longer needs, with the evidence counted, and files each confirmed cut on its story. It removes nothing unless you say "audit and fix" | The `audit` skill's cut pass, which also answers everyday size questions such as "how could this repo be smaller" |
 
 ## What it guards
 
@@ -56,7 +58,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | Run and land work | `olivercode drain`, `olivercode stop`, `olivercode resume`, `olivercode where`, `olivercode watch`, `olivercode report`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
 | Owner and decisions | `olivercode owner` |
-| Fleet and policy | `olivercode discover`, `olivercode policy` |
+| Fleet and policy | `olivercode repos`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 
 ## Documentation
@@ -76,6 +78,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
 | [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | How the system works and the tests that guard it |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
+| [`docs/PRODUCT.md`](docs/PRODUCT.md) | OliverCode's product brief: purpose, goal, metric and users |
 | [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
 
 ## License

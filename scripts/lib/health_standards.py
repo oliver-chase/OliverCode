@@ -24,12 +24,8 @@ MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-setting
 
 
 def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> list[Problem]:
-    """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
-
-    Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
-    A user cannot lift the lock, so this is a WARN that names the fix. No managed file, an unreadable
-    one or a lock that is off says nothing.
-    """
+    """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks: Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
+    A user cannot lift the lock, so this is a WARN that names the fix, and no managed file, an unreadable one or a lock that is off says nothing."""
     if saved_state.read(managed_path).get("allowManagedHooksOnly") is not True:
         return []
     lacking = _claude_settings.missing(managed_path)
@@ -70,10 +66,13 @@ def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
     return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
 
 
+HOOKS_MARK = " runs commit hooks"
+
+
 def stale_hook_text(path, why: str) -> str:
     """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
     base = install_base(path)
-    return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
+    return (f"{path}{HOOKS_MARK} older than {base} ({why}). Rebase it with "
             f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
             "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
@@ -120,8 +119,7 @@ COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
 
 
 def hook_drift(repo: Path, ref: str | None = None) -> list[str]:
-    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
-    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
+    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left different (#1753); the hook or its core/templates source is compared.
     A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
     ref = ref or install_base(repo)
 
@@ -166,9 +164,8 @@ def install_linked(oc_root: Path) -> bool:
 
 
 def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> list[Problem]:
-    """The Claude Code hooks, permissions, launcher and builder token. Only a machine where install linked this checkout is expected to carry them:
-    a fresh clone or CI runner has not installed, which is a warning, not a fail. A registered hook whose script is gone is
-    reported either way (#1270)."""
+    """The Claude Code hooks, permissions, launcher and builder token; only a machine where install linked this checkout is expected to carry them, so a fresh clone or CI runner is a warning, not a fail.
+    A registered hook whose script is gone is reported either way (#1270)."""
     settings = claude_dir / "settings.json"
     found = []
     if gone := _claude_settings.dead(settings):
@@ -300,7 +297,9 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
             gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
     changed, lagging = [], []
-    for entry in manifest["templatedFiles"]:
+    # The repo holding the manifest is OliverCode, which keeps these templates under core/templates/ and has no root copies to check
+    entries = [] if (repo / "shared" / "project-bootstrap-manifest.json").is_file() else manifest["templatedFiles"]
+    for entry in entries:
         if not (entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
                 and repo_state.wanted(repo, entry)):  # a file the repo cannot use is not asked for
             continue
@@ -369,14 +368,8 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
 
 
 def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
-    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
-
-    An adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos. A repo with
-    neither gets one information line, and one with only the config fails on its missing baseline
-    (a managed file). OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
-    as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
-    It returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause.
-    """
+    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600); an adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos.
+    It reads only the files a repo holds now and changes no repo, and returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause."""
     from lib import gh_budget, placement
 
     linked = install_linked(oc_root)
@@ -386,12 +379,16 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     listed = {path.resolve() for path in private.values()}
     found = [(path.name, path) for path in repo_state.repos_under_root(placement.config().root, oc_root)
              if path.resolve() not in listed and not gitfiles.is_worktree(path)]
+    oc_origin = repo_state.origin(oc_root)
     for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
         engine = path.resolve() == oc_root.resolve()
         if not (path / ".git").exists() or (engine and not linked):
             continue
         if not engine:
             if belongs_to_other_device(name, repo_state.origin(path)):
+                continue
+            path_origin = repo_state.origin(path)
+            if path_origin is not None and path_origin == oc_origin:
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file() and not has_backlog_config(path):
                 problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
