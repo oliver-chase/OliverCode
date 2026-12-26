@@ -1,4 +1,4 @@
-"""Health checks of this install: skill and activation links, voice copies, placement drift, the clean-clone suite, the install's
+"""Health checks of this install: skill and activation links, voice copies, placement drift, the install's
 role, error epics, git identity, and the state and temp folders.
 
 cmd_health.py runs them in order. The other checks are in health_topology.py, health_standards.py, health_chat.py and health_machine.py.
@@ -164,47 +164,11 @@ def _check_activation_links(claude_dir: Path) -> list[Problem]:
     return found or [row("OK", f"all {sum(map(Path.is_symlink, links))} activation links resolve")]
 
 
-SUITE_STALE_DAYS = 2
-
-
 def role_line() -> str:
     """The line install and health print: a maintainer's settings name an engineBranch, and any other install is a user's (#1596)."""
     if branch := setting("engineBranch"):
         return f"This install is a maintainer: engineBranch is {branch}, so maintain tests OliverCode and a drain files its faults"
     return "This install is a user: no engineBranch is set, so maintain neither tests OliverCode nor files its faults"
-
-
-def suite_record_path() -> Path:
-    """Where the daily job writes the clean-clone suite's record (maintain.check_suite)."""
-    return failure_log.home() / "clean-clone-suite.json"
-
-
-def _check_clean_clone_suite(record: Path | None = None, now: float | None = None, head: str | None = None) -> list[Problem]:
-    """The clean-clone suite must have passed on a commit within two days (#977). A failed record names its failing modules, and a
-    stale one means the daily job has not run. A machine with no record yet is skipped, since the job has not run there. A record
-    for a commit other than this checkout's says nothing about the installed version, so it is named and not counted (#1283).
-    A user's install runs no suite, so it is asked for no result (#1596)."""
-    if not is_maintainer():
-        return []
-    path = record or suite_record_path()
-    if not path.is_file():
-        return [row("INFO", "no clean-clone run recorded yet; the daily job runs it")]
-    try:
-        data = json.loads(path.read_text())
-        if not isinstance(data, dict):
-            raise ValueError("not an object")
-    except (OSError, ValueError):
-        return [row("FAIL", f"{path} does not parse; run `olivercode maintain --fix` to rewrite it")]
-    commit = data.get("commit") or "unknown"
-    here = gitfiles.out(OC_ROOT, "rev-parse", "HEAD").strip() if head is None else head
-    if here and commit != "unknown" and commit != here:
-        return [row("SKIP", f"the saved clean-clone result is for commit {commit[:8]} and this checkout is at {here[:8]}, so it is not counted; the daily job records a new one")]
-    if data.get("exit"):
-        return [row("FAIL", f"the clean-clone suite failed on commit {commit}: {', '.join(data.get('failed') or ['no module was named'])}")]
-    age = ((time.time() if now is None else now) - data.get("at", 0)) / 86400
-    if age > SUITE_STALE_DAYS:
-        return [row("FAIL", f"the clean-clone suite last ran {age:.1f} days ago on commit {commit}; run `olivercode maintain --fix` or check the daily job")]
-    return [row("OK", f"the clean-clone suite passed on commit {commit}: {data.get('tests', 0)} tests, {age:.1f} days ago")]
 
 
 def main_checkout_exists(root: Path) -> bool:

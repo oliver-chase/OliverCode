@@ -73,19 +73,13 @@ class TestOwnerLines(Base):
             self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in owner_queue.open_items()])
             self.daily()
             self.assertEqual([], self.lines(), step)
+        owner_queue.add("maintain", "maintain suite: the removed clean-clone suite failed", decision="permission")
+        self.daily()  # suite no longer runs, so a leftover line of it closes
+        self.assertEqual([], self.lines())
         before = owner_queue.path().read_text()
         self.daily()
         self.assertEqual(before, owner_queue.path().read_text())
         self.assertEqual({GONE}, {i["reason"] for i in owner_queue.items()})
-
-    def test_a_suite_line_closes_only_when_the_suite_ran(self):
-        owner_queue.add("maintain", "maintain suite: the clean-clone suite failed on commit abc: m", decision="permission")
-        self.daily()
-        self.assertEqual(1, len(self.lines()))
-        with mock.patch.object(maintain.local_config, "setting", return_value="main"), \
-                mock.patch.object(maintain, "run_clean_clone_suite", return_value={"exit": 0, "tests": 1, "commit": "abc"}):
-            self.daily(real=("suite",))
-        self.assertEqual([], self.lines())
 
     def test_a_step_that_did_not_run_and_a_check_only_run_close_nothing(self):
         for step in ("checkout", "gaps", "outsiders", "health"):
@@ -175,17 +169,12 @@ class TestOwnerLines(Base):
         trees = [placement.Worktree(self.root / "w", "b", True, False, self.root)]
 
         def day(age, days):
-            record = self.home / "suite.json"
-            record.write_text('{"exit": 0, "commit": "abc", "at": 0}')
-            with mock.patch.object(health_checks, "is_maintainer", return_value=True):
-                out = looked(health_checks._check_clean_clone_suite, record, now=days * 86400, head="abc")[1]
-            suite = maintain.Problem("health", out.split("[FAIL] ")[1].strip())
             with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
                     mock.patch.object(maintain.gitfiles, "run", return_value=mock.Mock(stdout=age)):
                 ps = f"12 {days}-00:00:00 {maintain.getpass.getuser()} 1024 python3\n"
                 tidy = maintain.check_tidy(self.cfg, False, ps_text=ps,
                                            tasks_dir=self.claude / "none")
-            self.daily(tidy=tidy, health=[suite])
+            self.daily(tidy=tidy)
 
         day("11 months ago", 3)
         owner_queue.close(1, answer="Keep it.")

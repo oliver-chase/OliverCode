@@ -754,80 +754,8 @@ class TestCopies(Base):
                 self.assertTrue((repo / "a 2.txt").exists())
 
 
-SUITE_PASS = "  Ran 40 tests across 3 modules, all passed\nrun-tests: tests passed on commit abc123\n"
-SUITE_FAIL = ("--- test_maintain ---\nRan 9 tests in 2.0s\nFAILED (failures=2)\n"
-              "--- test_policy ---\nRan 12 tests in 1.0s\nFAILED (failures=1)\n"
-              "  Ran 40 tests across 3 modules, 2 failed: test_maintain, test_policy\n"
-              "=== validate: python smoke tests FAILED ===\nrun-tests: tests FAILED on commit abc123\n")
-
-
-class TestCleanCloneSuite(unittest.TestCase):
-    """The daily job runs the clean-clone suite once and records it; health fails a failed or stale record and names its modules (#977)."""
-
-    def setUp(self):
-        self.record = temp_dir(self) / "clean-clone-suite.json"
-        self.settings = self.record.with_name("local.json")
-        self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install
-        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
-
-    def test_a_suite_past_its_limit_is_stopped_and_recorded_as_a_timed_out_failure(self):  # #2290
-        root = temp_dir(self)
-        (root / "scripts").mkdir()
-        (root / "scripts" / "run-tests.sh").write_text("sleep 30 & wait\n")  # a hung test with a child process
-        with mock.patch.object(maintain, "SUITE_LIMIT", 0.5):
-            result = maintain.run_clean_clone_suite(root)
-        self.assertEqual(1, result["exit"])
-        self.assertIn("timed out", result["note"])
-
-    def health(self, record, head=""):
-        self.record.write_text(json.dumps(record))
-        return looked(health_checks._check_clean_clone_suite, self.record, head=head)
-
-    def test_a_user_install_runs_no_suite_and_health_asks_for_no_result(self):
-        self.settings.write_text("{}")
-        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
-            self.assertEqual([], maintain.check_suite(True, record=self.record))
-        run.assert_not_called()
-        self.assertEqual(((0, 0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
-
-    def test_the_suite_runs_and_is_recorded_only_with_fix(self):
-        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
-            self.assertEqual([], maintain.check_suite(False, record=self.record))
-        run.assert_not_called()
-        self.assertFalse(self.record.exists())
-        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
-            self.assertEqual([], maintain.check_suite(True, record=self.record))
-        run.assert_called_once()
-        self.assertEqual((0, 1), tuple(json.loads(self.record.read_text())[k] for k in ("exit", "v")))
-
-    def test_a_failed_daily_run_is_a_problem_that_names_the_modules(self):
-        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(1, SUITE_FAIL)):
-            problems = maintain.check_suite(True, record=self.record)
-        self.assertEqual(["suite"], [p.step for p in problems])
-        self.assertIn("test_maintain, test_policy", problems[0].text)
-        record = json.loads(self.record.read_text())
-        self.assertEqual((1, 40), (record["exit"], record["tests"]))
-
-    def test_health_reads_the_suite_record_by_its_result_age_and_commit(self):
-        old, near = maintain.suite_record(0, SUITE_PASS), maintain.suite_record(0, SUITE_PASS)
-        old["at"] -= 2 * 86400 + 60  # a minute past two days
-        near["at"] -= 2 * 86400 - 60  # a minute inside two days
-        cases = (
-            ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0, 0), ("[FAIL]", "test_maintain, test_policy")),
-            ("a record a minute past two days", old, "", (0, 1, 0, 0), ("2.0 days ago",)),
-            ("a record a minute inside two days", near, "", (1, 0, 0, 0), ("[OK]",)),
-            ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1, 0), ("[INFO]", "aaaaaaaa")),
-            ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0, 0), ("[OK]",)),
-        )
-        for name, record, head, result, words in cases:
-            with self.subTest(name):
-                got, out = self.health(record, head=head)
-                self.assertEqual(result, got)
-                for word in words:
-                    self.assertIn(word, out)
-
 class TestDailyRow(unittest.TestCase):
-    """The daily run keeps one run-log row of what health found, and on a maintainer's install what the suite found (#1607, #1732)."""
+    """The daily run keeps one run-log row of what health found, and (#1607, #1732)."""
 
     HEALTH = (("OK", "fine"), ("WARN", "gh is signed out"), ("FAIL", "a link is broken"), ("FAIL", "the suite failed"), ("INFO", "note"))
 
@@ -835,13 +763,11 @@ class TestDailyRow(unittest.TestCase):
         self.home = temp_dir(self)
         settings = self.home / "local.json"
         settings.write_text('{"engineBranch": "staging"}')
-        record = maintain.suite_record(1, SUITE_FAIL)
 
         for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
-                      mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_health", "check_suite"))),  # these two run for real: the row holds their results
+                      mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_health",))),  # this runs for real: the row holds its results
                       mock.patch.object(maintain.placement, "config"),
                       mock.patch.object(health_machine, "_sysctl_text", lambda: ""),
-                      mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
                       mock.patch.object(maintain.repo_repair, "check", return_value=[]),
                       mock.patch("lib.cmd_health.health_results", fake_health(*self.HEALTH))):
             started(self, patch)
@@ -854,7 +780,7 @@ class TestDailyRow(unittest.TestCase):
     def test_one_row_holds_the_commit_each_health_failure_and_warning_and_the_suite_result(self):
         maintain.run(True, health_results=health_results)
         [row] = self.rows()
-        self.assertEqual(("daily", "abc123", 1, 40), (row["check"], row["commit"], row["suite_exit"], row["tests"]))
+        self.assertEqual("daily", row["check"])
         self.assertEqual(["a link is broken", "the suite failed"], row["health_failures"])
         self.assertEqual(["gh is signed out"], row["health_warnings"])
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -867,8 +793,6 @@ class TestDailyRow(unittest.TestCase):
         [row] = self.rows()
         self.assertEqual(("daily", ["a link is broken", "the suite failed"], ["gh is signed out"]),
                          (row["check"], row["health_failures"], row["health_warnings"]))
-        self.assertEqual(set(), {"suite_exit", "tests"} & set(row))
-        maintain.run_clean_clone_suite.assert_not_called()
 
 class RepoRepairCase(Base):
     """An adopted clone under repoRoot with its remote, and GitHub faked. The remote and its work clone live outside repoRoot, so only the

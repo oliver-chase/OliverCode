@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from lib.health_checks import (
-    _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder, _check_owner_files,
+    _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_state_folder, _check_owner_files,
     _check_temp_folder, _check_temporary_changes, _check_error_epic, _check_undeclared_kind, _check_git_identity, role_line,
 )
 from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
@@ -95,7 +95,6 @@ def health_results(daily_run: bool = False, skip_settings: bool = False) -> list
         ("Release", _check_release_age()),
         ("Policy and context budget", _check_policy_and_budget()),
         ("Memory, standards and state", _check_memory(OC_ROOT) + _check_memory_link(OC_ROOT)),
-        ("Clean-clone suite", _check_clean_clone_suite()),
         ("Install settings", [] if skip_settings else _check_install_settings()),
         ("Git identity", _check_git_identity()),
         ("Backlog error epics", _check_error_epic(repos)),

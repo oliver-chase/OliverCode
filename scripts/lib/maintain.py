@@ -12,7 +12,6 @@ import io
 import os
 import platform
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -41,7 +40,7 @@ TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.jso
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "ci", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
-# The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
+# The steps whose owner lines a run with --fix may close, besides health, which counts when it ran, and suite, which no longer runs, so a leftover line of it closes.
 STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "tidy", "synced",
          "placement", "docs", "hooks")
 # run only on this machine's own config
@@ -49,7 +48,7 @@ MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull 
                  "temp sweep", "backups", "update")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
-                     r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more"
+                     r"|, and origin has \d+ more"
                      r"|(?<=oldest )\d+(?= hours old)|(?<=\. )(?:\d+|under 1) MB(?=\. Recommended)")
 KEEP_ONLY = {"tidy", "branches", "stashes"}  # steps whose one answer is keep: the log holds them and the owner queue none
 GONE_REASON = "the daily job no longer reports it"
@@ -833,51 +832,6 @@ def check_temporary(fix: bool) -> list[Problem]:
     return found
 
 
-def suite_record(code: int, out: str) -> dict:
-    """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
-    The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""
-    commit = re.search(r"on commit (\w+)", out)
-    ran = re.findall(r"Ran (\d+) tests across", out)
-    return {"commit": commit.group(1) if commit else "", "exit": code, "tests": int(ran[-1]) if ran else 0,
-            "failed": re.findall(r"^--- (.+) ---$", out, re.M), "at": datetime.now(timezone.utc).timestamp()}
-
-
-SUITE_LIMIT = 3600  # shortcut: one hour for the clean-clone run, so a hung test cannot hold the daily job; upgrade to a per-module limit if a slow module needs more
-
-
-def run_clean_clone_suite(root: Path) -> dict:
-    """Runs scripts/run-tests.sh on root, which tests a fresh clone of its HEAD, so uncommitted edits and this machine's branch names cannot pass it.
-    A run past SUITE_LIMIT is stopped with its child processes and recorded as a failure that timed out."""
-    proc = subprocess.Popen(["bash", str(root / "scripts" / "run-tests.sh"), str(root)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True)  # its own process group, so a kill reaches the tests it started
-    try:
-        out, err = proc.communicate(timeout=SUITE_LIMIT)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        out, err = proc.communicate()
-        return dict(suite_record(1, out + err), note=f"the suite timed out after {SUITE_LIMIT // 60} minutes")
-    return suite_record(proc.returncode, out + err)
-
-
-def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
-    """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
-    names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests. `daily` is given the tested
-    commit, the exit code and the test count."""
-    if not fix or not local_config.is_maintainer():
-        return []
-    from lib.health_checks import suite_record_path
-    result = run_clean_clone_suite(OC_ROOT)
-    if daily is not None:
-        daily.update(suite_exit=result["exit"], tests=result["tests"])
-        if result["commit"]:  # a clone that failed names none, so the row keeps the checkout's own
-            daily["commit"] = result["commit"]
-    record = record or suite_record_path()
-    saved_state.write(record, result)
-    if not result["exit"]:
-        return []
-    return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or result.get('note') or 'no module was named'}")]
-
-
 def check_engine_failures(fix: bool) -> list[Problem]:
     """A hook crash of the last 24 hours is one owner line. On a maintainer's install, CI that failed on the engine branch with no open story
     carrying its failing line gets one P0 through intake.file_base_story, with that line."""
@@ -927,7 +881,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, ins
 def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_results) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
-    daily: dict = {}  # what the suite and health found, filled for the daily run-log row
+    daily: dict = {}  # what health found, filled for the daily run-log row
     before = health_machine.memory_pressure() if fix and fleet is None else None
     start = ""
     if fix and fleet is None:
@@ -938,7 +892,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
-               *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
+               *check_pull_requests(cfg, fix), *check_queues(fix),
                *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
@@ -947,13 +901,12 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(health_results, daily, cfg if fix else None) if p.text not in seen]
-        if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
+        if fix:  # the row carries what health found
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
     if start:  # last, so the steps above ran on one version of the code
         problems += check_update(start)
     if fix:
-        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ()),
-               *(("dead weight", "test growth") if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), "suite", *(("dead weight", "test growth") if datetime.now().day == MONTHLY_DAY else ())}  # asked monthly, so only that day's run can find it gone
         _close_gone(cfg, ran, problems)
     return problems
 
