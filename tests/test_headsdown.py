@@ -551,15 +551,15 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.assertGreater(io.started().count("a"), 2)
         self.assertEqual(([8], cmd_headsdown.NO_PROGRESS), (a["left"], a["why"]))
 
-    def test_a_repo_whose_seen_is_settle_stopped_dict_runs_out_of_passes_and_is_done(self):  # #3586
-        def seed(io):
-            record = cmd_headsdown.read()
-            record["repos"][0]["seen"] = {"172": "2026-12-24T00:00:00"}  # the dict settle_stopped keeps
-            cmd_headsdown.write(record)
-            return False
+    def test_a_repo_whose_seen_is_settle_stopped_dict_runs_out_of_passes_and_is_done(self):  # #3586, #3587
+        def judged(record, repo, may_review):  # settle_stopped records each stop's time under `seen`, as a dict, in the record the run holds
+            repo.setdefault("seen", {})["172"] = "2026-12-24T00:00:00"
+            return []
 
-        a = self.run_it(WithStory9(ticks=[seed]), repos=self.repos[:1])["repos"][0]
-        self.assertEqual((cmd_headsdown.NO_PROGRESS, [9]), (a["why"], a["left"]))
+        io = WithStory9()
+        io.settle = judged
+        a = self.run_it(io, repos=self.repos[:1])["repos"][0]
+        self.assertEqual((cmd_headsdown.NO_PROGRESS, [9], {"172": "2026-12-24T00:00:00"}), (a["why"], a["left"], a["seen"]))  # the stop time is still there
 
     def test_an_empty_drain_with_a_story_under_the_backstop_holds_the_repo_and_tries_again(self):  # #3325
         io, a = self.run_story9()
