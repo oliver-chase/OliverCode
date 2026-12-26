@@ -310,9 +310,9 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         return 1, NO_VALIDATION
     if tests:
         command = [sys.executable, smoke_runner.__file__, ".", *tests]
-    elif not fresh and (tree := gitfiles.out(cwd, "rev-parse", "HEAD^{tree}").strip()) and validated.working_tree(Path(cwd)) == tree and validated.recorded_pass(tree):
+    elif not fresh and (tree := gitfiles.out(cwd, "rev-parse", "HEAD^{tree}").strip()) and validated.working_tree(Path(cwd)) == tree and (passed := validated.recorded_pass(tree)):
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
-        return 0, ""
+        return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
     with turn() as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
@@ -327,7 +327,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
             return TIMED_OUT, stopped
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
         if ran.returncode == 0 and not tests:
-            validated.record(Path(cwd))
+            validated.record(Path(cwd), output=tail)
         log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout, holder)
         return ran.returncode, tail
 

@@ -128,12 +128,14 @@ class TestValidationRow(unittest.TestCase):
         with agent_loop.holding("builder"):
             self.validate()
         self.assertEqual("builder", agent_loop.run_log_rows()[0]["holder"])
-        with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}), mock.patch.object(agent_loop.run_scope, "run") as ran:
+        with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}) as passed, mock.patch.object(agent_loop.run_scope, "run") as ran:
             git(self.repo, "add", "-A")
             git(self.repo, "commit", "-qm", "all")
             result, said = quiet(agent_loop.validate_code, self.repo)
-            self.assertEqual((0, ""), result)
+            self.assertEqual((0, "This tree passed the full validation at t."), result)
             self.assertIn("already passed, so it takes no turn", said)
+            passed.return_value = {"time": "t", "output": "14 passed"}
+            self.assertEqual((0, "14 passed"), quiet(agent_loop.validate_code, self.repo)[0])
             ran.assert_not_called()
             with agent_loop.holding("drain", fresh=True):
                 ran.return_value = agent_loop.subprocess.CompletedProcess([], 0, self.OUTPUT, None)

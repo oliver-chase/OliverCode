@@ -36,9 +36,9 @@ def working_tree(root: Path) -> str:
         return gitfiles.out(root, "write-tree", env=env, check=True).strip()
 
 
-def record(root: Path, tree: str | None = None) -> None:
-    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads."""
-    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0}
+def record(root: Path, tree: str | None = None, output: str = "") -> None:
+    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads. A non-empty `output` is kept in the row for a reader that reuses the pass."""
+    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0, **({"output": output} if output else {})}
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
     failure_log.write_private(saved_state.path("launcher"), str(Path(__file__).resolve().parent.parent / "olivercode") + "\n")
