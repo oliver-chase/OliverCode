@@ -21,6 +21,8 @@ ROOT="$(mktemp -d)"; H="$ROOT/home"; OC="$ROOT/OliverCode"; UP="$ROOT/up.git"
 trap 'rm -rf "$ROOT"' EXIT
 mkdir -p "$H"
 export PATH="$H/.local/bin:$PATH"  # a new shell in the sandbox finds the install's olivercode first, never the real machine's
+NEWER_PY="$(cd "$REPO" && python3 -c 'import sys; sys.path.insert(0, "scripts"); from lib.cli import newer_python; print(newer_python() or "")' 2>/dev/null)"
+[ -n "$NEWER_PY" ] && export PATH="$(dirname "$NEWER_PY"):$PATH"  # health's python check reads the first python3 on PATH, so a current one goes first (#3622)
 export GIT_AUTHOR_NAME=rehearsal-bot GIT_AUTHOR_EMAIL=rehearsal-bot@localhost GIT_COMMITTER_NAME=rehearsal-bot GIT_COMMITTER_EMAIL=rehearsal-bot@localhost  # commits in the sandbox need an identity; a bot author is skipped by the owner-identifier gate
 case "$H" in "$ROOT"/*) ;; *) echo "ABORT: HOME $H is outside the sandbox"; exit 1 ;; esac
 
@@ -60,7 +62,7 @@ out="$(git -C "$UP" fetch -q "$REPO" "$REF:refs/heads/main" 2>&1)" || stop "put 
 BEFORE="$(snapshot "$ADOPTED")" || stop "read the adopted repo" "$BEFORE"
 mkdir -p "$ROOT/agents-before"
 if [ "$(uname)" = "Darwin" ]; then
-  out="$(cd "$OC" && HOME="$H" python3 - <<'PY' 2>&1
+  cat > "$ROOT/seed-launchagents.py" <<'PY'
 import plistlib
 from pathlib import Path
 import sys
@@ -75,7 +77,7 @@ for plist_func, label in [(cmd_ghreplay.plist, cmd_ghreplay.LABEL), (maintain.pl
   path.write_bytes(plistlib.dumps(plist))
   print(f"Seeded {path.name}")
 PY
-)" || stop "seed the sandbox LaunchAgents" "$out"
+  out="$(cd "$OC" && HOME="$H" python3 "$ROOT/seed-launchagents.py" 2>&1)" || stop "seed the sandbox LaunchAgents" "$out"
   cp "$H"/Library/LaunchAgents/*.plist "$ROOT/agents-before/" 2>/dev/null || stop "copy seeded LaunchAgents to agents-before" ""
 else
   : # plist jobs only on macOS, so nothing to seed or check
@@ -105,7 +107,7 @@ fi
 out="$(cd "$OC" && HOME="$H" oc health 2>&1)" || fail "olivercode health" "$(printf '%s\n' "$out" | grep -F '[FAIL]' || printf '%s\n' "$out")"
 out="$(cd "$OC" && HOME="$H" oc sync-hooks 2>&1)" || fail "olivercode sync-hooks" "$out"
 
-out="$(cd "$OC" && HOME="$H" python3 - "$ROOT/agents-before" <<'PY' 2>&1
+cat > "$ROOT/check-upgrade.py" <<'PY'
 import json, plistlib, shlex, sys, platform
 from pathlib import Path
 sys.path.insert(0, "scripts")
@@ -138,7 +140,7 @@ if platform.system() == "Darwin":
 print("\n".join(dict.fromkeys(bad)))  # a job in both folders is named once
 sys.exit(1 if bad else 0)
 PY
-)" || fail "settings.json hooks and launchd jobs" "$out"
+out="$(cd "$OC" && HOME="$H" python3 "$ROOT/check-upgrade.py" "$ROOT/agents-before" 2>&1)" || fail "settings.json hooks and launchd jobs" "$out"
 report  # exits 1 and prints every recorded failure, or returns here when all checks passed
 msg="Upgrade rehearsal passed: update, health and sync-hooks exit 0, the registry repo is named, the adopted repo is named by update, left unchanged and passes health after its fixes, every hook and command file exists"
 [ "$(uname)" = "Darwin" ] && msg="$msg and every scheduled job's command is still there"
