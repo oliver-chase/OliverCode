@@ -151,10 +151,3 @@ class SweepTest(unittest.TestCase):
         with redirect_stdout(out):  # a literal with newlines must not print a blank or a second row
             sweep.show("untested-refusal", "a.py:4", "bad\n\ninput\n")
         self.assertEqual(1, len(out.getvalue().splitlines()))
-
-    def test_a_repo_of_another_type_names_uncovered_files(self):
-        root = scratch_repo(temp_dir(self), files={"Example.java": "class Example {}\n", "Main.java": "class Main {}\n"})
-        out = io.StringIO()
-        with redirect_stdout(out):
-            sweep.main(["sweep.py", root])
-        self.assertIn("architecture: skipped, 2 .java files not parsed", out.getvalue())

@@ -73,6 +73,7 @@ class TestRunLock(LockCase):
         run_lock.beat("o/r", 111, NOW + 5, [42])
         held, taken, _ = self.acquire("dispatch 77", 222, NOW + 10, want=[77])
         self.assertEqual((111, [77], {}), (held["pid"], held["queue"], taken))
+        self.assertEqual(({}, {}, ""), run_lock.acquire("o/other", "drain other", NOW, pid=222, alive=lambda p: True))  # another repo's lock is its own
         text = run_lock.describe(held, NOW + 10)
         for part in ("drain r", "process 111", "building #42"):
             self.assertIn(part, text)
@@ -111,11 +112,6 @@ class TestRunLock(LockCase):
         self.acquire("drain r", 222, NOW + 41 * 60)
         run_lock.beat("o/r", 111, NOW + 42 * 60, [9])
         self.assertEqual(222, run_lock.active("o/r", NOW + 42 * 60, lambda p: True)["pid"])
-
-    def test_different_repos_hold_separate_locks(self):
-        self.acquire("drain r", 111)
-        self.assertEqual(({}, {}, ""), run_lock.acquire("o/other", "drain other", NOW, pid=222, alive=lambda p: True))
-
 
 class TestBuildingElsewhere(LockCase):
     def test_it_counts_the_live_builders_of_other_repos_only(self):

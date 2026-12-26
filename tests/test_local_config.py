@@ -87,10 +87,7 @@ class LocalConfig(unittest.TestCase):
         self.write({"privateRepos": {"notes": "~/v"}, "skillsRoot": "/s"})
         self.assertEqual(local_config.private_repos(), {"notes": Path.home() / "v"})
         self.assertEqual(local_config.skills_root(), Path("/s"))
-
-    def test_the_skills_root_environment_variable_wins_over_the_file(self):
-        self.write({"skillsRoot": "/from-file"})
-        os.environ["OLIVERCODE_SKILLS_ROOT"] = "/from-env"
+        os.environ["OLIVERCODE_SKILLS_ROOT"] = "/from-env"  # the environment variable wins over the file
         self.assertEqual(local_config.skills_root(), Path("/from-env"))
 
     def test_the_config_variable_names_another_file_and_devnull_reads_nothing(self):
@@ -190,7 +187,5 @@ class VoiceFile(unittest.TestCase):
         mine.write_text("my voice")
         with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(mine)}):
             self.assertEqual(local_config.voice_file(), mine)
-
-    def test_a_missing_owner_file_falls_back_to_the_shipped_voice(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(self.home / "none.md")}):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(self.home / "none.md")}):  # a missing owner file falls back
             self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")

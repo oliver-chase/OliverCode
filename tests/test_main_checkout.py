@@ -98,6 +98,10 @@ class TestMainCheckout(Base):
         self.assertIn("branch olivercode-local && git -C", line)
         self.assertIn("reset --keep origin/main", line)
         self.assertNotIn("olivercode land", line)
+        self._origin_moves_on(work)
+        line = main_checkout.ahead_refusal(work)
+        self.assertIn("trails it by 1", line)
+        self.assertIn("reset --keep origin/main", line)
 
     def _origin_moves_on(self, work):
         other = self.root / "other"
@@ -107,15 +111,6 @@ class TestMainCheckout(Base):
         (other / "b.txt").write_text("b\n")
         git(other, "add", "."); git(other, "commit", "-q", "-m", "fix"); git(other, "push", "-q", "origin", "main")
         git(work, "fetch", "-q", "origin")
-
-    def test_a_diverged_checkout_names_that_it_trails_origin_and_the_fix(self):
-        work = self.repo()
-        (work / "a.txt").write_text("b\n")
-        git(work, "commit", "-qam", "local")
-        self._origin_moves_on(work)
-        line = main_checkout.ahead_refusal(work)
-        self.assertIn("trails it by 1", line)
-        self.assertIn("reset --keep origin/main", line)
 
     def test_an_edited_checkout_behind_origin_is_named_and_a_clean_one_is_not(self):
         work = self.repo()
