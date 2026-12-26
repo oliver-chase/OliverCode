@@ -1,4 +1,4 @@
-"""Tests for the launcher's root flag, an invalid command, `board`, `bootstrap`, and removed jobs.
+"""Tests for the launcher's invalid command, `board`, `bootstrap`, and removed jobs.
 """
 
 import os
@@ -16,10 +16,6 @@ from lib import cli, cmd_ghreplay, cmd_install, health_machine, launchd, maintai
 
 
 class TestRootFlag(unittest.TestCase):
-    def test_nonexistent_directory_exits(self):
-        with self.assertRaises(SystemExit):
-            launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
-
     def test_retired_conform_command_exits_cleanly(self):
         result = _launch("conform")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

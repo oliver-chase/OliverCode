@@ -63,7 +63,7 @@ INTRODUCTION = """How OliverCode works
   """ + cmd_guide.THREAD_LINE + """
 
 First steps, in order
-  1. Find your repos: olivercode discover --root <folder holding your repos>
+  1. Choose your repos: olivercode repos
   2. Check this machine: olivercode health
   3. File your first story: say what you want in Claude Code, then build it with `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
 
@@ -807,7 +807,6 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     if untouched:
         print(f"  [KEPT] {len(untouched)} entr(y/ies) not managed by this checkout, left as-is: "
               f"{', '.join(untouched)}")
-        print("         `olivercode discover --root <dir>` classifies them.")
 
     print()
     if backups:

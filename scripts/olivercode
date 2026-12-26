@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib.cli import print_usage, use_newer_python, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_root_flag as _take_root_flag, take_value as _take_value  # noqa: E402
+from lib.cli import print_usage, use_newer_python, reject_extra as _reject_extra, require_dir as _require_dir, take_flag as _take_flag, take_value as _take_value  # noqa: E402
 
 
 if __name__ == "__main__":
@@ -40,7 +40,7 @@ from lib.cmd_commit_check import command_commit_check  # noqa: E402
 from lib.wip import command_wip  # noqa: E402
 from lib.cmd_install import command_install, command_uninstall  # noqa: E402
 from lib.cmd_repo import (
-    command_bootstrap, command_clean, command_discover, command_gh_limit, command_place,
+    command_bootstrap, command_clean, command_gh_limit, command_place,
     command_policy, command_repos, command_worktree,
 )  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
@@ -54,17 +54,6 @@ def main() -> int:
     cmd = sys.argv[1]
     argv = sys.argv[2:]
 
-    if cmd == "discover":
-        roots: list[Path] = []
-        rest = argv
-        while "--root" in rest:
-            root, rest = _take_root_flag(rest)
-            roots.append(root)
-        _reject_extra(cmd, rest)
-        if not roots:
-            print("Error: discover requires at least one --root DIR.")
-            return 1
-        return command_discover(OC_ROOT, roots)
     if cmd == "repos":
         _reject_extra(cmd, argv)
         return command_repos(OC_ROOT)

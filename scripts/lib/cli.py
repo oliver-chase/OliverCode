@@ -82,7 +82,6 @@ def use_newer_python(args: list[str], required: bool = False) -> None:
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF | --restore FILE]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, --commit commits what it wrote under the story --story names, and --restore puts back the item values in a snapshot file a failed repair left"),
-    ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
     ("olivercode repos", "Choose, once, which repos under repoRoot this machine governs: an archived repo is excluded with no "
      "question, every other repo and the repair question are asked once and saved in olivercode.local.json as includedRepos, "
      "excludedRepos and repairIncluded, so update and maintain read the saved answers and ask nothing. Run it again to see or "
@@ -166,21 +165,6 @@ def print_usage() -> None:
         print(f"  {'' if len(cmd) > 32 else cmd:<32} {summary}")
     print("\nAsk for an audit in chat to run it. A whole-repo audit includes the cut pass.")
     print("New here? Run: olivercode guide")
-
-
-def take_root_flag(argv: list[str]) -> tuple[Path | None, list[str]]:
-    """Pull `--root <dir>` out of argv. Returns (root or None, remaining args)."""
-    if "--root" not in argv:
-        return None, argv
-    idx = argv.index("--root")
-    if idx + 1 >= len(argv):
-        print("Error: --root requires a directory.")
-        sys.exit(1)
-    root = Path(argv[idx + 1]).expanduser()
-    if not root.is_dir():
-        print(f"Error: --root {root} is not a directory.")
-        sys.exit(1)
-    return root, argv[:idx] + argv[idx + 2:]
 
 
 def take_flag(argv: list[str], flag: str) -> tuple[bool, list[str]]:

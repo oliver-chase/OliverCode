@@ -22,10 +22,9 @@ Each must exit 0. Steps for the owner's own computer, which develops OliverCode 
 ```bash
 ls ~/.claude/ && cat ~/.claude/CLAUDE.md 2>/dev/null
 ls -la ~/.claude/skills/ 2>/dev/null
-scripts/olivercode discover --root ~/dev --root ~/work
 ```
 
-`discover` reports each repo's agent-rules file, `core.hooksPath`, and what `~/.claude` holds. It changes nothing. Watch for:
+Then run `scripts/olivercode repos` to choose which repos OliverCode governs; it warns about rules files that never load. Watch for:
 - Rules files not named `CLAUDE.md` (`AGENTS.md`, `.cursorrules` don't auto-load)
 - Repos with `hooksPath=unset` (no gates)
 - Real directories in `~/.claude/skills/` (install leaves them alone)

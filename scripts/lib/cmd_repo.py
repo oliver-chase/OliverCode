@@ -1,122 +1,14 @@
-"""Launcher commands on repos: discover, bootstrap, place, clean, worktree, policy and gh-limit."""
+"""Launcher commands on repos: repos, bootstrap, place, clean, worktree, policy and gh-limit."""
 
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import sys
 from pathlib import Path
 
 from lib.cli import require_dir
 from lib import gitfiles, local_config, repo_gates, repo_state
-from lib.local_config import claude_dir as _claude_dir
-
-
-def _report_claude_dir(oc_root: Path) -> None:
-    """Print an inventory of ~/.claude: links into this checkout, links elsewhere, real directories holding untracked content and broken links."""
-    claude_dir = _claude_dir()
-    print("\n~/.claude inventory")
-    print("-" * 40)
-    if not claude_dir.is_dir():
-        print("  ~/.claude is not present, and `olivercode install` creates it.")
-        return
-
-    rules = claude_dir / "CLAUDE.md"
-    if rules.is_symlink():
-        target = rules.resolve()
-        owner = "OliverCode" if Path(target).is_relative_to(oc_root) else f"elsewhere -> {target}"
-        print(f"  CLAUDE.md   symlink ({owner})")
-    elif rules.is_file():
-        print("  ~/.claude/CLAUDE.md is a real file, and `install` backs it up and keeps it.")
-    else:
-        print("  CLAUDE.md   absent")
-
-    skills_dir = claude_dir / "skills"
-    if not skills_dir.is_dir():
-        print("  skills/     absent")
-        return
-
-    ours, foreign, real, broken = [], [], [], []
-    for entry in sorted(skills_dir.iterdir()):
-        if entry.name.startswith("."):
-            continue
-        if entry.is_symlink():
-            if not entry.exists():
-                broken.append(entry.name)
-            elif entry.resolve().is_relative_to(oc_root):
-                ours.append(entry.name)
-            else:
-                foreign.append((entry.name, entry.resolve()))
-        elif entry.is_dir():
-            real.append(entry.name)
-
-    print(f"  skills/     {len(ours)} linked to this checkout, {len(foreign)} linked elsewhere, "
-          f"{len(real)} real dirs, {len(broken)} broken")
-    if foreign:
-        print("\n  These skills link outside this checkout. That is fine when deliberate, since personal and business")
-        print("  skills belong in your own area per docs/RULES.md:")
-        for name, target in foreign:
-            print(f"    {name} -> {target}")
-    if real:
-        print("\n  Real directories, untracked by any repo. `install` does NOT touch these.")
-        print("  Vendor skills are the usual reason; anything else is content with no backup:")
-        for name in real:
-            print(f"    {name}")
-    if broken:
-        print("\n  These links are broken, because the target moved or was deleted, and `olivercode health` fails on them:")
-        for name in broken:
-            print(f"    {name}")
-
-
-_NOISE = {"node_modules", ".next", "vendor", "worktrees", "_worktrees", "_worktrees.noindex"}
-
-
-def _git_entries(root: Path):
-    """Every `.git` file or folder under root, never descending into vendored or nested-checkout noise or into a `.git` folder."""
-    if _NOISE & set(root.parts):
-        return
-    for here, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in _NOISE]
-        if ".git" in dirs:
-            dirs.remove(".git")
-            yield Path(here) / ".git"
-        if ".git" in files:
-            yield Path(here) / ".git"
-
-
-def command_discover(oc_root: Path, roots: list[Path]) -> int:
-    """Find git repos under the given roots and report which agent-rules files and hooks each has. It changes no repo."""
-    print("OliverCode discover reads your repos and changes nothing.")
-    print("=" * 40)
-    found: list[tuple[str, Path, str, str]] = []
-    for root in roots:
-        for git_dir in sorted(_git_entries(root)):
-            repo = git_dir.parent
-            if git_dir.is_file():
-                continue  # a linked worktree points back to its repo through a .git file
-            if repo.resolve() == oc_root.resolve():
-                continue  # the framework repo governs the fleet; it is not part of it
-            if repo_state.skipped(repo.name, repo):
-                continue
-            rules = next((n for n in ("CLAUDE.md", "AGENTS.md", ".cursorrules") if (repo / n).is_file()), "none")
-            hooks = gitfiles.out(repo, "config", "--get", "core.hooksPath").strip() or "unset"
-            found.append((repo.name, repo, rules, hooks))
-
-    if not found:
-        print("  No git repositories found under: " + ", ".join(str(r) for r in roots))
-        return 1
-
-    width = max(len(n) for n, _, _, _ in found)
-    for name, repo, rules, hooks in found:
-        flag = "" if hooks != "unset" else "   <- ungoverned: git runs no hooks here"
-        print(f"  {name:<{width}}  rules={rules:<12} hooksPath={hooks}{flag}")
-
-    print(f"\n{len(found)} repo(s). Rules files named anything other than CLAUDE.md do not")
-    print("auto-load in Claude Code, so merge them into CLAUDE.md (docs/SETUP.md Step 4).")
-
-    _report_claude_dir(oc_root)
-    return 0
 
 
 def _ask(prompt: str, default: bool) -> bool:
@@ -172,6 +64,9 @@ def command_repos(oc_root: Path) -> int:
         if _ask_include(name, name not in excluded):
             included.add(name)
             excluded.discard(name)
+            loose = [n for n in ("AGENTS.md", ".cursorrules") if (path / n).is_file()]
+            if loose and not (path / "CLAUDE.md").is_file():
+                print(f"  {name} has {' and '.join(loose)}, which Claude Code never loads by itself. Merge it into CLAUDE.md (docs/SETUP.md Step 4).")
         else:
             excluded.add(name)
             included.discard(name)

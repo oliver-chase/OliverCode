@@ -106,15 +106,6 @@ class TestRepoState(unittest.TestCase):
             self.assertIsNone(repo_state.archived(self.repo, runner=self.runner(), clock=lambda: 9e9))
 
 class TestEveryCommandSkips(FakeGh):
-    def test_discover_does_not_list_it(self):
-        oc = self.tmp / "oc"
-        oc.mkdir()
-        code, out = quiet(launcher.command_discover, oc, [self.fleet])
-        self.assertEqual(0, code)
-        self.assertIn("skip old-app: archived on GitHub", out)
-        self.assertIn("live-app", out)
-        self.assertNotRegex(out, r"old-app\s+rules=")
-
     def test_sync_hooks_leaves_it_untouched(self):
         templates = REPO_ROOT / "core" / "templates" / "project"
         with mock.patch.object(cmd_fleet, "_private_repos", return_value={"old-app": self.old, "live-app": self.live}), \

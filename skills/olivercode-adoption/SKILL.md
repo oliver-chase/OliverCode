@@ -38,13 +38,13 @@ The whole adoption. Most setups tangle all three in one file.
 Present as a table with your proposed bucket per item. Get agreement before moving anything.
 
 **2. Which repos are live?**
-`discover` lists what exists. Run `olivercode repos` to ask the user which of those repos OliverCode governs and whether to bring every included one to a working state; it excludes an archived repo with no question and saves the answers, so no later run asks again. Do not name a repo the user did not confirm.
+Run `olivercode repos` to ask the user which of those repos OliverCode governs and whether to bring every included one to a working state; it excludes an archived repo with no question and saves the answers, so no later run asks again. Do not name a repo the user did not confirm.
 
 ## Procedure
 
 Follow `docs/SETUP.md` Steps 0 to 5 in order, from the OliverCode checkout. It holds every command. Skip each step it sends to `docs/MAINTAINING.md`. At each step, an agent also does this:
 
-- **Step 1, inventory.** Pass every root the user's code lives under to `discover`. Then tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves under `repoRoot`, with `~/Developer/Repos` the suggested folder, by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone. Install nothing unasked
+- **Step 1, inventory.** Tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves under `repoRoot`, with `~/Developer/Repos` the suggested folder, by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone. Install nothing unasked
 - **Step 2, install.** Run `olivercode install --show-allow` first and show the user the proposed allow rules with the one line each says it permits. Ask once: "Add these rules to your allow list?" Save only a no, by editing the key `addAllowRules` to `false` in `$OC/olivercode.local.json` before install runs, and keep every other key, as `docs/REFERENCE.md` ("Folder structure") gives. On a yes, install writes them. On a no, run install and tell the user that `olivercode health` will fail until they are added. Run it only after the user sees decision 1, because their existing `~/.claude/CLAUDE.md` is often their whole ruleset
 - **Step 3, merge rules.** Write nothing outside `~/.claude/rules/` without the yes from decision 1
 - **Step 4, repos.** Run "Set up one repo" below for each repo the user confirmed

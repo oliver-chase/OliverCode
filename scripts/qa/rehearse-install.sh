@@ -5,7 +5,7 @@
 # `uninstall` there. It never touches the real ~/.claude: every command runs with HOME set to
 # a folder under the sandbox, and the script stops if that folder is anywhere else.
 #
-# Cases: S1 a brand-new machine, S2 an existing ~/.claude, S5 discover, S6 bootstrap, S8 the full backout, S8b backout after
+# Cases: S1 a brand-new machine, S2 an existing ~/.claude, S6 bootstrap, S8 the full backout, S8b backout after
 # the checkout moved, S9 idempotency, S10 update, S11 the probe in a no-commit repo, S12 zero-config basics, S13 a fork's first commit.
 # The unset clears every variable that points the code at a home or config, so this machine's settings never reach a case.
 # Every claim is a sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
@@ -129,16 +129,6 @@ grep -q "my precious rules" "$H/.claude/CLAUDE.md.pre-olivercode" 2>/dev/null \
   && ok "vendor real dir untouched" s2 || bad "vendor real dir untouched" s2
 [ -L "$H/.claude/skills/other-skill" ] && [ "$(readlink "$H/.claude/skills/other-skill")" = "$H/elsewhere/other-skill" ] \
   && ok "foreign symlink untouched" s2 || bad "foreign symlink untouched" s2
-
-# --------------------------------------------------------------- S5 discover
-say "--- S5: discover on a messy existing setup ---"
-new_case s5
-mk_oc "$WS/OliverCode"
-mk_repo "$WS/r1" AGENTS.md; mk_repo "$WS/r2" .cursorrules; mk_repo "$WS/r3" CLAUDE.md; mk_repo "$WS/r4"
-out5="$( oc_in "$WS/OliverCode" discover --root "$WS" 2>&1 )"
-echo "$out5" | grep -q "AGENTS.md"     && ok "discover flags AGENTS.md" s5     || bad "discover flags AGENTS.md" s5
-echo "$out5" | grep -q ".cursorrules"  && ok "discover flags .cursorrules" s5  || bad "discover flags .cursorrules" s5
-echo "$out5" | grep -qi "hooksPath"    && ok "discover reports hook state" s5  || bad "discover reports hook state" s5
 
 # --------------------------------------------------------------- S6 bootstrap
 say "--- S6: bootstrap a repo (dry-run, real, presence vs strict, idempotent) ---"
