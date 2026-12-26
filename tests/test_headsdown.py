@@ -202,6 +202,12 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(1, code)
         self.assertIn("already holds o/a, o/b", out)
         self.assertEqual(["o/a", "o/b"], [r["slug"] for r in cmd_headsdown.read()["repos"]])
+        done = cmd_headsdown.read()  # a done repo is not refused: the run reopens it
+        done["repos"][0]["state"] = "done"
+        cmd_headsdown.write(done)
+        self.assertEqual(0, self.start(io, repos=self.repos[:1])[0])
+        cmd_headsdown.take_written(running)
+        self.assertEqual(["waiting", "waiting"], [r["state"] for r in running["repos"]])
 
     def test_a_start_that_names_a_cap_while_a_run_is_going_is_refused_with_the_runs_cap_and_spend(self):  # #3379
         io = FakeDrains()
@@ -333,10 +339,15 @@ class TestHeadsDownReport(HeadsDownCase):
         self.assertEqual(("", []), session.run_report())
 
     def test_a_board_that_raises_still_ends_in_a_report(self):
-        io = FakeDrains()
-        io.open_stories = mock.Mock(side_effect=OSError("no network"))
-        self.run_it(io, repos=self.repos[:1])
-        self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
+        # an unread board or unsent card moves keep the repo waiting, never done, until the run's time ends
+        for name, patch in (("raises", {"open_stories": mock.Mock(side_effect=OSError("no network"))}), ("none", {"open_stories": lambda self, repo: (None, "no network")}),
+                            ("unsent", {"send_cards": lambda self, repo: False})):
+            with self.subTest(name), mock.patch.object(cmd_headsdown, "UNREAD_WAIT", 15):
+                io = type("Held", (FakeDrains,), patch)()
+                a = self.run_it(io, repos=self.repos[:1], hours=0.05)["repos"][0]
+                self.assertEqual((True, cmd_headsdown.ENDING), (len(io.started()) > 3, a["why"]))
+                if name == "raises":
+                    self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
 
 class FakeCaffeinate:
     """A `caffeinate` on PATH that writes its arguments to a file and exits, so the hold is seen without a Mac."""
@@ -509,7 +520,7 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
                                          {"number": 6, "held": "", "blocked_by": [4]}], "")
         self.assertEqual([4], cmd_headsdown.buildable(io, {"slug": "o/r"}))
         io.open_stories.side_effect = OSError("no network")
-        self.assertEqual([], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+        self.assertIsNone(cmd_headsdown.buildable(io, {"slug": "o/r"}))  # an unread board is not an empty one
 
     def test_a_story_that_spent_its_cap_is_not_buildable(self):  # #3325
         cost_row(agent_loop.BACKSTOP, slug="o/r", story="story-4")
@@ -525,6 +536,20 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         cost_row(agent_loop.BACKSTOP, slug="o/a", story="story-9")
         io, a = self.run_story9()
         self.assertEqual((["a", "a"], "done", cmd_headsdown.NO_PROGRESS), (io.started(), a["state"], a["why"]))
+        arrives = {"on": False}  # a story filed after the repo is done is drained again, and a seen one is not
+
+        class Late(FakeDrains):
+            def open_stories(self, repo):
+                return ([{"number": 8, "held": "", "blocked_by": []}] if arrives["on"] else [], "")
+
+        def file_it(io):
+            arrives["on"] = True
+            return True
+
+        io = Late({"b": [(0, 0)] * 6}, ticks=[passes(1), passes(1), passes(1), file_it])
+        a = self.run_it(io)["repos"][0]
+        self.assertGreater(io.started().count("a"), 2)
+        self.assertEqual(([8], cmd_headsdown.NO_PROGRESS), (a["seen"], a["why"]))
 
     def test_an_empty_drain_with_a_story_under_the_backstop_holds_the_repo_and_tries_again(self):  # #3325
         io, a = self.run_story9()

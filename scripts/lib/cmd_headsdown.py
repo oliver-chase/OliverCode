@@ -3,7 +3,8 @@
 `start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file, in the order
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
 landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing, but while buildable stories remain it is held and drained again, up to
-three holds. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
+three holds, and waits instead while its board cannot be read or its card moves are unsent. A done repo is drained again when a buildable story the run has
+not seen or tried appears, or when a start names it. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
 A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
 at most. A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds, or a drain still finishing a story in it, gets its drain once that run or drain ends, and such a drain counts for no empty drain. The record names each
@@ -63,6 +64,7 @@ OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 HOLDS = 3  # times a repo with buildable stories left is held and drained again before it is called done (#2027)
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
+UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
 REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
@@ -127,7 +129,17 @@ def take_written(record: dict) -> None:
     record.update({key: written[key] for key in ("cap", "caps") if key in written})
     held = {repo["slug"] for repo in record["repos"]}
     record["repos"].extend(repo for repo in written.get("repos", []) if repo["slug"] not in held)
+    for repo in record["repos"]:  # a `start` naming a done repo asks for another drain of it
+        if repo["slug"] in written.get("reopen", []):
+            reopen_repo(repo)
     record["stopped"] = sorted({*record.get("stopped", []), *written.get("stopped", [])})
+
+
+def reopen_repo(repo: dict) -> None:
+    """Take a done repo back to waiting for a drain, with its count of empty drains and holds started again."""
+    if repo["state"] == "done":
+        repo.update(state="waiting", why="", empty=0, holds=0)
+        print(f"{repo['slug']} is open again.")
 
 
 def adopt_cap(record: dict) -> None:
@@ -229,9 +241,12 @@ class Io:
         for n in numbers:
             print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
 
-    def send_cards(self, repo: dict) -> None:
-        """Send the board writes queued so far, so the read a drain or the run makes next shows them."""
-        cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
+    def send_cards(self, repo: dict) -> bool:
+        """Send the board writes queued so far, so the read a drain or the run makes next shows them. False while any of the repo's project stay queued."""
+        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        board.send_cards()
+        project = drain_io.backlog_config(board.repo).get("projectId")
+        return not drain_io.batch_project.with_queue(lambda q: (any(item["cfg"].get("projectId") == project for item in q), q))
 
     def promote(self, repo: dict) -> list[int]:
         """Move the repo's Backlog stories a drain can build to Ready, and name them. A story the run judged, or whose owner question is still open, stays in Backlog."""
@@ -329,11 +344,13 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
                 return 1
             running_slugs = {r["slug"] for r in running["repos"]}
             new_slugs = {slug for slug in scope if slug not in running_slugs}
-            if not new_slugs:
+            reopen = sorted(r["slug"] for r in running["repos"] if r["slug"] in scope and r["state"] == "done")
+            if not new_slugs and not reopen:
                 held = ", ".join(r["slug"] for r in running["repos"])
                 print(f"Refused: the run already holds {held}.")
                 return 1
             running["repos"].extend(list(scope[slug] for slug in sorted(new_slugs)))
+            running["reopen"] = sorted({*running.get("reopen", []), *reopen})  # the run reopens them, since it rewrites its record
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
             ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]
@@ -459,9 +476,8 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
-        old_count = len(record["repos"])
         take_written(record)  # the lock is held here
-        if len(record["repos"]) > old_count and any(repo["state"] != "done" for repo in record["repos"][old_count:]):
+        if any(repo["state"] != "done" for repo in record["repos"]):  # a repo a start added or reopened
             return False
         record["answers_closed"] = True
         write(record)
@@ -493,13 +509,15 @@ def start_drain(io, repo: dict, flags: tuple = ()):
     return started[0]
 
 
-def buildable(io, repo: dict) -> list[int]:
-    """The numbers of the repo's open stories a drain may start now, or [] when the board cannot be read."""
+def buildable(io, repo: dict) -> list[int] | None:
+    """The numbers of the repo's open stories a drain may start now, or None when the board cannot be read."""
     try:
         stories, _ = io.open_stories(repo)
-    except Exception:  # noqa: BLE001 -- an unreadable board never holds a repo
-        return []
-    return [s["number"] for s in stories or []
+    except Exception:  # noqa: BLE001 -- an unreadable board is said, never read as no stories
+        return None
+    if stories is None:
+        return None
+    return [s["number"] for s in stories
             if not s.get("held") and not s.get("blocked_by") and not agent_loop.capped(s["number"], repo["slug"])]
 
 
@@ -595,7 +613,7 @@ def _rebuilt(repo: dict, n: int, rows: list[dict]) -> bool:
 
 
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
-    """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or ready for a start."""
+    """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or its board, or ready for a start."""
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
     landed = sum(row.get("landed", 0) for row in ends)
     repo["landed"] += landed
@@ -625,20 +643,36 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif not limited and not landed and not run_lock.active(repo["slug"], io.now()) and not run_lock.finisher(repo["slug"]):  # an empty drain (#1952); one an earlier drain still finishing shares the repo, so it counts for nothing (#3524)
         repo["empty"] = repo.get("empty", 0) + 1
         if repo["empty"] >= EMPTY_PASSES:
-            io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
+            sent = io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
             left = buildable(io, repo)
-            if left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
+            if left is None or sent is False:  # nothing is known of the board, so the repo waits and is looked at again
+                repo["resume"] = io.now() + UNREAD_WAIT
+                repo_outcome(repo, "its board could not be read" if left is None else "its card moves are unsent", "paused")
+            elif left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
                 repo["holds"] = repo.get("holds", 0) + 1
                 repo["empty"] = 0
                 repo["waited"].append(f"{NO_PROGRESS} with {len(left)} buildable stories left ({', '.join('#' + str(n) for n in left[:5])})")
                 print(f"{repo['slug']} is held, not done: {len(left)} buildable stories remain, so its drain goes again.")
             else:
+                repo["seen"] = sorted({*repo.get("seen", []), *left})  # what a later look must not take for new
                 repo_outcome(repo, NO_PROGRESS, final=True)
         # the stories this drain stopped that the run judged to be left, or to wait on a Blocked by story (#2568), not yet put back on Ready once
         elif again := [n for n, rows in settle_stopped.stopped_stories(repo, drain["started"]).items()
                        if _rebuilt(repo, n, rows) and n not in repo.get("relaunched", [])]:
             io.relaunch(repo, again)
             repo.setdefault("relaunched", []).extend(again)
+
+
+def reopen_new(io, record: dict) -> bool:
+    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried. True when one reopens."""
+    if record["why"]:
+        return False
+    for repo in record["repos"]:
+        if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
+            tried = settle_stopped.stopped_stories(repo, record["start"])
+            if [n for n in buildable(io, repo) or [] if n not in repo.get("seen", []) and n not in tried]:
+                reopen_repo(repo)
+    return any(repo["state"] != "done" for repo in record["repos"])
 
 
 def owner_verdict(record: dict, item: dict) -> str:
@@ -683,10 +717,12 @@ def run(io=None) -> int:
     seen = loaded_code()  # the engine's code this process runs on, to see a change on disk (#3110)
     while True:
         record["beat"] = io.now()
+        ended = False
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
             if not (drain := drains.get(repo["slug"])):
                 continue
             if not drain_running(io, repo, drain["process"], drain["before"]):
+                ended = True
                 del drains[repo["slug"]]
                 repo.pop("pid", None)  # the number may name another process by now
                 drain_ended(io, record, counted, repo, drain)
@@ -703,6 +739,8 @@ def run(io=None) -> int:
                 agent_loop.log_stage("run-heads-down", "heads-down", "restart-failed", reason=why)
                 print(why)
                 write(record)
+        if ended:
+            reopen_new(io, record)
         # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
         for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
             if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
@@ -745,6 +783,8 @@ def run(io=None) -> int:
         write(record)
         if not all(repo["state"] == "done" for repo in record["repos"]):
             io.sleep(CHECK_SECONDS)
+        elif reopen_new(io, record):  # a story arrived since the last look, so the repo is drained again at once
+            continue
         elif close_answers(io, record, offered):  # else an answer came in during this look, so the run looks again at once
             break
     check_end(io, record, counted)  # the rows the last drain wrote as it ended
