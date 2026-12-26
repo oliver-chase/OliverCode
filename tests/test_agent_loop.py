@@ -124,6 +124,11 @@ class TestValidationRow(unittest.TestCase):
         self.assertEqual(4, len(agent_loop.run_log_rows()))
         self.assertEqual(before, read())
 
+        agent_loop.log_round("story-18", 1, "m", {"cost_usd": 2.0})  # a changed log is read again, once for every story asked
+        with mock.patch.object(agent_loop, "run_log_rows", wraps=agent_loop.run_log_rows) as reads:
+            spent = [agent_loop.logged_spend(f"story-{n}", "owner/widgets") for n in (17, 18, 17)]
+        self.assertEqual((1, 1.5, 2.0, 1.5), (reads.call_count, *spent))
+
     def test_a_holder_is_named_and_a_recorded_pass_takes_no_turn_unless_fresh(self):
         with agent_loop.holding("builder"):
             self.validate()

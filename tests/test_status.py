@@ -223,6 +223,9 @@ class TestWhere(unittest.TestCase):
         with mock.patch.object(cmd_status.run_lock, "locks", return_value=locks):
             [stopping] = cmd_status.run_entries(now, [], {}, {})
         self.assertEqual(("stopping", "after its work in progress"), (stopping["state"], stopping["detail"]))
+        rows = [{"repo": repo, "stage": name} for repo, name in (("r", "claimed"), ("r", "run-end"), ("r", "claimed"), ("r", "restarting"), ("r", "run-end"), ("r", "landed"), ("x", "run-end"))]
+        self.assertEqual(["claimed", "restarting", "run-end", "landed"], [r["stage"] for r in cmd_status.run_rows(rows, "r")])  # the latest run starts after the last run-end that is no restart
+        self.assertEqual(2, len(cmd_status.run_rows(rows[:2], "r")))  # a last row never starts a run
 
     def test_a_run_record_that_only_keeps_a_finishing_run_reads_as_running_while_its_process_lives(self):  # #3327
         record = run_lock.path("o/r")

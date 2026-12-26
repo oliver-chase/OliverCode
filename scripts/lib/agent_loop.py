@@ -754,14 +754,33 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     return {"verdict": "none", "text": failure, **limit}
 
 
+_LOGGED: dict = {"key": None, "totals": {}}  # the run log's files' size and time -> (story, slug or None) -> dollars, so one read serves every story asked while the log is unchanged
+
+
+def _log_totals() -> dict:
+    key = []
+    for name in ("run-log.jsonl.1", "run-log.jsonl"):
+        try:
+            st = (failure_log.home() / name).stat()
+            key.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            key.append(None)
+    key = (str(failure_log.home()), *key)
+    if _LOGGED["key"] != key:
+        totals: dict = {}
+        for row in run_log_rows():
+            if not row.get("reader_failed"):  # as in SPEND
+                k = (row.get("story"), row.get("slug"))
+                totals[k] = totals.get(k, 0.0) + float(row.get("cost_usd") or 0)
+        _LOGGED.update(key=key, totals=totals)
+    return _LOGGED["totals"]
+
+
 def logged_spend(story: str, slug: str) -> float:
     """Dollars the run log's cost rows hold for a story of repo `slug`, reader reviews included, so its spend toward BACKSTOP survives a new drain.
     shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is not read; upgrade when a story is capped by either."""
-    total = 0.0
-    for row in run_log_rows():
-        if row.get("story") in (story, f"{story}-review") and row.get("slug", slug) == slug and not row.get("reader_failed"):  # as in SPEND
-            total += float(row.get("cost_usd") or 0)
-    return total
+    totals = _log_totals()
+    return sum(totals.get((name, s), 0.0) for name in (story, f"{story}-review") for s in (slug, None))
 
 
 def capped(n: int, slug: str) -> bool:

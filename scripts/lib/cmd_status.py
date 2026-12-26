@@ -242,7 +242,7 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     rows = [r for r in log if r.get("repo") == repo and r.get("stage")]
     start = 0
     for i in range(len(rows) - 1):
-        if rows[i]["stage"] == "run-end" and not _restarting(rows[:i + 1]):
+        if rows[i]["stage"] == "run-end" and not _restarting(rows[max(i - 1, 0):i + 1]):
             start = i + 1
     return rows[start:]
 
