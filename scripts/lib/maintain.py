@@ -25,6 +25,7 @@ from lib import local_config, saved_state, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, limits, storage
 from lib.health_report import NO_ADVICE
+from lib.health_standards import HOOKS_MARK
 from lib.main_checkout import fast_forward
 from lib.repo_state import Problem
 from lib.storage import STORAGE_STEP
@@ -770,27 +771,22 @@ def _owner_step(p: Problem) -> str:
     return head if owner_queue.holds_secret(joined) else joined
 
 
-def _hooks_step(problems: list[Problem]) -> str:
-    """The one owner line for every worktree whose commit hooks predate origin/main, naming each and the fix, so the owner answers once.
-    "" when none differs or the read failed."""
-    places = [p.text.partition(" runs commit hooks")[0] for p in problems if p.step == "hooks" and not p.unread]
-    if not places:
-        return ""
-    base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
-    return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: "
-            f"{', '.join(places)}. Rebase each with `git -C \"<path>\" rebase {base}`, "
-            "then run `olivercode worktree fix \"<path>\"` on each")
+def _folded(p: Problem) -> bool:
+    """A finding that asks once for all its kind: a stale-hooks worktree, or a loose file, which only `olivercode place` lists and the owner moves."""
+    return p.step == "hooks" or (p.step == "placement" and p.text.startswith("loose out of place:"))
 
 
 def _folded_step(problems: list[Problem]) -> list[str]:
-    """The owner lines that fold many findings into one text that stays the same as the set changes: the hooks line, and one line for every loose
-    file, which only `olivercode place` lists and the owner moves."""
-    loose = any(_is_loose(p) for p in problems)
-    return [line for line in (_hooks_step(problems), LOOSE_STEP if loose else "") if line]
-
-
-def _is_loose(p: Problem) -> bool:
-    return p.step == "placement" and p.text.startswith("loose out of place:")
+    """The owner lines that fold many findings into one text that stays the same as the set changes: one naming every worktree
+    whose commit hooks predate origin/main and the fix (none when it differs nowhere or the read failed), and one for the loose files."""
+    lines = []
+    if places := [p.text.split(HOOKS_MARK)[0] for p in problems if p.step == "hooks" and not p.unread]:
+        base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
+        lines.append(f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: {', '.join(places)}. "
+                     f"Rebase each with `git -C \"<path>\" rebase {base}`, then run `olivercode worktree fix \"<path>\"` on each")
+    if any(p.step == "placement" and _folded(p) for p in problems):
+        lines.append(LOOSE_STEP)
+    return lines
 
 
 LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
@@ -879,7 +875,7 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if p.step not in KEEP_ONLY | {"hooks"} and not _is_loose(p)}
+    carried = {_same(_owner_step(p)) for p in problems if p.step not in KEEP_ONLY and not _folded(p)}
     carried.update(_same(line) for line in _folded_step(problems))  # each folded line stays while any finding it holds does
     for item in owner_queue.items():
         step = str(item.get("step", ""))
@@ -907,7 +903,7 @@ def report(problems: list[Problem], fix: bool) -> int:
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and p.step != "hooks" and not _is_loose(p):  # the hooks and loose-file steps ask once for all, below
+        if state == "NEEDS A DECISION" and not _folded(p):  # the hooks and loose-file steps ask once for all, below
             asked.append(_owner_step(p))
             _queue_decision(asked[-1])
         if not p.fixed and p.step not in UNCOUNTED:

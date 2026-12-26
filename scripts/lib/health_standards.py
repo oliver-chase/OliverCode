@@ -66,10 +66,13 @@ def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
     return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
 
 
+HOOKS_MARK = " runs commit hooks"
+
+
 def stale_hook_text(path, why: str) -> str:
     """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
     base = install_base(path)
-    return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
+    return (f"{path}{HOOKS_MARK} older than {base} ({why}). Rebase it with "
             f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
             "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
