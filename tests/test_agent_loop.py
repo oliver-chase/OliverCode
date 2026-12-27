@@ -1305,6 +1305,7 @@ class TestLoop(unittest.TestCase):
 
     def test_a_larger_story_gets_more_turns_per_round(self):
         for size, want, rewrite in (("S", agent_loop.BUILD_TURNS, False), ("M", 45, False), ("L", 60, False), ("XL", 90, False), ("S", 90, True), ("XL", 90, True)):
+            seconds = 2700 if rewrite else 1800 if size in ("M", "L", "XL") else None
             seen = {}
 
             def run(prompt, cwd, **kw):
@@ -1318,7 +1319,7 @@ class TestLoop(unittest.TestCase):
                 agent_loop.run_loop(task, self.repo, "s1",
                                     run=run, check=lambda cwd: (True, ""), say=lambda *_: None, rewrite=rewrite)
                 self.assertEqual(want, seen["max_turns"])
-                self.assertEqual({2700 if rewrite else None}, seen["timeouts"])
+                self.assertEqual({seconds}, seen["timeouts"])
 
     def test_a_large_story_is_planned_and_the_plan_read_before_any_code_and_a_small_one_is_not(self):
         calls, posted = [], []

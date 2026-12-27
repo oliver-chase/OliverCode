@@ -83,7 +83,7 @@ READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the st
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
 BUILD_TURNS = 30  # a builder's turns per round for an XS or S story
-SIZE_TURNS = {"M": 45, "L": 60, "XL": 90}  # larger stories get room to finish a round
+SIZE_TURNS = {"M": (45, 1800), "L": (60, 1800), "XL": (90, 1800)}  # larger stories get turns a round and seconds a call; others get BUILD_TURNS and model.TIMEOUT
 REWRITE_TURNS, REWRITE_TIMEOUT = 90, 2700  # a rewrite's turns per round and seconds per call, whatever its Size
 READER_TURNS = 20  # room for the lookups and the answer on the first attempt, since a read stopped on the cap is paid for twice
 
@@ -1029,9 +1029,11 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     if stop:
         run = functools.partial(run, stop=stop)
     size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round
-    turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
+    turns, seconds = SIZE_TURNS.get(size.group(1) if size else "", (BUILD_TURNS, 0))
     if rewrite:
-        turns, run = REWRITE_TURNS, functools.partial(run, timeout=REWRITE_TIMEOUT)
+        turns, seconds = REWRITE_TURNS, REWRITE_TIMEOUT
+    if seconds:
+        run = functools.partial(run, timeout=seconds)
     system = f"{SYSTEM}\n\n{standard.text('build', cwd)}"
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
