@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import audit  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
 SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)
+SPEND_WALK_EVERY = 300  # seconds between walks of the session folder; a prompt between them uses the saved total
 THREAD_AGE, THREAD_REPEAT, UPTIME_LIMIT = 24 * 3600, 6 * 3600, 7 * 24 * 3600  # a long chat is named at a day old and again every 6 hours; a computer at 7 days up (#2577)
 # The five wordings that start the audit for certain, with no model judgment in the way. Matched on
 # the whole prompt, punctuation and case ignored, so "audit my skills" still reaches the skill's own trigger match.
@@ -120,9 +122,13 @@ def spend_line(data: dict) -> str:
     if not owner_typed(data) or saved_state.path(f"marks/{shown}").exists():  # read without making the folder
         return ""
     from lib import agent_loop, intake, local_config, usage_sessions
+    since = datetime.combine(day, datetime.min.time()).timestamp()
     state = saved_state.read(saved_state.path("marks/spend-day.json"))
-    state, partial = usage_sessions.day_spend(state, datetime.combine(day, datetime.min.time()).timestamp(), SPEND_SECONDS)
-    if state["read"]:
+    if state.get("since") == since and time.time() - state.get("walked", 0) < SPEND_WALK_EVERY:  # the folder was walked a few minutes ago
+        partial = state.get("partial", False)
+    else:
+        state, partial = usage_sessions.day_spend(state, since, SPEND_SECONDS)
+        state.update(walked=time.time(), partial=partial)
         saved_state.write(mark_path("spend-day.json"), state)
     total, cap = sum(state["sessions"].values()), local_config.daily_cap()
     if total <= cap:
@@ -197,21 +203,33 @@ def handoff_note(data: dict, now: float) -> str:
     prompt = str(data.get("prompt") or "")
     if len(prompt) <= HANDOFF_REQUEST_MAX and HANDOFF_REQUEST.search(prompt):  # a summary or pasted note is long
         return HANDOFF_ASK
-    count, first = 0, None
-    with contextlib.suppress(OSError):
-        for row in usage_sessions.rows(Path(str(data.get("transcript_path") or ""))):
-            if first is None:  # a line with no readable time leaves the age unknown until one has it
-                first = usage_sessions.epoch(row)
-            count += (usage_sessions.compaction(row) or (None,))[0] == "auto"
+    marker = mark_path(f"thread-{session}")
+    shown, transcript = saved_state.read(marker), str(data.get("transcript_path") or "")
+    if shown.get("path") != transcript:  # another transcript starts the count again
+        shown = {"path": transcript, "offset": 0, "count": 0, "first": None, "at": shown.get("at", 0)}
+    count, first, offset = shown["count"], shown["first"], shown["offset"]
+    with contextlib.suppress(OSError), open(transcript, "rb") as fh:
+        if os.fstat(fh.fileno()).st_size < offset:  # a transcript rewritten shorter is read again from its start
+            count, first, offset = 0, None, 0
+        fh.seek(offset)
+        for line in fh:
+            if not line.endswith(b"\n"):  # a line still being written
+                break
+            offset += len(line)
+            for row in usage_sessions.json_objects([line]):
+                if first is None:  # a line with no readable time leaves the age unknown until one has it
+                    first = usage_sessions.epoch(row)
+                count += (usage_sessions.compaction(row) or (None,))[0] == "auto"
+    if offset != shown["offset"]:
+        shown.update(offset=offset, count=count, first=first)
+        saved_state.write(marker, shown)
     age = now - first if first else 0
     from lib import local_config
     if count < local_config.setting("handoffSummaries") and age < THREAD_AGE:
         return ""
-    marker = mark_path(f"thread-{session}")
-    shown = saved_state.read(marker)
-    if shown and now - shown.get("at", 0) < THREAD_REPEAT:
+    if now - shown.get("at", 0) < THREAD_REPEAT:
         return ""
-    saved_state.write(marker, {"at": now})
+    saved_state.write(marker, {**shown, "at": now})
     return (f"This chat has been summarized {count} time(s) by auto-compaction and its first entry is "
             f"{int(age // 3600)} hours old, so detail may be lost. {HANDOFF_ASK}")
 

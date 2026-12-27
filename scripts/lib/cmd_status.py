@@ -22,6 +22,7 @@ sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import log_action  # noqa: E402
 
 STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled
+SHARED_SECONDS = 25  # a `where --json` answer is reused by every session for this long; a Stop asks with --fresh
 
 
 def claims(now: float, slug: str = "") -> dict:
@@ -154,9 +155,11 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}; a stage's time is the `seconds` of the row after it, summed over repeats.
     A story is keyed by its repo as well, so a number two repos reuse is two stories."""
-    found, tagged = [], tag_repos(log)
+    found, tagged, mine = [], tag_repos(log), {}
+    for repo, r in tagged:  # one pass: a scan of the log for each landing grew with the square of the log
+        mine.setdefault((repo, str(r.get("story")).removesuffix("-review")), []).append(r)
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
-        rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
+        rows = _story_rows(mine[repo, story.removesuffix("-review")], story, upto="landed")
         done = rows[-1]
         took = {**dict.fromkeys(figures.STAGES, 0), **figures.stage_seconds(rows)}
         at = figures.epoch(done.get("at"))
@@ -239,7 +242,7 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     rows = [r for r in log if r.get("repo") == repo and r.get("stage")]
     start = 0
     for i in range(len(rows) - 1):
-        if rows[i]["stage"] == "run-end" and not _restarting(rows[:i + 1]):
+        if rows[i]["stage"] == "run-end" and not _restarting(rows[max(i - 1, 0):i + 1]):
             start = i + 1
     return rows[start:]
 
@@ -439,19 +442,27 @@ def run_line(record: dict, now: float) -> str:
 
 def command_where(argv: list[str], out=print, alive=None) -> int:
     """`where [REPO] [--json]` answers where things stand (what is building, what landed, the next Ready story, what waits on the owner, today's spend and the last check's problem) from the log, claims, owner queue and maintenance log only: no model and no GitHub call.
-    With --json it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read."""
+    With --json it prints {"lines", "needs", "spend", "problem", "building", "landed", "landed_by", "updated", "runs"} for other surfaces to read.
+    Without a repo, that answer is saved and reused for SHARED_SECONDS; --fresh recomputes it."""
     from lib import cmd_drain, cmd_headsdown, drain_io
     as_json = "--json" in argv
-    argv = [a for a in argv if a != "--json"]
+    fresh = "--fresh" in argv
+    argv = [a for a in argv if a not in ("--json", "--fresh")]
     repo = drain_io.resolve_repo(argv[0]) if argv else None
     if (argv and not repo) or len(argv) > 1:
         out("Usage: olivercode where [REPO] [--json]")
         return 1
+    stamp = time.time()
+    cache = saved_state.path("where-json.json")
+    if as_json and not repo and not fresh:  # the strip's answer is shared: a session that asked moments ago is answered from the saved one
+        kept = saved_state.read(cache)
+        if isinstance(kept.get("answer"), dict) and isinstance(kept.get("at"), (int, float)) and 0 <= stamp - kept["at"] < SHARED_SECONDS:
+            out(json.dumps(kept["answer"]))
+            return 0
     slug = cmd_drain.slug_of(repo) if repo else ""
     alive = alive or (lambda: bool(live_run(slug, time.time())) if slug else runner_alive())
     every = failure_log.run_log_rows()  # unfiltered: the validation rows carry the turns figures
     log = [row for row in every if "check" not in row]
-    stamp = time.time()
     held = claims(stamp, slug)
     lines = activity(stamp, held, every, alive(), next_ready(log, slug, held), run_holders(held, slug, stamp), slug)
     if slug and alive():
@@ -470,9 +481,13 @@ def command_where(argv: list[str], out=print, alive=None) -> int:
             if r.get("stage") == "landed":
                 landed_by.setdefault(str(r.get("repo")), []).append(_number(r))
         runs = run_entries(stamp, log, claims(stamp), run_record)
-        out(json.dumps({"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": sum(len(r["stories"]) for r in runs),
-                        "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
-                        "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}))
+        answer = {"lines": lines, "needs": needs, "spend": spend, "problem": problem, "building": sum(len(r["stories"]) for r in runs),
+                  "landed": sum(map(len, landed_by.values())), "landed_by": landed_by,
+                  "updated": clock(max(figures.epoch(r.get("at")) for r in log), stamp) if log else None, "runs": runs}
+        if not repo:
+            with contextlib.suppress(OSError):  # a home that cannot be written still answers
+                saved_state.write(cache, {"at": stamp, "answer": answer})
+        out(json.dumps(answer))
         return 0
     run_msg = run_line(run_record, stamp)
     for line in [*lines, needs_line(needs, len(open_items) - len(here), name), f"Drain spend today: {spend}.", *(([run_msg] if run_msg else [])), *([problem] if problem else [])]:

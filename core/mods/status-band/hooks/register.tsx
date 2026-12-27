@@ -6,13 +6,20 @@ import type { Strip, Where } from '../types'
 const REFRESH_MS = 30000
 const strip = atom({ plugin: 'status-band', key: 'strip' } as const, {}, { shape: 'strip-1' })
 let timer: Timer | undefined
+let busy = false // a `where --json` request is out: a refresh that falls due meanwhile starts none
+let again = false // a Stop asked for a fresh answer while one was out, so the request that returns asks once more
 
 const olivercode = (...args: string[]) => ['olivercode', ...args]
 
-async function refresh($: EngineInterface): Promise<void> {
+async function refresh($: EngineInterface, fresh = false): Promise<void> {
+  if (busy) {
+    again ||= fresh
+    return
+  }
+  busy = true
   let next: Strip
   try {
-    const out = await $.process.run(olivercode('where', '--json'))
+    const out = await $.process.run(olivercode('where', '--json', ...(fresh ? ['--fresh'] : [])))
     const text = typeof out === 'string' ? out : (out as { stdout?: string }).stdout ?? ''
     const where = JSON.parse(text) as Where
     if (!Array.isArray(where.needs) || typeof where.building !== 'number' || !Array.isArray(where.runs)) {
@@ -22,8 +29,13 @@ async function refresh($: EngineInterface): Promise<void> {
   } catch {
     next = { failed: true }
   }
+  busy = false
   // A refresh drops a waiting stop, so a first press never stands for long.
   await update($, strip, was => ({ view: was.view, ...next, confirmStop: undefined }))
+  if (again) {
+    again = false
+    await refresh($, true)
+  }
 }
 
 /** A first press on a Stop only asks; a second one on the same Stop ends that repo's run, or every run, after its work in progress. */
@@ -34,7 +46,7 @@ async function stop($: EngineInterface, target: string): Promise<void> {
   }
   await update($, strip, was => ({ ...was, confirmStop: undefined }))
   await $.process.run(target === '*' ? olivercode('drain', '--stop') : olivercode('drain', target, '--stop'))
-  await refresh($)
+  await refresh($, true)
 }
 
 const show = ($: EngineInterface, view: Strip['view']) =>

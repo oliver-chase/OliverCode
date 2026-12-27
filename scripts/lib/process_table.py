@@ -98,3 +98,36 @@ def work(program: str, command: str) -> str:
                 CHECK_NAMES.fullmatch(after[0]):
             return f"{base} {after[0]}"
     return ""
+
+
+STATUS_SECONDS = 300  # an `olivercode where` request this old is stuck: the answer is read from files and takes seconds
+
+
+def _elapsed(etime: str) -> int:
+    """Seconds in a `ps` etime, `[[dd-]hh:]mm:ss`."""
+    days, _, clock = etime.rpartition("-")
+    parts = [int(p) for p in clock.split(":")]
+    secs = 0
+    for part in parts:
+        secs = secs * 60 + part
+    return secs + int(days or 0) * 86400
+
+
+def old_status_requests(listing_text: str | None = None, user: str | None = None) -> list[int]:
+    """The pids of this user's `olivercode where` requests that have run over STATUS_SECONDS, and no other program.
+    `listing_text` stands in for `ps -o pid=,etime=,user=,command=` in tests."""
+    text = listing("-A", "-ww", "-o", "pid=,etime=,user=,command=") if listing_text is None else listing_text
+    user = user or os.environ.get("USER", "")
+    found = []
+    for line in text.splitlines():
+        row = line.split(None, 3)
+        if len(row) < 4 or not row[0].isdigit() or row[2] != user or int(row[0]) == os.getpid():
+            continue
+        words = row[3].split()
+        try:
+            late = _elapsed(row[1]) > STATUS_SECONDS
+        except ValueError:
+            continue
+        if late and any(Path(w).name == "olivercode" and words[i + 1:i + 2] == ["where"] for i, w in enumerate(words)):
+            found.append(int(row[0]))
+    return found

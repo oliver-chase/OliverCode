@@ -37,7 +37,7 @@ scripts/olivercode install     # symlinks CLAUDE.md, VOICE.md, DESIGN.md + skill
 scripts/olivercode health
 ```
 
-`install` backs up existing `~/.claude/CLAUDE.md` and never deletes `~/.claude/skills/`. Before installing, run `scripts/olivercode install --show-allow` to review permissions.
+`install` links `CLAUDE.md` into every Claude Code session on the machine, and the agents it governs merge stories without asking, so read `CLAUDE.md` and [`docs/RULES.md`](RULES.md) first. It backs up existing `~/.claude/CLAUDE.md` and never deletes `~/.claude/skills/`. Before installing, run `scripts/olivercode install --show-allow` to review permissions.
 
 The install turns auto memory off only on a fresh setup that keeps OliverCode's memory; otherwise it prints why it left the setting. It sets `autoCompactWindow: 250000` to manage chat context unless auto-compaction is already set. To use your own numbers, set `autoCompactWindow` (100000 or more) or `handoffSummaries` (5, the auto compactions before a young chat is asked for a handoff) in `olivercode.local.json`, then run `olivercode install`. It adds this checkout's status band mod to `env.CLAUDE_CODE_PLUGIN_DIRS`, and `uninstall` removes it. See `~/.claude/settings.json` to adjust.
 
@@ -162,6 +162,20 @@ Use relative `.githooks`, never absolute paths.
 A repo unpacked from an archive has no `.git`, and `validate.sh` and `run-tests.sh` need a repo with a commit. In the unpacked folder, run `git init && git add -A && git commit -m "Import"`.
 
 For gate edits, run `scripts/olivercode sync-hooks` or `update` to re-sync adopted repos.
+
+## Commands
+
+`--help` gives the arguments. `maintain` and `gh-limit` take `--schedule` and `--unschedule` to install and remove their launchd job.
+
+| Job | Commands |
+| --- | --- |
+| Install and update | `olivercode install`, `olivercode uninstall`, `olivercode update`, `olivercode bootstrap`, `olivercode sync-hooks`, `olivercode place`, `olivercode clean`, `olivercode worktree`, `olivercode commit-check` |
+| Check a machine or a repo | `olivercode health`, `olivercode maintain`, `olivercode limits`, `olivercode never-ship` |
+| Run and land work | `olivercode drain`, `olivercode stop`, `olivercode resume`, `olivercode where`, `olivercode watch`, `olivercode report`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
+| Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
+| Owner and decisions | `olivercode owner` |
+| Fleet and policy | `olivercode repos`, `olivercode policy` |
+| Orientation | `olivercode guide` |
 
 ## Reference
 

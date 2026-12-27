@@ -760,6 +760,12 @@ class StateLimits(unittest.TestCase):
         self.assertNotIn("run-log", state.text)
         self.assertIn("repo-profiles.json cannot be read", owner.text)
         self.assertEqual("not json", (home / "fleet" / "repo-profiles.json").read_text())
+        with mock.patch.object(health, "_status_cpu_seconds", return_value=3.5), mock.patch.object(health.process_table, "old_status_requests", return_value=[7, 8]):
+            slow, stuck = health._check_state_folder(home, {**wanted, "statusSeconds": 2})[1:]
+            fast = health._check_state_folder(home, {**wanted, "statusSeconds": 5})[1:]
+        self.assertIn("3.5 s of processor time against a limit of 2 s", slow.text)
+        self.assertIn("2 OliverCode status request(s) have run over 5 minutes", stuck.text)
+        self.assertEqual(1, len(fast))  # the answer is within its limit, the old requests are not
 
     def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
         root = temp_dir(self)
@@ -770,7 +776,7 @@ class StateLimits(unittest.TestCase):
         path.write_text("[1]")
         self.assertEqual(none, limits.state_limits(root))
         path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
-        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, limits.state_limits(root))
+        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100, "statusSeconds": None}, limits.state_limits(root))
 
 
 class InstallSettings(HealthBase):
