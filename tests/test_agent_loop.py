@@ -993,6 +993,11 @@ class TestLoop(unittest.TestCase):
         self.assertTrue(first.startswith("FAIL: test_a (m.T.test_a)\n"))  # the brief names the failing test above the tail
         err = agent_loop.gate_tail("ERROR: test_q (m.T.test_q)\n----\nTraceback\nValueError: boom\n" + "x\n" * agent_loop.TAIL_LINES)
         self.assertIn("ValueError: boom", err)
+        for node in ("not ok 7 - adds up\n  ---\n  error: 'boom'\n  ...\n", "✖ adds up (1.2ms)\n  AssertionError: boom\n"):
+            named = agent_loop.gate_tail(node + "ok 8 - fine\n" * 300)
+            self.assertTrue(named.startswith(node.splitlines()[0]) and "boom" in named)
+        lint = "✖ 3 problems (3 errors, 0 warnings)\n" + "x\n" * agent_loop.TAIL_LINES
+        self.assertEqual(agent_loop.gate_tail(lint), "x\n" * (agent_loop.TAIL_LINES - 1) + "x")
         out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (True, "")], review_mode="none")
         self.assertEqual((True, 3), (out["done"], out["rounds"]))
 

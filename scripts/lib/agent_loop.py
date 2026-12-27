@@ -51,8 +51,8 @@ BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and car
 SPLIT_RETURNS = 2  # the reader's nth return of findings on the same story that marks it struggling too, so a third fix session never starts
 CHECK_REPEATS = 3  # the nth round in which the same named check fails that stops the build, in any wording of its output
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
-# unittest's and pytest's lines that name a failing test
-FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+))", re.M)
+# unittest's, pytest's and node --test's lines that name a failing test (node's `✖` line ends in its duration)
+FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+)|not ok \d+ - (.+)|\s*✖ (.+ \(\d+(?:\.\d+)?ms\)))", re.M)
 # what differs between two runs of one failure: dates and times, durations, addresses and temporary paths
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
@@ -382,7 +382,7 @@ def comparable(lines) -> frozenset[str]:
 def failure_key(output: str) -> frozenset[str]:
     """What one failed validation is compared to the last by: the names of every failing test in its output, or its last TAIL_LINES whole
     lines when it names none, gate progress and timing lines aside."""
-    if named := [a or b for a, b in FAILED_TEST.findall(output)]:
+    if named := ["".join(g) for g in FAILED_TEST.findall(output)]:
         return comparable(named)
     lines = [line for line in output.strip().splitlines() if not line.startswith((PROGRESS, "validate: gates took"))]
     return comparable(lines[-TAIL_LINES:])
