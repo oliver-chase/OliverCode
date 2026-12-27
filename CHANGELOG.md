@@ -2,6 +2,26 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.1 - 2026-12-27
+
+Fixes for installs that slow down as history grows. Upgrade: none; run `olivercode update`.
+
+### Status stays cheap
+
+`olivercode where` reads the run log once, the status strip asks once at a time, and every session shares one saved answer, so requests no longer pile up.
+
+### Messages and maintenance stay cheap
+
+The note added to each message walks saved sessions at most every five minutes and reads only new transcript lines. Maintenance reads transcripts once for all old days.
+
+### Build-up is noticed and cleared
+
+Health fails a slow status answer, and `maintain --fix` stops status requests older than five minutes and removes repository bundles already on origin.
+
+### Smaller changes
+
+The README now gives the overview, with the commands in docs/SETUP.md. The upgrade rehearsal works with Python 3.9.
+
 ## 3.2.0 - 2026-12-26
 
 This release removes commands, checks and report parts that nothing needed, and `olivercode promote` no longer waits for an audit. It is a MAJOR-level release by `docs/VERSIONING.md`, numbered 3.2.0 by the owner's choice. Each removal below says what to do instead.
