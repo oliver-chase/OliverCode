@@ -43,6 +43,7 @@ TIMEOUTS: dict[str, int] = {}  # story -> its builder calls that have timed out 
 CONTINUE = "Your session stopped before you finished ({why}). Continue from where you left off, commit by explicit path and stop."
 TAIL_LINES = 60
 TAIL_CHARS = 6000
+FAILING_SHOWN, FAILING_LINES, FAILING_CHARS = 5, 8, 800  # failing tests named above the tail, lines and characters of each
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
 LADDER = ("haiku", "sonnet", "opus")
@@ -50,8 +51,8 @@ BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and car
 SPLIT_RETURNS = 2  # the reader's nth return of findings on the same story that marks it struggling too, so a third fix session never starts
 CHECK_REPEATS = 3  # the nth round in which the same named check fails that stops the build, in any wording of its output
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
-# unittest's and pytest's lines that name a failing test
-FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+))", re.M)
+# unittest's, pytest's and node --test's lines that name a failing test (node's `✖` line ends in its duration)
+FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+)|not ok \d+ - (.+)|\s*✖ (.+ \(\d+(?:\.\d+)?ms\)))", re.M)
 # what differs between two runs of one failure: dates and times, durations, addresses and temporary paths
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
@@ -360,8 +361,15 @@ class Tail(str):
 
 
 def gate_tail(output: str) -> Tail:
-    """The last TAIL_LINES lines of a gate's output, which is all a fix session sees of the failure."""
-    tail = Tail("\n".join(output.strip().splitlines()[-TAIL_LINES:])[-TAIL_CHARS:])
+    """The last TAIL_LINES lines of a gate's output, behind the name and first error lines of each failing test above them: all a fix session sees of the failure."""
+    lines = output.strip().splitlines()
+    above, blocks = lines[:-TAIL_LINES], []
+    for i, line in enumerate(above):
+        if FAILED_TEST.match(line) and len(blocks) < FAILING_SHOWN:
+            body = [] if line.startswith("FAILED ") else [x for x in lines[i + 1:i + 1 + FAILING_LINES] if x.strip("=- ")]
+            blocks.append("\n".join([line, *body[:FAILING_LINES - 1]])[:FAILING_CHARS])
+    last = "\n".join(lines[-TAIL_LINES:])[-TAIL_CHARS:]
+    tail = Tail("\n".join(blocks) + "\n...\n" + last if blocks else last)
     tail.key, tail.whole = failure_key(output), output
     return tail
 
@@ -374,7 +382,7 @@ def comparable(lines) -> frozenset[str]:
 def failure_key(output: str) -> frozenset[str]:
     """What one failed validation is compared to the last by: the names of every failing test in its output, or its last TAIL_LINES whole
     lines when it names none, gate progress and timing lines aside."""
-    if named := [a or b for a, b in FAILED_TEST.findall(output)]:
+    if named := ["".join(g) for g in FAILED_TEST.findall(output)]:
         return comparable(named)
     lines = [line for line in output.strip().splitlines() if not line.startswith((PROGRESS, "validate: gates took"))]
     return comparable(lines[-TAIL_LINES:])
@@ -460,7 +468,7 @@ def story_and_diff(task: str, cwd: str | Path) -> str:
 def fix_brief(task: str, cwd: str | Path, tail: str) -> str:
     """The brief of the one short fix session: the story, its diff and the end of the failing gate, and nothing from the builder's session."""
     return (f"The runner validated your story's commit and a gate failed. Fix what it reports and commit by explicit path, then stop: the runner validates and lands again.\n\n"
-            f"{story_and_diff(task, cwd)}\n\nThe last {TAIL_LINES} lines of the failing gate:\n{tail}")
+            f"{story_and_diff(task, cwd)}\n\nThe failing tests named above the end, then the last {TAIL_LINES} lines of the failing gate:\n{tail}")
 
 
 def risky_paths(files) -> list[str]:

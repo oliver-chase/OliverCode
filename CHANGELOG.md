@@ -2,6 +2,14 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.2 - 2026-12-27
+
+Fixes for stories that parked after a failed check. Upgrade: none; run `olivercode update`.
+
+### A failed check names the failing test
+
+The builder is shown each failing Python or Node test and its first error lines ahead of the end of the output.
+
 ## 3.2.1 - 2026-12-27
 
 Fixes for installs that slow down as history grows. Upgrade: none; run `olivercode update`.
