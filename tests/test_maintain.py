@@ -17,7 +17,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
-from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -762,6 +762,9 @@ class TestRepoRepair(RepoRepairCase):
         self.assertEqual("Repair the setup of mine", self.file.call_args.args[2])
         self.assertEqual("Ready", self.file.call_args.kwargs["status"])
         self.assertIn("Epic: #900", self.file.call_args.args[3])
+        self.assertEqual(["scripts/validate.sh"], intake.files_area(self.file.call_args.args[3]))
+        hooks = [health_standards.Gap("hooks", "w", "f", ())]
+        self.assertEqual([*repo_gates.MANAGED_PATHS, repo_gates.RUNNER], intake.files_area(repo_repair._body(Path("/x"), hooks, 1)))
         self.assertIn("filed repair story #42 in Ready", problems[0].text)
         self.assertTrue(problems[0].fixed)
         self.opened.return_value = [{"number": 42, "title": "Repair the setup of mine"}]

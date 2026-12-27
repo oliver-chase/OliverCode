@@ -106,9 +106,11 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
 
 def _body(path: Path, gaps: list, epic: int) -> str:
     lines = [LINE.format(gap) for gap in gaps]
+    files = list(dict.fromkeys(p for gap in gaps for p in (gap.paths or (*repo_gates.MANAGED_PATHS, repo_gates.RUNNER) if gap.requirement == "hooks" else gap.paths)))
     return (f"Daily maintenance finds {path} short of the repo standards in docs/CONTRACT.md, so its repair needs a story to cite:\n\n"
             + "\n".join(lines)
-            + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
+            + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\n"
+            + (f"Files area: {', '.join(files)}\n" if files else "") + f"Epic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
 HOOK_PATHS = (".githooks", repo_gates.RUNNER)  # what `olivercode sync-hooks` rewrites
