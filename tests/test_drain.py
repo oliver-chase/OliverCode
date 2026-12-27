@@ -908,6 +908,8 @@ class DrainCase(Patched):
                 io = having(FakeIo([issue(1)]), **{attr: text})
                 self.run_drain(io)
                 self.assertEqual(([], []), (io.started, io.closed))
+                if attr == "fence":
+                    self.assertIn(text, self.notify.call_args.args[0])  # the stop reason is the whole notice text
 
     def test_one_crashed_worker_blocks_its_story_and_the_others_continue(self):
         io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)

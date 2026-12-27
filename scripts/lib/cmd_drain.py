@@ -198,9 +198,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         say(f"Drain stopped: {blocker}.")
         return 1
     if fault := io.fence_failure():  # a builder that cannot commit would spend its cap on rounds that change nothing
-        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=f"a builder cannot write and commit in its fence: {fault}")
-        say(f"Drain stopped: a builder cannot write and commit in its fence: {fault}")
-        drain_io.notify(cmd_status.banner(time.time(), time.time(), (0, 0, 0), [], "No builder starts: the builder's fence cannot write and commit. The drain log has the error."))
+        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=fault)
+        say(f"Drain stopped: {fault}")
+        drain_io.notify(cmd_status.banner(time.time(), time.time(), (0, 0, 0), [], f"No builder starts: {fault}"))
         return 1
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))

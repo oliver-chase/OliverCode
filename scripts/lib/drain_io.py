@@ -337,7 +337,8 @@ class Io:
             return line
 
     def fence_failure(self) -> str:
-        """What stops a builder from writing a file and committing in a linked worktree under its fence, else "": one short model call, once per run, and a scratch `git init` that fails is no stop (#2928).
+        """The full reason the drain must stop, else "": up to three short model calls, once per run, ending at the first that wrote the probe file and ref (#2928).
+        A failed call naming a usage limit or an expired sign-in stops at once, and so does a call that exited 0 with nothing written; a call with no verdict is tried again, and three of them print why and pass.
         shortcut: a worktree that cannot be made or a call that cannot start counts as passing, upgrade when a drain is seen to build with no fence."""
         folder = placement_config().worktrees
         folder.mkdir(parents=True, exist_ok=True)
@@ -348,13 +349,27 @@ class Io:
             # the same writes a commit makes, with no hook to refuse the probe: a file, the worktree's index, a blob in the main repo's objects, a ref
             ask = ("Run exactly this one shell command and report its stderr if it fails: "
                    "echo probe > fence-probe && git add fence-probe && git update-ref refs/fence-probe HEAD")
-            try:
-                said = model.run_cli(ask, str(wt), allowed_tools="Bash", max_turns=4, timeout=180, model="haiku")
-            except model.ModelError:
-                return ""
-            wrote = gitfiles.out(wt, "ls-files", "fence-probe") and gitfiles.out(wt, "rev-parse", "--verify", "-q", "refs/fence-probe")
-            gitfiles.run(wt, "update-ref", "-d", "refs/fence-probe")
-            return "" if wrote else (said["text"] or said["stderr"] or "the probe wrote nothing").strip()[:300]
+            why = ""
+            for _ in range(3):
+                try:
+                    said = model.run_cli(ask, str(wt), allowed_tools="Bash", max_turns=4, timeout=180, model="haiku")
+                except model.ModelError as error:
+                    why = f"the call failed: {error}"
+                    continue
+                wrote = gitfiles.out(wt, "ls-files", "fence-probe") and gitfiles.out(wt, "rev-parse", "--verify", "-q", "refs/fence-probe")
+                gitfiles.run(wt, "update-ref", "-d", "refs/fence-probe")
+                if wrote:
+                    return ""
+                reply = (said["text"] or said["stderr"] or "the probe wrote nothing").strip()[:300]
+                if said["code"] and agent_loop.usage_limit(said):
+                    return f"the usage limit is reached: {reply}"
+                if said["code"] and re.search(r"failed to authenticate", f"{said['text']} {said['stderr']}", re.I):
+                    return f"the sign-in has expired: {reply}"
+                if not said["code"] and said.get("stop") != "max_turns":
+                    return f"a builder cannot write and commit in its fence: {reply}"
+                why = reply
+            print(f"The fence probe gave no verdict in three tries, so the run goes on: {why}")
+            return ""
 
     def ci_failure(self) -> str:
         """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "". One flaky run is not a red staging.
