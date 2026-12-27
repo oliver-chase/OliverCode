@@ -738,8 +738,9 @@ class TestRepoRepair(RepoRepairCase):
                 self.assertIn(text, problems[0].text)
         self.assertEqual(git(self.mine, "rev-parse", "origin/main").stdout.strip(), self.head(self.mine))
 
-    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):
+    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):  # and files no repair story for its gaps (#3637)
         self.push_one_more()
+        self.gaps.return_value = self.GAP
         cases = (("edited", lambda: (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")),
                  ("off main", lambda: git(self.mine, "checkout", "-q", "-b", "topic")))
         for text, unfit in cases:
@@ -747,8 +748,10 @@ class TestRepoRepair(RepoRepairCase):
                 git(self.mine, "checkout", "-q", "-f", "main")  # each row starts from a clean checkout on main
                 unfit()
                 problems = self.checked_unchanged()
-                self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+                self.assertEqual([("repair", False, False)] * 2, [(p.step, p.fixable, p.fixed) for p in problems])  # the lag, then no story
                 self.assertIn(text, problems[0].text)
+                self.assertIn("no repair story", problems[1].text)
+        self.file.assert_not_called()
 
     def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_repair_story_and_no_second_while_it_is_open(self):
         self.gaps.return_value = self.GAP
