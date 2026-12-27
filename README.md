@@ -1,86 +1,188 @@
 # OliverCode
 
-OliverCode is a harness for Claude Code. It runs Claude Code headless on your signed-in subscription, with no API key and no per-token billing, and each run ends with the repo's own validation. It gives every project the same shared instructions, skills, commit gates and repository checks, and each project keeps its own code and configuration.
+An autonomous software engineering system powered by Claude Code.
 
-## What it is for
+OliverCode is an engineering orchestration framework that turns Claude Code into a structured, governed system for building and maintaining software across multiple repositories.
 
-OliverCode is for changing software with agents so that each job is changed whole, in any repo, and the system gets smaller and clearer as it gets more capable. Every stage follows five rules, which `scripts/lib/standard.py` states once and the builder, reader and audit all follow.
+It connects the entire engineering workflow: project intake, requirements, planning, implementation, testing, review, Git operations and delivery.
 
-| Stage | What it does |
+You define what needs to be done. OliverCode organizes the work, dispatches isolated Claude Code sessions, enforces engineering standards, validates changes and manages completion.
+
+Rather than relying on individual AI conversations to manage an entire development process, OliverCode provides the infrastructure, shared context and controls that make sustained autonomous engineering possible.
+
+## How it works
+
+OliverCode operates through a structured, story-driven workflow.
+
+1. **Define:** Work is captured as structured stories with requirements, scope and acceptance criteria. Larger initiatives can begin with a read-only investigation and decision brief.
+2. **Dispatch:** The execution engine selects eligible work and launches fresh Claude Code sessions in isolated Git worktrees.
+3. **Implement:** Each agent receives the relevant project context, engineering rules and skills, then works against its assigned specification.
+4. **Validate:** Changes pass through the repository's validation command and applicable engineering gates. Failed checks prevent completion.
+5. **Review and land:** Eligible changes receive independent review before being integrated through controlled Git operations.
+
+The owner retains control of consequential decisions, while routine engineering work proceeds autonomously.
+
+## Core capabilities
+
+### Autonomous execution
+
+A headless execution engine orchestrates Claude Code sessions using the owner's authenticated Claude Code environment. It manages story selection, isolated worktrees, model selection, execution limits, retries and completion.
+
+Each story runs in a fresh session, avoiding dependence on accumulated conversational context.
+
+### Multi-repository orchestration
+
+OliverCode manages a fleet of independent repositories through one shared framework.
+
+It handles repository discovery, registration, onboarding, synchronization, project boards, execution and health checks. Each repository retains its own code, configuration and validation requirements.
+
+### Engineering governance
+
+Shared engineering standards are enforced through Git hooks, Claude Code hooks, repository policies and deterministic checks.
+
+Controls cover secrets, sensitive information, Git operations, commit requirements, push restrictions, permissions and protected working directories.
+
+### Validation and quality assurance
+
+Every governed repository defines its own validation command. OliverCode coordinates execution and enforces the required checks before work can be accepted.
+
+The framework also maintains its own automated tests, installation rehearsals, documentation checks and governance validation.
+
+### Persistent engineering context
+
+Structured records preserve project state, execution history, decisions, owner actions and lessons learned across independent agent sessions.
+
+This provides continuity without relying on a single long-running AI conversation.
+
+### Shared skills and standards
+
+OliverCode distributes reusable Claude Code skills and common engineering standards across managed projects.
+
+These cover planning, debugging, auditing, backlog management, skill development, communication and visual design.
+
+## Architecture
+
+OliverCode separates shared engineering infrastructure from individual project implementations.
+
+| Component | Responsibility |
 | --- | --- |
-| Plan | Files one story for the whole job, at or below size M, or an epic of stages above it. Large work states a short plan first |
-| Build | A fresh session finds every place that does the job, changes them together and proves what can do harm |
-| Read | A second fresh session checks the change against the story and the rules before it lands. Medium and larger changes and changes to risky paths get this reader; a small routine change is checked by the validation and the commit gates |
-| Audit | Maps each job to the places that do it, groups the confirmed findings by root cause on a whole-target audit, and files one rewrite for each scattered job. A whole-repo audit includes the cut pass |
+| CLI and execution engine | Command interface, orchestration and agent lifecycle |
+| Repository integration | Git worktrees, project boards and fleet management |
+| Governance layer | Hooks, policies, permissions and security controls |
+| Validation system | Test coordination, quality gates and acceptance |
+| Shared templates | Project instructions, engineering rules and standards |
+| Skills | Reusable workflows for specialized engineering tasks |
+| Persistent state | Decisions, lessons, execution records and operational context |
 
-## How work runs
+The framework is implemented primarily in Python and integrates with Git, GitHub CLI and Claude Code.
 
-You say what you want in one thread, and each request becomes a story on the repo's board. One story covers a whole job and names its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the optional board workflows that the [setup guide's board step](docs/SETUP.md#45-board) turns on keep the board current.
+## Getting started
 
-`olivercode drain REPO` works a repo's open stories in priority order. For each one, a script with no model picks the story, sets up a clean worktree and picks the model for the story's size. A fresh headless Claude session builds it, commits, and stops. The runner then validates the commit, lands it on the repo's release branch, logs the story and closes it. A fresh reviewer checks medium and larger changes against the story. `olivercode where` shows what is building and what has landed. The release branch and how a release is cut are in [docs/VERSIONING.md](docs/VERSIONING.md).
+### Requirements
 
-A drain stops starting work after 100 US dollars of spend at API prices, or the cap you set, and waits for your word. For heads down work, give a drain hours and the repos, and it works them in the order you name them. You can also say heads down in a chat, and the run asks its questions there. With no chat open, the questions wait in the owner queue and the report. `olivercode stop` ends every run without you and `olivercode resume` lets them start again, or with a repo named, lifts only that repo's stop. When a chat starts a heads down run with `--autonomous`, the run answers each owner question that has a recommendation with that recommendation, except owner-only ones, and holds the story of any other question.
+- macOS or Linux
+- Python 3.12+
+- Git
+- GitHub CLI (`gh`)
+- Claude Code CLI (`claude`)
+- Authenticated GitHub and Claude Code sessions
 
-| Say | It covers | What runs underneath |
-| --- | --- | --- |
-| heads down | Start, stop or give a new cap to a run of queued stories | `olivercode drain`, which a chat runs for you |
-| where are we | What is building, what landed, what is next, what needs you, today's spend and any problem the last check found | `olivercode where` |
-| role read | Before a story is written for an ask that names a goal or spans jobs, one fresh agent (`read-roles`) reads it against the repo's goal and job map, and post one decision brief on the story | The backlog skill's step 3, with `scripts/lib/brief.py` building the facts file |
-| do a cut | Reports code, tests and settings the repo no longer needs, with the evidence counted, and files each confirmed cut on its story. It removes nothing unless you say "audit and fix" | The `audit` skill's cut pass, which also answers everyday size questions such as "how could this repo be smaller" |
+### Install
 
-## What it guards
-
-Commit gates refuse secrets, personal data and any change not tied to a story. Tool guards refuse unsafe commands, unsafe pushes and GitHub spend past the shared budget. Health checks confirm the gates still run in OliverCode and in each adopted repo. Failures are reported and never turned silently into a gate or an issue edit. You decide production deploys, payments, credentials and the rules files, and the runner leaves those to you.
-
-## Install and use
-
-Clone the public repository, or fork it on GitHub and clone your fork. OliverCode runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, `gh` and the Claude Code CLI (`claude`), signed in.
+Clone the repository:
 
 ```bash
-mkdir -p ~/Developer/Repos && cd ~/Developer/Repos
 git clone <repo-url-or-fork-url> OliverCode
 cd OliverCode
+```
+
+Install OliverCode:
+
+```bash
 python3 scripts/olivercode install
 ```
 
-Or say "Set this up for me." in Claude Code, and Claude installs OliverCode, registers your repos and checks that the gates block. The install command links `CLAUDE.md`, `VOICE.md`, `DESIGN.md` and the skills into `~/.claude`, and it backs up anything it replaces. It is safe to run again. It also links `CLAUDE.md` into every Claude Code session on the machine, and the agents it governs merge stories without asking, so read `CLAUDE.md` and [`docs/RULES.md`](docs/RULES.md) first. For a copy with no history, `python3 scripts/qa/leak_scan.py --release DIR` writes one.
+Verify the installation:
 
-From a project folder, bootstrap adds the managed project files, and sync-hooks installs the current hooks in each repo that needs them. Discover lists your repos, and health checks the installation. Machine paths go in `olivercode.local.json`, which is gitignored, so copy the example file to start.
+```bash
+python3 scripts/olivercode health
+```
 
-### Commands
+### Onboard repositories
 
-`--help` gives the arguments. `maintain` and `gh-limit` take `--schedule` and `--unschedule` to install and remove their launchd job.
+Use the repository onboarding and bootstrap workflow to register projects and install their managed engineering infrastructure.
 
-| Job | Commands |
+See [docs/SETUP.md](docs/SETUP.md) for installation, configuration, onboarding and recovery instructions.
+
+### Run engineering work
+
+Once a repository is configured and its board contains eligible stories:
+
+```bash
+python3 scripts/olivercode drain REPO
+```
+
+The execution engine processes eligible work through the governed engineering workflow.
+
+For available commands:
+
+```bash
+python3 scripts/olivercode --help
+```
+
+## Project structure
+
+| Directory | Contents |
 | --- | --- |
-| Install and update | `olivercode install`, `olivercode uninstall`, `olivercode update`, `olivercode bootstrap`, `olivercode sync-hooks`, `olivercode place`, `olivercode clean`, `olivercode worktree`, `olivercode commit-check` |
-| Check a machine or a repo | `olivercode health`, `olivercode maintain`, `olivercode limits`, `olivercode never-ship` |
-| Run and land work | `olivercode drain`, `olivercode stop`, `olivercode resume`, `olivercode where`, `olivercode watch`, `olivercode report`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
-| Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
-| Owner and decisions | `olivercode owner` |
-| Fleet and policy | `olivercode repos`, `olivercode policy` |
-| Orientation | `olivercode guide` |
+| `scripts/` | CLI, execution engine, hooks and validation |
+| `core/` | Shared hook implementations and project templates |
+| `shared/` | Shared framework registries and bootstrap information |
+| `skills/` | Reusable Claude Code skills |
+| `docs/` | Engineering rules, contracts and technical documentation |
+| `tests/` | Automated framework tests |
+| `.github/` | GitHub workflows |
+
+## Development and validation
+
+Run the framework's complete validation suite:
+
+```bash
+bash scripts/validate.sh
+```
+
+Rehearse installation and governance changes:
+
+```bash
+bash scripts/qa/rehearse-install.sh
+```
 
 ## Documentation
 
-| Document | Purpose |
-|---|---|
-| [`docs/SETUP.md`](docs/SETUP.md) | Setup, removal and troubleshooting |
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, maintenance and run costs |
-| [`docs/VERSIONING.md`](docs/VERSIONING.md) | How the version moves and a release is cut |
-| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed |
-| [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle. The five rules above live in `scripts/lib/standard.py` |
-| [`docs/BUILDER-RULES.md`](docs/BUILDER-RULES.md) | The working rules a builder follows, written into each project |
-| [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape |
-| [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
-| [`docs/VOICE.md`](docs/VOICE.md) | Writing rules |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
-| [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
-| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | How the system works and the tests that guard it |
-| [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
-| [`docs/PRODUCT.md`](docs/PRODUCT.md) | OliverCode's product brief: purpose, goal, metric and users |
-| [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
+- [Setup and installation](docs/SETUP.md)
+- [Engineering rules](docs/RULES.md)
+- [Repository contract](docs/CONTRACT.md)
+- [Engineering gates](docs/GATES.md)
+- [Voice standards](docs/VOICE.md)
+- [Design standards](docs/DESIGN.md)
+- [Versioning](docs/VERSIONING.md)
+- [Sharing and portability](docs/SHARING.md)
+- [Reference](docs/REFERENCE.md)
+- [System map](docs/SYSTEM-MAP.md)
+- [Builder rules](docs/BUILDER-RULES.md)
+- [Product brief](docs/PRODUCT.md)
+- [Accepted audit findings](docs/AUDIT-ACCEPTED.md)
+- [Skills catalog](skills/INDEX.md)
+- [Changelog](CHANGELOG.md)
+
+## Design principles
+
+- **Autonomy:** Agents execute defined engineering work independently.
+- **Isolation:** Every story receives a dedicated execution environment.
+- **Verification:** Completion requires passing validation, not an agent's assertion.
+- **Governance:** Critical engineering and security requirements are enforced deterministically.
+- **Continuity:** Decisions, lessons and execution state persist across sessions.
+- **Consistency:** Shared standards apply across repositories without compromising project independence.
 
 ## License
 
-MIT, in [`LICENSE`](LICENSE).
+MIT. See [LICENSE](LICENSE).
