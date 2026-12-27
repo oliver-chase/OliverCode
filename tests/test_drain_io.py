@@ -963,8 +963,9 @@ class CurrentBase(unittest.TestCase):
         self.assertEqual(("pushed", 0), self.land()[:2])
 
     def test_a_story_that_still_conflicts_after_a_fix_round_waits_in_backlog_and_names_the_files(self):  # #1715
-        out, prompts, reads_, _ = self.build(lambda: committed(self.wt, "more.txt", "again\n", "again (#7)"))
-        self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
+        rounds = iter("abc")
+        out, prompts, reads_, _ = self.build(lambda: committed(self.wt, "more.txt", f"again {next(rounds)}\n", "again (#7)"))
+        self.assertEqual((True, 3, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
         self.assertTrue(out["reason"].startswith(f"{drain_io.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
 
     def test_a_failed_fetch_leaves_the_branch_as_it_was(self):
@@ -1059,7 +1060,7 @@ class NotTheStorysFailure(DrainStubs):
     def build(self, base):
         """Story 5's real build with each validation failing on BROKEN and the base check answering `base`. The output changes for three rounds and then repeats.
         Returns (outcome or error, models, base calls)."""
-        gates = iter("abcc")
+        gates = iter("abccc")
         out, sessions, calls, _ = self.build_story(lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n"), base)
         return out, [model for _, model in sessions], calls
 
@@ -1226,7 +1227,7 @@ class NotTheStorysFailure(DrainStubs):
     def test_a_base_that_passes_or_fails_differently_counts_the_failure_and_steps_up(self):
         for base in ("", "FAIL: another gate"):
             out, models, calls = self.build(base)
-            self.assertEqual((False, 4, 4), (out["done"], out["rounds"], len(calls)), base)
+            self.assertEqual((False, 5, 5), (out["done"], out["rounds"], len(calls)), base)
             self.assertNotEqual(models[0], models[-1], base)
 
     def test_two_timeouts_compare_the_second_output_with_the_base(self):  # #1708

@@ -958,20 +958,25 @@ class TestLoop(unittest.TestCase):
     def test_the_same_failing_test_names_twice_in_a_row_stop_the_builder_whatever_the_timestamps_and_line_order(self):
         first = "2026-11-27T01:00:00Z start\nFAIL: test_b (m.T.test_b)\n  line 4\nERROR: test_a (m.T.test_a)\nRan 2 tests in 0.512s"
         second = "ERROR: test_a (m.T.test_a)\n  line 9, another message\nFAIL: test_b (m.T.test_b)\nRan 3 tests in 12.1s"
-        out = self.loop(Scripted(reply(), reply()), [(False, first), (False, second)])
-        self.assertEqual((False, True, 2), (out["done"], out["stuck"], out["rounds"]))
-        self.assertIn("rounds 1 and 2 failed validation the same way", out["reason"])
+        run = Scripted(reply(), reply(), reply())
+        out = self.loop(run, [(False, first), (False, second), (False, first)], model_name="haiku")
+        self.assertEqual((False, True, True, 3), (out["done"], out["stuck"], out["repeated_validation"], out["rounds"]))
+        self.assertEqual(["haiku", "haiku", "sonnet"], run.models)  # the repeat starts one more round, a model up
+        self.assertIn("Each failing test's whole output block:\nERROR: test_a (m.T.test_a)\n  line 9, another message", run.prompts[2])
+        self.assertIn("rounds 2 and 3 failed validation the same way", out["reason"])
         self.assertIn("test_a (m.T.test_a); test_b (m.T.test_b)", out["reason"])
         self.assertNotIn("capped", out)
-        out = self.loop(Scripted(reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 2)  # a bare FAIL names its cause
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 3)  # a bare FAIL names its cause
         self.assertIn("Repeated: FAIL; cause: docs check: bad link in README.md", out["reason"])
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (True, "")], review_mode="none")  # the stronger round passes
+        self.assertEqual((True, 3), (out["done"], out["rounds"]))
 
     def test_output_that_names_no_test_is_compared_by_its_lines_without_timestamps_order_or_gate_progress(self):
         first = (f"{agent_loop.PROGRESS}'refs' passed in 3s ===\n10:01:02 BLOCKED: broken link in docs/a.md\n"
                  "log at /var/folders/ab/T/tmp1x/out after 4.2s\nvalidate: gates took 9s in all, load 3.1")
         second = (f"log at /var/folders/cd/T/tmp9z/out after 11s\n2026-11-27 10:09:59 BLOCKED: broken link in docs/a.md\n"
                   f"{agent_loop.PROGRESS}'docs' started (2 running, 1 waiting) ===")
-        out = self.loop(Scripted(reply(), reply()), [(False, first), (False, second)])
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (False, first)])
         self.assertTrue(out["stuck"])
         self.assertIn("BLOCKED: broken link in docs/a.md", out["reason"])
 
@@ -1275,8 +1280,8 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(("pass", 0), self.read())
 
     def test_a_restart_after_three_rounds_starts_the_next_build_one_level_up(self):
-        run = Scripted(reply("built"), reply("fixed"), reply("again"), reply("once more"))
-        out = self.loop(run, [(False, "a"), (False, "b"), (False, "c"), (False, "c")], model_name="haiku")
+        run = Scripted(reply("built"), reply("fixed"), reply("again"), reply("once more"), reply("last"))
+        out = self.loop(run, [(False, "a"), (False, "b"), (False, "c"), (False, "c"), (False, "c")], model_name="haiku")
         self.assertFalse(out["done"])
         self.assertEqual(["haiku", "haiku", "sonnet"], run.models[:3])
         self.assertEqual("sonnet", agent_loop.restart_model("s1", "haiku"))

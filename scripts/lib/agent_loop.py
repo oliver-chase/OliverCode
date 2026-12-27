@@ -374,6 +374,21 @@ def gate_tail(output: str) -> Tail:
     return tail
 
 
+def failing_blocks(output: str) -> str:
+    """Each failing test's whole block of a gate's output, from its FAIL line to the next failing test or separator, cut at TAIL_CHARS in all."""
+    blocks, lines, i = [], output.splitlines(), 0
+    while i < len(lines):
+        if FAILED_TEST.match(lines[i]):
+            j = i + 1
+            while j < len(lines) and not FAILED_TEST.match(lines[j]) and not re.match(r"={10,}|Ran \d+ tests?", lines[j]):
+                j += 1
+            blocks.append("\n".join(lines[i:j]).strip())
+            i = j
+        else:
+            i += 1
+    return "\n\n".join(blocks)[:TAIL_CHARS]
+
+
 def comparable(lines) -> frozenset[str]:
     """Lines as two rounds' failures are compared: in no order, with timestamps and the rest of VARYING left out."""
     return frozenset(filter(None, (VARYING.sub("", line).strip() for line in lines)))
@@ -1041,6 +1056,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     check_rounds: dict[str, list[str]] = {}  # a failed named check's command -> the finding of each round it failed, read against CHECK_REPEATS
     commits, made = 0, 0  # commits the plan numbers, and the branch's commits when the last round ended
     asked, kept = False, ""  # whether the builder was asked about its new tests, and the reason it kept any, which the reader's prompt holds
+    stronger = False  # whether the one round a model up after a repeated validation failure was started
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
@@ -1137,13 +1153,19 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         failures += 1
         tell(f"Round {n}: validation failed.")
         failure = tail.key if isinstance(tail, Tail) else failure_key(tail)  # a plain string, such as a timeout's, is its own whole output
+        if failure == last and not stronger:  # the same failure twice earns one round a level up, with each failing test's whole block
+            stronger = True
+            tell(f"Round {n}: validation failed the same way twice. One more fix round runs a model up.")
+            whole = failing_blocks(getattr(tail, "whole", tail))
+            prompt, claude_session = fix_brief(task, cwd, tail) + (f"\n\nEach failing test's whole output block:\n{whole}" if whole else ""), ""
+            continue
         if failure == last:
             repeated = sorted(line for line in failure if "FAIL" in line or "BLOCKED" in line) or sorted(failure)
             if set(repeated) <= {"FAIL", "FAILED"}:  # a bare FAIL names no cause
                 from lib import drain_io  # imported here because drain_io imports this module
                 if (cause := drain_io.failing_line(tail)) not in repeated:
                     repeated.append(f"cause: {cause}")
-            return {"done": False, "stuck": True, "reason": f"Stuck: rounds {n - 1} and {n} failed validation the same way, so no further round starts. "
+            return {"done": False, "stuck": True, "repeated_validation": True, "reason": f"Stuck: rounds {n - 1} and {n} failed validation the same way, the second on the model one level up, so no further round starts. "
                     f"The tree is as the last round left it. Repeated: {'; '.join(repeated)[:600] or 'no output'}", "rounds": n, "tokens": tokens, "summary": summary}
         last = failure
         prompt, claude_session = fix_brief(task, cwd, tail), ""  # a fresh session: the builder's context and its expired cache are not carried over
