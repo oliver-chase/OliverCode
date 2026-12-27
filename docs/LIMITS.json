@@ -1,9 +1,10 @@
 {
-  "_comment": "limit is the tracked-line ceiling outside tests, read by `olivercode limits check`. It only warns and changes by hand. stateEntries and stateBytes cap the OliverCode home (#997): `olivercode health` fails over either (bytes outside backups). stateLogBytes is the size `maintain --fix` cuts each log to. Edit any other number by hand to accept growth (scripts/lib/limits.py, scripts/lib/health_checks.py).",
+  "_comment": "limit is the tracked-line ceiling outside tests, read by `olivercode limits check`. It only warns and changes by hand. stateEntries and stateBytes cap the OliverCode home (#997): `olivercode health` fails over either (bytes outside backups). stateLogBytes is the size `maintain --fix` cuts each log to. The status answer's processor seconds may not pass the last key (`olivercode health` fails over it). Edit any other number by hand to accept growth (scripts/lib/limits.py, scripts/lib/health_checks.py).",
   "limit": 39024,
   "stateEntries": 80,
   "stateBytes": 52428800,
   "stateLogBytes": 262144,
+  "statusSeconds": 2,
   "workEntries": 40,
   "workBytes": 524288000
 }

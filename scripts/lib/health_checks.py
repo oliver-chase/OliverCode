@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-from lib import failure_log, gh_budget, gitfiles, launchd, placement, run_scope, saved_state
+from lib import failure_log, gh_budget, gitfiles, launchd, placement, process_table, run_scope, saved_state
 from lib.limits import state_limits
 from lib.local_config import OC_ROOT, is_maintainer, setting
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
@@ -209,6 +209,18 @@ def folder_bytes(home: Path) -> int:
     return total
 
 
+def _status_cpu_seconds() -> float:
+    """The processor seconds one `olivercode where --json --fresh` answer takes, 0.0 when it cannot run."""
+    import resource
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    try:
+        subprocess.run([str(OC_ROOT / "scripts" / "olivercode"), "where", "--json", "--fresh"], capture_output=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+
+
 def _check_state_folder(home: Path | None = None, limits: dict | None = None, hint: bool = True) -> list[Problem]:
     """The OliverCode home holds no more entries or bytes than docs/LIMITS.json allows (#997). Over a limit it fails and names the
     nightly job, `maintain --fix`, which clears the locks, dead output and oversized logs that grow the folder. The daily run is that job, so it passes `hint` False."""
@@ -225,10 +237,16 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
     big = saved_state.over_cap(home, limits)
     if big:
         over.append(f"over its own cap: {', '.join(big)}")
+    found = []
+    if limits.get("statusSeconds") is not None and (cpu := _status_cpu_seconds()) > limits["statusSeconds"]:
+        found.append(row("FAIL", f"one status answer took {cpu:.1f} s of processor time against a limit of {limits['statusSeconds']} s in docs/LIMITS.json"))
+    if stuck := process_table.old_status_requests():
+        found.append(row("FAIL", f"{len(stuck)} OliverCode status request(s) have run over {process_table.STATUS_SECONDS // 60} minutes"
+                                 + (". Run `olivercode maintain --fix` to stop them" if hint else ".")))
     if over:
         return [row("FAIL", f"{text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
-                            + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))]
-    return [row("OK", f"{text}, within the limit in docs/LIMITS.json")]
+                            + (". Run `olivercode maintain --fix` to clear what is not live" if hint else ".")), *found]
+    return [row("OK", f"{text}, within the limit in docs/LIMITS.json"), *found]
 
 
 def _check_owner_files() -> list[Problem]:

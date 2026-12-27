@@ -282,8 +282,19 @@ class Sizes(Case):
         old, new = (self.file(backups / f"state.json.2026-0{n}-01") for n in (1, 2))
         for age, path in enumerate((old, *cuts, run_log, new)):
             os.utime(path, (time.time() - 100 - age, time.time() - 100 + age))  # strictly in this order, the replacing copy last
-        storage.sizes(self.repos, fix=True)
+        landed = self.file(backups / "branches" / f"shop-{'a' * 12}.bundle")
+        unsent = self.file(backups / f"shop-{time.time_ns()}.bundle")
+        other = self.file(backups / f"unknown-{'b' * 12}.bundle")
+
+        def git_says(repo, *args, **kw):
+            if args[0] == "bundle":
+                return subprocess.CompletedProcess(args, 0, f"{'1' * 40 if args[2] == str(landed) else '2' * 40} refs/x\n", "")
+            return subprocess.CompletedProcess(args, 0, "refs/remotes/origin/main\n" if args[2] == "1" * 40 else "", "")
+
+        with mock.patch.object(storage.gitfiles, "run", side_effect=git_says):
+            storage.sizes(self.repos, fix=True, repos=[self.repos / "shop"])
         self.assertEqual([False, True, True, True, True], [p.exists() for p in (old, *cuts, run_log, new)])
+        self.assertEqual([False, True, True], [p.exists() for p in (landed, unsent, other)])  # a commit found nowhere else, or a repo not known, is kept
         self.later(15)
         storage.sizes(self.repos, fix=True)
         self.assertEqual([False, False, False, True], [p.exists() for p in (*cuts, new, run_log)])  # past 14 days a copy goes, a run log never
@@ -507,4 +518,4 @@ class DailyRun(Case):
             maintain_state.check_state(True, limits=limits)
         prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees", [])
         clear.assert_called_once_with(True)
-        sizes.assert_called_once_with(self.tmp, True)
+        sizes.assert_called_once_with(self.tmp, True, [])

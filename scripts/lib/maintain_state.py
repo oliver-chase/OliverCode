@@ -2,16 +2,18 @@
 crashed run folders, old test leftovers in the temp folders and stray files in the worktrees and work folders. `clear_leftovers` runs the removals for a drain (#1712)."""
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
 import time
 from pathlib import Path
 
-from lib import agent_loop, failure_log, gitfiles, launchd, open_issues, owner_queue, placement, run_scope, saved_state, storage
+from lib import agent_loop, failure_log, gitfiles, launchd, open_issues, owner_queue, placement, process_table, run_scope, saved_state, storage
 from lib import repo_state
 from lib.claude_settings import MEMORY_DIR
 from lib.local_config import OC_ROOT
@@ -191,8 +193,16 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         if fix and (dropped := owner_queue.compact()):
             text = f"{dropped} owner queue line(s) of closed questions dropped"
             found.append(Problem(STATE_STEP, text, fixable=True, fixed=True, removed=text))
-        found += [*storage.prune(fix, home / "land", cfg.worktrees, repo_state.fleet_repos(cfg.root)),
-                  *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last
+        fleet = repo_state.fleet_repos(cfg.root)
+        if stuck := process_table.old_status_requests():  # OliverCode's own read-only requests, never another program
+            if fix:
+                for pid in stuck:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGTERM)
+            text = f"{len(stuck)} OliverCode status request(s) older than {process_table.STATUS_SECONDS // 60} minutes"
+            found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix, removed=f"{text} stopped" if fix else ""))
+        found += [*storage.prune(fix, home / "land", cfg.worktrees, fleet),
+                  *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix, fleet)]  # sizes last
     return found
 
 

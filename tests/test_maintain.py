@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -16,7 +17,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
-from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -1264,8 +1265,16 @@ class TestStateFolder(Base):
                 mock.patch.object(maintain_state.placement, "config"), mock.patch.object(maintain_state.owner_queue, "compact", return_value=0), \
                 mock.patch.object(maintain_state.storage, "prune", return_value=[]), mock.patch.object(maintain_state.storage, "clear_tool_caches", return_value=[]), \
                 mock.patch.object(maintain_state.storage, "sizes", return_value=[]), mock.patch.object(maintain_state.repo_state, "fleet_repos", return_value=[]), \
+                mock.patch.object(maintain_state.process_table, "old_status_requests", return_value=[11]), mock.patch.object(maintain_state.os, "kill") as kill, \
                 mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
+            maintain_state.check_state(False)
+            kill.assert_not_called()
             found = maintain_state.check_state(True)
+        kill.assert_called_once_with(11, signal.SIGTERM)  # only a stuck status request, and only with fix
+        self.assertTrue(any("1 OliverCode status request(s)" in p.removed for p in found))
+        ps = "\n".join(["11 10:00 me /x/olivercode where --json", "12 00:20 me /x/olivercode where --json", "13 1-00:00:01 me /x/olivercode status",
+                         "14 10:00 other /x/olivercode where --json", "15 10:00 me vim where", "16 07:00:00 me python3 /x/scripts/lib/olivercode where"])
+        self.assertEqual([11, 16], process_table.old_status_requests(ps, "me"))  # old, this user's, and an olivercode where
         self.assertTrue(any("moved" in p.removed for p in found))
         self.assertLessEqual(len(path.read_text()), maintain_state.STATE_FILE_CHARS)
 

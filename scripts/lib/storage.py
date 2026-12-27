@@ -31,6 +31,7 @@ LAND_LEFT = re.compile(r"land(-.+-)?\d+\.lock|(out|rerun)[\w-]*\.(md|out|txt)")
 # `name.<stamp>` in the backups folder is one copy of the file `name`
 ROLLED = re.compile(r"(.+?\.(?:log|json|jsonl))\.\d[\d-]*\D*")
 CUT_BACKUP = re.compile(r".+\.\d{15,}")  # the lines a log cut, named by failure_log.cut with nanoseconds: each holds lines no other copy has
+BUNDLE_REPO = re.compile(r"(.+)-(?:[0-9a-f]{12}|\d{15,})\.bundle")  # `repo-<12 sha characters>` from maintain, `repo-<nanoseconds>` from placement
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name drain_io gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
@@ -302,11 +303,40 @@ def _report(text: str) -> Problem:
     return Problem(STORAGE_STEP, text)
 
 
-def _retention(fix: bool, hub: Path) -> list[Problem]:
+def _on_origin(bundle: Path, repos: dict[str, Path]) -> bool:
+    """Every ref of the repository bundle is a commit that origin's branches hold, as the repo last fetched them; a bundle of no known repo, a commit the repo lacks or a failed read is False.
+    shortcut: judged from the fetched origin refs without a fetch, so a push made elsewhere and not yet fetched keeps its bundle one more day."""
+    named = BUNDLE_REPO.fullmatch(bundle.name)
+    repo = repos.get(named[1]) if named else None
+    if repo is None:
+        return False
+    heads = gitfiles.run(repo, "bundle", "list-heads", str(bundle), timeout=60)
+    shas = [line.split()[0] for line in heads.stdout.splitlines() if line.strip()]
+    if heads.returncode or not shas:
+        return False
+    for sha in shas:
+        held = gitfiles.run(repo, "for-each-ref", "--contains", sha, "--format=%(refname)", "refs/remotes/origin", timeout=60)
+        if held.returncode or not held.stdout.split():
+            return False
+    return True
+
+
+def _retention(fix: bool, hub: Path, repos: tuple | list = ()) -> list[Problem]:
     """A backup in `hub` goes once a newer copy of the same file is there, or once it is unchanged for LOG_SECONDS. A cut backup is never
-    replaced by a newer one, for its lines are in no other. The rolled run logs are left: they are history that is summarized first."""
+    replaced by a newer one, for its lines are in no other. The rolled run logs are left: they are history that is summarized first.
+    A repository bundle of `repos` goes at once when every commit in it is on origin."""
     if not os.path.isdir(hub):
         return []
+    landed = [p for p in sorted([*hub.glob("*.bundle"), *hub.glob("*/*.bundle")]) if p.is_file() and _on_origin(p, {r.name: r for r in repos})]
+    early = []
+    if landed:
+        for path in landed if fix else []:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        gone = [p for p in landed if fix and not os.path.lexists(p)]
+        what = "repository bundle(s) whose commits are all on origin"
+        early = [Problem(BACKUP_STEP, f"{len(gone)} {what} removed: {names(gone)}", fixable=True, fixed=True, removed=f"{len(gone)} {what}: {names(gone)}")
+                 if gone else Problem(BACKUP_STEP, f"{len(landed)} {what}: {names(landed)} ({readable(_size(landed))})", fixable=True)]
     try:
         entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime)
     except OSError as exc:
@@ -320,11 +350,11 @@ def _retention(fix: bool, hub: Path) -> list[Problem]:
         replaced = bool(copy) and not CUT_BACKUP.fullmatch(p.name) and newest.get(copy[1], p.name) != p.name
         return replaced or unchanged_since(p, time.time() - LOG_SECONDS)
 
-    return sweep(fix, [hub], "backup(s) replaced or past 14 days", ours, remove_temp, BACKUP_STEP,
-                 lambda paths: f" ({readable(_size(paths))})")
+    return early + sweep(fix, [hub], "backup(s) replaced or past 14 days", ours, remove_temp, BACKUP_STEP,
+                         lambda paths: f" ({readable(_size(paths))})")
 
 
-def sizes(repo_root: Path, fix: bool = False) -> list[Problem]:
+def sizes(repo_root: Path, fix: bool = False, repos: tuple | list = ()) -> list[Problem]:
     """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups with
     `fix` (#2002). Under DISK_FLOOR after the cleanups, one more line says builders cannot start and names the three largest (#2153)."""
     home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
@@ -349,7 +379,7 @@ def sizes(repo_root: Path, fix: bool = False) -> list[Problem]:
         total, name = None if denied else _size(compiled), f"Python cache folders: {len(compiled)} under {repo_root}"
         found.append(_report(f"{name} hold {readable(total)}"))
         sized.append((name, total))
-    found += _retention(fix, failure_log.home() / "backups")
+    found += _retention(fix, failure_log.home() / "backups", repos)
     free = free_bytes()
     if free is not None and free < DISK_FLOOR:
         largest = sorted(sized, key=lambda item: item[1] or 0, reverse=True)[:3]

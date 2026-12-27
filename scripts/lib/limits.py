@@ -54,7 +54,7 @@ def read_limits(root: Path) -> dict:
     return saved_state.read(root / LIMITS_FILE)
 
 
-STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
+STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes", "statusSeconds")
 
 
 def state_limits(root: Path | None = None) -> dict:
