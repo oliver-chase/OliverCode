@@ -353,6 +353,11 @@ def split_lines(parts: dict, why: str) -> list[str]:
     return lines
 
 
+def cap_words(dollars: float | None) -> str:
+    """'$10.00', or 'no cap' for a goal run that named none, as its first cap."""
+    return f"${dollars:.2f}" if dollars else "no cap"
+
+
 def speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, end: float) -> list[str]:
     partial = ", partial since a cost is unknown" if record.get("partial") else ""
     spent = "unknown" if record.get("partial") and not record.get("spent") else f"${record.get('spent', 0):.2f}{partial} ({PRICE_NOTE})"
@@ -363,7 +368,7 @@ def speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, 
         cap = f"a cap of ${record['cap']:.2f}" if record["cap"] else "no cap"
         lines.append(f"Recorded spend: {spent}, with {cap}.")
     if len(caps := record.get("caps", [])) > 1:  # each cap the owner set, and when
-        history = ", then ".join(f"${c['cap']:.2f} from {minute(c['at'])}" for c in caps)
+        history = ", then ".join(f"{cap_words(c['cap'])} from {minute(c['at'])}" for c in caps)
         lines.append(f"The spending cap was {history}.")
     if log is None:
         return lines + ["The split and the earlier period: unknown, because the run log could not be read."]

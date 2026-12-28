@@ -23,7 +23,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io, repos=self.repos[::-1], hours=2, goal="clear the P1s")
         record = cmd_headsdown.read()
-        self.assertEqual(("clear the P1s", cmd_drain.SPEND_CAP, io.clock, None),  # a run named no cap, so it gets a plain drain's
+        self.assertEqual(("clear the P1s", None, io.clock, None),  # a goal run named no cap, so it has none
                          (record["goal"], record["cap"], record["start"], record["ended"]))
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
@@ -204,6 +204,25 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("already holds o/a, o/b", out)
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
+
+    def test_a_goal_run_has_no_default_cap_and_a_cap_set_on_it_is_held_and_reported(self):  # #3650
+        io = FakeDrains()
+
+        def ends():  # the run ends and writes its report, so the next start is a run of its own
+            with mock.patch.object(cmd_repo, "command_clean", return_value=0):
+                return quiet(cmd_headsdown.main, [], io)[0]
+
+        self.start(io, repos=self.repos[:1], goal="clear the P1s")  # a goal run with no cap, which a cap is set on
+        self.assertEqual(0, cmd_headsdown.cap_change(25.0, io=io))
+        self.assertEqual(0, ends())
+        self.assertEqual(25.0, cmd_headsdown.read()["cap"])
+        self.assertIn("The spending cap was no cap from", cmd_status.report_path().read_text())
+        for goal, cap, held in (("clear the P1s", None, None), ("", None, cmd_drain.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
+            with self.subTest(goal=goal, cap=cap):
+                code, out = self.start(io, repos=self.repos[:1], goal=goal, cap=cap)
+                self.assertEqual((0, held), (code, cmd_headsdown.read()["cap"]))
+                self.assertIn("with no spending cap" if held is None else "with a spending cap of", out)
+                ends()
 
     def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):

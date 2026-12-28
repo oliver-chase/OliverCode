@@ -331,7 +331,8 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
-        cap = cap if cap is not None else cmd_drain.SPEND_CAP
+        if cap is None and not goal:  # a goal run has no default cap, so it runs to its goal unless a cap is named
+            cap = cmd_drain.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
@@ -348,7 +349,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
     maintain.close_resolved()
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
-    held = f"a spending cap of {figures.cost_words(cap)}"
+    held = f"a spending cap of {figures.cost_words(cap)}" if cap is not None else "no spending cap"
     own = (" It answers open items with their recommendations, and holds the story"
            " of an item with none." if autonomous else "")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "

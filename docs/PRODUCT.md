@@ -30,7 +30,7 @@ echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging 
 ## Constraints
 
 - Runs on the owner's signed-in Claude Code subscription, with no API key and no per-token billing.
-- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets.
+- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets; a goal run has no default cap.
 - Runs on macOS and Linux with git, bash, python3 3.12 or newer, gh and the Claude Code CLI.
 - GitHub calls stay within the shared budget.
 - Machine paths and personal values stay out of shared files, and go in `olivercode.local.json`, which is gitignored.

@@ -167,7 +167,7 @@ COMMANDS = [
      "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
      " works the named repos, the first named first, until the hours pass (no end time "
      "unless `--hours` names one), no repo has work left or the spending cap is reached "
-     "(100 US dollars at API prices unless `--cap` names one), and `--goal` names what the run is for, and one "
+     "(100 US dollars at API prices unless `--cap` names one; a run with `--goal` has no default cap), and `--goal` names what the run is for, and one "
      "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
      "story starts and it ends after the work in progress, or at once with `--now`. "
      "While a run is in progress, "
