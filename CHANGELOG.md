@@ -2,6 +2,26 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.3 - 2026-12-28
+
+Fixes for unattended runs that stalled or gave up early. Upgrade: none; run `olivercode update`.
+
+### A run keeps going until its work is done
+
+A run started with a goal has no spending cap unless you name one. A repo you stop and resume during a run is built again by that run, and a story handed back with saved work is built once more before its repo is given up.
+
+### A run fits the computer
+
+A run starts only as many drains as the computer can build, works urgent and blocked stories first, and tells you after 30 minutes with nothing landed. Servers a build leaves running are ended with it.
+
+### A failed check is easier to recover from
+
+A repeated failure gets one stronger round and then a second reviewer before anything is asked of you. Failures are compared by test name and message, check images reach the next round, and a probe with no verdict is retried.
+
+### Filing and setup
+
+A chat files a story only after a role read names its title. Repair stories name the files they change, and a checkout behind origin files none. Claude hooks run on the newest Python that loads every hook.
+
 ## 3.2.2 - 2026-12-27
 
 Fixes for stories that parked after a failed check. Upgrade: none; run `olivercode update`.
