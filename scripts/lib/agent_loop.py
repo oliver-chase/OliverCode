@@ -106,6 +106,7 @@ TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, s
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
 GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn count rises by one
+STEP_GAP = 60  # seconds after a drop in which no process drops the limits again: every process that sees one overload costs one step in all
 
 
 def turns() -> int:
@@ -147,6 +148,11 @@ def _tune(calm, say=print):
         if spent and drop:
             say("Not raised: the GitHub budget has under half its points left.", flush=True)
     state = saved_state.read(limits.state_file())
+    stamp, last = time.time(), state.get("stepped")
+    if drop and isinstance(last, (int, float)) and 0 <= stamp - last < STEP_GAP:
+        drop = False  # another process stepped down for this overload
+    if drop:
+        state["stepped"] = stamp
     for name in LIMITS:
         if is_fixed(name):
             continue
@@ -159,6 +165,12 @@ def _tune(calm, say=print):
     with contextlib.suppress(OSError):
         saved_state.write(limits.state_file(), state)
     return calm
+
+
+def low_cause() -> str:
+    """Why the builder limit sits under its ceiling, as the last step recorded it, or "" when it is at the ceiling."""
+    row = saved_state.read(limits.state_file()).get("maxBuilders")
+    return str(row.get("why") or "") if isinstance(row, dict) and builders() < ceiling("maxBuilders") else ""
 
 
 def _listed() -> list[tuple[int, str, float, str, bool]]:

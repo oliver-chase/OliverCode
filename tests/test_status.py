@@ -155,6 +155,9 @@ class TestWhere(unittest.TestCase):
         row = {**queue([[n, f"#{n}"] for n in range(10)]), "waiting": 24}
         self.assertIn("24 left", cmd_status.where_banner(since + 60, {}, [row], "o/r", since))
         self.assertIn("10 left", cmd_status.where_banner(since + 60, {}, [queue([[n, f"#{n}"] for n in range(10)])], "o/r", since))
+        dry = cmd_status.where_banner(since + cmd_status.DROUGHT + 60, {}, [row], "o/r", since)  # 31 minutes with 24 stories left and none landed
+        self.assertTrue(dry.startswith("No story has landed for 31 minutes."), dry)
+        self.assertNotIn("nothing needs you", dry)
         now = time.time()  # the strip's answer is shared: 25 seconds, unless --fresh
         with mock.patch.object(cmd_status.time, "time", return_value=now):
             _, [first] = self.where(["--json"], problem="Problem: first")
@@ -296,7 +299,8 @@ class TestWhere(unittest.TestCase):
 
     def test_a_run_with_a_cap_shows_its_repos_spend_and_cap(self):  # #3380
         now = time.time()
-        record = {"repos": [{"slug": "o/app"}, {"slug": "o/web"}], "spent": 18.07, "cap": 20.0, "until": now + 3600}
+        plan = {"building": ["o/app"], "queued": ["o/web", "o/api"], "limit": 1, "cause": "memory pressure was high"}
+        record = {"repos": [{"slug": "o/app"}, {"slug": "o/web"}], "spent": 18.07, "cap": 20.0, "until": now + 3600, "plan": plan}
         lines = []
         with mock.patch.object(cmd_status, "claims", return_value={}), \
                 mock.patch.object(cmd_status, "run_holders", return_value={}), mock.patch.object(cmd_status, "next_ready", return_value=None), \
@@ -309,6 +313,7 @@ class TestWhere(unittest.TestCase):
         self.assertEqual(0, code)
         run_line_text = "\n".join(lines)
         self.assertIn("Heads down: o/app, o/web, spent $18.07, $20.00 cap, until", run_line_text)
+        self.assertIn("Building o/app; 2 queued: o/web, o/api; 1 builder at once because memory pressure was high.", run_line_text)
 
     def test_a_run_with_no_cap_shows_no_spending_cap(self):  # #3380
         record = {"repos": [{"slug": "o/repo"}], "spent": 5.5, "cap": None, "until": None}

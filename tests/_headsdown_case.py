@@ -39,10 +39,26 @@ class FakeDrains(cmd_headsdown.Io):
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
         self.promoted = []  # (repo name, drains started so far) for each promote
         self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
+        self.limit, self.cause, self.notices, self.stories = 99, "", [], {}  # the builder limit, why it is low, each notification, each repo's open stories
         self.restarted = []  # the record on disk at each restart of the run's process, which a fake does not replace (#3110)
 
     def now(self):
         return self.clock
+
+    def tune(self, calm):
+        return calm
+
+    def builders(self):
+        return self.limit
+
+    def low_cause(self):
+        return self.cause
+
+    def busiest(self):
+        return "Chrome 90%; OliverCode's own processes are not among them"
+
+    def notify(self, text):
+        self.notices.append((self.clock, text))
 
     def restart(self):
         self.restarted.append(cmd_headsdown.read())
@@ -94,7 +110,7 @@ class FakeDrains(cmd_headsdown.Io):
         self.relaunched.append((repo["name"], list(numbers)))
 
     def open_stories(self, repo):
-        return [], ""
+        return self.stories.get(repo["name"], []), ""
 
     def sleep(self, seconds):
         self.clock += seconds
@@ -116,12 +132,16 @@ class FakeDrains(cmd_headsdown.Io):
 class HeadsDownCase(HomeCase):
     def setUp(self):
         super().setUp()
-        root = temp_dir(self, resolve=True)
-        self.repos = []
-        for name in ("a", "b"):
-            (root / name / "docs").mkdir(parents=True)
-            (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name}))
-            self.repos.append(str(root / name))
+        self.root, self.repos = temp_dir(self, resolve=True), []
+        self.repos = self.add_repos("ab")
+
+    def add_repos(self, names):
+        """Make a repo for each letter of NAMES, and return every repo made so far."""
+        for name in names:
+            (self.root / name / "docs").mkdir(parents=True)
+            (self.root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name}))
+            self.repos.append(str(self.root / name))
+        return list(self.repos)
 
     def start(self, io, repos=None, **kwargs):
         return quiet(cmd_headsdown.start, repos or self.repos, io=io, **kwargs)

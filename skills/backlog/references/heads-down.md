@@ -17,6 +17,8 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
 5. **On stop**, when the owner says stop while a run is in progress, run `olivercode drain --stop` and say the run ends after the work in progress.
 
+**How a run plans its repos:** it opens a drain only while the open drains are under the builder limit, which it tunes at each look, and queues the other repos. It plans them once: repos with a P0 story first, then the longest chain of blocked stories, then the owner's order. It notifies at the start and on a changed plan (at most every 10 minutes), and when no story lands for 30 minutes; the status names what is building, what is queued and why the limit is low.
+
 **Only the owner answers** a release, a permission, spending, deleting unproven work (a stash, branch or worktree not proven landed; maintenance bundles and removes a proven one), a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain, files the stages of each closed stage 0 whose table names them, without asking; it files no stage 0 itself, and every other sweep still asks.
 
 When a drain stops a story, the chat rewrites nothing: the run judges and rewrites it.

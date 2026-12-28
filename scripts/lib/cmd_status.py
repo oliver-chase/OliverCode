@@ -114,6 +114,7 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {figures.minutes(now - since)}, {figures.minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
+DROUGHT = 1800  # seconds without a landing while stories wait before the banner says so
 LONG_MINUTES = 45  # a story worked on longer than this is called long: nine in ten landings finish within it
 
 
@@ -149,7 +150,11 @@ def where_banner(now: float, held: dict, log: list[dict], slug: str, since: floa
         building.append((title, float(mine.get("at", 0)), max([float(mine.get("at", 0)), *(figures.epoch(r.get("at")) for r in mine_rows)])))
     queued = next((r for r in reversed(rows) if r.get("stage") == "queue"), {})
     count = lambda stage: sum(r.get("stage") == stage for r in rows)
-    return banner(now, figures.epoch(rows[0].get("at")) if rows else now, (count("landed"), count("stopped"), max(0, queued.get("waiting", len(queued.get("ready", []))) - len(held))), building)
+    began = figures.epoch(rows[0].get("at")) if rows else now
+    left = max(0, queued.get("waiting", len(queued.get("ready", []))) - len(held))
+    last = max((figures.epoch(r.get("at")) for r in rows if r.get("stage") == "landed"), default=began)
+    dry = f"No story has landed for {int((now - last) // 60)} minutes." if (building or left) and now - last >= DROUGHT else ""  # a drought never reads as "nothing needs you"
+    return banner(now, began, (count("landed"), count("stopped"), left), building, dry)
 
 
 def landings(log: list[dict]) -> list[dict]:
@@ -429,6 +434,14 @@ def needs_line(needs: list[dict], others: int, name: str = "") -> str:
     return "Needs you: " + "; ".join(texts[:3]) + note
 
 
+def plan_line(plan: dict) -> str:
+    """What a heads down run is building, what is queued and why, from the plan it keeps in its record."""
+    building, queued = plan.get("building") or [], plan.get("queued") or []
+    cause = f" because {plan['cause']}" if plan.get("cause") else ""
+    return (f"Building {', '.join(building) or 'nothing'}; {len(queued)} queued{': ' + ', '.join(queued) if queued else ''}; "
+            f"{plan.get('limit')} {'builder' if plan.get('limit') == 1 else 'builders'} at once{cause}.")
+
+
 def run_line(record: dict, now: float) -> str:
     """The heads down run's repos, spend, cap and end time, or ''."""
     if not record:
@@ -437,7 +450,8 @@ def run_line(record: dict, now: float) -> str:
     spent = f"${record.get('spent', 0.0):.2f}"
     cap = f"${record['cap']:.2f} cap" if record.get("cap") else "no spending cap"
     until = f"until {clock(record['until'], now)}" if record.get("until") else "no end time"
-    return f"Heads down: {repos}, spent {spent}, {cap}, {until}."
+    plan = f" {plan_line(record['plan'])}" if record.get("plan") else ""
+    return f"Heads down: {repos}, spent {spent}, {cap}, {until}.{plan}"
 
 
 def command_where(argv: list[str], out=print, alive=None) -> int:

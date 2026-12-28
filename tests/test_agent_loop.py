@@ -1,6 +1,7 @@
 """The agent loop: scripts/lib/agent_loop.py, driven by a scripted Claude Code and a scripted validation."""
 
 import functools
+import itertools
 import json
 import os
 import shutil
@@ -286,6 +287,8 @@ class TestTurnGrowth(unittest.TestCase):
             self.enterContext(mock.patch.object(target, name, value))
         self.enterContext(mock.patch.object(limits.local_config, "default_builders",
                                             return_value=12))
+        wall = mock.Mock(side_effect=itertools.count(1e9, agent_loop.STEP_GAP))  # each call is a step gap on, so each overload may step
+        self.enterContext(mock.patch.object(agent_loop.time, "time", wall))
         chrome = [("Chrome", 900.0, False)]
         busy = self.enterContext(mock.patch.object(agent_loop, "processes", return_value=chrome))
         self.assertEqual((1, 3), (agent_loop.turns(), agent_loop.builders()))  # a pin
@@ -325,6 +328,19 @@ class TestTurnGrowth(unittest.TestCase):
         pressure.return_value = (2, "", 0)  # memory pressure at warning, after a load drop
         agent_loop._tune(False)
         self.assertEqual((1, 2), (agent_loop.turns(), agent_loop.builders()))  # under the pin
+        for name in ("validationTurns", "maxBuilders"):  # the next overload, seen by three processes within a minute, costs one step in all
+            agent_loop.saved_state.write(limits.state_file(), {**agent_loop.saved_state.read(limits.state_file()), name: {"start": limits.start_of(name), "level": 3, "why": ""}})
+        wall.side_effect, wall.return_value = None, 2e9
+        pressure.return_value = (2, "", 0)
+        before = agent_loop.builders()
+        for _ in range(3):
+            agent_loop._tune(None)
+            wall.return_value += agent_loop.STEP_GAP / 4
+        self.assertEqual(before - 1, agent_loop.builders())
+        wall.return_value += agent_loop.STEP_GAP
+        agent_loop._tune(None)
+        self.assertEqual(before - 2, agent_loop.builders())  # a minute on, a new overload steps again
+        wall.side_effect = itertools.count(3e9, agent_loop.STEP_GAP)
         fixed = {"maxBuilders": 3, "fixedLimits": ["maxBuilders"]}  # used as it stands
         limits.setting.side_effect = fixed.get
         self.assertEqual(3, agent_loop.builders())

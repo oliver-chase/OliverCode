@@ -38,6 +38,29 @@ class TestHeadsDown(HeadsDownCase):
             self.assertTrue(kwargs["start_new_session"])
             self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])
         self.assertAlmostEqual(record["start"] + 7200, self.end_time(), places=3)
+        # the next run: 11 repos, a builder limit of 2
+        io, seen, looks = FakeDrains(), [], []
+        io.cause = "memory pressure was high"
+        io.stories = {"k": [{"number": 1, "blocked_by": [], "held": "", "body": "Priority: P0"}]}  # the P0 repo goes first, though named last
+
+        def tune(calm):  # a limit of 2, then room grew to 3 at the second look with no drain asking
+            looks.append(1)
+            io.limit = min(len(looks) + 1, 3)
+
+        def look(io):
+            seen.append((io.started(), cmd_headsdown.read()["plan"]))
+            return True
+        io.tune, io.ticks = tune, [look, look, passes(cmd_status.DROUGHT)]  # then 30 minutes pass with nothing landed
+        self.run_it(io, repos=self.add_repos("cdefghijk"))
+        (first, plan), (second, _) = seen
+        self.assertEqual((["k", "a"], 9, 2), (first, len(plan["queued"]), plan["limit"]))
+        self.assertEqual(["k", "a", "b"], second)  # the limit rose; no drain had ended
+        self.assertEqual(["k", "a", "b", "c", "d", "e"], io.started()[:6])  # ended drains' slots go to repos not yet drained
+        self.assertEqual(11, len(set(io.started())))
+        texts = [text for _, text in io.notices]
+        self.assertEqual("Building o/a, o/k; 9 queued: o/b, o/c, o/d, o/e, o/f, o/g, o/h, o/i, o/j; 2 builders at once because memory pressure was high.", texts[0])
+        self.assertTrue(texts[1].startswith("Building o/a, o/b, o/k; 8 queued") and io.notices[1][0] - io.notices[0][0] >= cmd_headsdown.PLAN_GAP, texts)  # a changed plan waits out ten minutes
+        self.assertEqual(1, len([t for t in texts if t.startswith("No story has landed for 30 minutes while Ready stories wait. Cause: memory pressure was high. Busiest: Chrome")]))
 
     def test_a_run_with_no_hours_gives_its_drains_an_end_time_that_never_passes(self):
         io = FakeDrains()
