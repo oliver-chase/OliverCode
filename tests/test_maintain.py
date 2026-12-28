@@ -17,7 +17,7 @@ from unittest import mock
 from _maintain_case import Base
 from _support import REPO_ROOT, fake_health, health_results, git, looked, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes, write_files
 import check_story_format
-from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
+from lib import backlog_setup, board_api, cmd_health, failure_log, health_checks, health_machine, health_standards, intake, local_config, maintain, maintain_state, open_issues, outsiders, owner_queue, placement, process_table, repo_gates, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def setUpModule():
@@ -738,8 +738,9 @@ class TestRepoRepair(RepoRepairCase):
                 self.assertIn(text, problems[0].text)
         self.assertEqual(git(self.mine, "rev-parse", "origin/main").stdout.strip(), self.head(self.mine))
 
-    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):
+    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):  # and files no repair story for its gaps (#3637)
         self.push_one_more()
+        self.gaps.return_value = self.GAP
         cases = (("edited", lambda: (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")),
                  ("off main", lambda: git(self.mine, "checkout", "-q", "-b", "topic")))
         for text, unfit in cases:
@@ -747,8 +748,10 @@ class TestRepoRepair(RepoRepairCase):
                 git(self.mine, "checkout", "-q", "-f", "main")  # each row starts from a clean checkout on main
                 unfit()
                 problems = self.checked_unchanged()
-                self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+                self.assertEqual([("repair", False, False)] * 2, [(p.step, p.fixable, p.fixed) for p in problems])  # the lag, then no story
                 self.assertIn(text, problems[0].text)
+                self.assertIn("no repair story", problems[1].text)
+        self.file.assert_not_called()
 
     def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_repair_story_and_no_second_while_it_is_open(self):
         self.gaps.return_value = self.GAP
@@ -762,6 +765,9 @@ class TestRepoRepair(RepoRepairCase):
         self.assertEqual("Repair the setup of mine", self.file.call_args.args[2])
         self.assertEqual("Ready", self.file.call_args.kwargs["status"])
         self.assertIn("Epic: #900", self.file.call_args.args[3])
+        self.assertEqual(["scripts/validate.sh"], intake.files_area(self.file.call_args.args[3]))
+        hooks = [health_standards.Gap("hooks", "w", "f", ())]
+        self.assertEqual([*repo_gates.MANAGED_PATHS, repo_gates.RUNNER], intake.files_area(repo_repair._body(Path("/x"), hooks, 1)))
         self.assertIn("filed repair story #42 in Ready", problems[0].text)
         self.assertTrue(problems[0].fixed)
         self.opened.return_value = [{"number": 42, "title": "Repair the setup of mine"}]

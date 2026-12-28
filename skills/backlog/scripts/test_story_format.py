@@ -225,6 +225,16 @@ class OpenStoriesRead(unittest.TestCase):
             self.assertEqual(1, read.call_count)
             self.assertNotIn("Overlap check", out.getvalue())
 
+        def read_problems(hooks, headless, named):  # the role read: only an interactive chat with the hooks needs one
+            with mock.patch.object(sf.claude_settings, "missing", return_value=[] if hooks else ["pretool_guard.py"]), \
+                    mock.patch.object(sf.failure_log, "headless", return_value=headless), mock.patch.object(sf, "read_names", return_value=named):
+                return sf.read_problems("Add a flag")
+        [(part, fix)] = read_problems(True, False, False)
+        self.assertIn('read-roles agent with a brief naming "Add a flag"', fix)
+        self.assertEqual([], read_problems(True, False, True))  # the read ran
+        self.assertEqual([], read_problems(True, True, False))  # a drain or audit session
+        self.assertEqual([], read_problems(False, False, False))  # a clone without the hooks
+
     def test_config_names_the_repo_the_story_changes(self):
         """#2397: --config names the repo and its checkout, so a read uses that root and slug."""
         path = GOOD_PATH

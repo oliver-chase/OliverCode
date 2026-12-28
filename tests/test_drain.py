@@ -171,6 +171,11 @@ class DrainCase(Patched):
             self.assertEqual(([1], [1], [1], 1), (io.started, io.kept, list(st["stops"]), st["sessions"]), flag)
             self.assertEqual([(1, f"Drain stopped: {reason}")], io.comments)
             self.assertEqual([(1, {"why": f"{reason} Ask Claude in chat to resume story #1."})], io.owner)
+        repeat = {"done": False, "stuck": True, "repeated_validation": True, "reason": "Stuck: rounds 2 and 3 failed validation the same way."}
+        io = FakeIo([issue(1)], builds={1: [repeat]})
+        with mock.patch.object(cmd_drain, "settle_stuck") as settle:  # the stronger round's repeat is a second reviewer's to judge, so it queues no owner step
+            _, _, st = self.run_drain(io)
+        self.assertEqual(([1], [], [1], 1), (io.kept, io.owner, list(st["stuck"]), settle.call_count))
         io = FakeIo([issue(1)])
         with mock.patch.object(agent_loop, "logged_spend", return_value=agent_loop.BACKSTOP):
             out = self.run_drain(io)[1]
@@ -903,6 +908,8 @@ class DrainCase(Patched):
                 io = having(FakeIo([issue(1)]), **{attr: text})
                 self.run_drain(io)
                 self.assertEqual(([], []), (io.started, io.closed))
+                if attr == "fence":
+                    self.assertIn(text, self.notify.call_args.args[0])  # the stop reason is the whole notice text
 
     def test_one_crashed_worker_blocks_its_story_and_the_others_continue(self):
         io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)

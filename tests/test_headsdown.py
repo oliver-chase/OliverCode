@@ -23,7 +23,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io, repos=self.repos[::-1], hours=2, goal="clear the P1s")
         record = cmd_headsdown.read()
-        self.assertEqual(("clear the P1s", cmd_drain.SPEND_CAP, io.clock, None),  # a run named no cap, so it gets a plain drain's
+        self.assertEqual(("clear the P1s", None, io.clock, None),  # a goal run named no cap, so it has none
                          (record["goal"], record["cap"], record["start"], record["ended"]))
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
@@ -38,6 +38,29 @@ class TestHeadsDown(HeadsDownCase):
             self.assertTrue(kwargs["start_new_session"])
             self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])
         self.assertAlmostEqual(record["start"] + 7200, self.end_time(), places=3)
+        # the next run: 11 repos, a builder limit of 2
+        io, seen, looks = FakeDrains(), [], []
+        io.cause = "memory pressure was high"
+        io.stories = {"k": [{"number": 1, "blocked_by": [], "held": "", "body": "Priority: P0"}]}  # the P0 repo goes first, though named last
+
+        def tune(calm):  # a limit of 2, then room grew to 3 at the second look with no drain asking
+            looks.append(1)
+            io.limit = min(len(looks) + 1, 3)
+
+        def look(io):
+            seen.append((io.started(), cmd_headsdown.read()["plan"]))
+            return True
+        io.tune, io.ticks = tune, [look, look, passes(cmd_status.DROUGHT)]  # then 30 minutes pass with nothing landed
+        self.run_it(io, repos=self.add_repos("cdefghijk"))
+        (first, plan), (second, _) = seen
+        self.assertEqual((["k", "a"], 9, 2), (first, len(plan["queued"]), plan["limit"]))
+        self.assertEqual(["k", "a", "b"], second)  # the limit rose; no drain had ended
+        self.assertEqual(["k", "a", "b", "c", "d", "e"], io.started()[:6])  # ended drains' slots go to repos not yet drained
+        self.assertEqual(11, len(set(io.started())))
+        texts = [text for _, text in io.notices]
+        self.assertEqual("Building o/a, o/k; 9 queued: o/b, o/c, o/d, o/e, o/f, o/g, o/h, o/i, o/j; 2 builders at once because memory pressure was high.", texts[0])
+        self.assertTrue(texts[1].startswith("Building o/a, o/b, o/k; 8 queued") and io.notices[1][0] - io.notices[0][0] >= cmd_headsdown.PLAN_GAP, texts)  # a changed plan waits out ten minutes
+        self.assertEqual(1, len([t for t in texts if t.startswith("No story has landed for 30 minutes while Ready stories wait. Cause: memory pressure was high. Busiest: Chrome")]))
 
     def test_a_run_with_no_hours_gives_its_drains_an_end_time_that_never_passes(self):
         io = FakeDrains()
@@ -68,6 +91,12 @@ class TestHeadsDown(HeadsDownCase):
                 record = self.run_it(io)
                 self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
                 self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
+
+    def test_an_idle_stop_with_saved_files_goes_ready_once_when_the_repo_is_about_to_be_given_up_and_one_without_files_stays(self):  # #3649
+        io = FakeDrains({"a": [(0, 0)] * 4}, stops={"a": [[], [(9, "idle", "leave", ["x.py"]), (8, "idle", "leave"), (7, "idle", "owner", ["y.py"])]]})
+        self.run_it(io, repos=[self.repos[0]])
+        self.assertEqual([("a", [9])], io.relaunched)  # the second empty drain gives 9 one more build; 8 has no saved files and 7 an owner verdict, so both stay
+        self.assertEqual(["a"] * 4, io.started())  # the relaunch restarts the drain count, so the repo is given up only after two more empty drains
 
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
@@ -175,6 +204,25 @@ class TestHeadsDown(HeadsDownCase):
         self.assertIn("already holds o/a, o/b", out)
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
+
+    def test_a_goal_run_has_no_default_cap_and_a_cap_set_on_it_is_held_and_reported(self):  # #3650
+        io = FakeDrains()
+
+        def ends():  # the run ends and writes its report, so the next start is a run of its own
+            with mock.patch.object(cmd_repo, "command_clean", return_value=0):
+                return quiet(cmd_headsdown.main, [], io)[0]
+
+        self.start(io, repos=self.repos[:1], goal="clear the P1s")  # a goal run with no cap, which a cap is set on
+        self.assertEqual(0, cmd_headsdown.cap_change(25.0, io=io))
+        self.assertEqual(0, ends())
+        self.assertEqual(25.0, cmd_headsdown.read()["cap"])
+        self.assertIn("The spending cap was no cap from", cmd_status.report_path().read_text())
+        for goal, cap, held in (("clear the P1s", None, None), ("", None, cmd_drain.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
+            with self.subTest(goal=goal, cap=cap):
+                code, out = self.start(io, repos=self.repos[:1], goal=goal, cap=cap)
+                self.assertEqual((0, held), (code, cmd_headsdown.read()["cap"]))
+                self.assertIn("with no spending cap" if held is None else "with a spending cap of", out)
+                ends()
 
     def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
@@ -285,6 +333,15 @@ class TestHeadsDown(HeadsDownCase):
         self.assertGreater(record["ended"], record["until"])
 
     def test_a_stop_starts_no_new_story_and_ends_the_run_after_the_work_in_progress(self):
+        def stop_resume_rejoin(io):  # the owner stops a, resumes it and adds it back while its drain runs; b is never stopped
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io, False, "o/a")[0])
+            self.assertEqual(["o/a"], cmd_headsdown.read()["stopped"])
+            run_lock.clear_repo_stop("o/a")
+            rejoin, _ = self.start(io, repos=self.repos[:1])
+            self.assertEqual(0, rejoin)
+            self.assertEqual([], cmd_headsdown.read()["stopped"])  # the rejoin lifts the stop in the record
+            return True
+
         def tell(io):
             self.assertEqual(0, quiet(cmd_headsdown.stop, io)[0])
             io.clock += 1
@@ -295,10 +352,11 @@ class TestHeadsDown(HeadsDownCase):
             self.assertIsNone(cmd_headsdown.read()["ended"])
             return True
 
-        io = FakeDrains({"a": [(1, 1)]}, ticks=[tell, working])
+        io = FakeDrains({"a": [(1, 1)]}, ticks=[stop_resume_rejoin, tell, working])
         record = self.run_it(io, hours=5)
         self.assertEqual(["a", "b"], io.started())
         self.assertEqual((cmd_headsdown.STOPPED, 1), (record["why"], record["repos"][0]["landed"]))
+        self.assertNotIn("the owner stopped this repo", [r["why"] for r in record["repos"]])
         self.assertEqual(1, quiet(cmd_headsdown.stop, io)[0])  # nothing is left to stop
 
     def test_stop_now_ends_every_live_drain_and_a_plain_drain_with_no_run_is_marked_to_stop(self):

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from lib import launchd
-from lib.cli import gap_line
+from lib.cli import check_python, gap_line
 from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
 from lib.local_config import from_update as _from_update
@@ -735,6 +735,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         result = _claude_settings.install(settings_path, auto_memory=memory)
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
         _record_install(memory, [a for a in lacking if a not in _claude_settings.missing_allow(settings_path)])
+        for line in check_python(_claude_settings.HOOKS_DIR, _claude_settings.SCRIPTS):
+            print(f"  [FAIL] hook does not load: {line}")
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
         failed.append("settings")

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import gitfiles, hygiene, model, repo_gates, repo_state, saved_state, standard
+from lib import cli, gitfiles, hygiene, model, repo_gates, repo_state, saved_state, standard
 from lib.health_report import row
 from lib.repo_state import Problem
 from lib.launcher import launcher_problem
@@ -175,6 +175,10 @@ def _check_claude_hooks(claude_dir: Path, oc_root: Path = OC_ROOT) -> list[Probl
     lacking = _claude_settings.missing(settings)
     found.append(row("FAIL", f"~/.claude/settings.json lacks {', '.join(lacking)} for this checkout — run `olivercode install`") if lacking
                  else row("OK", f"all {len(_claude_settings.MANAGED)} OliverCode hooks are in ~/.claude/settings.json"))
+    exe = _claude_settings.selected_python("/usr/bin:/bin")  # the PATH a desktop app session has
+    broken = cli.hook_failures(exe, _claude_settings.HOOKS_DIR, _claude_settings.SCRIPTS) if exe and not lacking else []
+    found.append(row("FAIL", f"hooks do not load under {exe}, the Python their command selects: {'; '.join(broken)}. Run `olivercode install`") if broken
+                 else row("OK", "every hook loads under the Python its command selects"))
     no_allow = _claude_settings.missing_allow(settings)
     found.append(row("FAIL", f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`") if no_allow
                  else row("OK", "permissions.allow holds the tools a session needs"))

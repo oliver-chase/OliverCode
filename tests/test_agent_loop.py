@@ -1,6 +1,7 @@
 """The agent loop: scripts/lib/agent_loop.py, driven by a scripted Claude Code and a scripted validation."""
 
 import functools
+import itertools
 import json
 import os
 import shutil
@@ -286,6 +287,8 @@ class TestTurnGrowth(unittest.TestCase):
             self.enterContext(mock.patch.object(target, name, value))
         self.enterContext(mock.patch.object(limits.local_config, "default_builders",
                                             return_value=12))
+        wall = mock.Mock(side_effect=itertools.count(1e9, agent_loop.STEP_GAP))  # each call is a step gap on, so each overload may step
+        self.enterContext(mock.patch.object(agent_loop.time, "time", wall))
         chrome = [("Chrome", 900.0, False)]
         busy = self.enterContext(mock.patch.object(agent_loop, "processes", return_value=chrome))
         self.assertEqual((1, 3), (agent_loop.turns(), agent_loop.builders()))  # a pin
@@ -325,6 +328,19 @@ class TestTurnGrowth(unittest.TestCase):
         pressure.return_value = (2, "", 0)  # memory pressure at warning, after a load drop
         agent_loop._tune(False)
         self.assertEqual((1, 2), (agent_loop.turns(), agent_loop.builders()))  # under the pin
+        for name in ("validationTurns", "maxBuilders"):  # the next overload, seen by three processes within a minute, costs one step in all
+            agent_loop.saved_state.write(limits.state_file(), {**agent_loop.saved_state.read(limits.state_file()), name: {"start": limits.start_of(name), "level": 3, "why": ""}})
+        wall.side_effect, wall.return_value = None, 2e9
+        pressure.return_value = (2, "", 0)
+        before = agent_loop.builders()
+        for _ in range(3):
+            agent_loop._tune(None)
+            wall.return_value += agent_loop.STEP_GAP / 4
+        self.assertEqual(before - 1, agent_loop.builders())
+        wall.return_value += agent_loop.STEP_GAP
+        agent_loop._tune(None)
+        self.assertEqual(before - 2, agent_loop.builders())  # a minute on, a new overload steps again
+        wall.side_effect = itertools.count(3e9, agent_loop.STEP_GAP)
         fixed = {"maxBuilders": 3, "fixedLimits": ["maxBuilders"]}  # used as it stands
         limits.setting.side_effect = fixed.get
         self.assertEqual(3, agent_loop.builders())
@@ -958,28 +974,34 @@ class TestLoop(unittest.TestCase):
     def test_the_same_failing_test_names_twice_in_a_row_stop_the_builder_whatever_the_timestamps_and_line_order(self):
         first = "2026-11-27T01:00:00Z start\nFAIL: test_b (m.T.test_b)\n  line 4\nERROR: test_a (m.T.test_a)\nRan 2 tests in 0.512s"
         second = "ERROR: test_a (m.T.test_a)\n  line 9, another message\nFAIL: test_b (m.T.test_b)\nRan 3 tests in 12.1s"
-        out = self.loop(Scripted(reply(), reply()), [(False, first), (False, second)])
-        self.assertEqual((False, True, 2), (out["done"], out["stuck"], out["rounds"]))
-        self.assertIn("rounds 1 and 2 failed validation the same way", out["reason"])
+        run = Scripted(reply(), reply(), reply())
+        out = self.loop(run, [(False, first), (False, second), (False, first)], model_name="haiku")
+        self.assertEqual((False, True, True, 3), (out["done"], out["stuck"], out["repeated_validation"], out["rounds"]))
+        self.assertEqual(["haiku", "haiku", "sonnet"], run.models)  # the repeat starts one more round, a model up
+        self.assertIn("Each failing test's whole output block:\nERROR: test_a (m.T.test_a)\n  line 9, another message", run.prompts[2])
+        self.assertIn("rounds 2 and 3 failed validation the same way", out["reason"])
         self.assertIn("test_a (m.T.test_a); test_b (m.T.test_b)", out["reason"])
         self.assertNotIn("capped", out)
-        out = self.loop(Scripted(reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 2)  # a bare FAIL names its cause
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, "docs check: bad link in README.md\nFAIL")] * 3)  # a bare FAIL names its cause
         self.assertIn("Repeated: FAIL; cause: docs check: bad link in README.md", out["reason"])
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (True, "")], review_mode="none")  # the stronger round passes
+        self.assertEqual((True, 3), (out["done"], out["rounds"]))
 
     def test_output_that_names_no_test_is_compared_by_its_lines_without_timestamps_order_or_gate_progress(self):
         first = (f"{agent_loop.PROGRESS}'refs' passed in 3s ===\n10:01:02 BLOCKED: broken link in docs/a.md\n"
                  "log at /var/folders/ab/T/tmp1x/out after 4.2s\nvalidate: gates took 9s in all, load 3.1")
         second = (f"log at /var/folders/cd/T/tmp9z/out after 11s\n2026-11-27 10:09:59 BLOCKED: broken link in docs/a.md\n"
                   f"{agent_loop.PROGRESS}'docs' started (2 running, 1 waiting) ===")
-        out = self.loop(Scripted(reply(), reply()), [(False, first), (False, second)])
+        out = self.loop(Scripted(reply(), reply(), reply()), [(False, first), (False, second), (False, first)])
         self.assertTrue(out["stuck"])
         self.assertIn("BLOCKED: broken link in docs/a.md", out["reason"])
 
     def test_failures_compare_by_what_failed_and_not_by_timing_progress_or_cut_lines(self):
         long, progress = "x" * agent_loop.TAIL_CHARS, f"\n{agent_loop.PROGRESS}'docs' passed in 3s ==="
         body = "\n".join(f"line {i} " + "x" * 200 for i in range(agent_loop.TAIL_LINES))
-        same = (("FAILED t.py::test_a - boom", "FAILED t.py::test_a - another"), (body + "\nafter 1s", body + "\nafter 12.5s" + progress * 3))
-        differ = (("FAIL: test_a (m.T.test_a)", "FAIL: test_b (m.T.test_b)"), ("FAILED t.py::test_a - boom", "FAILED t.py::test_b - boom"),
+        node, py = "not ok 1 - widths\n  error: 'bad at %s'", "FAIL: test_a (m.T.test_a)\n  File \"m.py\", line %d\nAssertionError: %s != 1\n\nRan 1 test"
+        same = (("FAILED t.py::test_a - boom", "FAILED t.py::test_a - another"), (node % "0x1f in /tmp/a1", node % "0x2e in /tmp/b2"), (py % (4, 2), py % (9, 2)), (body + "\nafter 1s", body + "\nafter 12.5s" + progress * 3))
+        differ = ((node % "320px", node % "768px"), (py % (4, 2), py % (4, 3)), ("FAIL: test_a (m.T.test_a)", "FAIL: test_b (m.T.test_b)"), ("FAILED t.py::test_a - boom", "FAILED t.py::test_b - boom"),
                   ("line 4: boom", "line 9: boom"), ("boom " + long, "bang " + long))
         for first, second in same:
             self.assertEqual(agent_loop.failure_key(first), agent_loop.failure_key(second))
@@ -1183,6 +1205,18 @@ class TestLoop(unittest.TestCase):
         for tool in ("Read", "Grep", "Glob"):
             self.assertIn(tool, seen["allowed_tools"])
         self.assertNotIn("Edit", seen["allowed_tools"])
+        folder = self.repo / "images"
+        (folder / "shots").mkdir(parents=True)
+        (folder / "shots" / "a.png").write_bytes(b"png")
+        with mock.patch.object(agent_loop, "image_folder", return_value=folder), mock.patch.object(agent_loop, "branch_diff", return_value="diff"):
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REVIEW_BRIEF)
+            for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the reader and both fix briefs name the folder and the image
+                self.assertIn(str(folder / "shots" / "a.png"), text)
+            tree = "t" * 40
+            with mock.patch.object(agent_loop.gitfiles, "out", return_value=tree), mock.patch.object(agent_loop.validated, "working_tree", return_value=tree), \
+                    mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"output": "ok", "time": "now"}):
+                quiet(agent_loop.validate_code, self.repo)  # a reused pass clears the kept images
+            self.assertEqual("", agent_loop.images_note(self.repo))
 
     def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):
         task = "Scenario: x\n  Then `test -f ok.txt` exists\n"
@@ -1275,8 +1309,8 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(("pass", 0), self.read())
 
     def test_a_restart_after_three_rounds_starts_the_next_build_one_level_up(self):
-        run = Scripted(reply("built"), reply("fixed"), reply("again"), reply("once more"))
-        out = self.loop(run, [(False, "a"), (False, "b"), (False, "c"), (False, "c")], model_name="haiku")
+        run = Scripted(reply("built"), reply("fixed"), reply("again"), reply("once more"), reply("last"))
+        out = self.loop(run, [(False, "a"), (False, "b"), (False, "c"), (False, "c"), (False, "c")], model_name="haiku")
         self.assertFalse(out["done"])
         self.assertEqual(["haiku", "haiku", "sonnet"], run.models[:3])
         self.assertEqual("sonnet", agent_loop.restart_model("s1", "haiku"))

@@ -10,7 +10,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from lib import gh_budget, local_config
+from lib import failure_log, gh_budget, local_config
 
 # The oldest Python the code runs on. The tests use unittest's enterContext (3.11), and the
 # suite is run and passes on 3.12. Health, the launcher and the install fix text all read this one value.
@@ -39,26 +39,82 @@ def gh_problem() -> str | None:
 _SEARCH_DIRS = ("/opt/homebrew/bin", f"/opt/homebrew/opt/python@{MIN_PYTHON_TEXT}/libexec/bin", "/usr/local/bin")
 
 
-def python_version(exe: str) -> tuple[int, int] | None:
-    """The (major, minor) of an interpreter, or None when it does not run."""
+_PROBE = "import sys; v = sys.version_info; print(v[0], v[1], v.releaselevel)"
+# Loads each hook script given as an argument without running main, and prints one `name: error` line per script that fails.
+_LOADER = ("import os, runpy, sys\nfor p in sys.argv[1:]:\n    try:\n        runpy.run_path(p, run_name='hook_load')\n"
+           "    except BaseException as e:\n        print(os.path.basename(p) + ': ' + (type(e).__name__ + ': ' + str(e)).splitlines()[0])\n")
+
+
+def _probe(exe: str) -> tuple[int, int, str] | None:
+    """The (major, minor, release level) of an interpreter, or None when it does not run."""
     try:
-        out = subprocess.run([exe, "-c", "import sys; print(sys.version_info[0], sys.version_info[1])"],
-                             capture_output=True, text=True, timeout=10).stdout.split()
-        return int(out[0]), int(out[1])
+        out = subprocess.run([exe, "-c", _PROBE], capture_output=True, text=True, timeout=10).stdout.split()
+        return int(out[0]), int(out[1]), out[2]
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
 
-def newer_python() -> str | None:
-    """A python3 at the minimum or newer, found on PATH and in the usual install folders, or None."""
+def python_version(exe: str) -> tuple[int, int] | None:
+    """The (major, minor) of an interpreter, or None when it does not run."""
+    found = _probe(exe)
+    return found[:2] if found else None
+
+
+def python_paths(dirs: list[str] | None = None) -> list[str]:
+    """The python3.N (N from MIN_PYTHON up) and python3 files on PATH and in the usual install folders, newest name first, each real file once."""
     names = [f"python3.{m}" for m in range(20, MIN_PYTHON[1] - 1, -1)] + ["python3"]
-    dirs = os.environ.get("PATH", "").split(os.pathsep) + list(_SEARCH_DIRS)
+    dirs = os.environ.get("PATH", "").split(os.pathsep) + list(_SEARCH_DIRS) if dirs is None else dirs
+    seen, out = set(), []
     for name in names:
         for d in dirs:
             exe = shutil.which(name, path=d) if d else None
-            if exe and (python_version(exe) or (0, 0)) >= MIN_PYTHON:
-                return exe
-    return None
+            if exe and os.path.realpath(exe) not in seen:
+                seen.add(os.path.realpath(exe))
+                out.append(exe)
+    return out
+
+
+def python_candidates(dirs: list[str] | None = None) -> list[tuple[str, tuple[int, int]]]:
+    """(path, version) of each final release at MIN_PYTHON or newer, newest first."""
+    found = [(exe, p) for exe in python_paths(dirs) if (p := _probe(exe)) and p[:2] >= MIN_PYTHON and p[2] == "final"]
+    return sorted(((exe, p[:2]) for exe, p in found), key=lambda c: c[1], reverse=True)
+
+
+def newer_python(dirs: list[str] | None = None) -> str | None:
+    """The newest final python3 at the minimum or newer, found on PATH and in the usual install folders, or None."""
+    found = python_candidates(dirs)
+    return found[0][0] if found else None
+
+
+def hook_failures(exe: str, hooks_dir: Path, scripts: tuple[str, ...]) -> list[str]:
+    """One `script: error` line per hook script that does not load under `exe`; a run that does not finish fails every script."""
+    try:
+        run = subprocess.run([exe, "-I", "-c", _LOADER, *(str(hooks_dir / s) for s in scripts)], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=60)
+        if run.returncode == 0:
+            return run.stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return [f"{s}: the load did not finish" for s in scripts]
+
+
+def check_python(hooks_dir: Path, scripts: tuple[str, ...], dirs: list[str] | None = None) -> list[str]:
+    """Point $OLIVERCODE_HOME/bin/python3 (default ~/.olivercode) at the newest final release under which every hook script loads, and return one
+    line per hook that failed under a newer release. The link stays where it was when none passes, which the lines then name."""
+    failures = []
+    for exe, (major, minor) in python_candidates(dirs):
+        bad = hook_failures(exe, hooks_dir, scripts)
+        if not bad:
+            link = failure_log.home_path() / "bin" / "python3"
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.is_symlink() or os.readlink(link) != exe:
+                tmp = link.with_name(f".python3.{os.getpid()}")
+                tmp.unlink(missing_ok=True)
+                tmp.symlink_to(exe)
+                os.replace(tmp, link)  # one step, so a hook never finds the link missing
+            break
+        failures += [f"{line} (under Python {major}.{minor}, {exe})" for line in bad]
+    return failures
 
 
 def use_newer_python(args: list[str], required: bool = False) -> None:
@@ -111,7 +167,7 @@ COMMANDS = [
      "restart. With `--goal` or `--hours` it starts a heads down run: one detached process"
      " works the named repos, the first named first, until the hours pass (no end time "
      "unless `--hours` names one), no repo has work left or the spending cap is reached "
-     "(100 US dollars at API prices unless `--cap` names one), and `--goal` names what the run is for, and one "
+     "(100 US dollars at API prices unless `--cap` names one; a run with `--goal` has no default cap), and `--goal` names what the run is for, and one "
      "reviewer judges it when the run ends. `--stop` tells every run, or only REPO's, to stop, so no new "
      "story starts and it ends after the work in progress, or at once with `--now`. "
      "While a run is in progress, "

@@ -6,12 +6,22 @@ It prints nothing when nothing is wrong, so a healthy session pays no context fo
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
+try:  # before any import below that an old Python cannot parse
+    from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX
+except Exception:  # noqa: BLE001 -- the warning below still has to reach the owner
+    MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX = (3, 12), "3.12", "install it and run `olivercode install`"
+if sys.version_info[:2] < MIN_PYTHON:
+    _text = (f"OliverCode's hooks and guards are off: python3 is {sys.version_info[0]}.{sys.version_info[1]} and they need {MIN_PYTHON_TEXT} or newer. "
+             f"No tool call is blocked. Fix: {PYTHON_FIX}, then run `olivercode install`.")
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": _text}, "systemMessage": _text}))
+    sys.exit(0)
 from lib import agent_loop, failure_log, gh_budget, gitfiles, main_checkout, repo_gates, saved_state  # noqa: E402
 
 
@@ -37,7 +47,7 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: rule link check", exc)
     out += ([] if failure_log.headless() else  # a builder starts near its token budget, so it skips the placement scan (#911)
-            placement_notes()) + job_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
+            placement_notes()) + job_notes() + python_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
     try:
         root = repo_gates.repo_root(cwd)
         if root:
@@ -175,6 +185,31 @@ def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
 
 
 STALE_FETCH_SECONDS = 24 * 60 * 60
+
+
+def python_notes() -> list[str]:
+    """The hooks that failed to load under a newer Python, as notes for the owner. The check reruns only when the installed interpreters or this checkout's HEAD
+    changed since the last run, and the last answer is shown until then; a headless builder skips it."""
+    if failure_log.headless():
+        return []
+    try:
+        from lib import cli
+        from lib.claude_settings import HOOKS_DIR, SCRIPTS
+        from lib.local_config import OC_ROOT
+        stamp = failure_log.home_path() / "python-check.json"
+        key = {"pythons": [os.path.realpath(p) for p in cli.python_paths()], "head": gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=3).strip()}
+        try:
+            saved = json.loads(stamp.read_text())
+        except (OSError, ValueError):
+            saved = {}
+        if saved.get("key") != key:
+            saved = {"key": key, "failures": cli.check_python(HOOKS_DIR, SCRIPTS)}
+            failure_log.write_private(stamp, json.dumps(saved))
+        failures = saved.get("failures") or []
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: python check", exc)
+        return []
+    return [Note("A hook does not load under a newer Python, so hooks stay on an older one: " + "; ".join(failures) + ".", shown=True)] if failures else []
 
 
 def update_notes(root: Path | None = None) -> list[str]:

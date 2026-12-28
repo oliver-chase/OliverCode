@@ -93,8 +93,7 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
         return False
     target = gitfiles.out(path, "rev-parse", f"origin/{branch}", timeout=60).strip()  # what is compared is what is merged
     losses = _incoming_losses(path, target)
-    accept = f"To accept it, run `git -C {shlex.quote(str(path))} pull --ff-only`"
-    problems.extend(_problem(f"{lag} and was not updated: {loss}. {accept}") for loss in losses)
+    problems.extend(_problem(f"{lag} and was not updated: {loss}. To accept it, run `git -C {shlex.quote(str(path))} pull --ff-only`") for loss in losses)
     if losses:
         return True
     if fix and gitfiles.run(path, "merge", "-q", "--ff-only", target, timeout=60).returncode == 0:
@@ -105,10 +104,11 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
 
 
 def _body(path: Path, gaps: list, epic: int) -> str:
-    lines = [LINE.format(gap) for gap in gaps]
+    files = list(dict.fromkeys(p for gap in gaps for p in (gap.paths or (*repo_gates.MANAGED_PATHS, repo_gates.RUNNER) if gap.requirement == "hooks" else gap.paths)))
     return (f"Daily maintenance finds {path} short of the repo standards in docs/CONTRACT.md, so its repair needs a story to cite:\n\n"
-            + "\n".join(lines)
-            + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
+            + "\n".join(LINE.format(gap) for gap in gaps)
+            + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\n"
+            + (f"Files area: {', '.join(files)}\n" if files else "") + f"Epic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
 HOOK_PATHS = (".githooks", repo_gates.RUNNER)  # what `olivercode sync-hooks` rewrites
@@ -130,6 +130,10 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) 
         gaps = [gap for gap in gaps if gap.requirement not in mine]
         problems.append(repo_state.Problem("setup", f"{path.name}: no repair story is filed for {'; '.join(f'{r} ({w})' for r, w in mine.items())}"))
     if not gaps:
+        return None
+    behind, state = repo_state.main_checkout_lag(path, branch=(branch := gitfiles.default_branch(path)))
+    if behind and (fix or state != "clean"):  # origin may already hold the fix; a check-only run of a clean checkout is one a fix would update
+        problems.append(_problem(f"{path.name} is {behind} commit(s) behind origin/{branch} and was not updated, so no repair story is filed for {len(gaps)} setup gap(s)"))
         return None
     asked: dict = {}
     found = (board_api.epic_of(path, local_config.OC_ROOT, asked=asked)
@@ -177,11 +181,6 @@ def _plain(repo: Path, rel: str) -> bool:
     return not target.is_symlink() and (target.is_file() or not target.exists()) and target.parent.resolve().is_relative_to(repo.resolve())
 
 
-def _append(target: Path, lines: tuple[str, ...]) -> None:
-    with target.open("ab") as handle:
-        handle.write(("\n" + "\n".join(lines) + "\n").encode())
-
-
 def _plan(repo: Path, gaps: list) -> tuple[dict[str, Callable], list[str]]:
     """(the write that repairs each path, the managed files that stay because they match no shipped copy or are not plain files)."""
     from lib import policy
@@ -197,7 +196,7 @@ def _plan(repo: Path, gaps: list) -> tuple[dict[str, Callable], list[str]]:
         elif gap.requirement == "permission-policy" and _plain(repo, policy.POLICY_FILE):
             writes[policy.POLICY_FILE] = lambda: policy.write_default(repo)
         elif gap.requirement == "ignore" and _plain(repo, ".gitignore"):
-            writes[".gitignore"] = lambda lines=gap.needs: _append(repo / ".gitignore", lines)
+            writes[".gitignore"] = lambda lines=gap.needs: (repo / ".gitignore").open("ab").write(("\n" + "\n".join(lines) + "\n").encode())
     return writes, kept
 
 
@@ -289,13 +288,12 @@ def check(cfg, fix: bool) -> list:
     Each repo is reported as fixed or reported."""
     from lib import health_standards
     problems: list = []
-    listed = {path.resolve() for path in local_config.private_repos().values()}
     templates = repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
     for path in adopted(cfg):
         held = _fast_forward(path, fix, problems)
         granted = health_standards.contract_exceptions(path)  # the setup gaps without skipped checks and those with an unexpired exception
         gaps = [gap for gap in health_standards.file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
-        plan = repo_gates.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
+        plan = repo_gates.hook_plan(local_config.OC_ROOT, path, path.resolve() in {p.resolve() for p in local_config.private_repos().values()}, templates)
         if plan.due:
             gaps.append(health_standards.Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)

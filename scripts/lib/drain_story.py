@@ -387,8 +387,10 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("timed_out"):  # a third timeout: the work is saved, the card waits in Backlog and the drain's end settles the story
             state.setdefault("stuck", {})[n] = time.time()
             drain_io.announce(f"Stuck: {drain_io.story_words(n)} timed out three times, so it stopped. Its work is saved on its branch and its card is in Backlog.")
+        if out.get("repeated_validation"):  # the stronger round failed the same way: a second reviewer judges it, and the owner is asked only if that verdict is owner
+            state.setdefault("stuck", {})[n] = time.time()
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or the backstop decided the story stops; the stopped row takes this comment as its reason
-            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap", ask=not out.get("timed_out")), tokens
+            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap", ask=not (out.get("timed_out") or out.get("repeated_validation"))), tokens
     saved = io.save_work(worktree, n)
     if saved:  # the one comment names where the work is, so a split starts from it
         return io.keep_open(n, "saved-work", "reader", f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens

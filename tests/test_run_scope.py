@@ -20,6 +20,7 @@ from _drain_case import FakeIo, issue  # noqa: E402
 # a test that makes temp files and deletes none, then notes where its three variables pointed
 LEAVES = f"""#!/usr/bin/env bash
 "{sys.executable}" -c 'import tempfile; tempfile.mkdtemp(); tempfile.mkstemp()'
+mkdir "$TMPDIR/shots"; printf png > "$TMPDIR/shots/a.PNG"; printf x > "$TMPDIR/notes.txt"; ln -s /etc/hosts "$TMPDIR/link.png"
 mkdir "$TMPDIR/locked" && touch "$TMPDIR/locked/file" && chmod 500 "$TMPDIR/locked"
 printf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" > "$SEEN"
 exit "$CODE"
@@ -39,6 +40,14 @@ with open(os.environ["SEEN"], "w") as fh:
 print("started", flush=True)
 time.sleep(60)
 """
+NAP = "import time; time.sleep(60)"
+# a process a short-lived parent leaves in its group: parent 1, in the server's group, working outside any worktree, and no descendant of the server
+LEAVE = f"import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', {NAP!r}], cwd='/', stdout=subprocess.DEVNULL).pid)"
+# a server that starts a child and that leftover, writes the three pids to the file it is given, then waits
+SERVER = ("import os, subprocess, sys, time; "
+          f"kid = subprocess.Popen([sys.executable, '-c', {NAP!r}]); "
+          f"peer = subprocess.check_output([sys.executable, '-c', {LEAVE!r}]); "
+          "open(sys.argv[1], 'w').write(f'{os.getpid()} {kid.pid} {int(peer)}'); time.sleep(60)")
 
 
 # a foreground drain whose one builder holds a run open on a pool thread
@@ -92,6 +101,24 @@ class Base(unittest.TestCase):
         self.assertEqual((5, []), (len(pids), [p for p in pids if alive(int(p))]))
         self.assertFalse(os.path.exists(folder))
 
+    def detached(self, cwd: Path, name: str) -> tuple[int, int, int]:
+        """A SERVER, its child and its leftover, the server started in `cwd` by a launcher that exited, so the server has parent 1 and none of a run's
+        variables; the pids are killed at cleanup."""
+        out = self.home / name
+        launch = "import subprocess, sys; subprocess.Popen(sys.argv[2:], cwd=sys.argv[1], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
+        env = {k: v for k, v in os.environ.items() if k not in run_scope.VARS}
+        subprocess.run([sys.executable, "-c", launch, str(cwd), sys.executable, "-c", SERVER, str(out)], env=env, check=True)
+        deadline = time.monotonic() + 30
+        while True:
+            words = out.read_text().split() if out.exists() else []
+            if len(words) == 3:
+                break
+            self.assertLess(time.monotonic(), deadline, "the server never started")
+            time.sleep(0.05)
+        pids = tuple(map(int, words))
+        self.addCleanup(lambda: [os.kill(p, signal.SIGKILL) for p in pids if alive(p)])
+        return pids
+
 
 class TestPassingOrFailingRun(Base):
     def folder(self) -> str:
@@ -114,6 +141,13 @@ class TestPassingOrFailingRun(Base):
                         self.assertEqual(int(code), validate())
                     folders.append(self.folder())
                 self.assertNotEqual(*folders)
+        keep = self.home / "kept"
+        keep.mkdir()
+        (keep / "old.png").write_bytes(b"old")
+        with mock.patch.dict(os.environ, {"CODE": "0"}):
+            run_scope.run(["bash", "scripts/validate.sh"], cwd=self.repo, keep=str(keep))
+        self.folder()
+        self.assertEqual(["shots/a.PNG"], sorted(str(p.relative_to(keep)) for p in keep.rglob("*") if p.is_file()))  # kept after the run folder is gone, an earlier image cleared, text and links left
 
     def test_a_build_gets_one_folder_that_is_gone_when_it_ends(self):
         fake = temp_dir(self) / "claude"
@@ -162,14 +196,20 @@ class TestLeftByARunner(Base):
         for path in run_scope.leftovers(str(self.home)):
             run_scope.remove(path)
 
-    def test_a_program_of_a_dead_runner_ends_and_is_named_in_the_log_when_the_next_drain_removes_its_folder(self):
+    def test_a_program_and_a_detached_server_of_a_dead_runner_end_and_are_named_in_the_log_when_the_next_drain_removes_its_folder(self):
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
         gone.wait()
         folder, child = self.started(gone.pid)
-        self.next_drain()
-        self.assertFalse(alive(child.pid))
-        self.assertFalse(folder.exists())
+        worktree = self.home / "_worktrees.noindex" / "Repo-9"  # the story worktree the dead run worked in
+        worktree.mkdir(parents=True)
+        run_scope._record_worktree(str(folder), str(worktree))
+        time.sleep(3)  # a server must start more than a second after its run
+        server = self.detached(worktree, "dead")
+        with mock.patch.object(run_scope, "BASE", str(self.home)):  # the run's folder is in the scanned temp folders
+            self.next_drain()
+        self.assertEqual([False, False, False, False], [alive(child.pid), alive(server[0]), alive(server[1]), folder.exists()])
         self.assertTrue(any(str(child.pid) in row and "sleep(60)" in row for row in agent_loop.run_log_lines()))
+        self.assertTrue(any(str(server[0]) in row for row in agent_loop.run_log_lines()))
 
     def test_a_program_of_a_live_runner_is_left_alone_when_the_next_drain_passes_its_folder(self):
         _, child = self.started(os.getpid())
@@ -222,21 +262,44 @@ class TestStoppedRun(Base):
                 self.assertIn("ran past 4 seconds and was stopped", text)
                 self.stopped()
 
-    def test_a_process_left_with_no_parent_ends_while_the_run_and_its_live_commands_keep_going(self):
-        nap = f'"{sys.executable}" -c "import time; time.sleep(60)"'
-        self.script(f'{nap} &\necho $! > "$SEEN.live"\n( {nap} & echo $! > "$SEEN.orphan" )\nwait\n')
-        with mock.patch.object(run_scope, "LOOK", 0.2), run_scope.popen(["bash", "scripts/validate.sh"], cwd=self.repo) as proc:
-            orphan, live = (self.home / f"seen.{name}" for name in ("orphan", "live"))
-            deadline = time.monotonic() + 30
-            while not (orphan.exists() and live.exists() and orphan.read_text() and live.read_text()):
-                self.assertLess(time.monotonic(), deadline, "the run never started")
-                time.sleep(0.05)
-            pids = int(orphan.read_text()), int(live.read_text())
-            self.addCleanup(lambda: [os.kill(p, signal.SIGKILL) for p in pids if alive(p)])
-            while alive(pids[0]):
-                self.assertLess(time.monotonic(), deadline, "the orphan was never ended")
-                time.sleep(0.05)
-            self.assertEqual((None, True), (proc.poll(), alive(pids[1])))
+    def test_a_run_ends_its_orphans_as_it_goes_and_its_detached_servers_at_its_end_and_spares_the_rest(self):
+        mine = self.home / "_worktrees.noindex" / "Repo-7"  # a story worktree, where the run and its detached servers work
+        (mine / "scripts").mkdir(parents=True)
+        nap = f'"{sys.executable}" -c "{NAP}"'
+        (mine / "scripts" / "validate.sh").write_text(f'{nap} &\necho $! > "$SEEN.live"\n( {nap} & echo $! > "$SEEN.orphan" )\nwait\n')
+        elsewhere = self.home / "elsewhere"  # outside every story worktree
+        elsewhere.mkdir()
+        older = self.detached(mine, "older")  # started before the run
+        outside = self.detached(elsewhere, "outside")
+        with mock.patch.object(run_scope, "LOOK", 0.2), mock.patch.object(run_scope, "BASE", str(self.home)):  # run folders are in the scanned temp folders
+            with run_scope.popen(["bash", "scripts/validate.sh"], cwd=mine) as proc:
+                orphan_file, live_file = (self.home / f"seen.{name}" for name in ("orphan", "live"))
+                deadline = time.monotonic() + 30
+                while not (orphan_file.exists() and live_file.exists() and orphan_file.read_text() and live_file.read_text()):
+                    self.assertLess(time.monotonic(), deadline, "the run never started")
+                    time.sleep(0.05)
+                pids = int(orphan_file.read_text()), int(live_file.read_text())
+                self.addCleanup(lambda: [os.kill(p, signal.SIGKILL) for p in pids if alive(p)])
+                while alive(pids[0]):
+                    self.assertLess(time.monotonic(), deadline, "the orphan was never ended")
+                    time.sleep(0.05)
+                self.assertEqual((None, True), (proc.poll(), alive(pids[1])))
+                time.sleep(3)  # a server must start more than a second after its run
+                server = self.detached(mine, "server")
+                live_child = subprocess.Popen([sys.executable, "-c", NAP], cwd=mine)  # a child of this test, still running when the run ends
+                self.addCleanup(live_child.wait)
+                self.addCleanup(live_child.kill)
+            self.assertEqual([False, False, True], [alive(p) for p in server])  # the server and its child end, its leftover in the group does not
+            self.assertEqual([True] * 7, [alive(p) for p in (*older, *outside, live_child.pid)])
+            self.assertTrue(any(str(server[0]) in row for row in agent_loop.run_log_lines()))
+
+            other = self.home / f"{run_scope.RUN_PREFIX}{os.getpid()}-other"  # another live run that records the same story worktree
+            other.mkdir()
+            run_scope._record_worktree(str(other), str(mine))
+            with run_scope.popen(["bash", "-c", "sleep 60"], cwd=mine, stdout=subprocess.DEVNULL):
+                time.sleep(3)
+                shared = self.detached(mine, "shared")
+            self.assertEqual([True, True, True], [alive(p) for p in shared])  # a worktree another live run records is spared
 
     def wait_for_start(self):
         deadline = time.monotonic() + 30

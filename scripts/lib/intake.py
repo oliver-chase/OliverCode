@@ -33,7 +33,7 @@ def is_epic(issue: dict) -> bool:
 
 
 def title_and_body(story) -> str:
-    """The story's title and body as one text, the signal priority_of and read_kind both read."""
+    """The story's title and body as one text, the signal priority_of reads."""
     return f"{story.get('title') or ''}\n{story.get('body') or ''}"
 
 
@@ -50,21 +50,6 @@ def size_of(story):
     if m := open_issues.size_match(story):
         return m.group(1)
     return next((name for limit, name in SIZES if len(story.get("body") or "") < limit), "XL")
-
-
-GOAL_OUTCOME = re.compile(r"\b(goal|outcome)s?\b", re.I)
-NEW_REPO = re.compile(r"\b(?:new|fresh|another)\s+repo(?:sitory)?\b|\bstart(?:s|ing)?\s+(?:a\s+)?(?:new\s+)?repo(?:sitory)?\b", re.I)
-DESIGN_QUESTION = re.compile(r"\bhow should\b|\bwhat'?s the (?:best|right) way\b|\b(?:design|architecture)\b[^.?!\n]{0,40}\?", re.I)
-# shortcut: two or more "and"s in one sentence, or a 2+ item bulleted or numbered list, stand for more than one job, so
-# "fix the drain and the drain's test" reads as two; tighten to a docs/SYSTEM-MAP.md job-name match when a miss is seen.
-MULTI_JOB = re.compile(r"(?:\band\b[^.?!\n]*){2,}|(?:^[ \t]*(?:[-*]|\d+[.)])[ \t]+\S.*\n){2,}", re.I | re.M)
-
-
-def read_kind(story):
-    """"roles" when the ask names a goal or outcome, spans more than one job, starts a new repo, or asks a design or architecture question, read from the title-and-body text priority_of reads, with no model call; else "".
-    A repeated fault earns the same read, found separately with the existing recent_repairs call, since that reads the repo's own history and this function does not."""
-    text = title_and_body(story)
-    return "roles" if (GOAL_OUTCOME.search(text) or NEW_REPO.search(text) or DESIGN_QUESTION.search(text) or MULTI_JOB.search(text)) else ""
 
 
 def guard_exists(gate: str) -> bool:

@@ -103,7 +103,7 @@ def work(program: str, command: str) -> str:
 STATUS_SECONDS = 300  # an `olivercode where` request this old is stuck: the answer is read from files and takes seconds
 
 
-def _elapsed(etime: str) -> int:
+def elapsed(etime: str) -> int:
     """Seconds in a `ps` etime, `[[dd-]hh:]mm:ss`."""
     days, _, clock = etime.rpartition("-")
     parts = [int(p) for p in clock.split(":")]
@@ -125,7 +125,7 @@ def old_status_requests(listing_text: str | None = None, user: str | None = None
             continue
         words = row[3].split()
         try:
-            late = _elapsed(row[1]) > STATUS_SECONDS
+            late = elapsed(row[1]) > STATUS_SECONDS
         except ValueError:
             continue
         if late and any(Path(w).name == "olivercode" and words[i + 1:i + 2] == ["where"] for i, w in enumerate(words)):

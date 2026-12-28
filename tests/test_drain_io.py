@@ -55,6 +55,36 @@ class TestRealIo(unittest.TestCase):
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", validate):
             return self.io.base_failure(**kw)
 
+    def test_the_fence_probe_stops_a_drain_only_on_a_known_cause(self):  # #3635
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        cap = {"code": 1, "stop": "max_turns", "text": "Reached maximum number of turns (4)", "stderr": ""}
+        wrote = {"code": 0, "stop": "end_turn", "text": "done", "stderr": ""}
+        fault = lambda code, text: {"code": code, "stop": "end_turn", "text": text, "stderr": ""}
+
+        def probe(replies):
+            def run(ask, cwd, **kw):
+                reply = replies.pop(0)
+                if reply is wrote:
+                    git(Path(cwd), "update-ref", "refs/fence-probe", "HEAD")
+                    (Path(cwd) / "fence-probe").write_text("probe\n")
+                    git(Path(cwd), "add", "fence-probe")
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+            with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self) / "_worktrees")), \
+                    mock.patch.object(drain_io.model, "run_cli", run), mock.patch.object(drain_io, "print") as printed:
+                return self.io.fence_failure(), len(replies), printed.call_args
+        self.assertEqual(("", 1, None), probe([cap, wrote, wrote]))
+        left, rest, line = probe([cap, drain_io.model.ModelError("timed out"), fault(1, "boom"), wrote])
+        self.assertEqual((("", 1), True), ((left, rest), "no verdict" in line.args[0] and "boom" in line.args[0]))
+        for text, word in (("Claude usage limit reached", "usage limit"), ("Failed to authenticate. API Error: 401", "sign-in has expired")):
+            with self.subTest(word):
+                got, rest, _ = probe([fault(1, text), wrote])
+                self.assertEqual((1, True, False), (rest, word in got and text in got, "cannot write" in got))
+        got, rest, _ = probe([fault(0, "permission denied"), wrote])
+        self.assertEqual((1, True), (rest, "cannot write and commit in its fence: permission denied" in got))
+
     def test_a_base_moved_only_by_drain_landings_keeps_its_last_pass(self):
         git(self.repo, "remote", "add", "origin", str(self.repo))
         tree = git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip()
@@ -963,8 +993,9 @@ class CurrentBase(unittest.TestCase):
         self.assertEqual(("pushed", 0), self.land()[:2])
 
     def test_a_story_that_still_conflicts_after_a_fix_round_waits_in_backlog_and_names_the_files(self):  # #1715
-        out, prompts, reads_, _ = self.build(lambda: committed(self.wt, "more.txt", "again\n", "again (#7)"))
-        self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
+        rounds = iter("abc")
+        out, prompts, reads_, _ = self.build(lambda: committed(self.wt, "more.txt", f"again {next(rounds)}\n", "again (#7)"))
+        self.assertEqual((True, 3, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
         self.assertTrue(out["reason"].startswith(f"{drain_io.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
 
     def test_a_failed_fetch_leaves_the_branch_as_it_was(self):
@@ -1059,7 +1090,7 @@ class NotTheStorysFailure(DrainStubs):
     def build(self, base):
         """Story 5's real build with each validation failing on BROKEN and the base check answering `base`. The output changes for three rounds and then repeats.
         Returns (outcome or error, models, base calls)."""
-        gates = iter("abcc")
+        gates = iter("abccc")
         out, sessions, calls, _ = self.build_story(lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n"), base)
         return out, [model for _, model in sessions], calls
 
@@ -1226,7 +1257,7 @@ class NotTheStorysFailure(DrainStubs):
     def test_a_base_that_passes_or_fails_differently_counts_the_failure_and_steps_up(self):
         for base in ("", "FAIL: another gate"):
             out, models, calls = self.build(base)
-            self.assertEqual((False, 4, 4), (out["done"], out["rounds"], len(calls)), base)
+            self.assertEqual((False, 5, 5), (out["done"], out["rounds"], len(calls)), base)
             self.assertNotEqual(models[0], models[-1], base)
 
     def test_two_timeouts_compare_the_second_output_with_the_base(self):  # #1708

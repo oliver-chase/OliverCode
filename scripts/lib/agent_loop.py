@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -46,6 +47,8 @@ TAIL_CHARS = 6000
 FAILING_SHOWN, FAILING_LINES, FAILING_CHARS = 5, 8, 800  # failing tests named above the tail, lines and characters of each
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
+IMAGE_DIR = "check-images"
+IMAGE_LIST = 20  # images a brief names
 LADDER = ("haiku", "sonnet", "opus")
 BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts
 SPLIT_RETURNS = 2  # the reader's nth return of findings on the same story that marks it struggling too, so a third fix session never starts
@@ -53,6 +56,7 @@ CHECK_REPEATS = 3  # the nth round in which the same named check fails that stop
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
 # unittest's, pytest's and node --test's lines that name a failing test (node's `✖` line ends in its duration)
 FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+)|not ok \d+ - (.+)|\s*✖ (.+ \(\d+(?:\.\d+)?ms\)))", re.M)
+ERROR_LINE = re.compile(r"\s*(?:error:|E\s|\w*(?:Error|Exception)\b)")
 # what differs between two runs of one failure: dates and times, durations, addresses and temporary paths
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
@@ -102,6 +106,7 @@ TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, s
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
 GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn count rises by one
+STEP_GAP = 60  # seconds after a drop in which no process drops the limits again: every process that sees one overload costs one step in all
 
 
 def turns() -> int:
@@ -143,6 +148,11 @@ def _tune(calm, say=print):
         if spent and drop:
             say("Not raised: the GitHub budget has under half its points left.", flush=True)
     state = saved_state.read(limits.state_file())
+    stamp, last = time.time(), state.get("stepped")
+    if drop and isinstance(last, (int, float)) and 0 <= stamp - last < STEP_GAP:
+        drop = False  # another process stepped down for this overload
+    if drop:
+        state["stepped"] = stamp
     for name in LIMITS:
         if is_fixed(name):
             continue
@@ -155,6 +165,12 @@ def _tune(calm, say=print):
     with contextlib.suppress(OSError):
         saved_state.write(limits.state_file(), state)
     return calm
+
+
+def low_cause() -> str:
+    """Why the builder limit sits under its ceiling, as the last step recorded it, or "" when it is at the ceiling."""
+    row = saved_state.read(limits.state_file()).get("maxBuilders")
+    return str(row.get("why") or "") if isinstance(row, dict) and builders() < ceiling("maxBuilders") else ""
 
 
 def _listed() -> list[tuple[int, str, float, str, bool]]:
@@ -298,6 +314,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     if tests:
         command = [sys.executable, smoke_runner.__file__, ".", *tests]
     elif not fresh and (tree := gitfiles.out(cwd, "rev-parse", "HEAD^{tree}").strip()) and validated.working_tree(Path(cwd)) == tree and (passed := validated.recorded_pass(tree)):
+        shutil.rmtree(image_folder(cwd) or "", ignore_errors=True)  # no earlier run's images stay beside a pass that drew none
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
         return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
     with turn() as (waited, env):
@@ -307,16 +324,36 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         if started:
             started()
         try:
-            ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
+            ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
-            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder)
+            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder, len(kept_images(cwd)))
             return TIMED_OUT, stopped
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
         if ran.returncode == 0 and not tests:
             validated.record(Path(cwd), output=tail)
-        log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout, holder)
+        log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout, holder, len(kept_images(cwd)))
         return ran.returncode, tail
+
+
+def image_folder(cwd: str | Path) -> Path | None:
+    """Where the last validation's images are kept: the worktree's own git folder, so nothing is committed and the worktree stays clean; None outside a git folder."""
+    git_dir = gitfiles.out(cwd, "rev-parse", "--absolute-git-dir").strip()
+    return Path(git_dir) / IMAGE_DIR if git_dir else None
+
+
+def kept_images(cwd: str | Path) -> list[Path]:
+    folder = image_folder(cwd)
+    return sorted(p for p in folder.rglob("*") if p.is_file()) if folder and folder.is_dir() else []
+
+
+def images_note(cwd: str | Path) -> str:
+    """The note that names the kept images, or nothing when the last validation drew none."""
+    found = kept_images(cwd)
+    if not found:
+        return ""
+    names = "\n".join(str(p) for p in found[:IMAGE_LIST])
+    return f"\n\nThe last validation drew {len(found)} image(s), kept in {image_folder(cwd)}. Read the ones you need with your file reader:\n{names}"
 
 
 def _story_of(cwd: str | Path) -> str:
@@ -325,7 +362,7 @@ def _story_of(cwd: str | Path) -> str:
     return f"story-{branch[1]}" if branch else ""
 
 
-def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="") -> None:
+def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="", images: int = 0) -> None:
     """Append the run-log row of one validation, with the kind of `holder` of its turn. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
     from lib import drain_io  # imported here because drain_io imports this module
@@ -341,6 +378,8 @@ def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, ta
     if first := PROCESSES.search(output):
         own = re.split(r"^--- .+ ---$", output[first.start():], maxsplit=1, flags=re.M)[0]  # a failed module's replayed output may quote the line
         row.update(processes=int(first[1]), processes_most=max(int(n) for n, _ in PROCESSES.findall(own)), processes_set_by=first[2])
+    if images:
+        row["images"] = images
     if code:
         row["failing_line"] = drain_io.failing_line(tail)[:300]
     append_run_log(row)
@@ -374,18 +413,30 @@ def gate_tail(output: str) -> Tail:
     return tail
 
 
+def failed_blocks(output: str) -> list[list[str]]:
+    blocks, cur = [], None
+    for line in output.splitlines():
+        if FAILED_TEST.match(line):
+            blocks.append(cur := [line])
+        elif cur is not None and not re.match(r"={10,}|Ran \d+ tests?", line):
+            cur.append(line)
+        else:
+            cur = None
+    return blocks
+
+
 def comparable(lines) -> frozenset[str]:
     """Lines as two rounds' failures are compared: in no order, with timestamps and the rest of VARYING left out."""
     return frozenset(filter(None, (VARYING.sub("", line).strip() for line in lines)))
 
 
 def failure_key(output: str) -> frozenset[str]:
-    """What one failed validation is compared to the last by: the names of every failing test in its output, or its last TAIL_LINES whole
-    lines when it names none, gate progress and timing lines aside."""
-    if named := ["".join(g) for g in FAILED_TEST.findall(output)]:
-        return comparable(named)
+    """What a failed validation is compared by: each failing test's name and error lines, else the last TAIL_LINES lines, progress and timing aside."""
+    keys = []
+    for first, *rest in failed_blocks(output):
+        keys += [first := "".join(FAILED_TEST.match(first).groups(""))[:200]] + [f"{first}\n{x.strip()}" for x in rest if ERROR_LINE.match(x)]
     lines = [line for line in output.strip().splitlines() if not line.startswith((PROGRESS, "validate: gates took"))]
-    return comparable(lines[-TAIL_LINES:])
+    return comparable(keys or lines[-TAIL_LINES:])
 
 
 def tree_state(cwd: str | Path) -> tuple[str, str] | None:
@@ -462,7 +513,7 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
 
 def story_and_diff(task: str, cwd: str | Path) -> str:
     """The story and diff sections of both fix briefs."""
-    return f"The story:\n{task}\n\nThe diff so far:\n{branch_diff(cwd)}"
+    return f"The story:\n{task}\n\nThe diff so far:\n{branch_diff(cwd)}{images_note(cwd)}"
 
 
 def fix_brief(task: str, cwd: str | Path, tail: str) -> str:
@@ -721,7 +772,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     if undone:
         tail += f"\n\nThe builder's report says this is not done:\n{undone}"
     if brief == REVIEW_BRIEF:
-        tail += new_tests_note(task, added_tests(full))
+        tail += new_tests_note(task, added_tests(full)) + images_note(cwd)
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
     if key and not undone and passed_before(session, key):
@@ -1041,6 +1092,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     check_rounds: dict[str, list[str]] = {}  # a failed named check's command -> the finding of each round it failed, read against CHECK_REPEATS
     commits, made = 0, 0  # commits the plan numbers, and the branch's commits when the last round ended
     asked, kept = False, ""  # whether the builder was asked about its new tests, and the reason it kept any, which the reader's prompt holds
+    stronger = False  # whether the one round a model up after a repeated validation failure was started
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
     unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
                  and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
@@ -1137,13 +1189,19 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         failures += 1
         tell(f"Round {n}: validation failed.")
         failure = tail.key if isinstance(tail, Tail) else failure_key(tail)  # a plain string, such as a timeout's, is its own whole output
+        if failure == last and not stronger:  # the same failure twice earns one round a level up, with each failing test's whole block
+            stronger = True
+            tell(f"Round {n}: validation failed the same way twice. One more fix round runs a model up.")
+            whole = "\n\n".join("\n".join(b).strip() for b in failed_blocks(getattr(tail, "whole", tail)))[:TAIL_CHARS]
+            prompt, claude_session = fix_brief(task, cwd, tail) + (f"\n\nEach failing test's whole output block:\n{whole}" if whole else ""), ""
+            continue
         if failure == last:
             repeated = sorted(line for line in failure if "FAIL" in line or "BLOCKED" in line) or sorted(failure)
             if set(repeated) <= {"FAIL", "FAILED"}:  # a bare FAIL names no cause
                 from lib import drain_io  # imported here because drain_io imports this module
                 if (cause := drain_io.failing_line(tail)) not in repeated:
                     repeated.append(f"cause: {cause}")
-            return {"done": False, "stuck": True, "reason": f"Stuck: rounds {n - 1} and {n} failed validation the same way, so no further round starts. "
+            return {"done": False, "stuck": True, "repeated_validation": True, "reason": f"Stuck: rounds {n - 1} and {n} failed validation the same way, the second on the model one level up, so no further round starts. "
                     f"The tree is as the last round left it. Repeated: {'; '.join(repeated)[:600] or 'no output'}", "rounds": n, "tokens": tokens, "summary": summary}
         last = failure
         prompt, claude_session = fix_brief(task, cwd, tail), ""  # a fresh session: the builder's context and its expired cache are not carried over
