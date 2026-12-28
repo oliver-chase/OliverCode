@@ -138,6 +138,14 @@ class TestAgentDefaultModel(unittest.TestCase):
             out = run_main(AGENT)
         self.assertEqual({"hookEventName": "PreToolUse", "permissionDecision": "allow",
                           "updatedInput": {**AGENT["tool_input"], "model": "sonnet"}}, out)
+        # a read-roles start is recorded by title, one brief covers several, and it is never refused
+        start = {"tool_name": "Agent", "tool_input": {"subagent_type": "read-roles", "prompt": "Read the ask for Add a flag and Fix the drain."}}
+        other = {"tool_name": "Agent", "tool_input": {"subagent_type": "Explore", "prompt": "Review Other story."}}
+        with quiet_guards():
+            self.assertEqual([], pretool.verdicts(start))
+            pretool.verdicts(other)
+        self.assertTrue(pretool.read_names("Add a flag") and pretool.read_names("fix the drain"))
+        self.assertFalse(pretool.read_names("Other story") or pretool.read_names("Never read"))
 
     def test_another_guards_deny_or_ask_wins_and_no_allow_is_printed(self):
         for kind in ("deny", "ask"):
@@ -147,7 +155,6 @@ class TestAgentDefaultModel(unittest.TestCase):
                 out = run_main(AGENT)
                 self.assertEqual((kind, "Held."), (out["permissionDecision"], out["permissionDecisionReason"]))
                 self.assertNotIn("updatedInput", out)
-
 
     def test_a_builder_full_suite_run_is_refused_and_a_few_test_files_pass(self):
         smoke = "python3 scripts/lib/smoke_runner.py . "
@@ -177,3 +184,4 @@ class TestAgentDefaultModel(unittest.TestCase):
             self.assertEqual("", pretool.suite_reason("bash scripts/validate.sh"))
         # its refusals are logged as a guard, never as a commit gate
         self.assertIn("suite_guard", pretool.policy.NON_COMMIT_GATES)
+

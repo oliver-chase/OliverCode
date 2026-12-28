@@ -15,9 +15,9 @@ from lib import cli  # noqa: E402
 cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 # the origin slug and the open-stories read
 from lib import backlog_setup, intake, policy  # noqa: E402
-from lib import agent_loop, gitfiles, repo_name_guard  # noqa: E402
+from lib import agent_loop, claude_settings, failure_log, gitfiles, repo_name_guard  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "hooks"))
-from pretool_guard import suite_run  # noqa: E402
+from pretool_guard import read_names, suite_run  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -425,6 +425,13 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     return problems
 
 
+def read_problems(title):
+    """(part, fix) for a new filing in a chat with the hooks installed when no read-roles brief names TITLE. A headless session or a clone without the hooks needs none."""
+    if failure_log.headless() or "pretool_guard.py" in claude_settings.missing(Path.home() / ".claude" / "settings.json") or read_names(title):
+        return []
+    return [("Role read", f'start the read-roles agent with a brief naming "{title}", then check again')]
+
+
 def repo_of(config):
     """(slug, root) of the repo `config` names, else (None, the current checkout's top)."""
     if config:
@@ -551,6 +558,8 @@ def main(argv=None):
         return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new, home=args.new)
     problems += name_problems(body, slug, root)
+    if args.new:
+        problems += read_problems(args.title)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):
             problems += [(f"Reverses #{n}", f"add `Reverses #{n}:` with the figure #{n} "

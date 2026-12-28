@@ -133,6 +133,28 @@ def helper_reason(data: dict) -> str:
             f"{', '.join(running)}. Wait for a report or stop one before you start another. {SEE_HELPERS}")
 
 
+READ_KEPT = 86400  # a role read names a story for this long
+
+
+def note_read(data: dict) -> None:
+    """Record the prompt and time of a chat's `read-roles` agent start, so the filing check can see the read ran. It never refuses."""
+    tool_input = data.get("tool_input") or {}
+    if data.get("tool_name") not in model_guard.AGENT_TOOLS or tool_input.get("subagent_type") != "read-roles":
+        return
+    state = saved_state.path("read-roles.json")
+    with failure_log.locked(state):
+        now = time.time()
+        reads = [r for r in saved_state.read(state).get("reads", []) if now - r["at"] < READ_KEPT]
+        saved_state.write(state, {"reads": [*reads, {"at": now, "prompt": str(tool_input.get("prompt") or "")}]})
+
+
+def read_names(title: str) -> bool:
+    """True when a read-roles brief recorded in the last day names TITLE."""
+    now = time.time()
+    return any(now - r["at"] < READ_KEPT and title.casefold() in str(r.get("prompt")).casefold()
+               for r in saved_state.read(saved_state.path("read-roles.json")).get("reads", []))
+
+
 def _deny(found: list, gate: str, cwd: Path, check, *args) -> None:
     """Run one guard and keep its reason as a deny."""
     why = _safely(check, *args)
@@ -151,6 +173,7 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = Path(data.get("cwd") or ".")
     found: list[tuple[str, str]] = []
+    _safely(note_read, data)
     if command:
         # No raw-text prefilter here: each guard below parses the shell line itself, so a verb
         # split by quoting still reaches it.
