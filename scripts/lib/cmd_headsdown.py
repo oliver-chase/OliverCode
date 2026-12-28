@@ -583,6 +583,14 @@ def _rebuilt(repo: dict, n: int, rows: list[dict]) -> bool:
     return verdict == "waits" or (verdict == "leave" and rows[-1].get("code") not in REPEAT_STOPS)
 
 
+def _saved_idle(repo: dict, drain: dict) -> list[int]:
+    """The stories the drain stopped whose newest stop is idle with saved files, and that the run judged neither owner's nor split: each gets one more build, once (#3649)."""
+    judged = repo.get("judgements", {})
+    return [n for n, rows in settle_stopped.stopped_stories(repo, drain["started"]).items()
+            if rows[-1].get("code") == "idle" and rows[-1].get("files") and judged.get(str(n), {}).get("outcome") not in ("owner", "split")
+            and n not in repo.get("relaunched", [])]
+
+
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
     """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or its board, or ready for a start."""
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
@@ -613,7 +621,11 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
         repo_outcome(repo, f"GitHub is held until {when(reset)}", "paused")
     elif not limited and not landed and not run_lock.active(repo["slug"], io.now()) and not run_lock.finisher(repo["slug"]):  # an empty drain (#1952); one an earlier drain still finishing shares the repo, so it counts for nothing (#3524)
         repo["empty"] = repo.get("empty", 0) + 1
-        if repo["empty"] >= EMPTY_PASSES:
+        if repo["empty"] >= EMPTY_PASSES and (saved := _saved_idle(repo, drain)):  # a stop whose rounds changed nothing but left commits gets one more build before the repo is given up (#3649)
+            io.relaunch(repo, saved)
+            repo.setdefault("relaunched", []).extend(saved)
+            repo["empty"] = 0
+        elif repo["empty"] >= EMPTY_PASSES:
             sent = io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
             left = buildable(io, repo)
             if left is None or sent is False:  # nothing is known of the board, so the repo waits and is looked at again
