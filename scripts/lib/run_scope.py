@@ -28,6 +28,9 @@ TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode healt
 TEMP_BYTES = 5 * 1024 ** 3
 LOOK = 15  # seconds between looks at a running command for processes it left with no parent
 HOLDER_SECONDS = 60  # the limit on listing what processes hold
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+IMAGE_COUNT = 100  # images kept from one run, and their bytes, past which the rest are left
+IMAGE_BYTES = 50 * 1024 ** 2
 
 _active: set[_Run] = set()
 _starting = threading.Lock()  # held while a run starts, so stop_all finds each run with its process or not at all
@@ -315,10 +318,33 @@ def _current_python(env: dict, folder: str) -> dict:
     return {**env, "PATH": os.pathsep.join([link, path])}
 
 
+def _keep_images(folder: str, keep: str) -> None:
+    """Clear `keep` and copy the image files under the run folder into it, as the same relative paths, with links skipped and the count and bytes capped. A failure prints a line and leaves the run's result alone."""
+    shutil.rmtree(keep, ignore_errors=True)
+    count = size = 0
+    try:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+            for name in sorted(files):
+                path = os.path.join(root, name)
+                if not name.lower().endswith(IMAGE_TYPES) or os.path.islink(path):
+                    continue
+                size += os.path.getsize(path)
+                count += 1
+                if count > IMAGE_COUNT or size > IMAGE_BYTES:
+                    return
+                target = os.path.join(keep, os.path.relpath(path, folder))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(path, target)
+    except OSError as exc:
+        print(f"Check images were not kept: {exc}", flush=True)
+
+
 @contextlib.contextmanager
-def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, **kw):
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, keep: str | None = None, **kw):
     """subprocess.Popen inside a run folder of its own; `timed_out` on the process is True once the run passed `timeout` seconds and was stopped, and setting `stop` ends the run as the limit does.
-    After stop_all it raises SystemExit, so no thread takes the stop for a crash or a failed run, and an older python3 first on PATH is replaced by the runner's interpreter (#1711); `folder` is one `make_folder` made."""
+    After stop_all it raises SystemExit, so no thread takes the stop for a crash or a failed run, and an older python3 first on PATH is replaced by the runner's interpreter (#1711); `folder` is one `make_folder` made.
+    Given `keep`, the images the run drew are copied there once its processes end and before the folder goes."""
     with _signals_unwind():
         run_ = None
         try:
@@ -339,6 +365,9 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                     run_.stop()  # before Popen's exit, which waits for the command
         finally:
             if run_:
+                if keep:
+                    run_.stop()
+                    _keep_images(run_.folder, keep)
                 run_.close()
             if _stopped:  # replaces the ended run's result, and any error that ending it caused
                 raise SystemExit("The runner is stopping, so the run has no result.")

@@ -1189,6 +1189,18 @@ class TestLoop(unittest.TestCase):
         for tool in ("Read", "Grep", "Glob"):
             self.assertIn(tool, seen["allowed_tools"])
         self.assertNotIn("Edit", seen["allowed_tools"])
+        folder = self.repo / "images"
+        (folder / "shots").mkdir(parents=True)
+        (folder / "shots" / "a.png").write_bytes(b"png")
+        with mock.patch.object(agent_loop, "image_folder", return_value=folder), mock.patch.object(agent_loop, "branch_diff", return_value="diff"):
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REVIEW_BRIEF)
+            for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the reader and both fix briefs name the folder and the image
+                self.assertIn(str(folder / "shots" / "a.png"), text)
+            tree = "t" * 40
+            with mock.patch.object(agent_loop.gitfiles, "out", return_value=tree), mock.patch.object(agent_loop.validated, "working_tree", return_value=tree), \
+                    mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"output": "ok", "time": "now"}):
+                quiet(agent_loop.validate_code, self.repo)  # a reused pass clears the kept images
+            self.assertEqual("", agent_loop.images_note(self.repo))
 
     def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):
         task = "Scenario: x\n  Then `test -f ok.txt` exists\n"

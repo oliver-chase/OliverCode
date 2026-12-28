@@ -14,6 +14,7 @@ The gates guard against honest mistakes and careless agents. A commit that rewri
 - `--gate NAME` runs one gate alone, where `NAME` is one of the commit gates listed below
 - `--check-repo <dir>` runs the bloat and code quality checks on another checkout
 - `bash scripts/run-tests.sh` runs the test suite from a clean clone of HEAD under a temporary HOME
+- A check that wants its images seen writes them to the temporary folder (`TMPDIR`), and the runner keeps them in the worktree's git folder for the next fix round and the reader
 
 ### Throughput and the one entry point
 

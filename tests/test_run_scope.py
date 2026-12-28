@@ -20,6 +20,7 @@ from _drain_case import FakeIo, issue  # noqa: E402
 # a test that makes temp files and deletes none, then notes where its three variables pointed
 LEAVES = f"""#!/usr/bin/env bash
 "{sys.executable}" -c 'import tempfile; tempfile.mkdtemp(); tempfile.mkstemp()'
+mkdir "$TMPDIR/shots"; printf png > "$TMPDIR/shots/a.PNG"; printf x > "$TMPDIR/notes.txt"; ln -s /etc/hosts "$TMPDIR/link.png"
 mkdir "$TMPDIR/locked" && touch "$TMPDIR/locked/file" && chmod 500 "$TMPDIR/locked"
 printf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" > "$SEEN"
 exit "$CODE"
@@ -114,6 +115,13 @@ class TestPassingOrFailingRun(Base):
                         self.assertEqual(int(code), validate())
                     folders.append(self.folder())
                 self.assertNotEqual(*folders)
+        keep = self.home / "kept"
+        keep.mkdir()
+        (keep / "old.png").write_bytes(b"old")
+        with mock.patch.dict(os.environ, {"CODE": "0"}):
+            run_scope.run(["bash", "scripts/validate.sh"], cwd=self.repo, keep=str(keep))
+        self.folder()
+        self.assertEqual(["shots/a.PNG"], sorted(str(p.relative_to(keep)) for p in keep.rglob("*") if p.is_file()))  # kept after the run folder is gone, an earlier image cleared, text and links left
 
     def test_a_build_gets_one_folder_that_is_gone_when_it_ends(self):
         fake = temp_dir(self) / "claude"
