@@ -983,8 +983,9 @@ class TestLoop(unittest.TestCase):
     def test_failures_compare_by_what_failed_and_not_by_timing_progress_or_cut_lines(self):
         long, progress = "x" * agent_loop.TAIL_CHARS, f"\n{agent_loop.PROGRESS}'docs' passed in 3s ==="
         body = "\n".join(f"line {i} " + "x" * 200 for i in range(agent_loop.TAIL_LINES))
-        same = (("FAILED t.py::test_a - boom", "FAILED t.py::test_a - another"), (body + "\nafter 1s", body + "\nafter 12.5s" + progress * 3))
-        differ = (("FAIL: test_a (m.T.test_a)", "FAIL: test_b (m.T.test_b)"), ("FAILED t.py::test_a - boom", "FAILED t.py::test_b - boom"),
+        node, py = "not ok 1 - widths\n  error: 'bad at %s'", "FAIL: test_a (m.T.test_a)\n  File \"m.py\", line %d\nAssertionError: %s != 1\n\nRan 1 test"
+        same = (("FAILED t.py::test_a - boom", "FAILED t.py::test_a - another"), (node % "0x1f in /tmp/a1", node % "0x2e in /tmp/b2"), (py % (4, 2), py % (9, 2)), (body + "\nafter 1s", body + "\nafter 12.5s" + progress * 3))
+        differ = ((node % "320px", node % "768px"), (py % (4, 2), py % (4, 3)), ("FAIL: test_a (m.T.test_a)", "FAIL: test_b (m.T.test_b)"), ("FAILED t.py::test_a - boom", "FAILED t.py::test_b - boom"),
                   ("line 4: boom", "line 9: boom"), ("boom " + long, "bang " + long))
         for first, second in same:
             self.assertEqual(agent_loop.failure_key(first), agent_loop.failure_key(second))

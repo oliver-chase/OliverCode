@@ -53,6 +53,7 @@ CHECK_REPEATS = 3  # the nth round in which the same named check fails that stop
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
 # unittest's, pytest's and node --test's lines that name a failing test (node's `✖` line ends in its duration)
 FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+)|not ok \d+ - (.+)|\s*✖ (.+ \(\d+(?:\.\d+)?ms\)))", re.M)
+ERROR_LINE = re.compile(r"\s*(?:error:|E\s|\w*(?:Error|Exception)\b)")
 # what differs between two runs of one failure: dates and times, durations, addresses and temporary paths
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
@@ -374,19 +375,16 @@ def gate_tail(output: str) -> Tail:
     return tail
 
 
-def failing_blocks(output: str) -> str:
-    """Each failing test's whole block of a gate's output, from its FAIL line to the next failing test or separator, cut at TAIL_CHARS in all."""
-    blocks, lines, i = [], output.splitlines(), 0
-    while i < len(lines):
-        if FAILED_TEST.match(lines[i]):
-            j = i + 1
-            while j < len(lines) and not FAILED_TEST.match(lines[j]) and not re.match(r"={10,}|Ran \d+ tests?", lines[j]):
-                j += 1
-            blocks.append("\n".join(lines[i:j]).strip())
-            i = j
+def failed_blocks(output: str) -> list[list[str]]:
+    blocks, cur = [], None
+    for line in output.splitlines():
+        if FAILED_TEST.match(line):
+            blocks.append(cur := [line])
+        elif cur is not None and not re.match(r"={10,}|Ran \d+ tests?", line):
+            cur.append(line)
         else:
-            i += 1
-    return "\n\n".join(blocks)[:TAIL_CHARS]
+            cur = None
+    return blocks
 
 
 def comparable(lines) -> frozenset[str]:
@@ -395,12 +393,12 @@ def comparable(lines) -> frozenset[str]:
 
 
 def failure_key(output: str) -> frozenset[str]:
-    """What one failed validation is compared to the last by: the names of every failing test in its output, or its last TAIL_LINES whole
-    lines when it names none, gate progress and timing lines aside."""
-    if named := ["".join(g) for g in FAILED_TEST.findall(output)]:
-        return comparable(named)
+    """What a failed validation is compared by: each failing test's name and error lines, else the last TAIL_LINES lines, progress and timing aside."""
+    keys = []
+    for first, *rest in failed_blocks(output):
+        keys += [first := "".join(FAILED_TEST.match(first).groups(""))[:200]] + [f"{first}\n{x.strip()}" for x in rest if ERROR_LINE.match(x)]
     lines = [line for line in output.strip().splitlines() if not line.startswith((PROGRESS, "validate: gates took"))]
-    return comparable(lines[-TAIL_LINES:])
+    return comparable(keys or lines[-TAIL_LINES:])
 
 
 def tree_state(cwd: str | Path) -> tuple[str, str] | None:
@@ -1156,7 +1154,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if failure == last and not stronger:  # the same failure twice earns one round a level up, with each failing test's whole block
             stronger = True
             tell(f"Round {n}: validation failed the same way twice. One more fix round runs a model up.")
-            whole = failing_blocks(getattr(tail, "whole", tail))
+            whole = "\n\n".join("\n".join(b).strip() for b in failed_blocks(getattr(tail, "whole", tail)))[:TAIL_CHARS]
             prompt, claude_session = fix_brief(task, cwd, tail) + (f"\n\nEach failing test's whole output block:\n{whole}" if whole else ""), ""
             continue
         if failure == last:
