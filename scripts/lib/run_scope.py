@@ -1,9 +1,10 @@
 """One temp folder for each build and validation, removed with every process the run started (#1615), which ends and names in the run log every process it still holds when the command ends, passes its time limit or the runner is stopped; a folder a killed runner left behind is found by `leftovers` (#1617, #3238).
-shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a folder made before the pid was in its name has no owner (#1638); upgrade when one is seen."""
+shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a folder made before the pid was in its name has no owner (#1638); a detached server is claimed only by its working folder in a story worktree, at the run's end, so one started within a second of its run or one that moved out of its worktree is missed; upgrade when one is seen."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -12,9 +13,9 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
-from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
+from time import monotonic, sleep, time as wall  # bound here, so a test that fakes the landing's clock does not feed this one
 
 from lib import failure_log, process_table, run_lock
 from lib.cli import MIN_PYTHON, python_version
@@ -22,6 +23,8 @@ from lib.cli import MIN_PYTHON, python_version
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
 RUN_PREFIX = "oc-run-"
 VARS = ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")  # the last holds Claude Code's own temp files, scratchpads included (#1638)
+RECORD = ".run-scope.json"  # the story worktree and start time `_record_worktree` writes into a run folder
+STORY_WORKTREE = re.compile(r"(.*?/_worktrees(?:\.noindex)?/[^/]+-\d+)(?=/|$)")  # the folder of a story worktree, from a path inside it
 GRACE = 3.0  # seconds a process gets to end after each signal
 DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
 TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
@@ -86,26 +89,120 @@ def _commands() -> dict[int, str]:
     return {int(f[0]): f[1] for f in (line.split(None, 1) for line in _table("-ww", "-o", "pid=,command=")) if len(f) == 2 and f[0].isdigit()}
 
 
+def _record_worktree(folder: str, cwd: str | None) -> None:
+    """Write into a run folder the story worktree its run works in, from `cwd` else the current folder, and the run's start time, which `_detached_servers` reads
+    at the run's end. A run outside a story worktree writes nothing."""
+    found = STORY_WORKTREE.match(os.path.realpath(cwd or os.getcwd()))
+    if found:
+        with contextlib.suppress(OSError):
+            Path(folder, RECORD).write_text(json.dumps({"worktree": found.group(1), "started": wall()}))
+
+
+def _recorded(folder: str) -> tuple[str, float] | None:
+    """The story worktree and start time `_record_worktree` wrote into a run folder, or None when it wrote none or the record cannot be read."""
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        record = json.loads(Path(folder, RECORD).read_text())
+        return record["worktree"], float(record["started"])
+    return None
+
+
+def _shared(folder: str, worktree: str) -> bool:
+    """True while a run folder other than `folder`, whose runner is alive, records `worktree`."""
+    own = os.path.realpath(folder)
+    for base in _bases():
+        for path in Path(base).glob(f"{RUN_PREFIX}*"):
+            owner = re.fullmatch(rf"{RUN_PREFIX}(\d+)-.*", path.name)
+            if owner and os.path.realpath(path) != own and run_lock.pid_alive(int(owner.group(1))):
+                recorded = _recorded(str(path))
+                if recorded and recorded[0] == worktree:
+                    return True
+    return False
+
+
+def _cwds(pids: list[int]) -> dict[int, str]:
+    """The working folder of each of `pids`, read from /proc where the system mounts it, else from lsof; raises OSError when lsof cannot list them."""
+    if os.path.isdir("/proc/self"):
+        cwds = {}
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                cwds[pid] = os.readlink(f"/proc/{pid}/cwd")
+        return cwds
+    cwds, pid = {}, 0
+    for line in _lsof("-a", "-d", "cwd", "-Fpn", "-p", ",".join(map(str, pids))).splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n"):
+            cwds[pid] = line[1:]
+    return cwds
+
+
+def _detached_servers(folder: str) -> dict[int, str]:
+    """The processes a detached start left in the run's story worktree, with their commands and their descendants. Each has parent 1, belongs to
+    this user, sits in a group other than this runner's, started at least a second after the run and works in the worktree. The claim waits while
+    another live run records the same worktree, and reads nothing when ps, lsof or /proc cannot be read."""
+    recorded = _recorded(folder)
+    if not recorded:
+        return {}
+    worktree, started = recorded
+    before = wall()  # taken before the listing, so a process is never placed later than it started
+    try:
+        rows = {}
+        for f in (line.split(None, 6) for line in _table("-ww", "-o", "pid=,ppid=,pgid=,state=,uid=,etime=,command=")):
+            if len(f) == 7:
+                rows[int(f[0])] = (int(f[1]), int(f[2]), f[3], int(f[4]), process_table.elapsed(f[5]), f[6])
+    except ValueError:
+        return {}
+    keep, pid = set(), os.getpid()  # this runner and what started it, which no claim reaches
+    while pid > 1 and pid not in keep:
+        keep.add(pid)
+        pid = rows[pid][0] if pid in rows else 0
+    # ps gives whole seconds, so a process started up to a second before its age says is still counted as started after the run
+    starts = [pid for pid, (parent, group, state, uid, age, _) in rows.items()
+              if parent == 1 and uid == os.getuid() and group != os.getpgrp() and not state.startswith("Z")
+              and pid not in keep and before - age - 1 > started]
+    if not starts or _shared(folder, worktree):
+        return {}
+    try:
+        cwds = _cwds(starts)
+    except OSError:
+        return {}
+    children = defaultdict(list)
+    for pid, (parent, *_) in rows.items():
+        children[parent].append(pid)
+    claimed, todo = {}, [pid for pid, path in cwds.items() if path == worktree or path.startswith(worktree + "/")]
+    while todo:
+        pid = todo.pop()
+        if pid in claimed or pid in keep or rows[pid][2].startswith("Z"):
+            continue
+        claimed[pid] = rows[pid][5]
+        todo.extend(children[pid])
+    return claimed
+
+
 def _end(proc: subprocess.Popen | None, folder: str) -> dict[int, str]:
-    """End the run's processes and return every pid it found, with its command, for the run log (#3566)."""
+    """End the run's processes and return every pid it ended, with its command, for the run log (#3566). The servers `_detached_servers` finds are ended and
+    named too, but never join `seen`, so no session or group grows from them."""
     seen: dict[int, str] = {}
+    claimed: dict[int, str] = {}
     for sig in (signal.SIGTERM, signal.SIGKILL):
         told: set[int] = set()
         deadline = monotonic() + GRACE
         while monotonic() < deadline:
             live = _found(proc, folder, set(seen))
-            if not live:
-                return seen
+            servers = _detached_servers(folder)
+            if not live and not servers:
+                break
             fresh = live - seen.keys()
             if fresh:
                 commands = _commands()  # read while the processes still run, so each is named
                 seen.update((pid, commands.get(pid, "?")) for pid in fresh)
-            for pid in live - told:
+            claimed.update(servers)
+            for pid in (live | set(servers)) - told:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, sig)
-            told |= live
+            told |= live | set(servers)
             sleep(0.05)
-    return seen
+    return {**seen, **claimed}
 
 
 def _log_ended(folder: str, ended: dict[int, str], reason: str = "") -> None:
@@ -122,7 +219,7 @@ def _end_dead(folder: str) -> None:
         return
     ended = _end(None, folder)
     if ended:
-        still = _found(None, folder, set())
+        still = _found(None, folder, set()) | set(_detached_servers(folder))
         _log_ended(folder, ended, f"still running: {sorted(still)}" if still else "")
 
 
@@ -173,17 +270,24 @@ def user_temp() -> str:
     return BASE
 
 
+def _lsof(*args: str) -> str:
+    """What `lsof` prints for `args`; raises OSError when it cannot list, exits nonzero or runs past HOLDER_SECONDS."""
+    lsof = shutil.which("lsof") or "/usr/sbin/lsof"  # by full path too: the daily job's PATH has no /usr/sbin
+    try:
+        ran = subprocess.run([lsof, "-nPw", *args], capture_output=True, text=True, errors="replace", timeout=HOLDER_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"{lsof} ran past {HOLDER_SECONDS} seconds") from exc
+    if ran.returncode:
+        raise OSError(f"{lsof} exited {ran.returncode} {ran.stderr.strip()[:200]}".rstrip())
+    return ran.stdout
+
+
 def held(paths: list[Path]) -> set[Path]:
     """The ones of `paths` that a process holds open or works in, itself or anything under it, compared with links resolved (#1638); raises OSError when the processes cannot be listed, so a caller removes nothing.
     shortcut: lsof run by this user lists this user's processes only, a privileged listing is the upgrade if another account holds these files."""
-    lsof = shutil.which("lsof") or "/usr/sbin/lsof"  # by full path too: the daily job's PATH has no /usr/sbin
-    try:
-        ran = subprocess.run([lsof, "-nPw", "-Fn"], capture_output=True, text=True, errors="replace", timeout=HOLDER_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        raise OSError(f"{lsof} ran past {HOLDER_SECONDS} seconds") from exc
-    names = {line[1:] for line in ran.stdout.splitlines() if line.startswith("n/")}
-    if ran.returncode or not names:
-        raise OSError(f"{lsof} exited {ran.returncode} and listed {len(names)} paths {ran.stderr.strip()[:200]}".rstrip())
+    names = {line[1:] for line in _lsof("-Fn").splitlines() if line.startswith("n/")}
+    if not names:
+        raise OSError("lsof listed no paths")
     wanted: dict[str, list[Path]] = {}
     for path in paths:
         wanted.setdefault(os.path.realpath(path), []).append(path)
@@ -213,11 +317,14 @@ def temp_folder(base: str) -> tuple[int, int, list[tuple[str, int]]]:
     return len(names), size, prefixes.most_common(3)
 
 
+def _bases() -> list[str]:
+    """The folders a run folder can be made in, in the order `make_folder` tries them."""
+    return [base for base in (BASE, "/tmp/claude", os.environ.get("TMPDIR")) if base]
+
+
 def make_folder() -> str:
     """A run folder made ahead of its run, for a caller that must name it before the command starts, as the fence does (#2933)."""
-    for base in [BASE, "/tmp/claude", os.environ.get("TMPDIR")]:
-        if not base:
-            continue
+    for base in _bases():
         try:
             return tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=base)
         except (PermissionError, FileNotFoundError, OSError):
@@ -352,6 +459,7 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 if _stopped:
                     raise SystemExit("The runner is stopping, so no new run starts.")
                 run_ = _Run(folder)
+                _record_worktree(run_.folder, kw.get("cwd"))
                 _active.add(run_)
                 env = _current_python({**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}, run_.folder)
                 proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
