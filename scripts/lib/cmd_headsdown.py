@@ -101,7 +101,7 @@ def take_written(record: dict) -> None:
     for repo in record["repos"]:  # a `start` naming a done repo asks for another drain of it
         if repo["slug"] in written.get("reopen", []):
             reopen_repo(repo)
-    record["stopped"] = sorted({*record.get("stopped", []), *written.get("stopped", [])})
+    record["stopped"] = sorted(written.get("stopped", []))  # the file is the stops' record, so a stop lifted by a `start` or a resume stays lifted
 
 
 def reopen_repo(repo: dict) -> None:
@@ -319,12 +319,14 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running_slugs = {r["slug"] for r in running["repos"]}
             new_slugs = {slug for slug in scope if slug not in running_slugs}
             reopen = sorted(r["slug"] for r in running["repos"] if r["slug"] in scope and r["state"] == "done")
-            if not new_slugs and not reopen:
+            lifted = set(running.get("stopped", [])) & set(scope)  # a repo the owner resumed and names again is built again
+            if not new_slugs and not reopen and not lifted:
                 held = ", ".join(r["slug"] for r in running["repos"])
                 print(f"Refused: the run already holds {held}.")
                 return 1
             running["repos"].extend(list(scope[slug] for slug in sorted(new_slugs)))
             running["reopen"] = sorted({*running.get("reopen", []), *reopen})  # the run reopens them, since it rewrites its record
+            running["stopped"] = sorted(set(running.get("stopped", [])) - set(scope))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
             ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]

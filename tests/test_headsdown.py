@@ -333,6 +333,15 @@ class TestHeadsDown(HeadsDownCase):
         self.assertGreater(record["ended"], record["until"])
 
     def test_a_stop_starts_no_new_story_and_ends_the_run_after_the_work_in_progress(self):
+        def stop_resume_rejoin(io):  # the owner stops a, resumes it and adds it back while its drain runs; b is never stopped
+            self.assertEqual(0, quiet(cmd_headsdown.stop, io, False, "o/a")[0])
+            self.assertEqual(["o/a"], cmd_headsdown.read()["stopped"])
+            run_lock.clear_repo_stop("o/a")
+            rejoin, _ = self.start(io, repos=self.repos[:1])
+            self.assertEqual(0, rejoin)
+            self.assertEqual([], cmd_headsdown.read()["stopped"])  # the rejoin lifts the stop in the record
+            return True
+
         def tell(io):
             self.assertEqual(0, quiet(cmd_headsdown.stop, io)[0])
             io.clock += 1
@@ -343,10 +352,11 @@ class TestHeadsDown(HeadsDownCase):
             self.assertIsNone(cmd_headsdown.read()["ended"])
             return True
 
-        io = FakeDrains({"a": [(1, 1)]}, ticks=[tell, working])
+        io = FakeDrains({"a": [(1, 1)]}, ticks=[stop_resume_rejoin, tell, working])
         record = self.run_it(io, hours=5)
         self.assertEqual(["a", "b"], io.started())
         self.assertEqual((cmd_headsdown.STOPPED, 1), (record["why"], record["repos"][0]["landed"]))
+        self.assertNotIn("the owner stopped this repo", [r["why"] for r in record["repos"]])
         self.assertEqual(1, quiet(cmd_headsdown.stop, io)[0])  # nothing is left to stop
 
     def test_stop_now_ends_every_live_drain_and_a_plain_drain_with_no_run_is_marked_to_stop(self):
