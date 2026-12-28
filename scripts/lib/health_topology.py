@@ -98,8 +98,8 @@ def _check_branch_rules(repos: list[tuple[str, Path]]) -> list[Problem]:
 
 
 def _check_python() -> list[Problem]:
-    """The `python3` a shell finds must meet MIN_PYTHON (lib/cli.py): the hooks and gates run under it, and an older one parses some
-    of them and fails on others."""
+    """The `python3` a shell finds must meet MIN_PYTHON (lib/cli.py): the commit gates run under it, and an older one parses some
+    of them and fails on others. Hooks run under the checked link instead, which the hooks row checks (health_standards)."""
     exe = shutil.which("python3")
     found = python_version(exe) if exe else None
     if found is None:

@@ -41,7 +41,7 @@ def run_update(clone, install=None):
             with mock.patch.dict(os.environ, kwargs.get("env") or {}, clear=False):
                 install(clone)
         return mock.Mock(returncode=0, stdout="", stderr="")
-    with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
+    with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run), mock.patch.object(cmd_install, "check_python", return_value=[]):  # no interpreter probe or link write here
         code, out = quiet(update_state.command_update, clone)
     return code, out, ran
 

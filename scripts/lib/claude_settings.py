@@ -8,9 +8,11 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 from lib import local_config
+from lib.cli import MIN_PYTHON
 
 OC_ROOT = local_config.OC_ROOT  # the checkout this file ships in
 
@@ -76,16 +78,29 @@ def automode_block() -> str:
 
 
 # The runner every entry uses: exit 0 and do nothing when the script file is gone, since python's exit 2 on a missing
-# file would block the prompt or tool call it hooks (#1270). Otherwise exec python3, so stdin, stdout and the exit code pass through.
-_RUN = """sh -c 'test -f "$0" || exit 0; exec python3 "$0"'"""
+# file would block the prompt or tool call it hooks (#1270). Otherwise exec the chosen python, so stdin, stdout and the exit code pass through.
+_OLD_RUN = """sh -c 'test -f "$0" || exit 0; exec python3 "$0"'"""  # the form before the checked link; install still replaces it
+# The interpreter a hook runs under: the checked link install and session start keep (lib/cli.check_python), else, for the same call, the newest
+# python3.N at MIN_PYTHON or newer on PATH or in the usual install folders, else python3, which session_check's own version test then answers.
+_PICK = ('p="${OLIVERCODE_HOME:-$HOME/.olivercode}/bin/python3"; [ -x "$p" ] || { p=python3; IFS=:; '
+         f'for n in {" ".join(str(m) for m in range(20, MIN_PYTHON[1] - 1, -1))}; do for d in $PATH:/opt/homebrew/bin:/usr/local/bin; do '
+         '[ -x "$d/python3.$n" ] && { p="$d/python3.$n"; break 2; }; done; done; }')
+_RUN = f"""sh -c 'test -f "$0" || exit 0; {_PICK}; exec "$p" "$0"'"""
+SCRIPTS = tuple(dict.fromkeys(script for _, _, script in MANAGED))
+
+
+def selected_python(path: str) -> str | None:
+    """The interpreter a hook command runs under when PATH is `path`, or None when none runs."""
+    run = subprocess.run(["sh", "-c", f'{_PICK}; command -v "$p"'], env={**os.environ, "PATH": path}, capture_output=True, text=True)
+    return run.stdout.strip() or None
 
 
 def _command(script: str, hooks_dir: Path) -> str:
     return f'{_RUN} "{hooks_dir / script}"'
 
 
-# The form _command() writes, or the older `python3 "<path>"` an earlier install wrote: a `.py` script directly in a scripts/hooks folder.
-_RUNNER = rf'(?:{re.escape(_RUN)}|python3)'
+# The form _command() writes, or either older form an earlier install wrote (_OLD_RUN, or `python3 "<path>"`): a `.py` script directly in a scripts/hooks folder.
+_RUNNER = rf'(?:{re.escape(_RUN)}|{re.escape(_OLD_RUN)}|python3)'
 _HOOK_COMMAND = re.compile(_RUNNER + r' "(.+)/scripts/hooks/([^/"]+\.py)"')
 
 

@@ -55,6 +55,8 @@ FILES: dict[str, Row] = {
     **_rows("object", "report_days, maintain_state, context_budget, maintain", "none", "report-days.json", "context-words.json", "unlanded-retried.json"),
     **_rows("object", "pretool_guard, wip_save", "24 hours, none", "helpers.json", "wip-last.json"),
     **_rows("text", "session_check", "none", "update-fetch-attempt"),
+    **_rows("object", "session_check", "one answer, replaced when the interpreters or HEAD change", "python-check.json"),
+    **_rows("text", "cli.check_python", "one link to the interpreter hooks run under", "bin/python3"),
     **_rows("object", "cmd_install, health_chat", "none", "auto-compact.json", "auto-memory.json"),
     **_rows("folder", "status_hint", "MARK_DAYS, by maintain_state", "marks/*"),
     **_rows("object", "cmd_headsdown", "none", "headsdown/run.json"),

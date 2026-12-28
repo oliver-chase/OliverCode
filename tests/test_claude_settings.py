@@ -12,9 +12,24 @@ from _support import REPO_ROOT, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import claude_settings  # noqa: E402
+import cli  # noqa: E402
 
 
 LEGACY = "mcp__ccd_session_mgmt__archive_session"
+
+
+def fake_python(folder: Path, name: str, minor: int, fails: bool = False, level: str = "final") -> Path:
+    """An interpreter that reports 3.`minor` to a version probe, names the hook it fails on a load, and otherwise prints its name and the script it was given."""
+    exe = folder / name
+    exe.write_text(f"""#!/bin/sh
+case "$*" in
+*releaselevel*) echo 3 {minor} {level};;
+*hook_load*) {'echo "gh_watch.py: SyntaxError: f-string"' if fails else ':'};;
+*) echo "{name} $1";;
+esac
+""")
+    exe.chmod(0o755)
+    return exe
 
 
 class TestSettingsMerge(unittest.TestCase):
@@ -177,7 +192,8 @@ class TestSettingsRemove(unittest.TestCase):
         (root / "scripts" / "olivercode").write_text("")
         new = claude_settings._command("cut_script.py", root / "scripts" / "hooks")
         old = f'python3 "{root}/scripts/hooks/cut_script.py"'
-        settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in (new, old)]}}
+        older = f'{claude_settings._OLD_RUN} "{root}/scripts/hooks/cut_script.py"'
+        settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in (new, old, older)]}}
         merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
         commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertFalse(any("cut_script" in c for c in commands))
@@ -196,13 +212,14 @@ class TestSettingsRemove(unittest.TestCase):
     def test_installing_twice_leaves_one_entry_per_managed_hook(self):
         path = self.path
         hooks_dir = Path("/oc/scripts/hooks")
-        path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": 'python3 "/gone/olivercode/scripts/hooks/cut.py"'}]}]}}))
+        old = ['python3 "/gone/olivercode/scripts/hooks/cut.py"', f'{claude_settings._OLD_RUN} "/gone/olivercode/scripts/hooks/wip_save.py"']
+        path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in old]}}))
         self.assertEqual("updated", claude_settings.install(path, hooks_dir))
         self.assertEqual("already", claude_settings.install(path, hooks_dir))
         commands = [h["command"] for groups in json.loads(path.read_text())["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertEqual(sorted(claude_settings._command(n, hooks_dir) for _, _, n in claude_settings.MANAGED), sorted(commands))
 
-    def test_a_missing_script_exits_0_silently_and_a_present_one_runs_as_before(self):
+    def test_the_hook_command_exits_0_for_a_missing_script_and_runs_a_present_one_under_the_checked_link(self):
         root = temp_dir(self, "olivercode-failopen-", resolve=True)
         hooks = root / "dir with space" / "scripts" / "hooks"
         hooks.mkdir(parents=True)
@@ -215,6 +232,30 @@ class TestSettingsRemove(unittest.TestCase):
         script.unlink()
         gone = run()
         self.assertEqual((0, "", ""), (gone.returncode, gone.stdout, gone.stderr))
+        bin_dir, link = root / "bin", root / "home" / "bin" / "python3"  # the command follows the checked link, which moves only to a release every hook loads under
+        bin_dir.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")}))
+        check = lambda: cli.check_python(hooks, claude_settings.SCRIPTS, [str(bin_dir)])
+        fake_python(bin_dir, "python3.13", 13)
+        newest = fake_python(bin_dir, "python3.14", 14)
+        fake_python(bin_dir, "python3.15", 15, level="rc")  # not a final release
+        self.assertEqual(([], newest), (check(), link.resolve()))
+        newest.write_text(newest.read_text().replace("*hook_load*) :;;", '*hook_load*) echo "gh_watch.py: boom";;'))
+        failed = check()  # the link stays on the newest release that passes, and the failure names hook and version
+        self.assertEqual(bin_dir / "python3.13", link.resolve())
+        self.assertTrue(len(failed) == 1 and failed[0].startswith("gh_watch.py: boom (under Python 3.14"), failed)
+        (bin_dir / "python3.13").write_text(newest.read_text())  # none passes now: the link stays on the last good one
+        self.assertEqual((2, bin_dir / "python3.13"), (len(check()), link.resolve()))
+        script.write_text("")  # python3.19 and .20 name no installed release, so the folders the command adds cannot answer first
+        run = lambda: subprocess.run(cmd, shell=True, capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}).stdout.strip()
+        fake_python(bin_dir, "python3.19", 19)
+        fake_python(bin_dir, "python3.20", 20)
+        link.unlink()
+        link.symlink_to(bin_dir / "python3.19")
+        self.assertEqual(f"python3.19 {script}", run())
+        link.unlink()
+        link.symlink_to(root / "gone")  # the linked interpreter was removed: another is found for the same call
+        self.assertEqual(f"python3.20 {script}", run())
 
     def test_install_runs_the_gh_watch_for_failed_shell_calls_too(self):
         hooks_dir = Path("/oc/scripts/hooks")

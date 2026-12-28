@@ -7,7 +7,7 @@ from unittest import mock
 from _support import REPO_ROOT, HomeCase, RepoCase, git, load_script, scratch_repo, started, temp_dir
 
 session = load_script("scripts/hooks/session_check.py")
-from lib import cmd_install, local_config, maintain, placement  # noqa: E402
+from lib import cli, cmd_install, local_config, maintain, placement  # noqa: E402
 
 
 class TestUpdateNotice(HomeCase):
@@ -55,6 +55,16 @@ class TestUpdateNotice(HomeCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}), mock.patch.object(session, "start_fetch") as popen:
             self.assertEqual(session.update_notes(self.checkout), [])
         popen.assert_not_called()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}), mock.patch.object(cli, "check_python", return_value=["x"]) as check:
+            self.assertEqual(session.python_notes(), [])
+        check.assert_not_called()
+        failed = ["gh_watch.py: SyntaxError: f-string (under Python 3.15, /x/python3.15)"]  # a hook that fails under a newer Python is told, and the check reruns only on a change
+        with mock.patch.object(cli, "python_paths", return_value=["/x/python3.15"]) as paths, mock.patch.object(cli, "check_python", return_value=failed) as check:
+            first, again = session.python_notes(), session.python_notes()
+            paths.return_value = ["/x/python3.15", "/x/python3.16"]
+            session.python_notes()
+        self.assertEqual((first, 2), (again, check.call_count))
+        self.assertTrue(first[0].shown and "gh_watch.py: SyntaxError" in first[0])
 
     def test_stale_fetch_starts_one_background_fetch_a_day(self):
         fetch_head = self.checkout / ".git" / "FETCH_HEAD"
@@ -142,6 +152,7 @@ class TestInstallNotice(unittest.TestCase):
 class TestSessionCheck(RepoCase):
     def setUp(self):
         super().setUp()
+        started(self, mock.patch.object(session, "python_notes", return_value=[]))  # this machine's interpreters are not the subject here
         started(self, mock.patch.object(session, "start_fetch"))  # session.notes reads the real checkout's update state
         self.claude = self.tmp / "claude"
         self.claude.mkdir()
