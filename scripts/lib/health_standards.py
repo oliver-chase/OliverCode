@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import threading
 import time
 from datetime import date
 from pathlib import Path
@@ -328,16 +329,36 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
 
 def _read_github(stop: dict, requirement: str, read) -> Gap | None:
     """What `read()` finds for one requirement, or a skipped Gap once GitHub is on hold or a read has failed (#1834). The first
-    failure sets stop["why"], so no later GitHub read is made in the run."""
-    if not stop["why"]:
+    failure sets stop["why"], so no later GitHub read is made in the run. When parallel reads run, the lock guards the check and set,
+    never during the read itself."""
+    lock = stop.get("_lock")
+    if lock:
+        lock.acquire()
+    try:
+        if stop["why"]:
+            reason = stop["why"]
+        else:
+            reason = None
+    finally:
+        if lock:
+            lock.release()
+    if reason is None:
         try:
             return read()
         except (OSError, ValueError, KeyError, SystemExit, subprocess.SubprocessError) as exc:
             from lib import gh_budget
-            if gh_budget.is_limit(str(exc)):  # a rate limit holds later calls too, so the hold is recorded (#1886)
+            if gh_budget.is_limit(str(exc)):
                 gh_budget.note_limit(who="health", resources=gh_budget.limit_resources("gh", str(exc)))
-            stop["why"] = f"the GitHub read failed ({exc})"
-    return Gap(requirement, f"{stop['why']}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
+            if lock:
+                lock.acquire()
+            try:
+                if not stop["why"]:
+                    stop["why"] = f"the GitHub read failed ({exc})"
+            finally:
+                if lock:
+                    lock.release()
+            reason = stop["why"]
+    return Gap(requirement, f"{reason}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
 
 
 def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
@@ -374,16 +395,21 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
 def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600); an adopted repo holds QUALITY_BASELINE.md or docs/backlog-config.json and sits under repoRoot or in privateRepos.
     It reads only the files a repo holds now and changes no repo, and returns one Problem for each repo and cause, which health_report.lines groups into one line for each cause."""
+    from concurrent.futures import ThreadPoolExecutor
     from lib import gh_budget, placement
 
     linked = install_linked(oc_root)
     problems = [] if linked else [Problem("", "install has not linked this checkout on this machine, so commit hooks are not checked", level="WARN")]
-    github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
+    github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else "", "_lock": threading.Lock()}
     templates = repo_gates.hook_templates(oc_root) if linked else None
     listed = {path.resolve() for path in private.values()}
     found = [(path.name, path) for path in repo_state.repos_under_root(placement.config().root, oc_root)
              if path.resolve() not in listed and not gitfiles.is_worktree(path)]
     oc_origin = repo_state.origin(oc_root)
+
+    # Filter repos serially to build the list to check
+    to_check = []
+    skipped_infos = []
     for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
         engine = path.resolve() == oc_root.resolve()
         if not (path / ".git").exists() or (engine and not linked):
@@ -395,33 +421,53 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> list[Problem]:
             if path_origin is not None and path_origin == oc_origin:
                 continue
             if not (path / "QUALITY_BASELINE.md").is_file() and not has_backlog_config(path):
-                problems.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
+                skipped_infos.append(Problem("", "no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked", level="INFO", repo=name))
                 continue
             if repo_state.skipped(name, path):
                 continue
             if lack := system_map_lack(path):
-                problems.append(Problem("", f"{standard.MAP_FILE} is missing {lack}", level="INFO", repo=name))
-        gaps = [] if engine else [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
+                skipped_infos.append(Problem("", f"{standard.MAP_FILE} is missing {lack}", level="INFO", repo=name))
+        to_check.append((name, path, path.resolve() == oc_root.resolve()))
+
+    # Worker function to check one repo
+    def check_repo(item):
+        name, path, engine = item
+        result_gaps = []
+        result_info = []
+
+        if not engine:
+            result_gaps = [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
+
         if linked:
-            # The variant sync-hooks would deploy, by the repo's tag. A held run makes no GitHub call, so a tagged repo reads as public (#1834).
             drift = hook_drift(path)
             is_private, reason, public = (False, "", False) if engine else repo_gates.hook_variant(path, held=bool(github["why"]))
             if public:
-                gaps.append(("pii-tag", f'docs/PII-GATE.json tags it private only ({reason}) but GitHub reports it public, so its hook runs the PII scan',
-                             f'make the repo private, or remove "privateOnly" from docs/PII-GATE.json in {path} and commit it', False))
+                result_gaps.append(("pii-tag", f'docs/PII-GATE.json tags it private only ({reason}) but GitHub reports it public, so its hook runs the PII scan',
+                                   f'make the repo private, or remove "privateOnly" from docs/PII-GATE.json in {path} and commit it', False))
             why = stopped_hook(path, oc_root, is_private, templates, drift)
             if why:
                 fix = repo_gates.fix_command(path) if engine else f"olivercode sync-hooks {shlex.quote(str(path))} --commit --story N"
-                # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs
-                # from origin/main is never current: it fails (#1753).
                 current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
-                gaps.append(("hooks", why, fix, current))
+                result_gaps.append(("hooks", why, fix, current))
+
+        return name, path, result_gaps, result_info
+
+    # Run checks in parallel with a pool of 8 workers
+    repo_results = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        repo_results = list(pool.map(check_repo, to_check))
+
+    # Build problems from results in the same order
+    for name, path, gaps, result_info in repo_results:
+        problems.extend(result_info)
         granted = contract_exceptions(path)
         for requirement, why, fix, warning in gaps:
             if requirement in granted:
                 problems.append(Problem(requirement, granted[requirement], level="EXCEPTION", repo=name))
             else:
                 problems.append(Problem(requirement, why, level="WARN" if warning else "FAIL", repo=name, path=str(path), fix=fix))
-        if all(requirement in granted for requirement, *_ in gaps):  # a repo whose gaps are all excepted passes
+        if all(requirement in granted for requirement, *_ in gaps):
             problems.append(Problem("", "misses no standard that health checks", level="OK", repo=name))
+
+    problems.extend(skipped_infos)
     return problems
