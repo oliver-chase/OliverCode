@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -106,7 +107,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     if not shutil.which("claude"):
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
     project = os.environ.get(PROJECT_ENV) != "0"
-    argv = ["claude", "-p", prompt, "--output-format", "json"]
+    argv = ["claude", "-p", "--output-format", "json"]
     argv += ["--max-turns", str(max_turns)]
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
     if project:
@@ -129,7 +130,10 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         known = str(uuid.uuid4())  # a session id we chose, so a run that times out can still be resumed
         argv += ["--session-id", known]
     try:
-        ran = run_scope.run(argv, folder=folder, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env(), **({"stop": stop} if stop else {}))
+        with tempfile.TemporaryFile("w+") as sent:  # the prompt goes on the session's input: an argument over ARG_MAX fails with "Argument list too long" (#3655)
+            sent.write(prompt)
+            sent.seek(0)
+            ran = run_scope.run(argv, folder=folder, cwd=cwd, stdin=sent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env(), **({"stop": stop} if stop else {}))
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     if stop and stop.is_set():

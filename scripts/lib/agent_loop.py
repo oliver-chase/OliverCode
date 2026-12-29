@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,7 +83,8 @@ VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress 
 # The verdict a brief that asks for PASS is answered with: a field of the reply, so no rule over its prose can read findings as a pass.
 VERDICT_SCHEMA = {"type": "object", "required": ["verdict"], "properties": {
     "verdict": {"enum": ["pass", "findings"], "description": "`pass` where the brief says to answer PASS, else `findings`."},
-    "findings": {"type": "string", "description": "Each finding on its own line."}}}
+    "findings": {"type": "string", "description": "Each finding on its own line."},
+    "unread": {"type": "string", "description": "When the diff is in a file: the files of it you did not read in full, comma separated, else `none`."}}}
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
@@ -779,36 +781,47 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         log_review(session, "pass", "", diff=key, reused=True)
         tell("Review: pass, reused from an earlier read of the same diff.")
         return {"verdict": "pass", "text": "PASS"}
-    prompt = brief.format(task=task, diff=full, tail=tail, earlier=earlier)
     schema = VERDICT_SCHEMA if "Answer PASS" in brief else None
+    big = bool(schema) and len(full) > DIFF_LIMIT  # too large to read whole: the reader gets it as a file to read in parts, and a file it leaves unread holds the story (#3655)
     failure, turns = "", READER_TURNS * 2 if len(full) > DIFF_LIMIT else READER_TURNS  # a long diff takes longer to check
     limit: dict = {}
-    for attempt in range(1, attempts + 1):
-        began = time.time()
-        try:
-            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name, schema=schema)
-        except model.ModelStopped:  # no verdict and no failure: the caller ends the loop as stopped
-            raise
-        except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
-            failure = str(exc)
-            reply = timed_out(exc, began) if isinstance(exc, model.ModelTimeout) else {"stderr": failure}
-        else:
-            text, answer = (reply.get("text") or "").strip(), reply.get("structured") or {}
-            if reply.get("code", 0) == 0 and (text or answer):
-                verdict = "pass" if answer.get("verdict") == "pass" else "findings"
-                # never empty: the loop knows a second findings verdict by the first one's text
-                text = str(answer.get("findings") or "").strip() or text or f"The reader answered {verdict} and listed nothing."
-                log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
-                log_review(session, verdict, text, **({"diff": key} if key else {}))
-                tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))
-                return {"verdict": verdict, "text": text}
-            failure = exit_reason(reply, attempt, unit="attempt") if reply.get("code", 0) != 0 else "The reader replied with nothing."
-        if reply.get("stop") == "max_turns":
-            turns *= 2
-        log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True, kind=kind)
-        tell(f"Review: no verdict on attempt {attempt}. {failure}")
-        if limit := usage_limit(reply):  # a second attempt would hit the same limit
-            break
+    with tempfile.TemporaryDirectory() as folder:
+        shown = full
+        if big:
+            path = Path(folder) / "story.diff"
+            path.write_text(full)
+            shown = (f"[The diff is {len(full)} characters, too large to read at once. It is the file {path}. Read it in parts with Read's offset and limit until every file of it is read, "
+                     "and name in `unread` each file you did not read in full, or `none`.]")
+        prompt = brief.format(task=task, diff=shown, tail=tail, earlier=earlier)
+        for attempt in range(1, attempts + 1):
+            began = time.time()
+            try:
+                reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name, schema=schema)
+            except model.ModelStopped:  # no verdict and no failure: the caller ends the loop as stopped
+                raise
+            except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+                failure = str(exc)
+                reply = timed_out(exc, began) if isinstance(exc, model.ModelTimeout) else {"stderr": failure}
+            else:
+                text, answer = (reply.get("text") or "").strip(), reply.get("structured") or {}
+                if reply.get("code", 0) == 0 and (text or answer):
+                    verdict = "pass" if answer.get("verdict") == "pass" else "findings"
+                    # never empty: the loop knows a second findings verdict by the first one's text
+                    text = str(answer.get("findings") or "").strip() or text or f"The reader answered {verdict} and listed nothing."
+                    left = str(answer.get("unread") or "").strip()
+                    if big and left.lower() not in ("none", "n/a"):  # a missing answer counts as unread
+                        verdict, text = "findings", f"The diff was too large to read at once and the reader left unread: {left or 'it did not say what it read'}.\n{text if answer.get('verdict') != 'pass' else ''}".strip()
+                    log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
+                    log_review(session, verdict, text, **({"diff": key} if key else {}))
+                    tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))
+                    return {"verdict": verdict, "text": text}
+                failure = exit_reason(reply, attempt, unit="attempt") if reply.get("code", 0) != 0 else "The reader replied with nothing."
+            if reply.get("stop") == "max_turns":
+                turns *= 2
+            log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True, kind=kind)
+            tell(f"Review: no verdict on attempt {attempt}. {failure}")
+            if limit := usage_limit(reply):  # a second attempt would hit the same limit
+                break
     log_review(session, "none", failure)
     return {"verdict": "none", "text": failure, **limit}
 
