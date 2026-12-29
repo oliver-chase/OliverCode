@@ -1005,16 +1005,18 @@ class ParallelStandardsChecks(HealthBase):
 
     def test_a_rate_limit_is_recorded_even_after_another_failure(self):
         """Rate limits are recorded when encountered, even if another error happened before."""
+        lock, both_reading, calls = threading.Lock(), threading.Event(), []
+
         def read_that_fails(config):
-            # First call: timeout
-            if not hasattr(read_that_fails, 'calls'):
-                read_that_fails.calls = 0
-            read_that_fails.calls += 1
-            if read_that_fails.calls == 1:
+            with lock:
+                calls.append(config)
+                first = len(calls) == 1
+            if first:
+                # Fail only once a second read is in flight, since a failure stops the reads not yet started
+                both_reading.wait(10)
                 raise subprocess.CalledProcessError(1, "gh api failed: timeout")
-            else:
-                # Later call could be a rate limit
-                raise subprocess.CalledProcessError(1, "gh api failed: API rate limit exceeded")
+            both_reading.set()
+            raise subprocess.CalledProcessError(1, "gh api failed: API rate limit exceeded")
 
         with mock.patch.object(health_standards, "install_linked", return_value=True), \
                 mock.patch.object(health_standards, "file_gaps", return_value=[]), \
