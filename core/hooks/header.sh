@@ -44,11 +44,12 @@ staged_content() {
     git -C "$REPO_ROOT" show ":$1" 2>/dev/null || cat -- "$1"
   fi
 }
-# TEXT_FILES is STAGED_FILES minus every binary file, so a gate that reads content never runs sed or grep
-# over a PNG, a font or a PDF. A file is binary when its first 8000 staged bytes hold a NUL, git's own test, and no
-# .gitattributes entry changes that: a text file marked -diff or binary is still read. A gate that reads only names
-# or sizes keeps using STAGED_FILES, so a staged binary still counts there. A link and a file with no plain copy
-# in the snapshot count as text, because the commit records a link's target as its content. Without python3 every file counts as text.
+# TEXT_FILES is STAGED_FILES minus every binary file. A content gate reads every staged file, binary included,
+# so a key or an address beside a NUL byte still blocks; TEXT_FILES only marks a file binary for a gate that
+# reads it differently there, such as PII's stricter address shape. A file is binary when its first 8000 staged
+# bytes hold a NUL, git's own test, and no .gitattributes entry changes that: a text file marked -diff or binary
+# is still read. A link and a file with no plain copy in the snapshot count as text, because the commit records
+# a link's target as its content. Without python3 every file counts as text.
 TEXT_FILES=$(printf '%s\n' "$STAGED_FILES" | python3 -c 'import os, sys
 root = os.fsencode(sys.argv[1])
 for name in sys.stdin.buffer.read().split(b"\n"):
@@ -61,8 +62,9 @@ for name in sys.stdin.buffer.read().split(b"\n"):
         sys.stdout.buffer.write(name + b"\n")' "$OC_SNAPSHOT" 2>/dev/null) || TEXT_FILES="$STAGED_FILES"
 # Every file the index holds, which the repo-local gate reads too.
 INDEX_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off ls-files)
-# search_snapshot GREP_ARGS... prints the text files a gate has to read one by one: each one where one search
-# over the snapshot matches GREP_ARGS, and each one with no plain copy there. A failed search prints them all.
+# search_snapshot GREP_ARGS... prints the staged files a gate has to read one by one, text or binary: each one
+# where one search over the snapshot matches GREP_ARGS, and each one with no plain copy there. A failed search
+# prints them all.
 search_snapshot() {
   local file found="" unplain="" plain=()
   while IFS= read -r file; do
@@ -72,11 +74,11 @@ search_snapshot() {
     else
       unplain="$unplain$file"$'\n'
     fi
-  done <<< "$TEXT_FILES"
+  done <<< "$STAGED_FILES"
   if [ ${#plain[@]} -gt 0 ]; then
     # xargs returns one status for no match and for an error, so sh fails only on a grep status above 1.
     if ! found=$(cd "$OC_SNAPSHOT" && printf '%s\0' "${plain[@]}" | xargs -0 sh -c 'grep "$@"; [ $? -le 1 ]' sh -l "$@" --); then
-      printf '%s\n' "$TEXT_FILES"
+      printf '%s\n' "$STAGED_FILES"
       return
     fi
   fi

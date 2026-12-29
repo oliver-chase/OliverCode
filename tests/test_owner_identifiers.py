@@ -56,6 +56,8 @@ TABLE = [
     row({"b.txt": "quillomarr\n"}, ["b.txt:1"], author="Ola Pen <quillomarr@example.invalid>"),
     # A byte that is not UTF-8 beside the name does not hide it, and the file is named.
     row({"latin.txt": b"caf\xe9 " + f"{NAME} wrote this\n".encode()}, ["latin.txt:1"]),
+    # A NUL byte, which marks a file binary, hides an owner's name no better than an odd byte does.
+    row({"nul.bin": b"before\x00" + f"{NAME} wrote this".encode() + b"\x00after"}, ["nul.bin:1"]),
     # The remote owner counts, and the project may name its own remote path, package and spaced repo name.
     row({"a.txt": "see acme-widgets here\n"}, ["a.txt:1"], remote="git@github.com:acme-widgets/repo.git"),
     row({"package.json": '{"name": "@acme-widgets/widget-core"}\n',

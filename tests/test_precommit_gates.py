@@ -174,6 +174,10 @@ PUBLIC = [
     # A tracked attribute that marks a text file binary or not diffable hides nothing: the gates read its staged bytes.
     *[({}, {".gitattributes": attr}, {name: body}, 1, [f"{name}"])
       for attr in ("*.txt -diff\n", "*.txt binary\n") for name, body in (("leak.txt", "tok=ghp_" + "a" * 36 + "\n"), ("home.txt", HOME_PATH))],
+    # A NUL byte, which marks a file binary, hides a personal address beside it too, under the stricter shape
+    # a binary file gets there. A short random string merely shaped like an address passes.
+    ({}, {}, {"addr.bin": b"before\x00person" + b"@example.com\x00after"}, 1, ["BLOCKED: addr.bin "]),
+    ({}, {}, {"rand.bin": b"before\x00ab@cdef.test\x00after"}, 0, []),
     # Removing a fixture home folder joins its neighbours into an address, which the shared search has to find too.
     ({}, {}, {"a.py": 'P = "/Users/' + 'jane.doe2/work"\n',
               "b.py": 'HOME_DIR = "/Users/' + 'jane"\n',
