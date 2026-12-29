@@ -1315,6 +1315,8 @@ class NotTheStorysFailure(DrainStubs):
             return drain_io.failing_line(cmd_drain.agent_loop.gate_tail("".join(f"✖ {n} (3ms)\n" for n in names) + "  error: boom\n}\n"))
         self.assertEqual("adds up (), saves fast ()", node("saves fast", "adds up"))
         self.assertNotEqual(node("saves fast"), node("adds up"))
+        line = lambda out: drain_io.failing_line(cmd_drain.agent_loop.gate_tail(out))
+        self.assertEqual(["test_a.py::test_one", "one"], [line("FAILED test_a.py::test_one - boom\n1 failed in 2s\n"), line("not ok 1 - one\n  ---\n  ...\n# fail 1\n")])
 
 class DrainCase(Patched):
     def test_text_that_names_no_story_here_holds_nothing_and_links_still_apply(self):  # #1580

@@ -80,7 +80,6 @@ REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the s
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
-UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks
 
 
 class ReaderFailed(RuntimeError):
@@ -127,13 +126,11 @@ def validate_twice(cwd: str | Path, story: int = 0, tests=(), fresh=False) -> tu
 
 
 def failing_line(tail: str) -> str:
-    """The line a story's failed validation and the base's are compared by: the headings of every test unittest reports failed or errored in the last run's whole output, else the names of the tests node --test marks failed there, else the last line that says FAIL or BLOCKED or names the failed smoke modules, else the last line; timing lines and smoke counts are left out.
+    """The line a story's failed validation and the base's are compared by: the name of every test that the last run's whole output marks failed (unittest, pytest, TAP or node --test; unittest keeps its FAIL: or ERROR: prefix), else the last line that says FAIL or BLOCKED or names the failed smoke modules, else the last line; timing lines and smoke counts are left out.
     shortcut: a failure with no heading beside named tests, such as a crashed module, is left out, upgrade when a story is held for one the base lacks."""
     runs = re.split(r"^--- validate failed", getattr(tail, "whole", tail), flags=re.M)  # land's log ends each of its runs with this marker
-    if named := UNITTEST_HEADING.findall(runs[-2:][0]):
+    if named := [first.strip() if first.startswith(("FAIL: ", "ERROR: ")) else "".join(agent_loop.FAILED_TEST.match(first).groups("")) for first, *_ in agent_loop.failed_blocks(runs[-2:][0])]:
         return ", ".join(sorted(agent_loop.comparable(named)))
-    if node := [m[4] for m in agent_loop.FAILED_TEST.finditer(runs[-2:][0]) if m[4]]:  # node --test ends in an error block, not a test name
-        return ", ".join(sorted(agent_loop.comparable(node)))
     lines = []
     for line in (raw.strip() for raw in tail.splitlines()):
         if not line.strip("=- ") or line.startswith(NOISE):  # a bare rule names no check
