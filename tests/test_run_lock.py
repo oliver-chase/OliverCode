@@ -21,6 +21,7 @@ class LockCase(HomeCase):
         self.alive = {111: True, 222: True}
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #3247: the drain reads this computer's memory, as in DrainStubs
         self.enterContext(mock.patch("lib.health_machine.memory_report", return_value=([], [])))  # #3247: no restart warning holds the drain
+        self.enterContext(mock.patch.object(run_lock.process_table, "listing", return_value=""))  # #3674: the made-up pids must not read this machine's processes
 
     def acquire(self, who, pid, now=NOW, want=None):
         return run_lock.acquire("o/r", who, now, want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
