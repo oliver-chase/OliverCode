@@ -29,7 +29,7 @@ def test_advice(repo=None) -> str:
     """What a headless builder may run: the repo's parallel runner when it has one, else only the covering test files with the repo's own tool; never the suite the landing runs once."""
     if repo and (Path(repo) / "scripts" / "lib" / "smoke_runner.py").is_file():
         return smoke_runner.ADVICE
-    return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool."
+    return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool. {agent_loop.NAME_FILTER}"
 
 
 def check_rule(body: str, repo=None) -> str:

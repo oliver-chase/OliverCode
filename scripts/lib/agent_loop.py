@@ -68,12 +68,14 @@ RISKY_FILES += ("build-hooks.py", "cmd_fleet.py", "cmd_install.py", "backlog_set
 RISKY_FILES += ("run_lock.py", "failure_log.py", "maintain_state.py", "storage.py", "board_mirror.py", "batch_project.py")  # locks
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget", "gh_cost"))  # they decide what a guard allows
+NAME_FILTER = ("Inside a long test file run only the tests that cover your change, by name with the test tool's name filter where it has one, "
+               "and after a failure rerun only the tests it named. A filter that reports 0 tests proves nothing: run the whole covering file.")
 SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "every wait re-reads the whole context. "
           "Before you commit, run the test files that name a function you changed, found by grep, "
           "and fix any failure; never the whole suite, which the landing runs. "
           "Run affected unittest files together, in parallel, from the repo root: "
-          f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. "
+          f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. " + NAME_FILTER + " "
           "Commit by explicit path and stop: the runner runs the repo's validation and lands the commit, so run neither. A refused call says why: "
           "change your approach and never look for a way around a gate. "
           "A scenario only a file outside the Files area can meet: edit it, name it "

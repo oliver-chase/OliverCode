@@ -54,6 +54,7 @@ class TestValidationCommand(unittest.TestCase):
     def test_the_claude_md_named_script_wins_over_validate_or_check_and_no_script_is_none(self):
         repo = temp_dir(self)
         self.assertIsNone(agent_loop.validation_command(repo))
+        self.assertIn(agent_loop.NAME_FILTER, agent_loop.SYSTEM)
         (repo / "package.json").write_text(json.dumps({"scripts": {"check": "x", "verify": "y"}}))
         self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))
         (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
