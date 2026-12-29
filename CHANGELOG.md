@@ -2,6 +2,14 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.4 - 2026-12-28
+
+Fixes for unattended builds. Upgrade: none; run `olivercode update`.
+
+### Builds stay within the repo and finish
+
+The story check and the runner refuse files outside the repo's recorded technology. A builder runs only the tests that cover its change, and a long prompt reaches the session on its input, so a large change no longer fails with "Argument list too long".
+
 ## 3.2.3 - 2026-12-28
 
 Fixes for unattended runs that stalled or gave up early. Upgrade: none; run `olivercode update`.
