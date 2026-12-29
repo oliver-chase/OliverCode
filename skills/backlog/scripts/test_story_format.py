@@ -164,6 +164,28 @@ class FilesAreaFolders(unittest.TestCase):
             self.assertIn("Files area names the folder scripts/lib", [p for p, _ in sf.check_body(swap("scripts/lib, scripts/olivercode"), root=root)])
             self.assertIn("Files area names the folder docs/", [p for p, _ in sf.check_body(swap("docs/"), root=root)])
             self.assertEqual([], sf.check_body(swap("scripts/olivercode, scripts/lib/intake.py"), root=root))
+        # a file outside the recorded technology is refused unless deleted or a mockup
+        area = "Files area: skills/backlog/scripts/check_story_format.py"
+        rows = (("mac-swift", "web/app.css", "", True), ("mac-swift", "web/app.css", "\nDeletes: web/app.css\n", False),
+                ("mac-swift", "web/app.css", "\nDeletes: the old screen\n", True), ("mac-swift", "mockup/app.css", "", False),
+                ("mac-swift", "src/books.js", "", False), ("mac-swift", "src/ui/money.js", "", True),
+                ("website", "App/View.swift", "", True), ("single-html", "App/View.swift", "", True), (None, "web/app.css", "", False),
+                ("rust", "web/app.css", "", True))
+        for tech, path, extra, refused in rows:
+            with self.subTest(tech=tech, path=path, extra=extra), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "docs").mkdir()
+                (Path(tmp) / "docs" / "backlog-config.json").write_text(json.dumps({"technology": tech} if tech else {}))
+                text = GOOD.replace(area, f"{area}, {path}") + extra
+                found = [f for p, f in sf.check_body(text, root=tmp, files=True) if p == "Files in the wrong technology"]
+                self.assertEqual(refused, bool(found))
+                if refused:
+                    self.assertTrue(any(w in found[0] for w in (tech, "mac-swift")))
+                    self.assertTrue(path in found[0] or tech == "rust")
+        with tempfile.TemporaryDirectory() as tmp:  # prose on a Change line is not read
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "backlog-config.json").write_text('{"technology": "mac-swift"}')
+            self.assertEqual("", intake.wrong_technology("Change: edit src/a.swift, take colors from shared.css\n", tmp))
+            self.assertIn("shared.css", intake.wrong_technology("Change: edit shared.css\n", tmp))
 
 
 class Overlap(unittest.TestCase):

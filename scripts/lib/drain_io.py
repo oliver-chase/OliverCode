@@ -165,7 +165,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
         return "other", NO_AREA
     if wide := intake.folders(area, repo):
         return "other", f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
-    return "", ""
+    return ("other", reason) if (reason := intake.wrong_technology(issue.get("body") or "", repo)) else ("", "")
 
 
 def resolve_repo(name: str) -> Path | None:
