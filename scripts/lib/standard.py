@@ -40,6 +40,9 @@ TESTS = ("Edit an existing test first. Add one only where a failure does harm (r
          "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone. "
          "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
 
+BROWSER = ("Browser: no browser starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
+           "its failures. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round")
+
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",
          "a docstring that repeats the function name", "a story number in code")
@@ -86,7 +89,7 @@ def rules_section(heading: str, repo=None) -> str:
 
 def build_stage(repo=None) -> str:
     """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
-    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
 
 
 def text(stage: str, repo=None) -> str:
