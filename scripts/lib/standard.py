@@ -37,7 +37,8 @@ GREW = "this story is meant to shrink the code"
 NO_RUN_OUTPUT = "no line starting `Run output:`"
 
 TESTS = ("Edit an existing test first. Add one only where a failure does harm (rule 4), as an assertion or a table row in the test that covers the "
-         "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone")
+         "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone. "
+         "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
 
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",

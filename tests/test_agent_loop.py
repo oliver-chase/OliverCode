@@ -621,6 +621,11 @@ class TestTimedOutUsage(unittest.TestCase):
         row = self.loop(self.times_out(("a", 10), ("a", 10), ("b", 20)), lambda: reply("committed", session_id="sid-9"))[0]
         self.assertEqual(("timeout", (30, 32, 34, 36), None), (row["stop"], self.counts(row), row["cost_usd"]))
         self.assertNotIn("usage_unknown", row)
+        self.assertEqual(0, row["test_seconds"])
+        for test, active, spoken in ((30, 70, True), (20, 100, False), (0, 0, False)):  # a third of the active time speaks
+            told = []
+            agent_loop.tell_slow_tests({"test_seconds": test, "active_seconds": active}, "story-1", 1, told.append)
+            self.assertEqual([spoken], [bool(told)])
 
     def test_no_message_is_counted_in_both_rows_of_a_resumed_session(self):
         def finishes():  # the CLI reports the resumed run's own usage, while the transcript holds both runs

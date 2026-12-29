@@ -900,7 +900,23 @@ def timed_out(exc: model.ModelTimeout, began: float) -> dict:
     a resumed session's other runs out. 'usage_unknown' marks a run whose transcript gives no assistant message to sum."""
     path = usage_sessions.transcript(exc.session_id)
     used = usage_sessions.usage_between(path, began, time.time()) if path else {}
-    return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model")}
+    return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model"), **test_time(path, began)}
+
+
+TEST_SHARE = 1 / 3  # a round whose test commands took this share of its active time, or more, is announced
+
+
+def test_time(path, began: float) -> dict:
+    """The `test_seconds` and `active_seconds` of a round's transcript from BEGAN to now, or {} when it cannot be read."""
+    found = usage_sessions.test_seconds(path, began, time.time()) if path else None
+    return dict(zip(("test_seconds", "active_seconds"), found)) if found else {}
+
+
+def tell_slow_tests(reply: dict, session: str, n: int, tell) -> None:
+    """Tell, through TELL, when a round's test commands took TEST_SHARE of its active time or more."""
+    test, active = reply.get("test_seconds", 0), reply.get("active_seconds", 0)
+    if active and test / active >= TEST_SHARE:
+        tell(f"Round {n} of {session}: test commands took {test} of {active} active seconds ({test * 100 // active} percent). Run one group alone.")
 
 
 def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
@@ -925,6 +941,9 @@ def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", r
         SPEND[owner] = SPEND.get(owner, 0.0) + float(reply.get("cost_usd") or 0)
     if reply.get("usage_unknown"):
         row["usage_unknown"] = True  # its 0 tokens are a gap, not a count
+    for key in ("test_seconds", "active_seconds"):
+        if key in reply:
+            row[key] = reply[key]
     if why:
         row["route"] = why  # the rule that chose the model the build started on
     append_run_log(row)
@@ -984,8 +1003,9 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             reply = run(prompt, cwd, max_turns=turns, session=session, system=system,
                         model=model_name, resume=claude_session)
         except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed
-            log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumes > 0},
-                      why=why, kind="build")
+            stopped = {**timed_out(exc, began), "resumed": resumes > 0}
+            log_round(session, n, model_name, stopped, why=why, kind="build")
+            tell_slow_tests(stopped, session, n, tell)
             TIMEOUTS[session] = timeouts = TIMEOUTS.get(session, 0) + 1
             if timeouts >= TIMEOUT_LIMIT:
                 return failed(f"{exc} It has run past the limit {timeouts} times in this run, so the story stops.", stuck=True, timed_out=True)
@@ -1002,13 +1022,14 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             return failed(str(exc), stopped=True)
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             return failed(str(exc), rounds=max(n - 1, 0))
-        reply = {**reply, "resumed": resumes > 0}
+        reply = {**reply, "resumed": resumes > 0, **test_time(usage_sessions.transcript(reply.get("session_id") or claude_session), began)}
         total = reply.get("cost_usd") or 0.0
         if total > 0 and total >= earlier:  # a resumed session reports its total, earlier rows too
             reply["cost_usd"] = total - earlier
         tokens += reply["tokens"]
         claude_session = reply["session_id"] or claude_session
         log_round(session, n, model_name, reply, why=why, kind="build")
+        tell_slow_tests(reply, session, n, tell)
         summary = reply["text"]
         tell(f"Round {n}: {summary.strip()[:300]}")
         if limit := usage_limit(reply):  # a restart would hit the same limit
