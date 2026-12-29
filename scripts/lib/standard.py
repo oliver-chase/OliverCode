@@ -19,6 +19,9 @@ CONFIG_RULE = ("the code does the task, and a value that another user, company, 
                "and the files OliverCode manages for the maintainer, such as commit hooks and quality files, are allowed but never needed to use the product")
 OC_ROOT = Path(__file__).resolve().parents[2]
 
+DEMO_RULE = ("every signed-in journey that a story adds or changes runs in a demo view with the same screens, made-up data, no sign-in and no read, write or send to real accounts. "
+             "The demo view is walked by validation, named on the story's Features row in the system map, and opens only in local and test runs unless the story says otherwise")
+
 RULES = """The standard, for every stage:
 1. Find every place that does the job before changing it: code, tests, rules, guides and settings
 2. Rewrite it whole, so one version replaces the old ones in the same change. A small fix stays small, after a check that no other place needs it
@@ -64,6 +67,7 @@ READ = f"""Your stage is the read. Check that the diff does what the story's sce
 - A wording or removal scenario that a live command proves needs no test
 - A line added to docs/AUDIT-ACCEPTED.md accepts only a row already accepted in the function's old file, or a reason that holds against the code
 - A finding too: a change to a feature of a repo where it applies that leaves out the diagram or feature list. {MAP_RULE}
+- A finding too: a signed-in journey that the diff adds or changes with no demo view or a demo view that reaches real accounts
 - Never report style, ask to cut a safety check or ask for a document, link or docstring the code does not need
 - A finding too, in the diff: {CONFIG_RULE}
 - Open the file when the diff cannot settle a point, or was cut: a doubt you did not check is no finding"""
@@ -75,6 +79,7 @@ AUDIT = f"""Your stage is the audit.
 - A new file needs a written reason
 - A document or diagram that no longer matches the code is a finding
 - A finding too, in existing code, with the project's config as the fix: {CONFIG_RULE}. Values or blocks repeated across files are one finding with one shared place as the fix, personal or not
+- A finding too: each signed-in journey with no demo view or a demo view that reaches real accounts
 - Tests: {TESTS}"""
 
 STAGES = {"read": READ, "audit": AUDIT}
@@ -89,7 +94,7 @@ def rules_section(heading: str, repo=None) -> str:
 
 def build_stage(repo=None) -> str:
     """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
-    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Demo view: {DEMO_RULE}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
 
 
 def text(stage: str, repo=None) -> str:
