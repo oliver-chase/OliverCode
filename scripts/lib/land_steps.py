@@ -211,6 +211,31 @@ def unplanned(wt: Path, since: str, body: str) -> str:
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 
 
+BOX_FOLDER = re.compile(r"(?:^|/)boxes/")  # a measured screen, recorded against a drawing
+EXPECTED_FOLDER = re.compile(r"(?:^|/)(?:fixtures|golden|baselines|snapshots)/")
+DRAWING_FOLDER = re.compile(r"(?:^|/)mockups?/")
+
+
+def expected_result(path: str) -> bool:
+    """Whether `path` is a build's expected result: a measured box file, a `.snap` file, or one under a fixtures, golden, baselines or snapshots folder."""
+    return bool(BOX_FOLDER.search(path) or EXPECTED_FOLDER.search(path) or path.endswith(".snap"))
+
+
+def drawing(path: str) -> bool:
+    """Whether `path` is a drawing, under a mockup or mockups folder, a box file is measured from."""
+    return bool(DRAWING_FOLDER.search(path))
+
+
+def rewrote_expected(wt: Path, since: str, area: list[str]) -> str:
+    """The refusal of a commit that changes an existing expected-result file `area` does not grant, or "". A box file is granted when `area`
+    names and the commit also changes the drawing it is measured from; any other expected file needs its own name in `area`."""
+    changed = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=M", since, "HEAD").stdout.split("\0") if p]
+    redrawn = {p for p in changed if drawing(p)} & set(area)
+    extra = [p for p in changed if expected_result(p) and p not in area and not (BOX_FOLDER.search(p) and redrawn)]
+    return (f"Refused: this commit changes {', '.join(extra)}, an expected file the Files area does not name, so nothing landed. "
+            "Name the file on the Files area, or name and change the mockup it is measured from.") if extra else ""
+
+
 GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else
 
 

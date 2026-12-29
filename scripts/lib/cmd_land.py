@@ -260,7 +260,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                   f"({', '.join(area)}).\n")
         _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. "
                        f"The Files area is {', '.join(area)}.", told, log)
-    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since, int(story))),
+    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since, int(story)) or land_steps.rewrote_expected(wt, since, area)),
                         ("unplanned-file", lambda: area and land_steps.unplanned(wt, since, body))):
         if text := check():
             log.write(text + "\n")

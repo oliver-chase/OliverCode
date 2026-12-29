@@ -1687,6 +1687,45 @@ class TestLandStaysInStory(Base):
         self.put("a.py", "x\n"); git(self.wt, "commit", "-qam", "Cut (#9)")
         self.assertEqual("", land_steps.grew(self.wt, "main", self.title, ""))
 
+    def test_a_rewritten_expected_file_is_refused_unless_the_files_area_grants_it(self):  # #3677
+        base_files = {"tests/native/boxes/org-chart.json": '{"x": 1}\n', "mockups/org-chart.png": "a",
+                      "tests/fixtures/data.json": '{"y": 1}\n', "a.snap": "old\n"}
+        for path, text in base_files.items():
+            self.put(path, text)
+        self.push()
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+
+        def changed(body, **edits):
+            for path, text in edits.items():
+                git(self.wt, "rm", "-q", path) if text is None else self.put(path, text)
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Edit (#9)")
+            result = land_steps.rewrote_expected(self.wt, base, intake.files_area(body))
+            git(self.wt, "reset", "-q", "--hard", base)
+            return result
+
+        table = [
+            ("a box file with no Files area", "", {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
+            ("a box file whose drawing is named but unchanged", "Files area: mockups/org-chart.png",
+             {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
+            ("a box file whose drawing is named and redrawn", "Files area: mockups/org-chart.png",
+             {"tests/native/boxes/org-chart.json": '{"x": 2}\n', "mockups/org-chart.png": "b"}, ""),
+            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, "tests/fixtures/data.json"),
+            ("a fixture file the Files area names", "Files area: tests/fixtures/data.json", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a .snap file with no Files area", "", {"a.snap": "new\n"}, "a.snap"),
+            ("a .snap file the Files area names", "Files area: a.snap", {"a.snap": "new\n"}, ""),
+            ("an expected file only added or deleted", "", {"tests/native/boxes/org-chart.json": None, "tests/native/boxes/new.json": "{}\n"}, ""),
+        ]
+        for name, body, edits, expect in table:
+            with self.subTest(name):
+                result = changed(body, **edits)
+                self.assertIn(expect, result) if expect else self.assertEqual("", result)
+
+        # the landing itself refuses the same way, under the weakened-test word, and names the file
+        self.put("tests/native/boxes/org-chart.json", '{"x": 2}\n')
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Shift (#9)")
+        self.blocked()
+        self.assertIn("tests/native/boxes/org-chart.json, an expected file the Files area does not name",
+                      (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_each_way_of_silencing_a_test_is_refused_and_names_the_line(self):
         forms = {"a unittest skip": "@unittest.s~kip('later')", "a raised skip": "raise unittest.Skip~Test('later')", "an expected failure": "@unittest.expected~Failure",

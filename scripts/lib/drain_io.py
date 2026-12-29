@@ -790,7 +790,7 @@ class Io:
 
             for word, refusal in (
                     ("grew", grew),
-                    ("weakened-test", lambda: land_gate.weakening(worktree, since, n)),
+                    ("weakened-test", lambda: land_gate.weakening(worktree, since, n) or land_steps.rewrote_expected(worktree, since, area)),
                     ("unplanned-file", lambda: area and land_steps.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"

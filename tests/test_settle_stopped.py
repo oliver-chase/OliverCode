@@ -186,6 +186,10 @@ class TestRewrite(SettleStoppedCase):
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
+                 (put("Files area: scripts/thing.py", "Files area: scripts/thing.py, tests/native/boxes/x.json"),
+                  "adds tests/native/boxes/x.json to the Files area"),
+                 (put("Files area: scripts/thing.py", "Files area: scripts/thing.py, mockups/x.png"),
+                  "adds mockups/x.png to the Files area"),
                  (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line"),
                  (put("Then it prints its file name", "Then the full test suite passes"), 'Whole-suite run in "Then the full test suite passes"')]
         for body, why in cases:
