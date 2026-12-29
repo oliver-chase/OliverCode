@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import failure_log, figures, gh_budget, local_config, saved_state, status_rows, usage_sessions
+from lib import cmd_status, failure_log, figures, gh_budget, local_config, saved_state, status_rows, usage_sessions
 
 def path() -> Path:
     return failure_log.home() / "report-days.json"
@@ -136,10 +136,25 @@ def today_line(now: float, rows: list[dict]) -> str:
 
 def command_report(argv: list[str]) -> int:
     days = 7
+    if argv == ["--run"]:
+        try:
+            print(cmd_status.report_path().read_text(encoding="utf-8"), end="")
+        except OSError:
+            print("No heads down run report is saved.")
+        return 0
+    if len(argv) == 2 and argv[0] == "--since":
+        try:
+            hours = float(argv[1])
+        except ValueError:
+            hours = 0
+        if hours > 0:
+            now = time.time()
+            print(cmd_status.report_text(cmd_status.period_record(hours, now, failure_log.run_log_rows())), end="")
+            return 0
     if len(argv) == 2 and argv[0] == "--days" and argv[1].isdigit() and int(argv[1]):
         days, argv = int(argv[1]), []
     if argv:
-        print("Usage: olivercode report [--days N]")
+        print("Usage: olivercode report [--days N | --run | --since HOURS]")
         return 1
     now = time.time()
     wanted = [figures.day(now - 86400 * n) for n in range(1, days + 1)]

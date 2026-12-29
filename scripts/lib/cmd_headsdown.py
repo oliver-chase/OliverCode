@@ -871,7 +871,7 @@ def follow(after: int = 0, io=None) -> int:
     if not over:
         print(f"The run carries on. Follow it again with `follow --after {new[-1]['id']}`.")
     elif record.get("ended"):
-        print(f"The heads down run ended. {record['why']} Report: {cmd_status.report_path()}")
+        print(f"The heads down run ended. {record['why']}")
     else:
         print(f"The heads down run stopped without ending: {over}. Log: {saved_state.path('logs/headsdown.log')}")
     return 0

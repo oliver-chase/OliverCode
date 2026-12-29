@@ -177,9 +177,9 @@ COMMANDS = [
     ("olivercode resume [REPO]", "Let runs start again after `olivercode stop`, and load the scheduled jobs that stop unloaded. With a REPO, lift only your stop of that repo (a stop holds 8 hours)"),
     ("olivercode watch REPO --until-exit", "Print nothing while the repo's drain runs and one line when it ends, with its landed and stopped counts and why. A session runs it in the background to learn that a run ended"),
     ("olivercode owner add --session SID --step TEXT --decision KIND [--command CMD --error ERROR | --tab URL --after TEXT [--check TEXT]] | list | done ID|KIND [--answer TEXT] [--allow-skip FILE] | summary", "Keep every step only the owner can take in ~/.olivercode/owner-queue.jsonl: add needs the session, the step and --decision, one of release, permission, spending, deleting, public change, account change or outside write (a line with none is not queued), and done keeps the words --answer gives, and neither changes a session's title or pin. done --allow-skip FILE also approves one test skip the story adds to FILE, for that story only, and is refused in a headless session. A step prepared to its last screen takes --tab and --after, with --check to say how to verify it. summary prints what is open and what changed in seven days, with no model call"),
-    ("olivercode report [--days N]",
+    ("olivercode report [--days N | --run | --since HOURS]",
      "Print each saved day's report figures (stories, tokens, hours, validation, stops, cost)"
-     " for the last N days (7 unset), catching up any day not yet saved"),
+     " for the last N days (7 unset), catching up any day not yet saved. --run prints the last heads down run's saved report, and --since HOURS prints the same report for those hours"),
     ("olivercode health", "Run health checks on this machine: Claude Code hooks, skill links, voice copies, repo standards, remotes"),
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),

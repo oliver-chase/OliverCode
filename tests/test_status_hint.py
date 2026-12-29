@@ -225,7 +225,7 @@ class HandedBack(unittest.TestCase):
             self.assertEqual("", self.added())
         self.assertEqual(self.line(7), self.added())
 
-    def test_a_chat_prompt_with_no_session_id_shows_an_unshown_item_once(self):
+    def test_a_chat_prompt_with_no_session_id_shows_an_unseen_item_once(self):
         self.hand_back(7)
         self.assertEqual(self.line(7), self.added(session=""))
         self.assertEqual("", self.added(session=""))

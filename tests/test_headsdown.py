@@ -11,7 +11,7 @@ from unittest import mock
 from _support import load_script, quiet, temp_dir
 
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
-                 drain_story, failure_log, figures, owner_queue, run_lock, settle_stopped)
+                 drain_story, failure_log, figures, owner_queue, report_days, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -385,14 +385,15 @@ class TestHeadsDownReport(HeadsDownCase):
         self.assertIn("### o/a", text)
         self.assertIn("### o/b", text)
         self.assertIn("### Total", text)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
-            self.assertEqual(("", []), session.run_report())
-        shown, told = session.run_report()
-        self.assertEqual(text, shown)
-        self.assertIn(str(path), told[0])
-        self.assertEqual(text, session.payload(told, [], shown)["systemMessage"])
-        self.assertNotIn(text, session.payload(told, [], shown)["hookSpecificOutput"]["additionalContext"])
-        self.assertEqual(("", []), session.run_report())
+        self.assertNotIn("systemMessage", session.payload(["note"], []))
+        self.assertEqual((0, text), quiet(report_days.command_report, ["--run"]))
+        cost_row(1.5, at=time.time() - 60)  # a drain's round in the last hour
+        code, period = quiet(report_days.command_report, ["--since", "6"])
+        self.assertEqual(0, code)
+        self.assertIn("# Report for the last 6 hours", period)
+        for heading in ("## What we did", "## Speed and cost", "### o/a", "The same length of time before it"):
+            self.assertIn(heading, period)
+        self.assertEqual(1, quiet(report_days.command_report, ["--since", "0"])[0])
 
     def test_a_board_that_raises_still_ends_in_a_report(self):
         # an unread board or unsent card moves keep the repo waiting, never done, until the run's time ends
@@ -1039,12 +1040,11 @@ class TestFollow(HeadsDownCase):
 
         def ended(io_):
             cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
-            cmd_status.report_path().write_text("report")
 
         io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
         out = self.follow(io_, after=first["id"])
         self.assertEqual(2, io_.slept)
-        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
+        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE}\n", out)
 
     def test_a_run_that_died_is_said(self):
         io_ = Following()

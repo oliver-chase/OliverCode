@@ -1,5 +1,5 @@
 """Launcher command `watch` and the figures it shares with the drain, heads down, landing, intake and the session hooks, from local logs and gh REST, with no model call.
-When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows it once."""
+When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and `olivercode report --run` prints it on request."""
 
 from __future__ import annotations
 
@@ -824,14 +824,17 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
                            and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
     facts = {slug: None if log is None else _run_facts(
     [r for r in rows if int(start) <= figures.epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
-    lines = ["# Heads down run report", ""]
+    period = record.get("period")
+    lines = [f"# Report for the last {period:g} hours" if period else "# Heads down run report", ""]
     if live := cmd_headsdown.active(time.time()):
         if live.get("start") > start:
             lines.append(f"A heads down run is in progress, started {figures.minute(live['start'])}.")
             lines.append("")
-    why = record.get("why", "")
-    lines.append(f"The run started {figures.minute(start)} and ended {figures.minute(end)}. {why}".rstrip())
-    lines.append(_goal_line(record))
+    if period:
+        lines.append(f"The period started {figures.minute(start)} and ends {figures.minute(end)}.")
+    else:
+        lines.append(f"The run started {figures.minute(start)} and ended {figures.minute(end)}. {record.get('why', '')}".rstrip())
+        lines.append(_goal_line(record))
     lines += ["", "## What we did", *_did_lines(record, facts)]
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
@@ -849,8 +852,8 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     return "\n".join(lines) + "\n"
 
 
-def write_report(record: dict, opened=board_open) -> Path:
-    """Write the ended run's report, save its day, mark it unshown and return the path."""
+def report_text(record: dict, opened=board_open) -> str:
+    """The report of RECORD, a run's or a period's, with each board, the run log, the owner queue and the maintenance log read now."""
     def read(source):
         try:
             return source()
@@ -863,22 +866,28 @@ def write_report(record: dict, opened=board_open) -> Path:
             boards[repo["slug"]] = opened(repo)
         except Exception as exc:  # noqa: BLE001 -- one board that cannot be read never loses the report
             boards[repo["slug"]] = None, f"{type(exc).__name__}: {exc}"
-    text = build_report(record, read(kept_rows), boards, read(owner_queue.open_items), read(lambda: maintenance_changes(record["start"], record["ended"])))
+    return build_report(record, read(kept_rows), boards, read(owner_queue.open_items), read(lambda: maintenance_changes(record["start"], record["ended"])))
+
+
+def period_record(hours: float, now: float, rows: list[dict]) -> dict:
+    """A record for the last HOURS up to NOW, for build_report: the repos of the drains' ROWS in those hours and what they cost."""
+    from lib import drain_io
+    start = now - hours * 3600
+    mine = [r for r in rows if intake.runner(r) == "drain" and start <= figures.epoch(r.get("at")) <= now]
+    repos = {}
+    for r in mine:
+        slug = r.get("slug") or r.get("repo")
+        found = drain_io.resolve_repo(str(slug).rsplit("/", 1)[-1])
+        repos.setdefault(slug, {"slug": slug, "name": str(slug).rsplit("/", 1)[-1], **({"path": str(found)} if found else {})})
+    costs = [r.get("cost_usd") for r in mine]
+    return {"start": start, "ended": now, "period": hours, "cap": None, "spent": sum(c for c in costs if c), "partial": None in costs, "repos": list(repos.values())}
+
+
+def write_report(record: dict, opened=board_open) -> Path:
+    """Write the ended run's report, save its day and return the path."""
     path = report_path()
-    failure_log.write_private(path, text)
-    failure_log.write_private(path.with_suffix(".unshown"), "")
+    failure_log.write_private(path, report_text(record, opened))
     from lib import report_days  # it imports this module
     with contextlib.suppress(Exception):  # the report is written; a figure fault never loses it
         report_days.save_day(figures.day(record["ended"]))
     return path
-
-
-def claim_report() -> str:
-    """The newest run report that no chat has shown, marked as shown by this call, or ''."""
-    try:
-        text = report_path().read_text(encoding="utf-8")
-        report_path().with_suffix(".unshown").unlink()  # fails when none is marked or another chat took it first
-    except OSError:
-        return ""
-    return text
-
