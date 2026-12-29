@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code UserPromptSubmit hook: hand-backs, warnings and a digest on the owner's prompt."""
+"""Claude Code UserPromptSubmit hook: hand-backs, and warnings on the owner's prompt."""
 
 from __future__ import annotations
 
@@ -10,14 +10,13 @@ import re
 import subprocess
 import sys
 import time
-from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
-from lib import cmd_owner, cmd_status, failure_log, figures, gh_budget, owner_queue, saved_state, usage_sessions  # noqa: E402
+from lib import cmd_status, failure_log, figures, gh_budget, owner_queue, saved_state, usage_sessions  # noqa: E402
 from model_guard import from_owner  # noqa: E402
 import audit  # noqa: E402
 
@@ -148,39 +147,6 @@ def spend_line(data: dict) -> str:
             "and nothing is stopped.")
 
 
-def digest(data: dict) -> str:
-    """What waits on the owner, for the day's first typed prompt, or ''."""
-    shown = saved_state.path(f"marks/digest-shown-{date.today()}")
-    if shown.exists() or not owner_typed(data):
-        return ""
-    from lib import usage_sessions
-    rows, since = cmd_status.kept_rows(), time.time() - 86400
-    recent = [(repo, r) for repo, r in cmd_status.tag_repos(rows)
-              if figures.epoch(r.get("at")) >= since]
-    ended = Counter(s for *_, s in {(repo, r.get("story"), r.get("stage")) for repo, r in recent})
-    yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
-    state = saved_state.read(shown.with_name("spend-day.json"))  # read on before spend_line
-    state, partial = usage_sessions.day_spend(state, yesterday, SPEND_SECONDS)
-    waiting = owner_queue.open_items()  # oldest first
-    lines = []
-    if waiting:
-        oldest, kinds = waiting[0], Counter(map(cmd_owner.kind, waiting)).most_common(3)
-        age = (datetime.now().astimezone() - datetime.fromisoformat(oldest["created"])).days
-        named = ", ".join(f"{n} {figures.text(kind, 60)}" for kind, n in kinds)
-        lines = [f"{len(waiting)} open decisions, the largest kinds {named}; the oldest, "
-                 f"#{oldest['id']}, is {age} days old, recommendation: "
-                 f"{figures.text(oldest.get('recommend') or 'none', 200)}"]
-    lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
-    if waiting:
-        stops = Counter(figures.stop_kind(str(r.get("reason", "")), str(r.get("code", "")))
-                        for _, r in figures.usage_stops(recent))
-        lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
-    total = figures.dollar_words(sum(state["sessions"].values()))
-    lines.append(f"Spend since yesterday: {total}{' (partial)' if partial else ''} at API prices.")
-    text = ("\n" if waiting else " ").join(lines)
-    return f"Tell the owner this daily digest. {text}" if first_shown(mark_path(shown.name)) else ""
-
-
 def uptime(now: float) -> float:
     """Seconds this computer has been up: /proc/uptime on Linux, then sysctl's
     kern.boottime on macOS. 0 when neither can say."""
@@ -251,7 +217,7 @@ def main() -> int:
     if not isinstance(data, dict):
         return 0
     now = time.time()
-    notes = [audit_trigger_note(data), heads_down_note(data), digest(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
+    notes = [audit_trigger_note(data), heads_down_note(data), spend_line(data), handoff_note(data, now), restart_note(data, now)]
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
     if text:
