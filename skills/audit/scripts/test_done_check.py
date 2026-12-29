@@ -1,9 +1,13 @@
 import atexit
 import shutil
+import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support
 
 import done_check
 
