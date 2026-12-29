@@ -339,8 +339,9 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             return "not rewritten, since GitHub refused the new body", True
         io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
         return "not blocked, since GitHub refused the body", True
+    if card == "Ready":  # a Ready story is built again, so its stop line closes and holds it no more (#3671)
+        close_lines(io.slug, n, ("policy-stop",), "the new body replaced the story's" if applied else "the settle pass set the story back on Ready", "")
     if applied:
-        close_lines(io.slug, n, ("policy-stop",), "the new body replaced the story's", "")
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
     if blocker:
         record_change(repo, n, "Blocked by", edit[1], edit[2])
