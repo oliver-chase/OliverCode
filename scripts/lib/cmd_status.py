@@ -870,16 +870,18 @@ def report_text(record: dict, opened=board_open) -> str:
 
 
 def period_record(hours: float, now: float, rows: list[dict]) -> dict:
-    """A record for the last HOURS up to NOW, for build_report: the repos of the drains' ROWS in those hours and what they cost."""
+    """A record for the last HOURS up to NOW, for build_report: the repos of the drains' ROWS in those hours and what they cost. A check row or a row naming no repo adds no repo, and only an unpriced round makes the spend partial."""
     from lib import drain_io
     start = now - hours * 3600
     mine = [r for r in rows if intake.runner(r) == "drain" and start <= figures.epoch(r.get("at")) <= now]
     repos = {}
     for r in mine:
         slug = r.get("slug") or r.get("repo")
+        if not slug or r.get("check"):
+            continue
         found = drain_io.resolve_repo(str(slug).rsplit("/", 1)[-1])
         repos.setdefault(slug, {"slug": slug, "name": str(slug).rsplit("/", 1)[-1], **({"path": str(found)} if found else {})})
-    costs = [r.get("cost_usd") for r in mine]
+    costs = [r.get("cost_usd") for r in mine if "round" in r]
     return {"start": start, "ended": now, "period": hours, "cap": None, "spent": sum(c for c in costs if c), "partial": None in costs, "repos": list(repos.values())}
 
 

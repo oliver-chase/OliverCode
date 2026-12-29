@@ -395,6 +395,21 @@ class TestHeadsDownReport(HeadsDownCase):
             self.assertIn(heading, period)
         self.assertEqual(1, quiet(report_days.command_report, ["--since", "0"])[0])
 
+    def test_a_period_report_prints_with_check_and_unnamed_rows_and_only_an_unpriced_round_is_partial(self):  # #3687
+        now = time.time()
+        at = failure_log.stamp(now - 60)
+        agent_loop.append_run_log({"check": "validation", "exit": 0, "holder": "session", "at": at})
+        agent_loop.append_run_log({"story": "story-2", "stage": "building", "at": at})  # a drain row that names no repo
+        cost_row(1.5, at=now - 60)
+        code, period = quiet(report_days.command_report, ["--since", "2"])
+        self.assertEqual(code, 0, "the two hour report exits 0 with unnamed rows in the log")
+        self.assertIn("### o/a", period)
+        self.assertNotIn("None", period)
+        rows = failure_log.run_log_rows()
+        self.assertFalse(cmd_status.period_record(2, now, rows)["partial"], "a stage row without a price is not a partial spend")
+        unpriced = {"story": "story-1", "round": 2, "cost_usd": None, "slug": "o/a", "at": at}
+        self.assertTrue(cmd_status.period_record(2, now, rows + [unpriced])["partial"])
+
     def test_a_board_that_raises_still_ends_in_a_report(self):
         # an unread board or unsent card moves keep the repo waiting, never done, until the run's time ends
         for name, patch in (("raises", {"open_stories": mock.Mock(side_effect=OSError("no network"))}), ("none", {"open_stories": lambda self, repo: (None, "no network")}),
