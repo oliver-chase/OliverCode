@@ -212,6 +212,7 @@ class TestBriefRules(unittest.TestCase):
         self.assertNotIn("smoke_runner.py", bare)
         self.assertNotIn("validate.sh", bare)
         self.assertIn(f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {brief.SMOKE_MAX}", bare)
+        self.assertIn(brief.agent_loop.NAME_FILTER, bare)
         (repo / "scripts" / "lib").mkdir(parents=True)
         (repo / "scripts" / "lib" / "smoke_runner.py").write_text("", encoding="utf-8")
         with_runner = brief.headless_brief(77, STORY, repo=repo)

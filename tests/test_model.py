@@ -19,11 +19,16 @@ class TestRunCli(unittest.TestCase):
         self.home = temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_PROJECT_SETTINGS": "0"}))
 
-    def call(self, stdout=REPLY, code=0, **kw):
+    def call(self, stdout=REPLY, code=0, prompt="task", **kw):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")
-        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run, \
+        self.sent = None
+
+        def fake(argv, **k):
+            self.sent = k["stdin"].read()
+            return ran
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", side_effect=fake) as run, \
                 mock.patch.object(model.run_scope, "make_folder", return_value=str(self.home / "run")):
-            out = model.run_cli("task", kw.pop("cwd", str(self.home)), **kw)
+            out = model.run_cli(prompt, kw.pop("cwd", str(self.home)), **kw)
         return run, out
 
     def test_the_reply_session_and_tokens_come_back_in_the_result(self):
@@ -32,6 +37,10 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual({"input": 3, "output": 4, "cache_read": 100, "cache_write": 50}, out["usage"])
         self.assertEqual(0.0123, out["cost_usd"])
         self.assertIsNone(out["structured"])
+        big = "x" * 2_000_000  # over ARG_MAX: the whole prompt reaches the input and no argument holds it (#3655)
+        run, _ = self.call(prompt=big)
+        self.assertEqual(big, self.sent)
+        self.assertFalse([a for a in run.call_args[0][0] if len(a) > 100_000])
         _, out = self.call(json.dumps({"structured_output": {"verdict": "pass"}}), schema={"type": "object"})
         self.assertEqual({"verdict": "pass"}, out["structured"])
 
@@ -46,7 +55,9 @@ class TestRunCli(unittest.TestCase):
             env, argv = run.call_args_list[0][1]["env"], run.call_args_list[0][0][0]
             self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"} & set(env))
             self.assertEqual(held, env["GH_TOKEN"])
-            self.assertEqual(["claude", "-p", "task"], argv[argv.index("claude"):][:3])
+            self.assertEqual(["claude", "-p", "--output-format"], argv[argv.index("claude"):][:3])
+            self.assertNotIn("task", argv)
+            self.assertEqual("task", self.sent)
             fence = json.loads(argv[argv.index("--settings") + 1])
             self.assertEqual((True, True, False), (fence["sandbox"]["enabled"], fence["sandbox"]["failIfUnavailable"], fence["sandbox"]["allowUnsandboxedCommands"]))
             self.assertTrue(fence["permissions"]["blockWritesOutsideWorkingDirectories"])

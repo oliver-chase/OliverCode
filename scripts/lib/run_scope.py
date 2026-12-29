@@ -448,10 +448,10 @@ def _keep_images(folder: str, keep: str) -> None:
 
 
 @contextlib.contextmanager
-def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, keep: str | None = None, **kw):
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, keep: str | None = None, stdin=subprocess.DEVNULL, **kw):
     """subprocess.Popen inside a run folder of its own; `timed_out` on the process is True once the run passed `timeout` seconds and was stopped, and setting `stop` ends the run as the limit does.
     After stop_all it raises SystemExit, so no thread takes the stop for a crash or a failed run, and an older python3 first on PATH is replaced by the runner's interpreter (#1711); `folder` is one `make_folder` made.
-    Given `keep`, the images the run drew are copied there once its processes end and before the folder goes."""
+    `stdin` is the run's input, a file object, and nothing by default. Given `keep`, the images the run drew are copied there once its processes end and before the folder goes."""
     with _signals_unwind():
         run_ = None
         try:
@@ -462,7 +462,7 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 _record_worktree(run_.folder, kw.get("cwd"))
                 _active.add(run_)
                 env = _current_python({**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}, run_.folder)
-                proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+                proc = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True, **kw)
                 proc.timed_out = False
                 run_.proc = proc
             threading.Thread(target=run_.watch, args=(proc, timeout, stop), daemon=True).start()

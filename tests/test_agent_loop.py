@@ -4,6 +4,7 @@ import functools
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,10 @@ from lib import agent_loop, cmd_status, drain_io, drain_story, failure_log, heal
 def reply(text="done", code=0, tokens=10, session_id="c1"):
     answer = {"structured": {"verdict": "pass"}} if text == "PASS" else {}  # a reader's pass is a field of its reply, not its text
     return {"code": code, "text": text, "tokens": tokens, "session_id": session_id, **answer}
+
+def read_whole(text="PASS"):
+    """A reader's pass that names no file of a diff in a file as unread."""
+    return {**reply(text), "structured": {"verdict": "pass", "unread": "none"}}
 
 def repo_with_validation(case, script="exit 0\n", repo=None):
     """A repo whose scripts/validate.sh holds `script`: a new temp dir, or the one given."""
@@ -49,6 +54,7 @@ class TestValidationCommand(unittest.TestCase):
     def test_the_claude_md_named_script_wins_over_validate_or_check_and_no_script_is_none(self):
         repo = temp_dir(self)
         self.assertIsNone(agent_loop.validation_command(repo))
+        self.assertIn(agent_loop.NAME_FILTER, agent_loop.SYSTEM)
         (repo / "package.json").write_text(json.dumps({"scripts": {"check": "x", "verify": "y"}}))
         self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(repo))
         (repo / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
@@ -804,13 +810,11 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(0.0, agent_loop.SPEND.get("s1", 0.0))
         self.assertEqual("too slow", out["text"])
 
-    def test_the_reader_gets_a_diff_over_the_limit_whole_and_a_prompt_the_system_refuses_is_its_failure(self):
+    def test_a_prompt_the_system_refuses_is_the_readers_failure(self):
         full = "diff --git a/scripts/a.py b/scripts/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n+the last line\n"
         run, seen = self.reader_seen()
         with mock.patch.object(agent_loop, "branch_diff", return_value=full):
             agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
-            self.assertIn(full, seen["prompt"])
-            self.assertNotIn("The diff was cut", seen["prompt"])
             self.assertEqual("Read,Grep,Glob", seen["allowed_tools"])  # the reader never edits
             refused = mock.Mock(side_effect=OSError(7, "Argument list too long"))
             (self.home / "run-log.jsonl").unlink(missing_ok=True)
@@ -1182,9 +1186,9 @@ class TestLoop(unittest.TestCase):
         cases = (
             ("turn-cap stop", "", (capped, reply("PASS")), [turns, 2 * turns]),
             ("another failure", "", ({**reply("", code=1), "stop": "error_during_execution"}, reply("PASS")), [turns, turns]),
-            ("cut diff", cut, (reply("PASS"),), [2 * turns]),
+            ("cut diff", cut, (read_whole(),), [2 * turns]),
             ("diff within the limit", whole, (reply("PASS"),), [turns]),
-            ("cut diff stopped on the cap", cut, (capped, reply("PASS")), [2 * turns, 4 * turns]),
+            ("cut diff stopped on the cap", cut, (capped, read_whole()), [2 * turns, 4 * turns]),
         )
         for name, diff, replies, expected in cases:
             with self.subTest(name):
@@ -1192,6 +1196,25 @@ class TestLoop(unittest.TestCase):
                 verdict, got = self.reader_turns(diff, *replies)
                 self.assertEqual("pass", verdict)
                 self.assertEqual(expected, got)
+
+    def test_a_diff_too_large_to_read_whole_is_a_file_and_any_unread_file_holds_the_story(self):
+        big = "diff --git a/a.py b/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
+        seen = {}
+
+        def run(prompt, cwd, **kw):
+            path = re.search(r"the file (\S+story\.diff)", prompt)[1]
+            seen.update(prompt=prompt, text=open(path).read())
+            return answers.pop(0)
+
+        for name, answer, verdict in (("none unread", {"unread": "none"}, "pass"), ("a file unread", {"unread": "a.py"}, "findings"), ("no answer", {}, "findings")):
+            with self.subTest(name):
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)
+                answers = [{**reply("PASS"), "structured": {"verdict": "pass", **answer}}]
+                with mock.patch.object(agent_loop, "branch_diff", return_value=big):
+                    out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+                self.assertEqual(verdict, out["verdict"])
+                self.assertEqual(big, seen["text"])
+                self.assertNotIn("yyyy", seen["prompt"])
 
     def test_a_build_the_reader_failed_on_steps_no_later_build_up(self):
         self.loop(Scripted(reply(), reply(), reply(), reply(code=1), reply(code=1)), [(False, "a"), (False, "b"), (True, "")], model_name="haiku")
@@ -1294,9 +1317,9 @@ class TestLoop(unittest.TestCase):
     def test_a_change_past_the_cut_of_a_long_diff_starts_a_fresh_reader(self):
         long = "y" * agent_loop.DIFF_LIMIT + "\n"
         self.story_commit(long + "x = 1\n")
-        self.assertEqual(("pass", 1), self.read(reply("PASS")))
+        self.assertEqual(("pass", 1), self.read(read_whole()))
         self.story_commit(long + "x = 2\n")
-        self.assertEqual(("pass", 1), self.read(reply("PASS")))
+        self.assertEqual(("pass", 1), self.read(read_whole()))
 
     def test_a_pass_is_not_reused_for_another_story_or_another_repos_story_of_the_same_number(self):
         self.story_commit("x = 1\n")

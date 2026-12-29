@@ -159,6 +159,41 @@ def files_area(body: str) -> list[str]:
     return _listed(AREA, body)
 
 
+TECHNOLOGIES = ("mac-swift", "website", "single-html")
+DELETES = re.compile(r"^\W*Deletes:[\s*:]*(.+)$", re.I | re.M)
+CHANGE = re.compile(r"^\W*Change:[\s*:]*(?:(?:edit|add|create|new|delete|remove|rewrite|move|rename)\s+)?`?([\w./-]+)", re.I | re.M)
+WEB_FILES = (".html", ".htm", ".css", ".jsx", ".tsx")
+
+
+def wrong_technology(body: str, root) -> str:
+    """The reason a story's files do not fit the `technology` docs/backlog-config.json records for the repo, or "" when they fit or none is recorded.
+    Reads the Files area and Creates paths and the file on each Change line; a mockup path and a path the Deletes line names pass."""
+    if root is None:
+        return ""
+    try:
+        tech = backlog_config(Path(root)).get("technology")
+    except (OSError, ValueError):
+        return ""
+    if tech is None:
+        return ""
+    if tech not in TECHNOLOGIES:
+        return f"docs/backlog-config.json records technology {tech!r}; use one of {', '.join(TECHNOLOGIES)}"
+    removed = set(_listed(DELETES, body))
+
+    def wrong(path: str) -> bool:
+        p = Path(path)
+        if "mockup" in path or path in removed:
+            return False
+        if tech == "mac-swift":
+            return p.suffix in WEB_FILES or (p.suffix in (".js", ".mjs") and "ui" in p.parts[:-1])
+        return p.suffix == ".swift"
+    seen = [p for p in dict.fromkeys([*files_area(body), *creates(body), *CHANGE.findall(body or "")]) if wrong(p)]
+    if not seen:
+        return ""
+    return (f"{', '.join(seen)} does not fit the technology {tech} recorded in docs/backlog-config.json; rewrite the story for {tech} from its mockup, "
+            "or name the file on `Deletes:` if this story removes it")
+
+
 def folders(area: list[str], root) -> list[str]:
     """The Files area entries that name a folder: a path ending in "/" or a folder under root. One overlaps every story inside it."""
     return [p for p in area if p.endswith("/") or (root is not None and (Path(root) / p).is_dir())]

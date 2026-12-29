@@ -762,6 +762,13 @@ class DrainCase(Patched):
         self.assertEqual(("", ""), drain_io.skip_reason(issue(2), repo))
         for size in ("XS", "S", "M", "L", "XL"):
             self.assertEqual(("", ""), drain_io.skip_reason(issue(2, f"Size: {size}", size=size)))
+        (repo / "docs").mkdir()  # a story in the wrong technology is held until the recorded key matches
+        story = issue(3, body="Files area: web/app.css")
+        for tech, held in (("mac-swift", True), ("website", False), (None, False)):
+            (repo / "docs" / "backlog-config.json").write_text(json.dumps({"technology": tech} if tech else {}))
+            why = drain_io.skip_reason(story, repo)[1]
+            self.assertEqual(held, bool(why))
+            self.assertTrue(not held or ("mac-swift" in why and "web/app.css" in why))
 
     def test_the_text_size_sets_the_card_and_a_mismatch_is_logged_once(self):
         """The card says XL and the text says L, so the card follows the text."""

@@ -367,6 +367,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         elif fit_text and EXTENDS.search(fit_text.group(1)) and not named_code(body, fit_text.group(1)):
             problems.append(("Fit names no code", "name the file or function extended in `Fit:`, which the Files area or coverage line also names, "
                                                   "or add a `Creates:` line and say why no home fits, as in " + TEMPLATE))
+    if files and root is not None and kind == "Story" and (reason := intake.wrong_technology(body, root)):
+        problems.append(("Files in the wrong technology", reason))
     if home and kind == "Story":
         problems += home_problems(body, root)
     if new and kind == "Story" and not REPEATABLE_LINE.search(body):
