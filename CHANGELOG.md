@@ -2,6 +2,18 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.5 - 2026-12-29
+
+Quieter chats and clearer failures. Upgrade: none; run `olivercode update`.
+
+### The run report comes when you ask
+
+A new chat no longer opens with a run report or a daily summary. Ask for it, or run `olivercode report --run` for the last run or `olivercode report --since HOURS` for a period.
+
+### Failures and documentation
+
+A failed Node validation is named by its failing tests. The README covers heads-down runs, what stays with the owner, usage and cost, and the six skills. An audit test no longer reads a real local configuration.
+
 ## 3.2.4 - 2026-12-28
 
 Fixes for unattended builds. Upgrade: none; run `olivercode update`.
