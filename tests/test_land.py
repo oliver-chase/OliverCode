@@ -19,7 +19,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, model, owner_queue  # noqa: E402
 from lib import land_gate, land_steps, placement, repo_gates, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
@@ -58,6 +58,7 @@ class Plain(unittest.TestCase):
         self.root = temp_dir(self, resolve=True)
         p = mock.patch.object(run_scope, "BASE", str(self.root)); p.start(); self.addCleanup(p.stop)  # keeps a validation's run folder under this test's own root
         p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # these landing tests are not about sandboxing (#3684)
         self.main, self.wt = self.root / "main", self.root / "wt"
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
         p = mock.patch.object(land_steps, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)

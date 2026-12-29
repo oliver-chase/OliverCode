@@ -174,6 +174,7 @@ class TestValidationTurns(unittest.TestCase):
         self.enterContext(mock.patch.object(agent_loop, "turns", return_value=1))
         self.enterContext(mock.patch.object(agent_loop, "_tune"))
         self.enterContext(mock.patch.object(agent_loop.validated, "record"))
+        self.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))  # these turn tests are not about sandboxing (#3684)
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
 
     def hold(self):

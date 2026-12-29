@@ -312,7 +312,8 @@ def holding(kind: str, fresh: bool = False):
 
 def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     """(exit code, the end of its output, both streams merged as land logs them). A pass is recorded for the worktree's tree, so land never runs the same validation again.
-    Given `tests`, only those files run and no pass is recorded; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one."""
+    Given `tests`, only those files run and no pass is recorded; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one.
+    The command runs sealed from the owner's sign-ins (model.sealed, #3684)."""
     holder, fresh = HOLDER.get()
     holder = holder or "session"
     command = validation_command(cwd)
@@ -330,8 +331,9 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         began = time.monotonic()
         if started:
             started()
+        sealed_command, env = model.sealed(command, cwd, env)
         try:
-            ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
+            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
             if kept := output_file(cwd):

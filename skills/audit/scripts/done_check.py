@@ -23,15 +23,15 @@ from portability import PERSONAL_BLOCKERS, verdict
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "scripts"))  # OliverCode's lib, for the one validation rule
-from lib import agent_loop, gh_budget  # noqa: E402
+from lib import agent_loop, gh_budget, model  # noqa: E402
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
 HYGIENE = BACKLOG_SKILL / "scripts" / "check_board_hygiene.py"
 OWNER_ACTION = "owner-action"  # an open issue only the owner can do, with its steps in the body
 PROGRAM = "program"  # an open issue of a fleet program tracked on its own epic, outside this repo's audit
 
 
-def sh(cmd, cwd):
-    return _result(subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True))
+def sh(cmd, cwd, env=None):
+    return _result(subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True, env=env))
 
 
 def _result(done):
@@ -67,7 +67,8 @@ def checks(repo, epics=(), run=sh):
     skip = accepted(repo)
     out = []
     cmd = agent_loop.validation_command(repo) or ["false"]  # no validation fails the row, as the docstring says
-    rc, text = run(cmd, repo)
+    cmd, env = model.sealed(cmd, repo)  # sealed from the owner's sign-ins, since the checked repo's own validation is a stranger's code (#3684)
+    rc, text = run(cmd, repo, env=env)
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)
     bad = crashed(text, rc) + [l for l in text.splitlines()

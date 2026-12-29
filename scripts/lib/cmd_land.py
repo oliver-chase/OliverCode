@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, model, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib import gitfiles
 
@@ -72,7 +72,8 @@ def _clean_debris(wt: Path, before: set[str]) -> list[str]:
 
 
 def _validates(wt: Path, log, after_wait=None) -> bool:
-    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit; every line goes to the log, and a wait for a turn also prints at that moment.
+    """Validate up to twice, each run holding a validation turn and sealed from the owner's sign-ins (model.sealed, #3684), in a temp folder of its own
+    and held to the runner's time limit; every line goes to the log, and a wait for a turn also prints at that moment.
     A run that waited calls `after_wait` with the seconds, and whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
@@ -85,8 +86,9 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 return True
             before = _untracked(wt)
             began, output, code = time.monotonic(), [], None
+            command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
-                with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
+                with run_scope.popen(command, timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
                     for line in proc.stdout:
                         log.write(line)
@@ -414,9 +416,11 @@ def command_land(argv: list[str]) -> int:
 
 
 def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
-    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh."""
+    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh, sealed from the
+    owner's sign-ins (model.sealed, #3684)."""
+    command, env = model.sealed(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], wt)
     try:
-        ran = subprocess.run(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], capture_output=True, text=True, timeout=900)
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=900, env=env)
     except (OSError, subprocess.TimeoutExpired) as err:
         return False, f"the rehearsal could not run: {err}"
     return ran.returncode == 0, (ran.stdout + ran.stderr).strip()
