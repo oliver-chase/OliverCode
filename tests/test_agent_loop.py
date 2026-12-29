@@ -77,6 +77,12 @@ class TestValidateOnce(unittest.TestCase):
     def test_a_pass_is_recorded_for_the_worktree_and_a_failure_is_not(self):
         self.assertEqual(1, self.argv()[1].call_count)
         self.assertEqual(0, self.argv(code=1)[1].call_count)
+        whole = self.repo / agent_loop.OUTPUT_FILE
+        with mock.patch.object(agent_loop, "image_folder", return_value=self.repo / "images"):
+            self.argv()
+            self.assertEqual("ok", whole.read_text())  # a pass keeps the whole output
+            self.argv(code=1)
+            self.assertFalse(whole.exists())  # a failure removes it
         with self.subTest("touched tests alone run through the runner and record no pass, so landing runs the full suite"):
             command, record = self.argv(tests=["tests/test_a.py"])
             self.assertEqual([".", "tests/test_a.py"], command[-2:])
@@ -1235,10 +1241,16 @@ class TestLoop(unittest.TestCase):
             agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REVIEW_BRIEF)
             for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the reader and both fix briefs name the folder and the image
                 self.assertIn(str(folder / "shots" / "a.png"), text)
+            whole = folder.with_name(agent_loop.OUTPUT_FILE)
+            whole.write_text("the whole output")
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REREAD_BRIEF, earlier="x", undone="x")  # undone skips the reuse of the first read
+            for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the re-reader and the fix brief name the whole validation output too
+                self.assertIn(str(whole), text)
             tree = "t" * 40
             with mock.patch.object(agent_loop.gitfiles, "out", return_value=tree), mock.patch.object(agent_loop.validated, "working_tree", return_value=tree), \
                     mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"output": "ok", "time": "now"}):
                 quiet(agent_loop.validate_code, self.repo)  # a reused pass clears the kept images
+            whole.unlink()  # a reused pass keeps the earlier output file, which is the same tree's
             self.assertEqual("", agent_loop.images_note(self.repo))
 
     def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):
