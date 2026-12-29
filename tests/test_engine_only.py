@@ -44,7 +44,7 @@ class StagedGate(unittest.TestCase):
         self.assertIn("docs/stories/one.md", done.stdout)
         self.assertIn("docs/note.md names a fleet repo", done.stdout)
         self.assertIn("docs/ledger.md names a fleet repo", done.stdout)
-        self.assertIn("private fleet repo", done.stdout)
+        self.assertIn("private repo of your own", done.stdout)
 
     def test_a_staged_config_is_refused(self):
         for path, why in (("olivercode.local.json", "olivercode.local.json"), (".secrets/key", "is a secret")):

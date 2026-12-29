@@ -13,6 +13,7 @@ import json
 import os
 import plistlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ from unittest import mock
 
 from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
-from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology  # noqa: E402
+from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology, owner_queue  # noqa: E402
 from _fleet_case import CheckoutHomeCase  # noqa: E402
 
 
@@ -770,3 +771,88 @@ class TestUninstall(_CachesCheckout, CheckoutHomeCase):
                 code, _ = run_install(claude, **{patch[0]: patch[1]})
                 self.assertEqual(1, code)
                 self.assertNotIn("stamp", json.loads((claude / cmd_install.INSTALL_RECORD).read_text()))
+
+
+class RetireFleetRepo(unittest.TestCase):
+    """A wrong match moves a user's repo, so only a dead folder with the 2.0 template's wording moves, whole, and every doubt leaves it."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.oc, self.home, self.fleet = root / "OliverCode", root / "oc-home", root / "olivercode-fleet"
+        self.oc.mkdir()
+        self.fleet.mkdir()
+        git(self.fleet, "init", "-q")
+        (self.fleet / "CLAUDE.md").write_text(f"# x agent rules\n\n{cmd_install.FLEET_WORDING} the registry.\n")
+        (self.fleet / "owner-queue.jsonl").write_text('{"id": 1, "status": "open", "step": "old"}\n{"id": 2, "status": "done"}\n{"id": 3, "status": "open", "step": "two"}\n')
+        self.config = root / "local.json"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.config)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.config.write_text("{}")
+
+    def retire(self, gh=None) -> str:
+        found = mock.Mock(side_effect=gh) if callable(gh) else mock.Mock(return_value=gh)
+        with mock.patch.object(cmd_install.gh_budget, "run", found), mock.patch("pathlib.Path.cwd", return_value=self.oc):
+            return "\n".join(cmd_install._retire_fleet_repo(self.oc))
+
+    def answer(self, code, err=""):
+        return subprocess.CompletedProcess([], code, "", err)
+
+    def test_a_dead_repo_moves_whole_with_its_open_items_once_and_a_second_run_does_nothing(self):
+        for origin in (None, "https://github.com/me/gone.git"):
+            with self.subTest(origin=origin):
+                (self.home / "owner-queue.jsonl").unlink(missing_ok=True)
+                (self.home / "owner-queue.jsonl").parent.mkdir(exist_ok=True)
+                (self.home / "owner-queue.jsonl").write_text('{"id": 7, "status": "open", "step": "mine"}\n')
+                if origin:
+                    git(self.fleet, "remote", "add", "origin", origin)
+                out = self.retire(self.answer(1, "GraphQL: Could not resolve to a repository with the name 'me/gone'."))
+                (moved,) = (self.home / "backups").glob("olivercode-fleet.*")
+                self.assertTrue((moved / ".git").is_dir() and (moved / "CLAUDE.md").is_file())
+                self.assertIn(f"mv {moved} {self.fleet}", out)
+                self.assertEqual(["mine", "old", "two"], [i["step"] for i in owner_queue.items()])
+                self.assertEqual([7, 8, 9], [i["id"] for i in owner_queue.items()])
+                self.assertEqual("", self.retire())
+                self.assertEqual(3, len(owner_queue.items()))
+                shutil.move(str(moved), str(self.fleet))  # put it back for the next origin
+
+    def test_anything_doubtful_stays_and_says_why(self):
+        live, offline = self.answer(0), self.answer(1, "error connecting to api.github.com")
+        git(self.fleet, "remote", "add", "origin", "git@github.com:me/fleet.git")
+        for name, why, gh in (("live", "is live on GitHub", live), ("offline", "could not be checked", offline),
+                              ("signed out", "could not be checked", self.answer(4, "gh auth login"))):
+            with self.subTest(name):
+                self.assertIn(why, self.retire(gh))
+                self.assertTrue((self.fleet / ".git").is_dir())
+        git(self.fleet, "remote", "set-url", "origin", "https://example.com/me/fleet.git")
+        self.assertIn("not on GitHub", self.retire(self.answer(1, "Could not resolve to a repository")))
+        git(self.fleet, "remote", "remove", "origin")
+        (self.fleet / "QUALITY_BASELINE.md").write_text("x")
+        self.assertIn("quality baseline", self.retire())
+        (self.fleet / "QUALITY_BASELINE.md").unlink()
+        git(self.fleet, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        git(self.fleet, "worktree", "add", "-q", str(self.fleet.parent / "wt"))
+        self.assertIn("linked worktrees", self.retire())
+        git(self.fleet, "worktree", "remove", "--force", str(self.fleet.parent / "wt"))
+        self.config.write_text(json.dumps({"privateRepos": {"fleet": str(self.fleet)}}))
+        self.assertIn("olivercode.local.json names it", self.retire())
+        self.config.write_text("{}")
+        (self.fleet / "CLAUDE.md").write_text("# my own notes\n")
+        self.assertIn("template's wording", self.retire())
+        self.assertTrue((self.fleet / ".git").is_dir())
+        self.assertFalse((self.home / "backups").exists())
+        self.assertFalse((self.home / "owner-queue.jsonl").exists())
+
+    def test_the_registry_key_finds_a_repo_beside_no_checkout_and_the_checkout_in_it_stays(self):
+        other = self.fleet.parent / "elsewhere"
+        self.fleet.rename(other)
+        self.config.write_text(json.dumps({"fleetRegistry": str(other / "repo-profiles.json")}))
+        self.assertIn("RETIRED", self.retire())
+        self.assertFalse(other.exists())
+        (self.home / "backups").rename(self.home / "b2")
+        other.mkdir()
+        git(other, "init", "-q")
+        (other / "CLAUDE.md").write_text(cmd_install.FLEET_WORDING)
+        self.oc = other / "OliverCode"
+        self.oc.mkdir()
+        self.assertIn("in use here", self.retire())

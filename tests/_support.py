@@ -271,13 +271,13 @@ def run_hook(script, payload, env=None, raw=False):
 
 
 def run_install(claude, owner=False, **extra_patches):
-    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, repos walkthrough, inherit and checkout-gates
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, repos walkthrough, inherit, fleet-repo and checkout-gates
     steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
-               "command_repos": None, "_inherit_memory": None, "_work_folder": None, **extra_patches}
+               "command_repos": None, "_inherit_memory": None, "_work_folder": None, "_retire_fleet_repo": [], **extra_patches}
     with contextlib.ExitStack() as stack:
         for name, value in patches.items():
             target = claude_settings if name == "keeps_memory" else cmd_install
