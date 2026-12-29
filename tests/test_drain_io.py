@@ -1311,6 +1311,10 @@ class NotTheStorysFailure(DrainStubs):
         heading = "=" * 70 + "\nERROR: {} (test_x.T)\n"
         log = f"{heading.format('test_first')}--- validate failed, rerun\n{heading.format('test_last')}--- validate failed, rerun\nRESULT validate-failed\n"
         self.assertEqual("ERROR: test_last (test_x.T)", drain_io.failing_line(cmd_drain.agent_loop.gate_tail(log)))
+        def node(*names):  # node --test ends in an error block, so the last line is a brace
+            return drain_io.failing_line(cmd_drain.agent_loop.gate_tail("".join(f"✖ {n} (3ms)\n" for n in names) + "  error: boom\n}\n"))
+        self.assertEqual("adds up (), saves fast ()", node("saves fast", "adds up"))
+        self.assertNotEqual(node("saves fast"), node("adds up"))
 
 class DrainCase(Patched):
     def test_text_that_names_no_story_here_holds_nothing_and_links_still_apply(self):  # #1580
