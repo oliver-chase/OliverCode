@@ -18,6 +18,18 @@ A failed Node validation is named by its failing tests. The README covers heads-
 
 A passed named check's listing now shows its exit code, says it is what the story wants and says the runner already ran it, so a passed absence check is never reported as failing. The reader accepts unread data files: a `.json`, `.jsonl`, `.csv` or `.tsv` file left unread no longer holds a story by itself when it is in the diff; unread code still holds.
 
+### Faster tests and landings
+
+A named-test check no longer waits for a validation turn, a base that passed in the last hour is not tested again, and a landing whose tests passed but another check failed is refused without a second full run. Health reads every repo's GitHub checks at once, and a drain says when testing takes a third of a build round.
+
+### Fewer stuck stories
+
+A validation that rewrites a file, or a new font or image, no longer refuses a landing. A drain clears what a dead run left, a story waiting on you stays in Backlog, new story worktrees set up correctly, and builders are told how to prove browser checks their sandbox cannot run. The reader and fix sessions see the whole of a passed validation, and the report for the last hours counts only real runs.
+
+### Safer builds
+
+A validation on macOS cannot read or change your sign-ins. A landing refuses an edited expected-result file the story did not name, and the commit check finds secrets in binary-like files. An update moves a leftover 2.0 fleet repo into backups and keeps its open items. A web app's small Mac window files pass the story check.
+
 ## 3.2.4 - 2026-12-28
 
 Fixes for unattended builds. Upgrade: none; run `olivercode update`.
