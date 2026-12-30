@@ -84,7 +84,7 @@ def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
         command, env = model.sealed([sys.executable, str(builder)], wt)  # a story's own build script, sealed from the owner's sign-ins (#3686)
         if subprocess.run(command, cwd=wt, capture_output=True, env=env).returncode:
             problems.append("scripts/build-hooks.py failed, so the hooks are not built")
-    if gitfiles.run(main or wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
+    if gitfiles.run(main_checkout(wt) or wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
         problems.append("git would not set core.hooksPath for this worktree")
     return problems
 
