@@ -210,7 +210,9 @@ class TestRunCli(unittest.TestCase):
         with mock.patch.dict(os.environ, shell), mock.patch.object(model, "builder_token", return_value="builder-tok"):
             run, _ = self.call()
         argv = run.call_args[0][0]
-        envdeny = json.loads(argv[argv.index("--settings") + 1])["sandbox"]["credentials"]["envVars"]["deny"]
+        entries = json.loads(argv[argv.index("--settings") + 1])["sandbox"]["credentials"]["envVars"]
+        self.assertEqual({"deny"}, {entry["mode"] for entry in entries})
+        envdeny = [entry["name"] for entry in entries]
         for name in ("AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "DEPLOY_PRIVATE_KEY", "npm_config__authToken", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS"):
             self.assertIn(name, envdeny)
         sent = run.call_args[1]["env"]

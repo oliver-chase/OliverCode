@@ -180,7 +180,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         held.discard(name)
         del env[name]
     deny = sorted(held | set(SECRET_NAMES))
-    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}, "credentials": {"envVars": {"deny": deny}}}}
+    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}, "credentials": {"envVars": [{"name": name, "mode": "deny"} for name in deny]}}}
     argv += ["--settings", json.dumps({**fence, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
