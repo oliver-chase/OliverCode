@@ -204,11 +204,15 @@ def story_body(wt: Path, story: str) -> str | None:
     return gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
+ASSET = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}  # a binary font or raster image needs no Creates line; an svg is text and does
+
+
 def unplanned(wt: Path, since: str, body: str) -> str:
-    """The refusal of a commit that adds a file no Creates line names, or "". A test file, or any file under test, tests or __tests__, needs no Creates line."""
+    """The refusal of a commit that adds a file no Creates line names, or "". A test file, any file under test, tests or __tests__, and a binary font or raster image need no Creates line."""
     planned = intake.creates(body)
     added = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=A", since, "HEAD").stdout.split("\0") if p]  # -z: git quotes an accented name otherwise, and it would never match its Creates line
-    extra = [p for p in added if p not in planned and p != standard.MAP_FILE and not (TEST_FILE.search(Path(p).name) or {"test", "tests", "__tests__"} & set(Path(p).parts[:-1]))]  # the name only: a bare spec folder also holds product documents
+    binary = {p for line in gitfiles.run(wt, "diff", "-z", "--numstat", "--diff-filter=A", since, "HEAD").stdout.split("\0") if line.startswith("-\t-\t") for p in [line[4:]]}
+    extra = [p for p in added if p not in planned and not (p in binary and Path(p).suffix.lower() in ASSET) and p != standard.MAP_FILE and not (TEST_FILE.search(Path(p).name) or {"test", "tests", "__tests__"} & set(Path(p).parts[:-1]))]  # the name only: a bare spec folder also holds product documents
     return (f"Refused: this commit adds {', '.join(extra)}, {standard.UNPLANNED}, so nothing landed. "
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
 

@@ -90,7 +90,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         with agent_loop.turn(waiting) as (waited, env):
             if waited and after_wait and after_wait(waited):
                 return True
-            before = _untracked(wt)
+            before, edited = _untracked(wt), agent_loop._changed(wt)
             began, output, code = time.monotonic(), [], None
             command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
@@ -108,6 +108,8 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 log.write(f"validate: {exc}\n")
             if left := _clean_debris(wt, before):
                 log.write(f"validate: removed its own untracked {', '.join(left)}\n")
+            if rewrote := agent_loop.restore_rewritten(wt, edited):
+                log.write(f"validate: restored its own rewrite of {', '.join(rewrote)}, kept as a patch\n")
             if code is not None:  # a command that never started has no exit code, so it gets no row
                 text = "".join(output)
                 tail = agent_loop.gate_tail(text)

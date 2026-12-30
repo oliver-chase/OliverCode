@@ -52,6 +52,7 @@ FILES: dict[str, Row] = {
     **_rows("object", "smoke_runner", "one file per repo", "validate-timings-*.json"),
     **_rows("object", "agent_loop, cmd_drain through limits.state_file", "none", "limits.json"),
     **_rows("folder", "agent_loop", "none", "validate-turns/*"),
+    **_rows("text", "agent_loop", "14 days, by storage.prune", "validate-rewrites/*", days=14),
     **_rows("object", "report_days, maintain_state, context_budget, maintain", "none", "report-days.json", "context-words.json", "unlanded-retried.json"),
     **_rows("object", "pretool_guard, wip_save", "24 hours, none", "helpers.json", "wip-last.json"),
     **_rows("object", "pretool_guard", "24 hours", "read-roles.json"),

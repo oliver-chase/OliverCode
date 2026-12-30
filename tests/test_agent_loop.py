@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -73,6 +74,24 @@ class TestValidateOnce(unittest.TestCase):
         with mock.patch.object(agent_loop.run_scope, "run", return_value=ran) as run, mock.patch.object(agent_loop.validated, "record") as record:
             agent_loop.validate_code(self.repo, tests=tests)
         return run.call_args.args[0], record
+
+    def test_a_rewritten_tracked_file_is_restored_with_a_patch_and_a_builder_edit_is_kept(self):
+        home = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
+        git(self.repo, "init", "-q"); (self.repo / "clean.txt").write_text("a\n"); (self.repo / "mine.txt").write_text("a\n")
+        git(self.repo, "add", "-A"); git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        (self.repo / "mine.txt").write_text("builder\n")
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")  # untracked, so it is not a rewrite
+        before = agent_loop._changed(self.repo)
+        (self.repo / "clean.txt").write_text("rewritten\n"); (self.repo / "mine.txt").write_text("rewritten\n")
+        self.assertEqual(["clean.txt"], agent_loop.restore_rewritten(self.repo, before))
+        self.assertEqual("a\n", (self.repo / "clean.txt").read_text())
+        self.assertEqual("rewritten\n", (self.repo / "mine.txt").read_text())
+        self.assertIn("+rewritten", next((home / "validate-rewrites").iterdir()).read_text())
+        (self.repo / "clean.txt").write_text("again\n")
+        with mock.patch.object(Path, "write_text", side_effect=OSError):
+            self.assertEqual([], agent_loop.restore_rewritten(self.repo, before))
+        self.assertEqual("again\n", (self.repo / "clean.txt").read_text())  # no copy, no restore
 
     def test_a_pass_is_recorded_for_the_worktree_and_a_failure_is_not(self):
         self.assertEqual(1, self.argv()[1].call_count)

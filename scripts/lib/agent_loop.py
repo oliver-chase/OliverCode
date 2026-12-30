@@ -328,7 +328,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     with turn() as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
-        began = time.monotonic()
+        began, before = time.monotonic(), _changed(cwd)
         if started:
             started()
         sealed_command, env = model.sealed(command, cwd, env)
@@ -340,6 +340,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
                 kept.unlink(missing_ok=True)
             log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder, len(kept_images(cwd)))
             return TIMED_OUT, stopped
+        restore_rewritten(cwd, before)
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
         if not tests and (kept := output_file(cwd)):
             if ran.returncode == 0:
@@ -382,6 +383,34 @@ def _story_of(cwd: str | Path) -> str:
     """'story-N' for a worktree on branch story/N, else ''."""
     branch = re.fullmatch(r"story/(\d+)", gitfiles.out(cwd, "branch", "--show-current", timeout=10).strip())
     return f"story-{branch[1]}" if branch else ""
+
+
+def _changed(cwd: str | Path) -> dict[str, str]:
+    """Each tracked path `git status` lists, with its two status letters; an untracked path is left out."""
+    found, fields = {}, iter(gitfiles.run(cwd, "status", "--porcelain", "-z").stdout.split("\0"))
+    for field in fields:
+        if field[:2] != "??" and len(field) > 3:
+            found[field[3:]] = field[:2]
+            if set(field[:2]) & {"R", "C"}:
+                next(fields, None)  # a rename's old path is a field of its own
+    return found
+
+
+def restore_rewritten(cwd: str | Path, before: dict[str, str]) -> list[str]:
+    """Restore each tracked file that a validation left modified or deleted and `_changed` did not list `before` it, nothing staged. The
+    change is first saved as `git diff --binary` under the OliverCode home; when that copy fails nothing is restored. Returns what it restored."""
+    rewrote = sorted(p for p, code in _changed(cwd).items() if p not in before and code in (" M", " D"))
+    if not rewrote:
+        return []
+    try:
+        patch = gitfiles.run(cwd, "diff", "--binary", "--", *rewrote).stdout
+        folder = failure_log.home() / "validate-rewrites"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{datetime.now():%Y%m%d-%H%M%S-%f}.patch").write_text(patch)
+    except OSError:
+        return []
+    gitfiles.run(cwd, "checkout", "--", *rewrote)
+    return rewrote
 
 
 def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="", images: int = 0) -> None:

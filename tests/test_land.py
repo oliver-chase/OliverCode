@@ -1669,6 +1669,14 @@ class TestLandStaysInStory(Base):
         base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
         git(self.wt, "mv", "scripts/lib/bug_speed.py", "scripts/lib/speed.py"); git(self.wt, "commit", "-q", "-m", "Move (#9)")
         self.assertEqual("", land_steps.unplanned(self.wt, base, ""))  # a renamed file is not an added one
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        for name, data in (("f.woff2", b"\0\1font"), ("i.png", b"\x89PNG\0")):
+            (self.wt / name).write_bytes(data)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Assets (#9)")
+        self.assertEqual("", land_steps.unplanned(self.wt, base, ""))
+        self.put("run.sh", "echo\n"); self.put("a.svg", "<svg/>\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Source (#9)")
+        self.assertIn("adds a.svg, run.sh", land_steps.unplanned(self.wt, base, ""))
 
     def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):
         with mock.patch.object(land_gate, "weakening", return_value="Refused: weak.") as check:

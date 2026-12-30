@@ -51,7 +51,7 @@ BUILD_TAIL = f"""These refuse your work, in these words:
 - "{DIRTY}": commit by explicit path or remove them
 - "{NO_VALIDATE}"
 - "{WEAKENS}": it "{SKIP_ADDED}", "{OR_TRUE_ADDED}" or changes a box, snapshot or fixture file no Files area names as the expected result it is checked against (naming the drawing it is measured from grants its box file). Deleting a test or an assertion is never refused
-- "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file, a new test file and a new test helper need none
+- "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file, a new test file, a new test helper and a binary font or raster image (woff, png) need none; a script or svg does
 - "{GREW}": a rewrite or shrink story removes more code and test lines than it adds
 - "{NO_RUN_OUTPUT}": your report pastes the real output of the story's own test run on such a line, and for a removed name the output of a search that finds no trace of it
 - "validate-failed": the repo's own validation did not pass. "rebase-conflict": the commit no longer applies to the branch it lands on
