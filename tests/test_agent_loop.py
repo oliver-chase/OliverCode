@@ -703,7 +703,7 @@ class TestLoop(unittest.TestCase):
     def setUp(self):
         self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), agent_loop.model.SEALED_ENV: "1"}))  # sandbox-exec cannot nest inside a sealed test run
 
     def loop(self, run, results, **kw):
         checks = iter(results)
@@ -1307,6 +1307,9 @@ class TestLoop(unittest.TestCase):
     def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):
         marker = self.repo / "pwned"
         cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
+                 ("Then `git grep -O x` finds none", "pass", False),  # a pager option runs a program: not run
+                 ("Then `git grep -nO x` finds none", "pass", False),
+                 ("Then `git grep --open-files-in-pager=touch\\ pwned x` finds none", "pass", False),
                  ("Then `test -f nope.txt` exists", "findings", True),
                  ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),
                  ("Then `grep -c exit scripts/validate.sh` finds no match", "findings", True),  # an absence check that finds a match fails
@@ -1316,13 +1319,16 @@ class TestLoop(unittest.TestCase):
                 run, seen = self.reader_seen()
                 out = agent_loop.review(f"Scenario: x\n  {line}\n", self.repo, "s1", "gate", run=run, say=lambda *_: None)
                 self.assertFalse(marker.exists())
-                if "touch" in line:
+                if not ran:
                     self.assertEqual("pass", out["verdict"])
                     self.assertIn("not run", seen["prompt"])
                 else:
                     self.assertEqual(verdict, out["verdict"])
                     if verdict == "pass" and "wc" in line:
                         self.assertIn("evidence only", seen["prompt"])
+        with mock.patch.object(agent_loop.model, "sealed", wraps=agent_loop.model.sealed) as sealed:
+            agent_loop.run_named_checks(self.repo, [("test -f nope.txt", 0, None)])
+        sealed.assert_called_once()
 
 
     def test_a_check_line_is_judged_by_its_words_outside_the_backticks(self):

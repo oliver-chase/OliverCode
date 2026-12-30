@@ -752,6 +752,19 @@ def named_checks(task: str) -> list[tuple[str, int | None, str | None]]:
     return [(command, code, value) for command, (code, value) in found.items()]
 
 
+GREP_SHORT = frozenset("aceEFfGHhIiLlmnPpqrvwWzABC0123456789")  # no O: it opens a pager
+GREP_LONG = frozenset(f"--{n}" for n in ("count", "files-with-matches", "files-without-match", "line-number", "ignore-case", "invert-match", "word-regexp", "fixed-strings",
+                                         "extended-regexp", "basic-regexp", "perl-regexp", "no-index", "cached", "untracked", "quiet", "null", "full-name", "max-depth",
+                                         "recursive", "no-recursive", "text", "no-color", "heading", "show-function", "function-context", "and", "or", "not", "all-match", "e"))
+
+
+def _grep_option_ok(word: str) -> bool:
+    """Whether `word`, a git grep option, is one of the known options that run no program."""
+    if word.startswith("--"):
+        return word.split("=", 1)[0] in GREP_LONG
+    return word == "-" or set(word[1:]) <= GREP_SHORT
+
+
 def plain_argv(command: str) -> list[str] | None:
     """The words of `command`, or None when it holds a shell operator or a substitution, which nothing here runs."""
     try:
@@ -760,20 +773,25 @@ def plain_argv(command: str) -> list[str] | None:
         words = list(lexer)
     except ValueError:
         return None
-    return None if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words) else words
+    if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words):
+        return None
+    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:] if w.startswith("-"))):
+        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run
+    return words
 
 
 def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None, str | None]]) -> list[tuple[str, int | None, int | None, str]]:
-    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`; a command with a shell operator or substitution is not run and is left to the reader.
+    """(command, wanted code, exit code, output) for each of `checks` run without a shell, sealed from the owner's sign-ins, in `cwd`; a command with a shell operator or substitution is not run and is left to the reader.
     A command past CHECK_TIMEOUT has no code and the timeout's own message."""
     results = []
     for command, want, _ in checks:
         argv = plain_argv(command)
         if argv is None:
-            results.append((command, None, None, "not run: it holds a shell operator or substitution"))
+            results.append((command, None, None, "not run: it holds a shell operator, a substitution or a git option that runs a program"))
             continue
         try:
-            ran = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+            sealed, env = model.sealed(argv, cwd)
+            ran = subprocess.run(sealed, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=CHECK_TIMEOUT)
             results.append((command, want, ran.returncode, (ran.stdout + ran.stderr).strip()))
         except (subprocess.SubprocessError, OSError) as exc:
             results.append((command, want, None, str(exc)))
