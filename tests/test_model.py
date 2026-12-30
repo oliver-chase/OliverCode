@@ -206,6 +206,17 @@ class TestRunCli(unittest.TestCase):
                      "~/Library/Keychains/**", "~/.claude/.credentials.json", "~/.claude/olivercode-builder-token"):
             self.assertIn(f"Read({path})", denied)
         self.assertIn("Bash(security:*)", denied)
+        shell = {"AWS_SECRET_ACCESS_KEY": "x", "AWS_ACCESS_KEY_ID": "x", "DEPLOY_PRIVATE_KEY": "x", "npm_config__authToken": "x", "my.odd_TOKEN": "x", "PLAIN": "ok"}
+        with mock.patch.dict(os.environ, shell), mock.patch.object(model, "builder_token", return_value="builder-tok"):
+            run, _ = self.call()
+        argv = run.call_args[0][0]
+        envdeny = json.loads(argv[argv.index("--settings") + 1])["sandbox"]["credentials"]["envVars"]["deny"]
+        for name in ("AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "DEPLOY_PRIVATE_KEY", "npm_config__authToken", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS"):
+            self.assertIn(name, envdeny)
+        sent = run.call_args[1]["env"]
+        self.assertEqual(("builder-tok", "ok"), (sent["GH_TOKEN"], sent["PLAIN"]))
+        self.assertNotIn("GH_TOKEN", envdeny)
+        self.assertNotIn("my.odd_TOKEN", sent)
 
     def test_a_missing_claude_command_says_how_to_get_it(self):
         with mock.patch("shutil.which", return_value=None):

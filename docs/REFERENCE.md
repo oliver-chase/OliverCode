@@ -95,6 +95,8 @@ Claude Code has no flag that loads only the skills a story names. `--disable-sla
 
 Each headless session starts with the project's settings only by default: `claude -p` gets `--setting-sources project,local`, and the owner's `~/.claude/settings.json` contributes only OliverCode's own hook entries, so the commit gates and the pretool guards still run. The run refuses to start when those entries are missing. Set `OLIVERCODE_PROJECT_SETTINGS=0` to load the owner's current setup instead. Each headless session also skips the repo placement scan at start.
 
+A builder's commands start without the tokens and keys of your shell: names ending `_TOKEN`, `_API_KEY`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, `_PRIVATE_KEY` or `_AUTHTOKEN` in any case, plus `AWS_ACCESS_KEY_ID`, `AWS_BEARER_TOKEN_BEDROCK` and `ANTHROPIC_CUSTOM_HEADERS`, are denied by the session's `sandbox.credentials.envVars` setting, and a sealed validation drops the same names. git and gh still hold the builder token. The setting covers sandboxed commands only, so hooks and other programs outside the sandbox still inherit them, and an older Claude Code may ignore it. PGPASSWORD, MYSQL_PWD and DATABASE_URL still pass.
+
 ## The cut pass
 
 Saying "do a cut", or asking in everyday words how a repo could be smaller, in any git repo runs the cut pass in the `audit` skill (`skills/audit/references/cut.md`), with or without the backlog. It reports first, files each confirmed cut on a yes, and removes nothing unless the owner says "audit and fix".
