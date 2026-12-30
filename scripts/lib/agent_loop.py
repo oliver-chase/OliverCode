@@ -49,6 +49,7 @@ FAILING_SHOWN, FAILING_LINES, FAILING_CHARS = 5, 8, 800  # failing tests named a
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
 IMAGE_DIR = "check-images"
+OUTPUT_FILE = "validation-output.txt"  # beside IMAGE_DIR: the whole output of the last passed validation
 IMAGE_LIST = 20  # images a brief names
 LADDER = ("haiku", "sonnet", "opus")
 BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts
@@ -80,6 +81,7 @@ SYSTEM = ("When you wait for a result, end your turn and never poll: "
           "change your approach and never look for a way around a gate. "
           "A scenario only a file outside the Files area can meet: edit it, name it "
           "and the scenario in your commit message. "
+          "A check you cannot run in your session is no reason to stop and is never listed as `Not done:`: commit the work and name the check, since validation runs it. "
           "A fresh reader then reads your commit. End with one short summary of each scenario and the test or live command that proves it.")
 VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress note before it."
 # The verdict a brief that asks for PASS is answered with: a field of the reply, so no rule over its prose can read findings as a pass.
@@ -88,7 +90,8 @@ VERDICT_SCHEMA = {"type": "object", "required": ["verdict"], "properties": {
     "findings": {"type": "string", "description": "Each finding on its own line."},
     "unread": {"type": "string", "description": "When the diff is in a file: the files of it you did not read in full, comma separated, else `none`."}}}
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
-                 "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
+                 "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. "
+                 "A passing run in the validation output proves a scenario whoever ran it. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
 BUILD_TURNS = 30  # a builder's turns per round for an XS or S story
 SIZE_TURNS = {"M": 45, "L": 60, "XL": 90}  # larger stories get room to finish a round
@@ -114,7 +117,7 @@ STEP_GAP = 60  # seconds after a drop in which no process drops the limits again
 
 
 def turns() -> int:
-    """How many validations this computer runs at once."""
+    """How many full validations this computer runs at once; a run naming its tests takes no turn."""
     return limit("validationTurns")
 
 
@@ -309,7 +312,8 @@ def holding(kind: str, fresh: bool = False):
 
 def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     """(exit code, the end of its output, both streams merged as land logs them). A pass is recorded for the worktree's tree, so land never runs the same validation again.
-    Given `tests`, only those files run and no pass is recorded; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one."""
+    Given `tests`, only those files run, no pass is recorded and no turn is taken, so the run starts at once; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one.
+    The command runs sealed from the owner's sign-ins (model.sealed, #3684)."""
     holder, fresh = HOLDER.get()
     holder = holder or "session"
     command = validation_command(cwd)
@@ -321,19 +325,28 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         shutil.rmtree(image_folder(cwd) or "", ignore_errors=True)  # no earlier run's images stay beside a pass that drew none
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
         return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
-    with turn() as (waited, env):
+    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"})) if tests else turn()) as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
-        began = time.monotonic()
+        began, before = time.monotonic(), _changed(cwd)
         if started:
             started()
+        sealed_command, env = model.sealed(command, cwd, env)
         try:
-            ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
+            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+            if kept := output_file(cwd):
+                kept.unlink(missing_ok=True)
             log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder, len(kept_images(cwd)))
             return TIMED_OUT, stopped
+        restore_rewritten(cwd, before)
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
+        if not tests and (kept := output_file(cwd)):
+            if ran.returncode == 0:
+                kept.write_text(ran.stdout)
+            else:
+                kept.unlink(missing_ok=True)
         if ran.returncode == 0 and not tests:
             validated.record(Path(cwd), output=tail)
         log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout, holder, len(kept_images(cwd)))
@@ -346,24 +359,58 @@ def image_folder(cwd: str | Path) -> Path | None:
     return Path(git_dir) / IMAGE_DIR if git_dir else None
 
 
+def output_file(cwd: str | Path) -> Path | None:
+    folder = image_folder(cwd)
+    return folder.with_name(OUTPUT_FILE) if folder else None
+
+
 def kept_images(cwd: str | Path) -> list[Path]:
     folder = image_folder(cwd)
     return sorted(p for p in folder.rglob("*") if p.is_file()) if folder and folder.is_dir() else []
 
 
 def images_note(cwd: str | Path) -> str:
-    """The note that names the kept images, or nothing when the last validation drew none."""
-    found = kept_images(cwd)
-    if not found:
-        return ""
-    names = "\n".join(str(p) for p in found[:IMAGE_LIST])
-    return f"\n\nThe last validation drew {len(found)} image(s), kept in {image_folder(cwd)}. Read the ones you need with your file reader:\n{names}"
+    """The note that names the file of the passed validation's whole output and the kept images, or nothing when it left neither."""
+    found, whole = kept_images(cwd), output_file(cwd)
+    note = f"\n\nThe whole output of the passed validation is the file {whole}. Search it for the run that proves each scenario, since the lines above are only its end." if whole and whole.is_file() else ""
+    if found:
+        names = "\n".join(str(p) for p in found[:IMAGE_LIST])
+        note += f"\n\nThe last validation drew {len(found)} image(s), kept in {image_folder(cwd)}. Read the ones you need with your file reader:\n{names}"
+    return note
 
 
 def _story_of(cwd: str | Path) -> str:
     """'story-N' for a worktree on branch story/N, else ''."""
     branch = re.fullmatch(r"story/(\d+)", gitfiles.out(cwd, "branch", "--show-current", timeout=10).strip())
     return f"story-{branch[1]}" if branch else ""
+
+
+def _changed(cwd: str | Path) -> dict[str, str]:
+    """Each tracked path `git status` lists, with its two status letters; an untracked path is left out."""
+    found, fields = {}, iter(gitfiles.run(cwd, "status", "--porcelain", "-z").stdout.split("\0"))
+    for field in fields:
+        if field[:2] != "??" and len(field) > 3:
+            found[field[3:]] = field[:2]
+            if set(field[:2]) & {"R", "C"}:
+                next(fields, None)  # a rename's old path is a field of its own
+    return found
+
+
+def restore_rewritten(cwd: str | Path, before: dict[str, str]) -> list[str]:
+    """Restore each tracked file that a validation left modified or deleted and `_changed` did not list `before` it, nothing staged. The
+    change is first saved as `git diff --binary` under the OliverCode home; when that copy fails nothing is restored. Returns what it restored."""
+    rewrote = sorted(p for p, code in _changed(cwd).items() if p not in before and code in (" M", " D"))
+    if not rewrote:
+        return []
+    try:
+        patch = gitfiles.run(cwd, "diff", "--binary", "--", *rewrote).stdout
+        folder = failure_log.home() / "validate-rewrites"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{datetime.now():%Y%m%d-%H%M%S-%f}.patch").write_text(patch)
+    except OSError:
+        return []
+    gitfiles.run(cwd, "checkout", "--", *rewrote)
+    return rewrote
 
 
 def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="", images: int = 0) -> None:
@@ -457,7 +504,7 @@ def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
     """The story's whole diff against origin's default branch, or only what came after the commit `since`, cut at DIFF_LIMIT characters with a
     marker that names the files it cut unless `cut` is False, or '' when git cannot give it."""
     span = f"{since}..HEAD" if since else f"origin/{default_branch(cwd)}...HEAD"
-    ran = subprocess.run(["git", "-C", str(cwd), "diff", span], capture_output=True, text=True)
+    ran = gitfiles.run(cwd, "diff", span)
     if ran.returncode != 0:
         return ""
     return cut_diff(ran.stdout) if cut else ran.stdout
@@ -751,7 +798,27 @@ def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
         if stated is not None and last != stated:
             return f"`{command}` fails:\nprints {last or 'nothing'}, the story says {stated}", ""
     return "", "\n\nThe story's named checks:\n" + "\n".join(
-        f"`{c}` passes" if want is not None else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
+        f"`{c}` exits {code}, which is what the story wants; the runner already ran it." if want is not None
+        else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
+
+
+DATA_FILE = re.compile(r"\.(?:json|jsonl|csv|tsv)$", re.I)  # left unread, these hold nothing; left out: HTML, which can be authored code
+
+
+def diff_files(diff: str) -> set[str]:
+    """The b-side path of every file `diff` touches."""
+    return set(re.findall(r"^diff --git a/\S+ b/(\S+)", diff, re.M))
+
+
+def excused_unread(left: str, full: str) -> bool:
+    """Whether every file the reader names in `left` (comma separated) is a .json, .jsonl, .csv or .tsv file that is in the diff `full`, outside a dot folder
+    or a hooks folder and not package.json: such a file holds nothing unread, so a reader naming only these still passes."""
+    names = [n.strip() for n in left.split(",") if n.strip()]
+    if not names:
+        return False
+    present = diff_files(full)
+    return all(name in present and DATA_FILE.search(name) and not name.endswith("package.json")
+               and not any(part.startswith(".") or part == "hooks" for part in Path(name).parts) for name in names)
 
 
 def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the default `run` seam: `session` names the call for an injected fake, and model.run_cli takes no label
@@ -776,7 +843,9 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     if undone:
         tail += f"\n\nThe builder's report says this is not done:\n{undone}"
     if brief == REVIEW_BRIEF:
-        tail += new_tests_note(task, added_tests(full)) + images_note(cwd)
+        tail += new_tests_note(task, added_tests(full))
+    if brief in (REVIEW_BRIEF, REREAD_BRIEF):
+        tail += images_note(cwd)
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
     if key and not undone and passed_before(session, key):
@@ -793,7 +862,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             path = Path(folder) / "story.diff"
             path.write_text(full)
             shown = (f"[The diff is {len(full)} characters, too large to read at once. It is the file {path}. Read it in parts with Read's offset and limit until every file of it is read, "
-                     "and name in `unread` each file you did not read in full, or `none`.]")
+                     "and name in `unread` each file you did not read in full, or `none`. A .json, .jsonl, .csv or .tsv data file needs no full read.]")
         prompt = brief.format(task=task, diff=shown, tail=tail, earlier=earlier)
         for attempt in range(1, attempts + 1):
             began = time.time()
@@ -811,7 +880,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
                     # never empty: the loop knows a second findings verdict by the first one's text
                     text = str(answer.get("findings") or "").strip() or text or f"The reader answered {verdict} and listed nothing."
                     left = str(answer.get("unread") or "").strip()
-                    if big and left.lower() not in ("none", "n/a"):  # a missing answer counts as unread
+                    if big and left.lower() not in ("none", "n/a") and not excused_unread(left, full):  # a missing answer counts as unread
                         verdict, text = "findings", f"The diff was too large to read at once and the reader left unread: {left or 'it did not say what it read'}.\n{text if answer.get('verdict') != 'pass' else ''}".strip()
                     log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
                     log_review(session, verdict, text, **({"diff": key} if key else {}))
@@ -882,7 +951,23 @@ def timed_out(exc: model.ModelTimeout, began: float) -> dict:
     a resumed session's other runs out. 'usage_unknown' marks a run whose transcript gives no assistant message to sum."""
     path = usage_sessions.transcript(exc.session_id)
     used = usage_sessions.usage_between(path, began, time.time()) if path else {}
-    return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model")}
+    return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model"), **test_time(path, began)}
+
+
+TEST_SHARE = 1 / 3  # a round whose test commands took this share of its active time, or more, is announced
+
+
+def test_time(path, began: float) -> dict:
+    """The `test_seconds` and `active_seconds` of a round's transcript from BEGAN to now, or {} when it cannot be read."""
+    found = usage_sessions.test_seconds(path, began, time.time()) if path else None
+    return dict(zip(("test_seconds", "active_seconds"), found)) if found else {}
+
+
+def tell_slow_tests(reply: dict, session: str, n: int, tell) -> None:
+    """Tell, through TELL, when a round's test commands took TEST_SHARE of its active time or more."""
+    test, active = reply.get("test_seconds", 0), reply.get("active_seconds", 0)
+    if active and test / active >= TEST_SHARE:
+        tell(f"Round {n} of {session}: test commands took {test} of {active} active seconds ({test * 100 // active} percent). Run one group alone.")
 
 
 def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
@@ -907,6 +992,9 @@ def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", r
         SPEND[owner] = SPEND.get(owner, 0.0) + float(reply.get("cost_usd") or 0)
     if reply.get("usage_unknown"):
         row["usage_unknown"] = True  # its 0 tokens are a gap, not a count
+    for key in ("test_seconds", "active_seconds"):
+        if key in reply:
+            row[key] = reply[key]
     if why:
         row["route"] = why  # the rule that chose the model the build started on
     append_run_log(row)
@@ -966,8 +1054,9 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             reply = run(prompt, cwd, max_turns=turns, session=session, system=system,
                         model=model_name, resume=claude_session)
         except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed
-            log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumes > 0},
-                      why=why, kind="build")
+            stopped = {**timed_out(exc, began), "resumed": resumes > 0}
+            log_round(session, n, model_name, stopped, why=why, kind="build")
+            tell_slow_tests(stopped, session, n, tell)
             TIMEOUTS[session] = timeouts = TIMEOUTS.get(session, 0) + 1
             if timeouts >= TIMEOUT_LIMIT:
                 return failed(f"{exc} It has run past the limit {timeouts} times in this run, so the story stops.", stuck=True, timed_out=True)
@@ -984,13 +1073,14 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             return failed(str(exc), stopped=True)
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             return failed(str(exc), rounds=max(n - 1, 0))
-        reply = {**reply, "resumed": resumes > 0}
+        reply = {**reply, "resumed": resumes > 0, **test_time(usage_sessions.transcript(reply.get("session_id") or claude_session), began)}
         total = reply.get("cost_usd") or 0.0
         if total > 0 and total >= earlier:  # a resumed session reports its total, earlier rows too
             reply["cost_usd"] = total - earlier
         tokens += reply["tokens"]
         claude_session = reply["session_id"] or claude_session
         log_round(session, n, model_name, reply, why=why, kind="build")
+        tell_slow_tests(reply, session, n, tell)
         summary = reply["text"]
         tell(f"Round {n}: {summary.strip()[:300]}")
         if limit := usage_limit(reply):  # a restart would hit the same limit

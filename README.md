@@ -30,6 +30,8 @@ A headless execution engine orchestrates Claude Code sessions using the owner's 
 
 Each story runs in a fresh session, avoiding dependence on accumulated conversational context.
 
+For longer runs, heads-down mode works through selected repositories until their backlogs are empty or the run reaches its time or spending limit. It recovers from interruptions, retries work where appropriate, and produces a report of what was completed and what remains.
+
 ### Multi-repository orchestration
 
 OliverCode manages a fleet of independent repositories through one shared framework.
@@ -41,6 +43,8 @@ It handles repository discovery, registration, onboarding, synchronization, proj
 Shared engineering standards are enforced through Git hooks, Claude Code hooks, repository policies and deterministic checks.
 
 Controls cover secrets, sensitive information, Git operations, commit requirements, push restrictions, permissions and protected working directories.
+
+Actions involving account changes, spending, deleting data, public changes and external writes can be held for owner approval. Production deployments, payments, credentials and the owner's rules files remain under the owner's control.
 
 ### Validation and quality assurance
 
@@ -58,7 +62,11 @@ This provides continuity without relying on a single long-running AI conversatio
 
 OliverCode distributes reusable Claude Code skills and common engineering standards across managed projects.
 
-These cover planning, debugging, auditing, backlog management, skill development, communication and visual design.
+The skills cover planning, debugging, auditing, backlog management, onboarding and skill development. Shared voice and design standards apply across projects.
+
+### Usage and cost
+
+OliverCode runs Claude Code through the owner's signed-in subscription, with no separate API key or per-token billing. It tracks usage at API-equivalent prices and supports spending caps.
 
 ## Architecture
 

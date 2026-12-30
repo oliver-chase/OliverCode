@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from _support import git, scratch_repo, temp_dir
@@ -79,6 +80,9 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual([str((self.home / "run").resolve())], fence(str(main))["filesystem"]["allowWrite"])  # a main checkout gets the call's temp folder and nothing else (#2933)
         self.assertIn(str((self.home / "run").resolve()), allowed)
         self.assertEqual(str((self.home / "run").resolve()), self.call(cwd=str(work))[0].call_args.kwargs["folder"])  # the run uses that folder, so tempfile never falls back to the worktree
+        own = (main / ".git").resolve() / "worktrees" / "work"
+        (own / "commondir").write_text(str(self.home / "elsewhere"))  # no longer own/../.., the normal layout worktree_writes trusts
+        self.assertEqual([], model.worktree_writes(str(work)))  # an altered pointer grants the worktree no write at all
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]
@@ -207,3 +211,74 @@ class TestRunCli(unittest.TestCase):
         with mock.patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(model.ModelError, "sign in"):
                 model.run_cli("task", str(self.home))
+
+
+class TestSealed(unittest.TestCase):
+    """A validation run sealed from the owner's sign-ins (#3684)."""
+
+    def setUp(self):
+        self.home = temp_dir(self, resolve=True)  # resolved: the profile denies the kernel's canonical path, so the planted test must plant under one too
+
+    def repo(self):
+        repo = scratch_repo(self.home / "repo")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "x")
+        return repo
+
+    def test_a_sealed_run_drops_sign_ins_and_its_macos_profile_denies_the_owners_setup(self):
+        base = {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "x", "GITHUB_TOKEN": "x", "GH_ENTERPRISE_TOKEN": "x",
+                "GITHUB_ENTERPRISE_TOKEN": "x", "SSH_AUTH_SOCK": "x", "GH_TOKEN": "owner", "MY_API_KEY": "x", "A_SECRET": "x",
+                "A_PASSWORD": "x", "SAFE_TOKENS": "kept", "PATH": "/bin"}
+        repo = self.repo()
+        git_dir = (repo / ".git").resolve()
+        with mock.patch.object(model, "claude_dir", return_value=self.home / ".claude"), mock.patch.object(model.sys, "platform", "darwin"), \
+                mock.patch.object(Path, "home", return_value=self.home):
+            command, env = model.sealed(["true"], str(repo), base)
+        self.assertEqual({}, {k: v for k, v in base.items() if k not in ("SAFE_TOKENS", "PATH", "GH_TOKEN") and env.get(k)})
+        self.assertEqual("kept", env["SAFE_TOKENS"])
+        self.assertEqual("no-builder-token", env["GH_TOKEN"])
+        self.assertEqual(str(self.home / ".claude" / model.SEALED_GH_DIR), env["GH_CONFIG_DIR"])
+        self.assertFalse((self.home / ".claude" / model.SEALED_GH_DIR).is_dir())
+        self.assertEqual(("2", "credential.helper", "", "credential.helper", "!gh auth git-credential"),
+                          (env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"], env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]))
+        self.assertEqual("1", env[model.SEALED_ENV])
+        self.assertEqual(("/usr/bin/sandbox-exec", "-p"), tuple(command[:2]))
+        self.assertEqual(["true"], command[3:])
+        profile = command[2]
+        for path in model.CREDENTIALS:
+            real = path.replace("~", str(self.home), 1)
+            needle = f'(subpath "{real[:-3]}")' if path.endswith("/**") else f'(literal "{real}")'
+            self.assertIn(needle, profile)
+        for needle in (f'(literal "{self.home}/.claude/settings.json")', f'(subpath "{self.home}/Library/LaunchAgents")',
+                       f'(literal "{self.home}/.zshrc")', f'(subpath "{git_dir / "hooks"}")', f'(literal "{git_dir / "config"}")',
+                       '(deny process-exec (literal "/usr/bin/security"))', '(allow process-exec (literal "/bin/ps") (with no-sandbox))'):
+            self.assertIn(needle, profile)
+
+    def test_a_sealed_run_adds_no_profile_when_already_sealed_headless_or_not_darwin(self):
+        plain = ["bash", "scripts/validate.sh"]
+        cases = (("darwin", model.SEALED_ENV), ("darwin", model.HEADLESS_ENV), ("linux", ""))
+        for platform, marker in cases:
+            with self.subTest(platform=platform, marker=marker), mock.patch.object(model.sys, "platform", platform):
+                command, env = model.sealed(plain, str(self.home), {marker: "1", "SSH_AUTH_SOCK": "x"} if marker else {"SSH_AUTH_SOCK": "x"})
+                self.assertEqual(plain, command)
+                self.assertEqual("1", env[model.SEALED_ENV])
+                self.assertNotIn("SSH_AUTH_SOCK", env)
+
+    def test_planted_sign_ins_and_credential_files_do_not_reach_a_sealed_run(self):
+        planted = []
+        for path in model.CREDENTIALS:
+            rel = path.removeprefix("~/")
+            target = self.home / (f"{rel[:-3]}/secret" if rel.endswith("/**") else rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("PLANTED-SECRET")
+            planted.append(target)
+        repo = self.repo()
+        env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", ""), "SSH_AUTH_SOCK": "planted-agent-value"}
+        if os.environ.get(model.SEALED_ENV) == "1" or os.environ.get(model.HEADLESS_ENV) == "1":
+            env[model.SEALED_ENV] = "1"  # this run is already sealed, so sandbox-exec cannot nest a second profile (#3684)
+        probe = ["sh", "-c", 'echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"; for f in "$@"; do cat "$f"; done', "_", *map(str, planted)]
+        command, sealed_env = model.sealed(probe, str(repo), env)
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=30, env=sealed_env)
+        whole = ran.stdout + ran.stderr
+        self.assertNotIn("planted-agent-value", whole)
+        if command[:1] == ["/usr/bin/sandbox-exec"]:  # a nested or non-macOS run adds no profile, so only the variable drop is provable there
+            self.assertNotIn("PLANTED-SECRET", whole)

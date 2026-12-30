@@ -49,7 +49,8 @@ if [ -s "$PII_KNOWN" ]; then
   while IFS= read -r file; do
     case "$file" in ''|docs/PII-GATE.json) continue ;; esac
     # grep reads to the end, so staged_content never gets SIGPIPE, which pipefail would read as no match.
-    lines="$(staged_content "$file" 2>/dev/null | grep -niF -f "$PII_KNOWN" | cut -d: -f1 | sed -n '1,3p' | tr '\n' ' ' || true)"   # numbers only: the line holds the address
+    # -a: a file that holds a NUL byte is read as text too, so a known address beside one still blocks.
+    lines="$(staged_content "$file" 2>/dev/null | grep -aniF -f "$PII_KNOWN" | cut -d: -f1 | sed -n '1,3p' | tr '\n' ' ' || true)"   # numbers only: the line holds the address
     [ -n "$lines" ] || continue
     echo "  BLOCKED: $file:${lines% } holds a personal address from git history or user.email."
     PII_HELD="$PII_HELD$file"$'\n'
@@ -65,6 +66,9 @@ PII_PATTERNS=(
   '(^|[^[:alnum:]._/-])/home/[A-Za-z0-9._-]+([/"'\'' ]|$)'                    # Linux home directory paths
   '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'  # Email addresses (any domain)
 )
+# A binary file's random bytes occasionally spell the loose address shape above, so there the local part
+# must run 3 or more characters and the domain end in one from a common list, which a random byte run rarely does.
+PII_EMAIL_BINARY='[a-zA-Z0-9._%+-]{3,}@[a-zA-Z0-9.-]+\.(com|org|net|edu|gov|io|co|info|biz|me|app|dev|ai)([^A-Za-z0-9]|$)'
 
 # One shared search names the files to read. Removing a placeholder below can join its neighbours into a match,
 # so the search also takes each placeholder: the address pattern covers all but the fixture home folders.
@@ -88,15 +92,23 @@ if [ -n "$PII_CANDIDATES" ]; then
     # so a separator after the repo name ends the strip. The `#<sha>` fragment is left in
     # place, since a tag name after it could hide an address. The left boundary stops a
     # longer word such as `notgit@github.com` from anchoring the exemption.
-    # The file is read once, and each pattern searches that text.
-    content="$(staged_content "$file" 2>/dev/null | sed -E 's#(^|[^A-Za-z0-9._%+-])git\+ssh://git@github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g; s#(^|[^A-Za-z0-9._%+-])git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g' | strip_fixture_placeholders "$file" || true)"
-    for pattern in "${PII_PATTERNS[@]}"; do
-      if hits=$(printf '%s\n' "$content" | grep -nE -e "$pattern"); then
+    # A shell variable drops a NUL byte, so the file is read once into a temp file instead, and each pattern searches that.
+    pii_tmp=$(mktemp "${TMPDIR:-/tmp}/oc-pii-scan.XXXXXX")
+    staged_content "$file" 2>/dev/null | sed -E 's#(^|[^A-Za-z0-9._%+-])git\+ssh://git@github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g; s#(^|[^A-Za-z0-9._%+-])git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g' | strip_fixture_placeholders "$file" > "$pii_tmp" 2>/dev/null || true
+    # A binary file gets the stricter address shape in place of the loose one; its home-path patterns are unchanged.
+    case $'\n'"$TEXT_FILES"$'\n' in
+      *$'\n'"$file"$'\n'*) file_patterns=("${PII_PATTERNS[@]}") ;;
+      *) file_patterns=("${PII_PATTERNS[@]:0:2}" "$PII_EMAIL_BINARY") ;;
+    esac
+    for pattern in "${file_patterns[@]}"; do
+      # -a: a file that holds a NUL byte is read as text too, so an address beside one still blocks.
+      if hits=$(grep -anE -e "$pattern" < "$pii_tmp"); then
         printf '%s\n' "$hits" | cut -d: -f1 | sed "s|^|  $file:|"   # the line number only: the line holds the address
         echo "  BLOCKED: $file contains PII matching pattern: $pattern"
         VIOLATIONS=$((VIOLATIONS + 1))
       fi
     done
+    rm -f "$pii_tmp"
   done <<< "$PII_CANDIDATES"
 fi
 

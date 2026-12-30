@@ -190,6 +190,32 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
     return {**total, "model": model}
 
 
+TEST_COMMAND = re.compile(r"\b(pytest|unittest|smoke_runner|run-tests|vitest|jest|cargo test|go test|(npm|pnpm|yarn) (run )?test|make test)\b|\btests?/")
+
+
+def test_seconds(path: Path, start: float, end: float) -> tuple[int, int] | None:
+    """(seconds the Bash test commands ran, active seconds) of a transcript from START to END, or None when it cannot be read.
+    A command runs from its call row to its result row. Active time is the gaps between rows, less any gap over IDLE_SECONDS that is not a command's wait."""
+    calls, tests, active, last = {}, 0.0, 0.0, None
+    try:
+        for row in rows(path):
+            at = epoch(row)
+            if at is None or not start <= at <= end:
+                continue
+            for block in blocks(row):
+                if block.get("type") == "tool_use" and block.get("name") == "Bash" and TEST_COMMAND.search(str((block.get("input") or {}).get("command"))):
+                    calls[block.get("id")] = at
+                elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+                    tests += at - calls.pop(block["tool_use_id"])
+            waited = any(b.get("type") == "tool_result" for b in blocks(row))
+            if last is not None and (at - last <= IDLE_SECONDS or waited):
+                active += at - last
+            last = at
+    except OSError:
+        return None
+    return int(tests), int(active)
+
+
 def recent(projects: Path, oldest: float, earliest: list, failed: list):
     """Each transcript under PROJECTS last written at OLDEST or later. An older one only lowers EARLIEST[0] to its write time, and a file or folder that cannot be read
     adds its error to FAILED."""

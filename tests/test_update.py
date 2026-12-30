@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir, unseal_git
 
 from lib import agent_loop, cmd_install, cmd_repo, local_config, update_state  # noqa: E402
 
@@ -50,6 +50,7 @@ class Checkout(unittest.TestCase):
     """An origin with one shipped skill, this device's clone of it, and an isolated home."""
 
     def setUp(self):
+        unseal_git(self)  # a linked worktree's git calls are sealed for the owner's sign-ins (#3686); these tests run git plain (#3693)
         base = temp_dir(self, resolve=True)
         self.origin, self.seed, self.clone = base / "origin.git", base / "seed", base / "checkout"
         scratch_repo(self.origin, bare=True, branch="main")

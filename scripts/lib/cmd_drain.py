@@ -612,7 +612,7 @@ def local_claims(slug: str) -> list[int]:
 
 def take_run(io, slug: str, who: str, say=print) -> bool | None:
     """Take the repo's run lock, or join the run that holds it; True when this process now holds the run, and a live holder is named with nothing started.
-    A dead holder's lock is taken over and its claims released; None when OliverCode may write nothing in the repo, with one line saying why."""
+    A dead holder's lock is taken over, its claims released and its In Progress cards returned to Ready, in one line; None when OliverCode may write nothing in the repo, with one line saying why."""
     if why := run_lock.stop_refusal(slug):
         say(why)
         return None
@@ -624,14 +624,21 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
     if held:
         say(f"No second run starts for {slug}: {run_lock.describe(held, now)} It reads the board each pass, so every open story joins its queue in priority order.")
         return False
-    if taken:
-        say(f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board.")
+    said = [f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board."] if taken else []
     # no live run holds the repo, so every claim a runner left is stale,
     # unless the run that handed over still finishes its stories
     left = {*(taken.get("building") or []), *local_claims(slug)}
-    stale = [] if run_lock.finisher(slug) else sorted(left)
+    stale = [] if (finishing := run_lock.finisher(slug)) else sorted(left)
     if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself
-        say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
+        said.append(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
+    back = [] if finishing else [i["number"] for i in io.list_open() or [] if i.get("status") == "In Progress" and not io.claimed(i)]  # the dead run's cards
+    for n in back:
+        io.set_card(n, {"status": "Ready"})
+    if back:
+        io.send_cards()
+        said.append(f"Returned the cards no run builds to Ready: {', '.join(f'#{n}' for n in back)}.")
+    if said:
+        say(" ".join(said))
     if not run_lock.building_elsewhere(slug):  # another repo's live run keeps its levels
         limits.state_file().unlink(missing_ok=True)  # this run starts from the pins
     return True

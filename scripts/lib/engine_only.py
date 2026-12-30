@@ -17,7 +17,7 @@ PERSONAL_GLOBS = (
 )
 # Owners the tree's own sample data uses, so a private repo named like a sample repo (acme/widgets) never blocks it.
 SAMPLE_OWNERS = frozenset({"o", "acme", "me", "example", "you", "someone"})
-FIX = "move it to the private fleet repo and keep it out of this checkout"
+FIX = "keep it out of this checkout, in a private repo of your own"
 
 
 def _read(root: Path, rel: str) -> str:

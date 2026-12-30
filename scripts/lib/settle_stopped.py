@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, owner_queue, repo_name_guard, spend_record
+from lib import agent_loop, board_api, claims, drain_io, drain_story, failure_log, figures, gh_budget, gitfiles, intake, land_steps, owner_queue, repo_name_guard, spend_record
 from lib.open_issues import owner_gated, priority
 from lib.story_state import Story, close_lines, move
 
@@ -44,8 +44,8 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "and Renames lines and every Creates line, which it may add to, and the Check before landing section as they are, every scenario name and Files area path "
-               "and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
+               "and Renames lines and every Creates line, which it may add to, and the Check before landing section as they are, every scenario name and Files area path, "
+               "with no expected file or drawing added to the Files area, and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
                "REASON: why you recommend it\n"
@@ -203,6 +203,8 @@ def loosened(issue: dict, new: str, root) -> str:
         return f"the rewrite drops the scenario {', '.join(gone)}"
     if gone := set(intake.files_area(old)) - set(intake.files_area(new)):
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
+    if added := [p for p in set(intake.files_area(new)) - set(intake.files_area(old)) if land_steps.expected_result(p) or land_steps.drawing(p)]:
+        return f"the rewrite adds {', '.join(sorted(added))} to the Files area"
     problems = check_body(new, line_numbers=True, root=root, files=True, fit=True) + suite_problems(new)
     return f"the rewrite fails the format check: {problem_reason(problems)}" if problems else ""
 
@@ -339,8 +341,9 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             return "not rewritten, since GitHub refused the new body", True
         io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
         return "not blocked, since GitHub refused the body", True
+    if card == "Ready":  # a Ready story is built again, so its stop line closes and holds it no more (#3671)
+        close_lines(io.slug, n, ("policy-stop",), "the new body replaced the story's" if applied else "the settle pass set the story back on Ready", "")
     if applied:
-        close_lines(io.slug, n, ("policy-stop",), "the new body replaced the story's", "")
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
     if blocker:
         record_change(repo, n, "Blocked by", edit[1], edit[2])

@@ -116,22 +116,6 @@ def run_notes(cwd: Path) -> list[str]:
             "Start no builder here. A request that changes files is filed as a story and joins the queue."]
 
 
-def run_report() -> tuple[str, list[str]]:
-    """(an ended heads down run's report that no chat has shown, the line that gives the session its path to repeat), or ('', []) and in a headless
-    builder (#1662, #1722)."""
-    if failure_log.headless():
-        return "", []
-    try:
-        from lib import cmd_status  # before the claim, so a failed import leaves the report unshown
-        text = cmd_status.claim_report()
-        if not text:
-            return "", []
-        return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. A saved file is no message to the user, so read it, put what it reports in your reply and send the file with your file-send tool if you have one."]
-    except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        failed_open("session_check: run report", exc)
-        return "", []
-
-
 def placement_notes() -> list[str]:
     """One note naming the repos, worktrees and backups outside repoRoot, or nothing."""
     try:
@@ -265,19 +249,18 @@ def main() -> int:
         data = {}
     cwd = Path(data.get("cwd") or ".")
     found = notes(cwd, Path.home() / ".claude")
-    report, told = run_report()
-    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + told
+    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd)
     if parts:
-        print(json.dumps(payload(parts, found, report)))
+        print(json.dumps(payload(parts, found)))
     return 0
 
 
-def payload(parts: list[str], found: list[str], report: str = "") -> dict:
-    """The hook's output: every note goes to the session as context, and the update line, each missing-job line and a run's report also go to the user as a system message (#1285, #1597, #1662)."""
+def payload(parts: list[str], found: list[str]) -> dict:
+    """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a system message (#1285, #1597)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
     shown = [n for n in found if getattr(n, "shown", False)]
-    if shown or report:
-        out["systemMessage"] = "\n".join(shown + ([report] if report else []))
+    if shown:
+        out["systemMessage"] = "\n".join(shown)
     return out
 
 

@@ -234,12 +234,14 @@ class Io:
         numbers = [s["number"] for s in stories
                    if s.get("status") == "Backlog" and not intake.is_epic(s)
                    and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
-        asked = {i.get("key") for i in owner_queue.open_items()}  # the owner question of a story is open until the owner answers it (#3527)
-        judged = [n for n in numbers if str(n) in repo.get("judgements", {}) or f"settle:{repo['slug']}#{n}" in asked]  # a story the run judged stays where its reader left it
-        if fresh := [n for n in judged if n not in repo.setdefault("named", [])]:
+        asked = [str(i.get("key")) for i in owner_queue.open_items()]  # an open owner line keyed to a story holds it until the owner answers it (#3527, #3671)
+        reason = {n: "the run judged it" if str(n) in repo.get("judgements", {}) else "its owner question is open"  # a story the run judged stays where its reader left it
+                  for n in numbers if str(n) in repo.get("judgements", {}) or any(k.endswith(f":{repo['slug']}#{n}") for k in asked)}
+        if fresh := [n for n in reason if n not in repo.setdefault("named", [])]:
             repo["named"].extend(fresh)
-            print(f"{repo['slug']} keeps {', '.join(f'#{n}' for n in fresh)} in Backlog: the run judged it.")
-        numbers = [n for n in numbers if n not in judged]
+            for why in dict.fromkeys(reason[n] for n in fresh):
+                print(f"{repo['slug']} keeps {', '.join(f'#{n}' for n in fresh if reason[n] == why)} in Backlog: {why}.")
+        numbers = [n for n in numbers if n not in reason]
         if not numbers:
             return []
         _to_ready(repo, numbers)
@@ -871,7 +873,7 @@ def follow(after: int = 0, io=None) -> int:
     if not over:
         print(f"The run carries on. Follow it again with `follow --after {new[-1]['id']}`.")
     elif record.get("ended"):
-        print(f"The heads down run ended. {record['why']} Report: {cmd_status.report_path()}")
+        print(f"The heads down run ended. {record['why']}")
     else:
         print(f"The heads down run stopped without ending: {over}. Log: {saved_state.path('logs/headsdown.log')}")
     return 0

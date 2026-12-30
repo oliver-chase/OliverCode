@@ -19,7 +19,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, owner_queue  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_status, drain_io, intake, model, owner_queue  # noqa: E402
 from lib import land_gate, land_steps, placement, repo_gates, run_scope, standard  # noqa: E402
 from lib import usage_sessions, validated  # noqa: E402
 
@@ -58,6 +58,7 @@ class Plain(unittest.TestCase):
         self.root = temp_dir(self, resolve=True)
         p = mock.patch.object(run_scope, "BASE", str(self.root)); p.start(); self.addCleanup(p.stop)  # keeps a validation's run folder under this test's own root
         p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # these landing tests are not about sandboxing (#3684)
         self.main, self.wt = self.root / "main", self.root / "wt"
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
         p = mock.patch.object(land_steps, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
@@ -381,6 +382,20 @@ class TestLand(Base):
             self.assertNotIn("story/9", git(self.main, "ls-remote", "--heads", "origin").stdout)
             self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
             self.assertFalse((self.wt / "debris-leftover").exists() or (self.wt / "stray file.txt").exists())
+
+        # a landing reruns a failure once, unless smoke passed and a fixed check failed
+        gate = "echo \"=== validate: gate '%s' %s in 1s ===\"\n"
+        for name, script, runs in (("fixed check failed", gate % ("smoke", "passed") + gate % ("layers", "failed (exit 1)") + "exit 1\n", 1),
+                                   ("smoke stalled", gate % ("layers", "failed (exit 1)") + "echo \"=== validate: stalled gate 'smoke': no result ===\"\nexit 1\n", 2),
+                                   ("smoke failed", gate % ("smoke", "failed (exit 1)") + "exit 1\n", 2),
+                                   ("no gate line", "exit 1\n", 2)):
+            with self.subTest(name):
+                self.setUp()
+                (self.wt / "scripts" / "validate.sh").write_text(script)
+                git(self.wt, "commit", "-qam", "a failing validation")
+                before = len(validation_rows())
+                self.assertIn("RESULT validate-failed", self.blocked())
+                self.assertEqual(runs, len(validation_rows()) - before)
 
     def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
         (self.main / ".venv").mkdir()
@@ -735,6 +750,7 @@ class TestResumeWorktree(unittest.TestCase):
     """#877: a story whose first headless session stopped is restarted on the same branch."""
 
     def setUp(self):
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # a resumed worktree's own git calls are not about sandboxing here (#3686)
         self.root = temp_dir(self, resolve=True) / "Repos"
         self.repo = scratch_repo(self.root / "app", branch="main")
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "start")
@@ -835,6 +851,7 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
         p = mock.patch.dict(os.environ, git_env(), clear=True); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # a prepared worktree's own git calls are not about sandboxing here (#3686)
         self.repo, self.wt = scratch_repo(self.root / "app", branch="main"), self.root / "wt"
 
     def hooks(self, folder):
@@ -1666,6 +1683,14 @@ class TestLandStaysInStory(Base):
         base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
         git(self.wt, "mv", "scripts/lib/bug_speed.py", "scripts/lib/speed.py"); git(self.wt, "commit", "-q", "-m", "Move (#9)")
         self.assertEqual("", land_steps.unplanned(self.wt, base, ""))  # a renamed file is not an added one
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        for name, data in (("f.woff2", b"\0\1font"), ("i.png", b"\x89PNG\0")):
+            (self.wt / name).write_bytes(data)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Assets (#9)")
+        self.assertEqual("", land_steps.unplanned(self.wt, base, ""))
+        self.put("run.sh", "echo\n"); self.put("a.svg", "<svg/>\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Source (#9)")
+        self.assertIn("adds a.svg, run.sh", land_steps.unplanned(self.wt, base, ""))
 
     def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):
         with mock.patch.object(land_gate, "weakening", return_value="Refused: weak.") as check:
@@ -1687,6 +1712,45 @@ class TestLandStaysInStory(Base):
         self.put("a.py", "x\n"); git(self.wt, "commit", "-qam", "Cut (#9)")
         self.assertEqual("", land_steps.grew(self.wt, "main", self.title, ""))
 
+    def test_a_rewritten_expected_file_is_refused_unless_the_files_area_grants_it(self):  # #3677
+        base_files = {"tests/native/boxes/org-chart.json": '{"x": 1}\n', "mockups/org-chart.png": "a",
+                      "tests/fixtures/data.json": '{"y": 1}\n', "a.snap": "old\n"}
+        for path, text in base_files.items():
+            self.put(path, text)
+        self.push()
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+
+        def changed(body, **edits):
+            for path, text in edits.items():
+                git(self.wt, "rm", "-q", path) if text is None else self.put(path, text)
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Edit (#9)")
+            result = land_steps.rewrote_expected(self.wt, base, intake.files_area(body))
+            git(self.wt, "reset", "-q", "--hard", base)
+            return result
+
+        table = [
+            ("a box file with no Files area", "", {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
+            ("a box file whose drawing is named but unchanged", "Files area: mockups/org-chart.png",
+             {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
+            ("a box file whose drawing is named and redrawn", "Files area: mockups/org-chart.png",
+             {"tests/native/boxes/org-chart.json": '{"x": 2}\n', "mockups/org-chart.png": "b"}, ""),
+            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, "tests/fixtures/data.json"),
+            ("a fixture file the Files area names", "Files area: tests/fixtures/data.json", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a .snap file with no Files area", "", {"a.snap": "new\n"}, "a.snap"),
+            ("a .snap file the Files area names", "Files area: a.snap", {"a.snap": "new\n"}, ""),
+            ("an expected file only added or deleted", "", {"tests/native/boxes/org-chart.json": None, "tests/native/boxes/new.json": "{}\n"}, ""),
+        ]
+        for name, body, edits, expect in table:
+            with self.subTest(name):
+                result = changed(body, **edits)
+                self.assertIn(expect, result) if expect else self.assertEqual("", result)
+
+        # the landing itself refuses the same way, under the weakened-test word, and names the file
+        self.put("tests/native/boxes/org-chart.json", '{"x": 2}\n')
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Shift (#9)")
+        self.blocked()
+        self.assertIn("tests/native/boxes/org-chart.json, an expected file the Files area does not name",
+                      (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_each_way_of_silencing_a_test_is_refused_and_names_the_line(self):
         forms = {"a unittest skip": "@unittest.s~kip('later')", "a raised skip": "raise unittest.Skip~Test('later')", "an expected failure": "@unittest.expected~Failure",

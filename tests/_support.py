@@ -93,6 +93,13 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def unseal_git(case):
+    """Patch model.sealed to seal nothing, for the span of `case`: a worktree's own git calls are sealed from the owner's sign-ins
+    (gitfiles.run, #3686), and a test about something else runs it plain, as it did before that seal existed."""
+    from lib import model  # local: a module every test file need not import
+    case.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))
+
+
 def fake_gh_path(case, script: str) -> str:
     """Write a fake `gh` SCRIPT to a scratch bin folder and return the PATH entry that puts it ahead of the real one."""
     bin_dir = temp_dir(case, "olivercode-fakegh-")
@@ -211,6 +218,15 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
     return path
 
 
+def linked_worktree(home, branch="story/1"):
+    """A main repo at home/"main" with one commit, and a linked worktree for it at home/"work" on BRANCH. Returns (main, work)."""
+    main = scratch_repo(Path(home) / "main")
+    git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    work = Path(home) / "work"
+    git(main, "worktree", "add", "-q", "-b", branch, str(work))
+    return main, work
+
+
 class RepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "olivercode-claudehooks-", resolve=True)
@@ -271,13 +287,13 @@ def run_hook(script, payload, env=None, raw=False):
 
 
 def run_install(claude, owner=False, **extra_patches):
-    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, repos walkthrough, inherit and checkout-gates
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board, repos walkthrough, inherit, fleet-repo and checkout-gates
     steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
-               "command_repos": None, "_inherit_memory": None, "_work_folder": None, **extra_patches}
+               "command_repos": None, "_inherit_memory": None, "_work_folder": None, "_retire_fleet_repo": [], **extra_patches}
     with contextlib.ExitStack() as stack:
         for name, value in patches.items():
             target = claude_settings if name == "keeps_memory" else cmd_install

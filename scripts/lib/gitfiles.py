@@ -8,11 +8,35 @@ import subprocess
 from pathlib import Path
 
 
+WORKTREES_FOLDER = "_worktrees.noindex"  # repo_state.WORKTREES: duplicated here so this leaf module needs no import of it (#3686)
+
+
+def sealed_repo(repo: Path) -> bool:
+    """True unless REPO's .git is a real directory outside the worktrees folder. A linked story worktree always has a .git file (a pointer a
+    builder could rewrite), so it is sealed; a plain repo nested inside the worktrees folder is sealed too, in case one was turned into a real
+    git dir in place. Anything else, a checkout the builder never reaches, is trusted and runs unsealed (#3686)."""
+    git = Path(repo) / ".git"
+    if not git.is_dir():
+        return True
+    try:
+        resolved = git.resolve()
+    except OSError:
+        return True
+    return WORKTREES_FOLDER in resolved.parts
+
+
 def run(repo: Path, *args: str, timeout: float | None = None, env: dict | None = None, text: bool = True) -> subprocess.CompletedProcess:
     """`git -C REPO ARGS` with its output captured. A timeout or a missing git is returncode 124 with the reason in stderr, so one slow repo is a failed row
-    and never a crash of the whole run. text=False returns bytes."""
+    and never a crash of the whole run. text=False returns bytes.
+    A sealed repo (sealed_repo) runs under model.sealed, so a hook, filter, fsmonitor command or build script it runs sees no owner sign-in, and any
+    commit it makes is unsigned (commit.gpgsign=false); a network call (fetch, push, pull, ls-remote) needing the owner's own sign-in must be pointed
+    at a checked main checkout instead, since this run adds no allow list and a gate that needs a sign-in may fail here."""
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=timeout, env=env,
+        command = ["git", "-C", str(repo), *args]
+        if sealed_repo(Path(repo)):
+            from lib import model  # local: model imports local_config, which imports this module (#3686)
+            command, env = model.sealed(["git", "-C", str(repo), "-c", "commit.gpgsign=false", *args], repo, env)
+        return subprocess.run(command, capture_output=True, timeout=timeout, env=env,
                               **({"text": True, "errors": "replace"} if text else {}))
     except (OSError, subprocess.SubprocessError) as exc:
         return subprocess.CompletedProcess(["git", *args], 124, "" if text else b"", f"git {args[0] if args else ''} did not finish: {exc}" if text else b"")

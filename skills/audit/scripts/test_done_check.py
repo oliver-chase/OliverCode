@@ -1,16 +1,20 @@
 import atexit
 import shutil
+import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import _support
 
 import done_check
 
 
 def fake(outputs):
     """A runner that answers by the script name in the command."""
-    def run(cmd, cwd):
+    def run(cmd, cwd, env=None):
         key = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd
         for needle, (rc, text) in outputs.items():
             if needle in key:
@@ -122,7 +126,7 @@ class DoneCheckTest(unittest.TestCase):
 
     def test_the_tests_run_once_through_the_validation(self):
         calls = []
-        def run(cmd, cwd):
+        def run(cmd, cwd, env=None):
             calls.append(cmd)
             return 0, ""
         root = repo("Sharing: portable\n")

@@ -35,6 +35,8 @@ SECRETS = {
     **{f"cred-{name}.txt": value + "\n" for name, value in CREDENTIALS.items()},
     # A byte that is not UTF-8 ahead of a key on its line hides nothing in any locale.
     "latin1.txt": b"caf\xe9 " + ("sk-" + "e" * 32).encode() + b"\n",
+    # A NUL byte, which marks the file binary, hides nothing either.
+    "nul.bin": b"before\x00" + KEY.encode() + b"\n",
     "deploy.sh": "TOKEN=ghp_" + "b" * 36 + "\n",
     "db.env": 'DB_PASSWORD="Abc!' + "defghijk" * 3 + '"\n',  # a symbol early in the value
     "id.txt": "-----BEGIN RSA " + "PRIVATE KEY-----\n",

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -35,18 +36,80 @@ FENCE = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandbox
          "permissions": {"blockWritesOutsideWorkingDirectories": True, "deny": [f"Read({path})" for path in CREDENTIALS] + ["Bash(security:*)"]}}
 # The owner's own ways to sign in, which no headless call inherits. The API keys also keep a run on the subscription, never billed per token.
 OWNER_SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")
+_SECRET_SUFFIX = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD")  # beyond OWNER_SIGN_INS and GH_TOKEN, a sealed run drops any name ending one of these
+SEALED_ENV = "OLIVERCODE_SEALED"  # set in a sealed run's own environment, so a validation it starts seals no second time (sandbox-exec cannot nest)
+SEALED_GH_DIR = "olivercode-sealed-gh"  # in ~/.claude, never made: a sealed run's gh finds no config and falls back to its dud token
+SHELL_STARTUP = (".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile")  # what a new shell reads and runs, so a sealed run may not rewrite one
+
+
+def _rev_parse_path(cwd: str, flag: str) -> Path | None:
+    """The path git names for `flag` (such as --git-common-dir) under cwd, resolved against cwd, or None when git cannot say."""
+    ran = subprocess.run(["git", "-C", cwd, "rev-parse", flag], capture_output=True, text=True)
+    return (Path(cwd) / ran.stdout.strip()).resolve() if ran.returncode == 0 and ran.stdout.strip() else None
 
 
 def worktree_writes(cwd: str) -> list[str]:
     """What a sandboxed commit in a linked worktree writes beyond its folder: the worktree's own git folder and the main repo's objects, refs, logs and
-    packed-refs. The main repo's hooks and config stay closed. [] for a folder that is no linked worktree, or when git cannot say."""
-    def where(flag):
-        ran = subprocess.run(["git", "-C", cwd, "rev-parse", flag], capture_output=True, text=True)
-        return (Path(cwd) / ran.stdout.strip()).resolve() if ran.returncode == 0 and ran.stdout.strip() else None
-    own, common = where("--absolute-git-dir"), where("--git-common-dir")
-    if not own or not common or own == common:
+    packed-refs. The main repo's hooks and config stay closed. [] for a folder that is no linked worktree, when git cannot say, or when its pointer
+    files (the worktree's own git-dir and the common-dir they should share) were altered to name folders outside that normal layout (#3686)."""
+    own, common = _rev_parse_path(cwd, "--absolute-git-dir"), _rev_parse_path(cwd, "--git-common-dir")
+    if not own or not common or own == common or own.parent.parent != common:
         return []
     return [str(p) for p in (own, common / "objects", common / "refs", common / "logs", common / "packed-refs")]
+
+
+def _secret(name: str) -> bool:
+    """True for an environment name a sealed run drops: every name in OWNER_SIGN_INS and GH_TOKEN by name, and one ending in _SECRET_SUFFIX."""
+    return name in OWNER_SIGN_INS or name == "GH_TOKEN" or name.endswith(_SECRET_SUFFIX)
+
+
+def _no_credential_helper(env: dict, gh_token: str, gh_dir: str) -> dict:
+    """`env` with gh given `gh_token` and `gh_dir` (never made) and the git credential helper emptied, so neither reads a stored sign-in."""
+    env["GH_TOKEN"] = gh_token
+    env["GH_CONFIG_DIR"] = str(claude_dir() / gh_dir)
+    # an empty helper drops the ones configured before it, such as the keychain's
+    env.update({"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+                "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": "!gh auth git-credential"})
+    return env
+
+
+def _seal_profile(home: str, cwd: str) -> str:
+    """The sandbox-exec profile a sealed run executes under: it denies reading CREDENTIALS under `home` and starting the security tool, and denies
+    writing the Claude settings, a shell startup file, the LaunchAgents folder and cwd's shared git hooks and config; it allows everything else,
+    including /bin/ps running unsandboxed, since ps is setuid and a plain deny breaks it. A deny the Discovery trial could not verify without a
+    pop-up, denying the keychain lookup itself, is left out; emptying the git credential helper and gh's token above cover its usual doors instead."""
+    reads = [f'(subpath "{path.replace("~", home, 1)[:-3]}")' if path.endswith("/**") else f'(literal "{path.replace("~", home, 1)}")' for path in CREDENTIALS]
+    writes = [f'(literal "{home}/.claude/settings.json")', f'(subpath "{home}/Library/LaunchAgents")']
+    writes += [f'(literal "{home}/{name}")' for name in SHELL_STARTUP]
+    if common := _rev_parse_path(cwd, "--git-common-dir"):
+        writes += [f'(subpath "{common / "hooks"}")', f'(literal "{common / "config"}")']
+    return "\n".join((
+        "(version 1)",
+        "(allow default)",
+        f"(deny file-read* {' '.join(reads)})",
+        f"(deny file-write* {' '.join(writes)})",
+        '(deny process-exec (literal "/usr/bin/security"))',
+        '(allow process-exec (literal "/bin/ps") (with no-sandbox))',
+    ))
+
+
+def sealed(command: list[str], cwd: str | Path, env: dict | None = None) -> tuple[list[str], dict]:
+    """(command, environment) to run `command` in `cwd` sealed from the owner's sign-ins: every name in OWNER_SIGN_INS, GH_TOKEN, and one ending
+    _TOKEN, _API_KEY, _SECRET or _PASSWORD dropped from `env` (os.environ when None), gh given a dud token and an unmade config folder, and the git
+    credential helper emptied. On macOS, when the run is not already sealed or headless, `command` runs under a sandbox-exec profile (_seal_profile);
+    a run already sealed or headless adds no prefix, since a second sandbox-exec fails inside the first. On another OS the variables are dropped and
+    no profile is added."""
+    cwd = str(cwd)
+    out = {k: v for k, v in (os.environ if env is None else env).items() if not _secret(k)}
+    out = _no_credential_helper(out, "no-builder-token", SEALED_GH_DIR)
+    already = out.get(SEALED_ENV) == "1" or out.get(HEADLESS_ENV) == "1"
+    out[SEALED_ENV] = "1"
+    if already or sys.platform != "darwin":
+        return list(command), out
+    # resolved: sandbox-exec matches subpath and literal filters against the kernel's canonical path, so an unresolved HOME (one
+    # under a symlink such as /tmp or /var) would deny nothing a real file access actually takes (#3684)
+    home = str(Path(out.get("HOME") or Path.home()).resolve())
+    return ["/usr/bin/sandbox-exec", "-p", _seal_profile(home, cwd), *command], out
 
 
 STDERR_TAIL = 800  # characters of the CLI's stderr a result keeps (#877)
@@ -92,12 +155,7 @@ def builder_env() -> dict:
     """The environment of a headless call. git and gh hold the builder token, never the owner's own."""
     env = {k: v for k, v in os.environ.items() if k not in OWNER_SIGN_INS}
     env[HEADLESS_ENV] = "1"
-    env["GH_TOKEN"] = builder_token(claude_dir()) or "no-builder-token"  # with GH_TOKEN unset, gh reads the owner's token from the keychain
-    env["GH_CONFIG_DIR"] = str(claude_dir() / "olivercode-builder-gh")  # never made: the owner's gh folder is unreadable in the fence
-    # an empty helper drops the ones configured before it, such as the keychain's
-    env.update({"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
-                "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": "!gh auth git-credential"})
-    return env
+    return _no_credential_helper(env, builder_token(claude_dir()) or "no-builder-token", "olivercode-builder-gh")
 
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT,

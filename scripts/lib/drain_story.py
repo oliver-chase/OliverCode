@@ -20,7 +20,7 @@ def is_audit(issue: dict) -> bool:
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts
 POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts
 SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts
-WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or `|| true` the refusal names."  # the builder's one second round
+WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or `|| true` the refusal names, or by restoring the file it names to the version it was checked against."  # the builder's one second round
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry

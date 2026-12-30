@@ -23,9 +23,9 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _read() -> tuple[list[dict], list[str]]:
-    """The queue's rows, and the lines it cannot read, which stay in the file."""
-    p = path()
+def _read(p: Path | None = None) -> tuple[list[dict], list[str]]:
+    """The rows of the queue file (this queue's, or P), and the lines it cannot read, which stay in the file."""
+    p = p or path()
     if not p.is_file():
         return [], []
     rows, unread = [], []
@@ -41,8 +41,8 @@ def _read() -> tuple[list[dict], list[str]]:
     return rows, unread
 
 
-def _lines() -> list[dict]:
-    return _read()[0]
+def _lines(source: Path | None = None) -> list[dict]:
+    return _read(source)[0]
 
 
 def _append(item: dict) -> None:
@@ -52,11 +52,11 @@ def _append(item: dict) -> None:
 _FIX = re.compile(r"Fix: `?([^`]+?)`?\.?\s*$")  # the command a step's trailing `Fix:` names
 
 
-def items() -> list[dict]:
-    """The latest line per id, in id order; a done line keeps the step, command and error of the line it closes.
+def items(source: Path | None = None) -> list[dict]:
+    """The latest line per id (of this queue, or of the queue file SOURCE), in id order; a done line keeps the step, command and error of the line it closes.
     A step with no recommendation takes the command its `Fix:` names as its recommendation, so the owner and an autonomous run read the same fix."""
     latest: dict[int, dict] = {}
-    for line in _lines():
+    for line in _lines(source):
         latest[line["id"]] = {**latest.get(line["id"], {}), **line}
     out = [latest[i] for i in sorted(latest)]
     for item in out:
@@ -139,6 +139,20 @@ def close(item_id: int, reason: str = "", answer: str = "", allow_skip: dict | N
             "reason": reason, **({"answer": answer} if answer else {}), **(allow_skip or {})}
     with failure_log.locked(path()):  # so compact never rewrites over it
         _append(line)
+
+
+def carry_over(source: Path) -> int:
+    """Append each open item of the queue file SOURCE under a new id, once (a `carried` line names its old id and date), change no line already here, and return how many were added."""
+    with failure_log.locked(path()):
+        have = {i.get("carried") for i in items()}
+        nxt = max((i["id"] for i in _lines()), default=0) + 1
+        added = 0
+        for item in items(source):
+            tag = f"{item['id']}@{item.get('created', '')}"
+            if item.get("status") == "open" and tag not in have:
+                _append({**item, "id": nxt + added, "carried": tag})
+                added += 1
+    return added
 
 
 def skip_allowed(story: int, repo: str) -> set[str]:

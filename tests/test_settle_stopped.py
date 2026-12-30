@@ -186,6 +186,10 @@ class TestRewrite(SettleStoppedCase):
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
+                 (put("Files area: scripts/thing.py", "Files area: scripts/thing.py, tests/native/boxes/x.json"),
+                  "adds tests/native/boxes/x.json to the Files area"),
+                 (put("Files area: scripts/thing.py", "Files area: scripts/thing.py, mockups/x.png"),
+                  "adds mockups/x.png to the Files area"),
                  (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line"),
                  (put("Then it prints its file name", "Then the full test suite passes"), 'Whole-suite run in "Then the full test suite passes"')]
         for body, why in cases:
@@ -953,7 +957,9 @@ class SettleStopped(SettleStoppedCase):
         self.replies = {"story-1": RETRY, "story-2": RETRY, "story-3": judgement("retry", changed="Nothing changed.")}
         for n in (1, 2, 3):
             self.stop(n)
+        owner_queue.add("drain", "Story #1 waits on you.", extra={"key": "policy-stop:o/r#1"}, decision="permission")  # the Ready card closes its stop line (#3671)
         self.assertEqual([1, 2], self.settle(io))
+        self.assertEqual([], [i["key"] for i in owner_queue.open_items() if i.get("key") == "policy-stop:o/r#1"])
         self.assertEqual([(1, {"status": "Ready"}), (2, {"status": "Ready"})], io.cards)
         self.assertIn("Changed since the stop: #9 landed after the stop.", io.comments[0][1])
         self.assertIn("names no change", io.comments[2][1])

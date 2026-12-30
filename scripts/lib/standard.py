@@ -37,7 +37,11 @@ GREW = "this story is meant to shrink the code"
 NO_RUN_OUTPUT = "no line starting `Run output:`"
 
 TESTS = ("Edit an existing test first. Add one only where a failure does harm (rule 4), as an assertion or a table row in the test that covers the "
-         "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone")
+         "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone. "
+         "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
+
+BROWSER = ("Browser: no browser starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
+           "its failures. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round")
 
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",
@@ -46,8 +50,8 @@ BLOAT = ("an assertion on text no code prints", "a test that repeats another tes
 BUILD_TAIL = f"""These refuse your work, in these words:
 - "{DIRTY}": commit by explicit path or remove them
 - "{NO_VALIDATE}"
-- "{WEAKENS}": it "{SKIP_ADDED}" or "{OR_TRUE_ADDED}". Deleting a test or an assertion is never refused
-- "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file, a new test file and a new test helper need none
+- "{WEAKENS}": it "{SKIP_ADDED}", "{OR_TRUE_ADDED}" or changes a box, snapshot or fixture file no Files area names as the expected result it is checked against (naming the drawing it is measured from grants its box file). Deleting a test or an assertion is never refused
+- "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file, a new test file, a new test helper and a binary font or raster image (woff, png) need none; a script or svg does
 - "{GREW}": a rewrite or shrink story removes more code and test lines than it adds
 - "{NO_RUN_OUTPUT}": your report pastes the real output of the story's own test run on such a line, and for a removed name the output of a search that finds no trace of it
 - "validate-failed": the repo's own validation did not pass. "rebase-conflict": the commit no longer applies to the branch it lands on
@@ -85,7 +89,7 @@ def rules_section(heading: str, repo=None) -> str:
 
 def build_stage(repo=None) -> str:
     """The build stage: the file's Build bullets, then the tests and bloat rules and the refusals the gates print."""
-    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
+    return (f"Your stage is the build.\n{rules_section('Build', repo)}\n- Code for any user: {CONFIG_RULE}\n- Tests: {TESTS}\n- {BROWSER}\n- Avoid: {'; '.join(BLOAT)}\n{BUILD_TAIL}")
 
 
 def text(stage: str, repo=None) -> str:

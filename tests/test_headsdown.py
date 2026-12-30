@@ -11,7 +11,7 @@ from unittest import mock
 from _support import load_script, quiet, temp_dir
 
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
-                 drain_story, failure_log, figures, owner_queue, run_lock, settle_stopped)
+                 drain_story, failure_log, figures, owner_queue, report_days, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -385,14 +385,30 @@ class TestHeadsDownReport(HeadsDownCase):
         self.assertIn("### o/a", text)
         self.assertIn("### o/b", text)
         self.assertIn("### Total", text)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
-            self.assertEqual(("", []), session.run_report())
-        shown, told = session.run_report()
-        self.assertEqual(text, shown)
-        self.assertIn(str(path), told[0])
-        self.assertEqual(text, session.payload(told, [], shown)["systemMessage"])
-        self.assertNotIn(text, session.payload(told, [], shown)["hookSpecificOutput"]["additionalContext"])
-        self.assertEqual(("", []), session.run_report())
+        self.assertNotIn("systemMessage", session.payload(["note"], []))
+        self.assertEqual((0, text), quiet(report_days.command_report, ["--run"]))
+        cost_row(1.5, at=time.time() - 60)  # a drain's round in the last hour
+        code, period = quiet(report_days.command_report, ["--since", "6"])
+        self.assertEqual(0, code)
+        self.assertIn("# Report for the last 6 hours", period)
+        for heading in ("## What we did", "## Speed and cost", "### o/a", "The same length of time before it"):
+            self.assertIn(heading, period)
+        self.assertEqual(1, quiet(report_days.command_report, ["--since", "0"])[0])
+
+    def test_a_period_report_prints_with_check_and_unnamed_rows_and_only_an_unpriced_round_is_partial(self):  # #3687
+        now = time.time()
+        at = failure_log.stamp(now - 60)
+        agent_loop.append_run_log({"check": "validation", "exit": 0, "holder": "session", "at": at})
+        agent_loop.append_run_log({"story": "story-2", "stage": "building", "at": at})  # a drain row that names no repo
+        cost_row(1.5, at=now - 60)
+        code, period = quiet(report_days.command_report, ["--since", "2"])
+        self.assertEqual(code, 0, "the two hour report exits 0 with unnamed rows in the log")
+        self.assertIn("### o/a", period)
+        self.assertNotIn("None", period)
+        rows = failure_log.run_log_rows()
+        self.assertFalse(cmd_status.period_record(2, now, rows)["partial"], "a stage row without a price is not a partial spend")
+        unpriced = {"story": "story-1", "round": 2, "cost_usd": None, "slug": "o/a", "at": at}
+        self.assertTrue(cmd_status.period_record(2, now, rows + [unpriced])["partial"])
 
     def test_a_board_that_raises_still_ends_in_a_report(self):
         # an unread board or unsent card moves keep the repo waiting, never done, until the run's time ends
@@ -828,8 +844,10 @@ class TestHeadsDownHeld(HeadsDownCase):
                 {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]},
                 {"number": 9, "status": "Backlog", "labels": [{"name": "held-in-backlog"}], "body": ""},  # the audit's deletion waits for the owner
                 {"number": 10, "status": "Backlog", "labels": [], "body": ""},  # the run judged this one (#3518)
-                {"number": 11, "status": "Backlog", "labels": [], "body": ""}]  # its owner question is open (#3527)
+                {"number": 11, "status": "Backlog", "labels": [], "body": ""},  # its owner question is open (#3527)
+                {"number": 12, "status": "Backlog", "labels": [], "body": ""}]  # its stop line is open, so a new run keeps it (#3671)
         question = owner_queue.add("headsdown", "Story #11 waits on your answer (permission): ship?", key="settle:o/r#11", decision="permission")
+        stop = owner_queue.add("drain", "Story #12 waits on you: a gate", key="policy-stop:o/r#12", decision="permission")
         for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
             with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
                 board = cmd_headsdown.Io()
@@ -838,16 +856,18 @@ class TestHeadsDownHeld(HeadsDownCase):
                 result, printed = quiet(board.promote, repo)
                 self.assertEqual([mock.call(n, {"status": "Ready"}) for n in moved], card.call_args_list)
                 self.assertEqual(moved, result)
-                self.assertEqual(1 if issues is rows else 0, printed.count("keeps #10, #11 in Backlog"))
+                self.assertEqual(1 if issues is rows else 0, printed.count("keeps #10 in Backlog: the run judged it."))
+                self.assertEqual(1 if issues is rows else 0, printed.count("keeps #11, #12 in Backlog: its owner question is open."))
                 self.assertEqual(0, quiet(board.promote, repo)[1].count("keeps #10"))  # named once
                 card.reset_mock()
                 self.assertEqual(bool(moved), send.called)
                 self.assertIn(said, printed)
         owner_queue.close(question["id"], "answered")
+        owner_queue.close(stop["id"], "the settle pass set the story back on Ready")  # a closed stop line no longer holds (#3671)
         with mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards"), \
                 mock.patch.object(cmd_headsdown.Io, "open_stories", return_value=(rows, "")):
             result = quiet(cmd_headsdown.Io().promote, {"slug": "o/r", "path": "/repo", "judgements": {"10": {"outcome": "waits"}}})[0]
-        self.assertEqual([4, 11], result)  # the answered question lets #11 go to Ready again
+        self.assertEqual([4, 11, 12], result)  # the answered question and the closed stop line let #11 and #12 go to Ready again
         self.assertIn(mock.call(11, {"status": "Ready"}), card.call_args_list)
 
     def test_a_fault_in_the_judging_never_ends_the_run(self):
@@ -1039,12 +1059,11 @@ class TestFollow(HeadsDownCase):
 
         def ended(io_):
             cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
-            cmd_status.report_path().write_text("report")
 
         io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
         out = self.follow(io_, after=first["id"])
         self.assertEqual(2, io_.slept)
-        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
+        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE}\n", out)
 
     def test_a_run_that_died_is_said(self):
         io_ = Following()

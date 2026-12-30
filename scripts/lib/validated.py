@@ -16,6 +16,7 @@ from lib import failure_log, gitfiles, saved_state
 KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
 KEPT_BASE_AGE = timedelta(minutes=15)
+BASE_PASS_AGE = timedelta(hours=1)
 OVERRIDE = "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -32,9 +33,9 @@ def working_tree(root: Path) -> str:
         return gitfiles.out(root, "write-tree", env=env, check=True).strip()
 
 
-def record(root: Path, tree: str | None = None, output: str = "") -> None:
-    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads. A non-empty `output` is kept in the row for a reader that reuses the pass."""
-    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0, **({"output": output} if output else {})}
+def record(root: Path, tree: str | None = None, output: str = "", base: bool = False) -> None:
+    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads. A non-empty `output` is kept in the row for a reader that reuses the pass, and `base` marks a pass of the default branch's own check."""
+    row = {"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0, **({"output": output} if output else {}), **({"base": True} if base else {})}
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
     failure_log.write_private(saved_state.path("launcher"), str(Path(__file__).resolve().parent.parent / "olivercode") + "\n")
@@ -53,8 +54,8 @@ def has_writer(root: Path) -> bool:
         return False
 
 
-def recorded_pass(tree: str, age: timedelta = MAX_AGE) -> dict | None:
-    """The newest recent passing record for `tree` (its time and tree), or None when there is none."""
+def recorded_pass(tree: str, age: timedelta = MAX_AGE, base: bool = False) -> dict | None:
+    """The newest recent passing record for `tree` (its time and tree), or None when there is none; `base` reads only passes marked as a base check's."""
     now = datetime.now(timezone.utc)
     try:
         lines = path().read_text(encoding="utf-8").splitlines()
@@ -66,7 +67,7 @@ def recorded_pass(tree: str, age: timedelta = MAX_AGE) -> dict | None:
             when = datetime.strptime(row["time"], STAMP).replace(tzinfo=timezone.utc)
         except (ValueError, KeyError, TypeError):
             continue
-        if row.get("tree") == tree and row.get("exit") == 0 and now - when < age:
+        if row.get("tree") == tree and row.get("exit") == 0 and now - when < age and (row.get("base") or not base):
             return row
     return None
 

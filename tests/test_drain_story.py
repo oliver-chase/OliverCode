@@ -6,7 +6,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from _drain_case import END_AT, DrainStubs, FakeIo, Patched, issue, state
-from lib import cmd_headsdown, drain_io, drain_story, story_state
+from lib import cmd_headsdown, drain_io, drain_story, standard, story_state
 
 
 class UsageLimitStop(DrainStubs):
@@ -184,3 +184,8 @@ class CloseByScript(unittest.TestCase):
         self.assertIn("no run output", comments[0])
         self.assertEqual([(1, f"Close refused: {io.refuse_close}")], io.stops_logged)  # #1291: the refusal is the stopped row's reason, #1297: only one row, #1371: bug intake reads the prefix
         self.assertEqual([], io.kept)  # keep_open would log a second stopped row
+
+
+class BuildStage(unittest.TestCase):
+    def test_the_build_stage_carries_the_browser_instruction(self):
+        self.assertIn(standard.BROWSER, standard.build_stage())

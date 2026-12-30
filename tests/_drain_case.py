@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from _support import temp_dir
+from _support import temp_dir, unseal_git
 from lib import cmd_drain, drain_io, story_state
 
 
@@ -173,6 +173,7 @@ class Patched(unittest.TestCase):
         self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
         self.enterContext(mock.patch.object(story_state.owner_queue, "open_items", return_value=[]))  # a closed story reads the owner list: not the real one, and no read to slow the builder threads
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #2579: a real reading under pressure runs `top` on every drain pass
+        unseal_git(self)
 
     def with_real_blockers(self, io, linked=()):
         """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
@@ -194,6 +195,7 @@ class DrainStubs(unittest.TestCase):
         mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)).start()  # #2579: as in Patched
         mock.patch("lib.health_machine.memory_report", return_value=([], [])).start()  # #3247: a machine due for a restart must not hold the drain
         self.addCleanup(mock.patch.stopall)
+        unseal_git(self)
 
     def rows(self):
         return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]

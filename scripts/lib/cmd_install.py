@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -16,12 +17,12 @@ from pathlib import Path
 from lib import launchd
 from lib.cli import check_python, gap_line
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, design_file, local_path, is_maintainer, private_repos, setting, voice_file
+from lib.local_config import DEFAULTS, design_file, load_local, local_path, is_maintainer, private_repos, setting, voice_file
 from lib.local_config import from_update as _from_update
 from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, saved_state, storage
+from lib import agent_loop, cmd_guide, failure_log, gh_budget, owner_queue, placement, repo_repair, saved_state, storage
 from lib.cmd_repo import command_repos
 from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (COMPACT_BUFFER, AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, wanted_window, auto_compact_record, compaction_choices,
@@ -477,6 +478,68 @@ def _work_folder() -> None:
     print(f"  [OK] work folder: {placement.work_dir()} (open your sessions here)")
 
 
+FLEET_WORDING = "This private repo holds one person's OliverCode fleet:"  # the 2.0 fleet template's own first line
+
+
+def _fleet_blocker(folder: Path, oc_root: Path) -> str | None:
+    """Why the 2.0 fleet repo at FOLDER must stay, or None when it is dead: no origin, or a GitHub repo that is not found.
+    Offline, a sign-in error, a limit or an origin that is not on GitHub never counts as not found."""
+    here = [oc_root.resolve(), Path.cwd().resolve()]
+    if folder == Path.home().resolve() or any(p.is_relative_to(folder) for p in here):
+        return "it is in use here"
+    if not (folder / ".git").is_dir():
+        return "it is not a git repo"
+    if (folder / "QUALITY_BASELINE.md").exists():
+        return "it holds a quality baseline"
+    git = lambda *args: subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True)  # noqa: E731
+    if git("worktree", "list", "--porcelain").stdout.count("worktree ") > 1:
+        return "it has linked worktrees"
+    named = [v for key, value in load_local().items() if key in DEFAULTS
+             for v in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else [value]) if isinstance(v, str) and v[:1] in "/~"]
+    if any(Path(v).expanduser().resolve() == folder for v in named):
+        return "olivercode.local.json names it"
+    origin = git("remote", "get-url", "origin")
+    if origin.returncode:
+        return None
+    slug = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", origin.stdout.strip())
+    if not slug:
+        return "its origin is not on GitHub, so it cannot be checked"
+    seen = gh_budget.run(["repo", "view", slug[1], "--json", "name"], lane=None, refuse=True, timeout=30)
+    if not seen.returncode:
+        return f"{slug[1]} is live on GitHub"
+    return None if "Could not resolve to a repository" in seen.stderr else "GitHub could not be checked (offline, signed out or limited)"
+
+
+def _retire_fleet_repo(oc_root: Path) -> list[str]:
+    """Move the private fleet repo the 2.0 setup made, whole with its git history, into the backups folder and carry its open owner-queue items over, and return one line per folder.
+    It matches the folder by the template's own wording, found beside the checkout or beside the registry file olivercode.local.json names, and moves nothing doubtful. Nothing on GitHub changes.
+    Install runs it before _converge_local_config drops that registry key."""
+    named = load_local().get("fleetRegistry")
+    folders = {oc_root.resolve().parent / "olivercode-fleet", *([Path(named).expanduser().resolve().parent] if isinstance(named, str) else [])}
+    lines = []
+    for folder in sorted(f for f in folders if f.is_dir()):
+        claude = folder / "CLAUDE.md"
+        why = None if claude.is_file() and FLEET_WORDING in claude.read_text(encoding="utf-8", errors="replace") else "its CLAUDE.md does not carry the template's wording"
+        if why and folder.name != "olivercode-fleet":
+            continue
+        why = why or _fleet_blocker(folder, oc_root)
+        if why:
+            lines.append(f"[KEPT] {folder}: 2.0's fleet repo stays, because {why}")
+            continue
+        try:
+            carried = owner_queue.carry_over(folder / "owner-queue.jsonl")
+            backups = failure_log.home() / "backups"
+            backups.mkdir(parents=True, exist_ok=True)
+            dest = storage.unused(backups / f"{folder.name}.{time.strftime('%Y%m%d%H%M%S')}", ".")
+            shutil.move(str(folder), str(dest))
+        except OSError as exc:
+            lines.append(f"[FAIL] {folder}: 2.0's fleet repo could not be moved ({exc.strerror or exc}); it stays")
+            continue
+        lines.append(f"[RETIRED] {folder}: 2.0's fleet repo is no longer used, so it moved with its git history to {dest} (GitHub is unchanged; {carried} open owner-queue item(s) carried over). "
+                     f"To restore it run `mv {shlex.quote(str(dest))} {shlex.quote(str(folder))}`")
+    return lines
+
+
 def _converge_local_config() -> list[str]:
     """Bring olivercode.local.json in line with this version: a key the version does not read is removed and a list names each repo once.
     The file is copied to the backups folder before the first change, and it returns one line per change and warning, or none."""
@@ -694,6 +757,12 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         print(f"  [REMOVED] links to skills this checkout no longer has: {', '.join(retired)}")
     at[0] = "home"
     failure_log.home().mkdir(parents=True, exist_ok=True)  # the hooks log blocked commits only where this folder exists
+    at[0] = "fleet"
+    for line in _retire_fleet_repo(oc_root):
+        print(f"  {line}")
+        if line.startswith("[FAIL]"):
+            failed.append("fleet")
+    at[0] = "home"
     # The local file holds only the keys this version reads, each repo once, and repo paths that exist (#1295).
     for line in _converge_local_config():
         print(f"  {line}")

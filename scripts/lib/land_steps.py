@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, board_api, gitfiles, intake, local_config, maintain, repo_gates, standard, validated
+from lib import agent_loop, backlog_setup, board_api, gitfiles, intake, local_config, maintain, model, repo_gates, standard, validated
 from lib.limits import TEST_FILE
 from lib.repo_state import main_checkout
 
@@ -80,9 +80,11 @@ def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
     if main and main != wt:
         link_venv(main, wt)
     builder = wt / "scripts" / "build-hooks.py"
-    if builder.is_file() and subprocess.run([sys.executable, str(builder)], cwd=wt, capture_output=True).returncode:
-        problems.append("scripts/build-hooks.py failed, so the hooks are not built")
-    if gitfiles.run(wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
+    if builder.is_file():
+        command, env = model.sealed([sys.executable, str(builder)], wt)  # a story's own build script, sealed from the owner's sign-ins (#3686)
+        if subprocess.run(command, cwd=wt, capture_output=True, env=env).returncode:
+            problems.append("scripts/build-hooks.py failed, so the hooks are not built")
+    if gitfiles.run(main_checkout(wt) or wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
         problems.append("git would not set core.hooksPath for this worktree")
     return problems
 
@@ -202,13 +204,42 @@ def story_body(wt: Path, story: str) -> str | None:
     return gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
+ASSET = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}  # a binary font or raster image needs no Creates line; an svg is text and does
+
+
 def unplanned(wt: Path, since: str, body: str) -> str:
-    """The refusal of a commit that adds a file no Creates line names, or "". A test file, or any file under test, tests or __tests__, needs no Creates line."""
+    """The refusal of a commit that adds a file no Creates line names, or "". A test file, any file under test, tests or __tests__, and a binary font or raster image need no Creates line."""
     planned = intake.creates(body)
     added = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=A", since, "HEAD").stdout.split("\0") if p]  # -z: git quotes an accented name otherwise, and it would never match its Creates line
-    extra = [p for p in added if p not in planned and p != standard.MAP_FILE and not (TEST_FILE.search(Path(p).name) or {"test", "tests", "__tests__"} & set(Path(p).parts[:-1]))]  # the name only: a bare spec folder also holds product documents
+    binary = {p for line in gitfiles.run(wt, "diff", "-z", "--numstat", "--diff-filter=A", since, "HEAD").stdout.split("\0") if line.startswith("-\t-\t") for p in [line[4:]]}
+    extra = [p for p in added if p not in planned and not (p in binary and Path(p).suffix.lower() in ASSET) and p != standard.MAP_FILE and not (TEST_FILE.search(Path(p).name) or {"test", "tests", "__tests__"} & set(Path(p).parts[:-1]))]  # the name only: a bare spec folder also holds product documents
     return (f"Refused: this commit adds {', '.join(extra)}, {standard.UNPLANNED}, so nothing landed. "
             "Put the code in an existing file, or add a Creates line with its Fit reason.") if extra else ""
+
+
+BOX_FOLDER = re.compile(r"(?:^|/)boxes/")  # a measured screen, recorded against a drawing
+EXPECTED_FOLDER = re.compile(r"(?:^|/)(?:fixtures|golden|baselines|snapshots)/")
+DRAWING_FOLDER = re.compile(r"(?:^|/)mockups?/")
+
+
+def expected_result(path: str) -> bool:
+    """Whether `path` is a build's expected result: a measured box file, a `.snap` file, or one under a fixtures, golden, baselines or snapshots folder."""
+    return bool(BOX_FOLDER.search(path) or EXPECTED_FOLDER.search(path) or path.endswith(".snap"))
+
+
+def drawing(path: str) -> bool:
+    """Whether `path` is a drawing, under a mockup or mockups folder, a box file is measured from."""
+    return bool(DRAWING_FOLDER.search(path))
+
+
+def rewrote_expected(wt: Path, since: str, area: list[str]) -> str:
+    """The refusal of a commit that changes an existing expected-result file `area` does not grant, or "". A box file is granted when `area`
+    names and the commit also changes the drawing it is measured from; any other expected file needs its own name in `area`."""
+    changed = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=M", since, "HEAD").stdout.split("\0") if p]
+    redrawn = {p for p in changed if drawing(p)} & set(area)
+    extra = [p for p in changed if expected_result(p) and p not in area and not (BOX_FOLDER.search(p) and redrawn)]
+    return (f"Refused: this commit changes {', '.join(extra)}, an expected file the Files area does not name, so nothing landed. "
+            "Name the file on the Files area, or name and change the mockup it is measured from.") if extra else ""
 
 
 GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # a shrink story is measured on its code and tests, or on these when it changes nothing else

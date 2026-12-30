@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -74,9 +75,33 @@ class TestValidateOnce(unittest.TestCase):
             agent_loop.validate_code(self.repo, tests=tests)
         return run.call_args.args[0], record
 
+    def test_a_rewritten_tracked_file_is_restored_with_a_patch_and_a_builder_edit_is_kept(self):
+        home = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
+        git(self.repo, "init", "-q"); (self.repo / "clean.txt").write_text("a\n"); (self.repo / "mine.txt").write_text("a\n")
+        git(self.repo, "add", "-A"); git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        (self.repo / "mine.txt").write_text("builder\n")
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")  # untracked, so it is not a rewrite
+        before = agent_loop._changed(self.repo)
+        (self.repo / "clean.txt").write_text("rewritten\n"); (self.repo / "mine.txt").write_text("rewritten\n")
+        self.assertEqual(["clean.txt"], agent_loop.restore_rewritten(self.repo, before))
+        self.assertEqual("a\n", (self.repo / "clean.txt").read_text())
+        self.assertEqual("rewritten\n", (self.repo / "mine.txt").read_text())
+        self.assertIn("+rewritten", next((home / "validate-rewrites").iterdir()).read_text())
+        (self.repo / "clean.txt").write_text("again\n")
+        with mock.patch.object(Path, "write_text", side_effect=OSError):
+            self.assertEqual([], agent_loop.restore_rewritten(self.repo, before))
+        self.assertEqual("again\n", (self.repo / "clean.txt").read_text())  # no copy, no restore
+
     def test_a_pass_is_recorded_for_the_worktree_and_a_failure_is_not(self):
         self.assertEqual(1, self.argv()[1].call_count)
         self.assertEqual(0, self.argv(code=1)[1].call_count)
+        whole = self.repo / agent_loop.OUTPUT_FILE
+        with mock.patch.object(agent_loop, "image_folder", return_value=self.repo / "images"):
+            self.argv()
+            self.assertEqual("ok", whole.read_text())  # a pass keeps the whole output
+            self.argv(code=1)
+            self.assertFalse(whole.exists())  # a failure removes it
         with self.subTest("touched tests alone run through the runner and record no pass, so landing runs the full suite"):
             command, record = self.argv(tests=["tests/test_a.py"])
             self.assertEqual([".", "tests/test_a.py"], command[-2:])
@@ -168,6 +193,7 @@ class TestValidationTurns(unittest.TestCase):
         self.enterContext(mock.patch.object(agent_loop, "turns", return_value=1))
         self.enterContext(mock.patch.object(agent_loop, "_tune"))
         self.enterContext(mock.patch.object(agent_loop.validated, "record"))
+        self.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))  # these turn tests are not about sandboxing (#3684)
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
 
     def hold(self):
@@ -245,10 +271,14 @@ class TestValidationTurns(unittest.TestCase):
             with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
                 self.assertEqual((100, 1), (waited, len(self.said)))
 
-    def test_a_validation_inside_a_validation_takes_no_turn(self):
+    def test_a_validation_inside_a_validation_or_naming_its_tests_takes_no_turn(self):
         self.hold()
         with mock.patch.dict(os.environ, {agent_loop.TURN_MARK: "1"}), self.clock(lambda: self.fail("it waited")):
             self.assertEqual(((0, ""), ""), quiet(agent_loop.validate_code, self.repo))
+        (self.repo / "test_mark.py").write_text(f"import os, unittest\nclass T(unittest.TestCase):\n    def test_mark(self):\n        self.assertEqual('1', os.environ[{agent_loop.TURN_MARK!r}])\n")
+        with self.clock(lambda: self.fail("it waited")):  # a named-test run takes no turn and keeps the mark
+            self.assertEqual(0, quiet(agent_loop.validate_code, self.repo, None, ("test_mark.py",))[0][0])
+        self.assertEqual(0, json.loads(agent_loop.run_log_lines()[-1])["waited"])
 
     def test_a_run_marks_its_environment_and_frees_its_turn_when_it_ends_or_raises(self):
         self.assertEqual(0, agent_loop.validate_code(self.repo)[0])  # the script fails without the mark
@@ -615,6 +645,11 @@ class TestTimedOutUsage(unittest.TestCase):
         row = self.loop(self.times_out(("a", 10), ("a", 10), ("b", 20)), lambda: reply("committed", session_id="sid-9"))[0]
         self.assertEqual(("timeout", (30, 32, 34, 36), None), (row["stop"], self.counts(row), row["cost_usd"]))
         self.assertNotIn("usage_unknown", row)
+        self.assertEqual(0, row["test_seconds"])
+        for test, active, spoken in ((30, 70, True), (20, 100, False), (0, 0, False)):  # a third of the active time speaks
+            told = []
+            agent_loop.tell_slow_tests({"test_seconds": test, "active_seconds": active}, "story-1", 1, told.append)
+            self.assertEqual([spoken], [bool(told)])
 
     def test_no_message_is_counted_in_both_rows_of_a_resumed_session(self):
         def finishes():  # the CLI reports the resumed run's own usage, while the transcript holds both runs
@@ -831,8 +866,12 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
     def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
-        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),
-                 ("Scenario: x\n  Then it works\n", None))
+        (self.repo / "data.txt").write_text("nothing here\n")
+        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n",
+                  "`test -f scripts/validate.sh` exits 0, which is what the story wants; the runner already ran it."),
+                 ("Scenario: x\n  Then it works\n", None),
+                 ("Scenario: x\n  Then `grep -c nomatch data.txt` finds none\n",  # #3690: a passed absence check names its exit code, not just "passes"
+                  "`grep -c nomatch data.txt` exits 1, which is what the story wants; the runner already ran it."))
         for task, listed in cases:
             with self.subTest(task=task):
                 run, seen = self.reader_seen()
@@ -1198,7 +1237,12 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual(expected, got)
 
     def test_a_diff_too_large_to_read_whole_is_a_file_and_any_unread_file_holds_the_story(self):
-        big = "diff --git a/a.py b/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
+        big = ("diff --git a/a.py b/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
+               "diff --git a/data.json b/data.json\n+{}\n"
+               "diff --git a/.hidden/data.json b/.hidden/data.json\n+{}\n"
+               "diff --git a/hooks/data.json b/hooks/data.json\n+{}\n"
+               "diff --git a/package.json b/package.json\n+{}\n"
+               "diff --git a/index.html b/index.html\n+<p>x</p>\n")
         seen = {}
 
         def run(prompt, cwd, **kw):
@@ -1206,7 +1250,11 @@ class TestLoop(unittest.TestCase):
             seen.update(prompt=prompt, text=open(path).read())
             return answers.pop(0)
 
-        for name, answer, verdict in (("none unread", {"unread": "none"}, "pass"), ("a file unread", {"unread": "a.py"}, "findings"), ("no answer", {}, "findings")):
+        cases = (("none unread", {"unread": "none"}, "pass"), ("a file unread", {"unread": "a.py"}, "findings"), ("no answer", {}, "findings"),
+                 ("a data file in the diff", {"unread": "data.json"}, "pass"), ("html", {"unread": "index.html"}, "findings"),
+                 ("package.json", {"unread": "package.json"}, "findings"), ("a dot folder", {"unread": ".hidden/data.json"}, "findings"),
+                 ("a hooks folder", {"unread": "hooks/data.json"}, "findings"), ("a name not in the diff", {"unread": "missing.json"}, "findings"))
+        for name, answer, verdict in cases:
             with self.subTest(name):
                 (self.home / "run-log.jsonl").unlink(missing_ok=True)
                 answers = [{**reply("PASS"), "structured": {"verdict": "pass", **answer}}]
@@ -1235,10 +1283,16 @@ class TestLoop(unittest.TestCase):
             agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REVIEW_BRIEF)
             for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the reader and both fix briefs name the folder and the image
                 self.assertIn(str(folder / "shots" / "a.png"), text)
+            whole = folder.with_name(agent_loop.OUTPUT_FILE)
+            whole.write_text("the whole output")
+            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None, brief=agent_loop.REREAD_BRIEF, earlier="x", undone="x")  # undone skips the reuse of the first read
+            for text in (seen["prompt"], agent_loop.story_and_diff("task", self.repo)):  # the re-reader and the fix brief name the whole validation output too
+                self.assertIn(str(whole), text)
             tree = "t" * 40
             with mock.patch.object(agent_loop.gitfiles, "out", return_value=tree), mock.patch.object(agent_loop.validated, "working_tree", return_value=tree), \
                     mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"output": "ok", "time": "now"}):
                 quiet(agent_loop.validate_code, self.repo)  # a reused pass clears the kept images
+            whole.unlink()  # a reused pass keeps the earlier output file, which is the same tree's
             self.assertEqual("", agent_loop.images_note(self.repo))
 
     def test_a_failing_named_check_holds_the_story_with_no_reader_started(self):

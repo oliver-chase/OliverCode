@@ -80,7 +80,6 @@ REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the s
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
-UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks
 
 
 class ReaderFailed(RuntimeError):
@@ -127,10 +126,10 @@ def validate_twice(cwd: str | Path, story: int = 0, tests=(), fresh=False) -> tu
 
 
 def failing_line(tail: str) -> str:
-    """The line a story's failed validation and the base's are compared by: the headings of every test unittest reports failed or errored in the last run's whole output, else the last line that says FAIL or BLOCKED or names the failed smoke modules, else the last line; timing lines and smoke counts are left out.
+    """The line a story's failed validation and the base's are compared by: the name of every test that the last run's whole output marks failed (unittest, pytest, TAP or node --test; unittest keeps its FAIL: or ERROR: prefix), else the last line that says FAIL or BLOCKED or names the failed smoke modules, else the last line; timing lines and smoke counts are left out.
     shortcut: a failure with no heading beside named tests, such as a crashed module, is left out, upgrade when a story is held for one the base lacks."""
     runs = re.split(r"^--- validate failed", getattr(tail, "whole", tail), flags=re.M)  # land's log ends each of its runs with this marker
-    if named := UNITTEST_HEADING.findall(runs[-2:][0]):
+    if named := [first.strip() if first.startswith(("FAIL: ", "ERROR: ")) else "".join(agent_loop.FAILED_TEST.match(first).groups("")) for first, *_ in agent_loop.failed_blocks(runs[-2:][0])]:
         return ", ".join(sorted(agent_loop.comparable(named)))
     lines = []
     for line in (raw.strip() for raw in tail.splitlines()):
@@ -278,11 +277,16 @@ class Io:
         """The repo's own validation command, which a story needs before a builder starts."""
         return agent_loop.validation_command(self.repo)
 
-    def base_passes(self, wt: Path) -> bool:
-        """True when the base worktree `wt` needs no validation, which the run log then says."""
+    def base_passes(self, wt: Path, fresh: bool = False) -> bool:
+        """True when the base worktree `wt` needs no validation, which the run log then says. A fresh check accepts only a base check's pass under an hour old."""
         ref = f"origin/{self.branch()}"
+        tree = validated.working_tree(wt)
+        if fresh:
+            if not validated.recorded_pass(tree, validated.BASE_PASS_AGE, base=True):
+                return False
+            said = f"a base pass of {ref}'s tree under an hour old was used"
         # a recorded full pass for this tree means running it again learns nothing
-        if validated.is_validated(validated.working_tree(wt)):
+        elif validated.is_validated(tree):
             said = f"the recorded pass for {ref}'s tree was used"
         elif validated.only_drain_landings(self.repo, ref, self.slug, self.gh):
             said = f"the last passing base was kept, since {ref} moved only by drain landings"
@@ -314,7 +318,7 @@ class Io:
             land_steps.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
                 return ""
-            if not fresh and self.base_passes(wt):
+            if not (fresh and commit in self.base_failed) and self.base_passes(wt, fresh):  # a failure recorded for this commit is never answered by an older pass
                 return ""
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")
@@ -331,6 +335,7 @@ class Io:
                 detail = f": {line} (whole output: {saved})"
                 self.base_failed[commit], self.base_red = (line, os.getloadavg()[0] > (os.cpu_count() or 1)), line
             else:
+                validated.record(wt, base=True)
                 self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
                 self.base_red = ""
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
@@ -791,7 +796,7 @@ class Io:
 
             for word, refusal in (
                     ("grew", grew),
-                    ("weakened-test", lambda: land_gate.weakening(worktree, since, n)),
+                    ("weakened-test", lambda: land_gate.weakening(worktree, since, n) or land_steps.rewrote_expected(worktree, since, area)),
                     ("unplanned-file", lambda: area and land_steps.unplanned(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
@@ -833,7 +838,8 @@ class Io:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.
         A failed fetch, uncommitted changes, a detached HEAD or a failed rebase leaves the branch and files as they were, and it returns the conflicting files, else none."""
         base = f"origin/{self.branch()}"
-        if gitfiles.run(worktree, "fetch", "-q", "origin", self.branch()).returncode:
+        # fetched from the main checkout, unsealed, since the worktree is sealed and a fetch needs the owner's own sign-in (#3686)
+        if gitfiles.run(self.repo, "fetch", "-q", "origin", self.branch()).returncode:
             return []
         status = gitfiles.run(worktree, "status", "--porcelain")
         if status.returncode or status.stdout.strip() or gitfiles.run(worktree, "symbolic-ref", "-q", "HEAD").returncode:

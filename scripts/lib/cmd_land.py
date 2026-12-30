@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
+from lib import agent_loop, board_api, failure_log, gh_budget, intake, land_gate, land_steps, local_config, maintain, model, open_issues, owner_queue, placement, repo_state, run_lock, run_scope, saved_state, slowdowns, standard, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib import gitfiles
 
@@ -35,12 +35,18 @@ AFTER_LANDING = re.compile(
     r"|\Z)", re.I | re.M | re.S)
 
 
+NETWORK_VERBS = {"fetch", "push", "pull", "ls-remote"}  # need the owner's own sign-in, so they run unsealed from the main checkout, never the worktree
+
+
 def _run(wt: Path, log, *cmd: str, env: dict | None = None) -> bool:
-    try:
-        return subprocess.run(cmd, cwd=wt, stdout=log, stderr=log, env=env).returncode == 0
-    except OSError as exc:
-        log.write(f"{cmd[0]}: {exc}\n")
-        return False
+    """Run a bare `git ARGS` (cmd[0] is "git") through gitfiles.run, which seals it on a story worktree, and write its output to log.
+    A network call (fetch, push, ls-remote, pull) runs from wt's main checkout instead, unsealed, so it carries the owner's own sign-in and
+    a push runs the main checkout's pre-push hook, never a worktree's planted one (#3686)."""
+    target = land_steps.main_checkout(wt) or wt if cmd[1:2] and cmd[1] in NETWORK_VERBS else wt
+    ran = gitfiles.run(target, *cmd[1:], env=env)
+    log.write(ran.stdout)
+    log.write(ran.stderr)
+    return ran.returncode == 0
 
 
 class _Stop(Exception):
@@ -72,7 +78,8 @@ def _clean_debris(wt: Path, before: set[str]) -> list[str]:
 
 
 def _validates(wt: Path, log, after_wait=None) -> bool:
-    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit; every line goes to the log, and a wait for a turn also prints at that moment.
+    """Validate up to twice, each run holding a validation turn and sealed from the owner's sign-ins (model.sealed, #3684), in a temp folder of its own
+    and held to the runner's time limit; every line goes to the log, and a wait for a turn also prints at that moment.
     A run that waited calls `after_wait` with the seconds, and whatever it leaves newly untracked in wt, pass or fail, is removed before it returns, so it never dirties a later land (#2931)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
@@ -83,10 +90,11 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         with agent_loop.turn(waiting) as (waited, env):
             if waited and after_wait and after_wait(waited):
                 return True
-            before = _untracked(wt)
+            before, edited, fixed = _untracked(wt), agent_loop._changed(wt), False
             began, output, code = time.monotonic(), [], None
+            command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
-                with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
+                with run_scope.popen(command, timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
                     for line in proc.stdout:
                         log.write(line)
@@ -100,6 +108,8 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 log.write(f"validate: {exc}\n")
             if left := _clean_debris(wt, before):
                 log.write(f"validate: removed its own untracked {', '.join(left)}\n")
+            if rewrote := agent_loop.restore_rewritten(wt, edited):
+                log.write(f"validate: restored its own rewrite of {', '.join(rewrote)}, kept as a patch\n")
             if code is not None:  # a command that never started has no exit code, so it gets no row
                 text = "".join(output)
                 tail = agent_loop.gate_tail(text)
@@ -109,6 +119,12 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 if code == 0:
                     validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
                     return True
+                # a fixed check failed and the tests passed, so a second run gives the same result
+                fixed = not proc.timed_out and f"{PROGRESS}'smoke' passed" in text and re.search(rf"^{re.escape(PROGRESS)}'[^']+' failed \(exit", text, re.M) is not None
+        if fixed:
+            log.write("--- validate failed on a fixed check with smoke passed, not rerun\n")
+            log.flush()
+            return False
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
@@ -221,9 +237,11 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
         _run(wt, log, "git", "fetch", "-q", "origin")
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             continue
-        # land pushes only its own landing branch, which may be the owner's engineBranch
+        # land pushes only its own landing branch, which may be the owner's engineBranch. The push runs from the main checkout (_run routes a
+        # network verb there), so it names wt's HEAD by its sha: "HEAD" there would mean the main checkout's own HEAD, not wt's (#3686).
+        tip = gitfiles.out(wt, "rev-parse", "HEAD").strip()
         env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
-        if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env=env):
+        if tip and _run(wt, log, "git", "push", "origin", f"{tip}:{base}", env=env):
             sha = gitfiles.run(wt, "rev-parse", "--short", "HEAD").stdout.strip()
             pending_step(wt, story, body, log)
             return "pushed", sha
@@ -260,7 +278,7 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
                   f"({', '.join(area)}).\n")
         _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. "
                        f"The Files area is {', '.join(area)}.", told, log)
-    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since, int(story))),
+    for word, check in (("weakened-test", lambda: land_gate.weakening(wt, since, int(story)) or land_steps.rewrote_expected(wt, since, area)),
                         ("unplanned-file", lambda: area and land_steps.unplanned(wt, since, body))):
         if text := check():
             log.write(text + "\n")
@@ -414,9 +432,11 @@ def command_land(argv: list[str]) -> int:
 
 
 def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
-    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh."""
+    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh, sealed from the
+    owner's sign-ins (model.sealed, #3684)."""
+    command, env = model.sealed(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], wt)
     try:
-        ran = subprocess.run(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], capture_output=True, text=True, timeout=900)
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=900, env=env)
     except (OSError, subprocess.TimeoutExpired) as err:
         return False, f"the rehearsal could not run: {err}"
     return ran.returncode == 0, (ran.stdout + ran.stderr).strip()
@@ -474,9 +494,10 @@ def _detached(repo: Path, commit: str):
             yield Path(tmp) if made else None
 
 
-def _push(wt: Path, refspec: str) -> subprocess.CompletedProcess:
-    """Push refspec from wt to origin, which the push hook allows for a release."""
-    return gitfiles.run(wt, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
+def _push(repo: Path, refspec: str) -> subprocess.CompletedProcess:
+    """Push refspec from the main checkout REPO to origin, unsealed, which the push hook allows for a release. refspec names its commit or tag
+    by sha, never HEAD, since repo's own HEAD (not the scratch worktree's) is what a bare "HEAD" would mean here (#3686)."""
+    return gitfiles.run(repo, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
 
 
 def promote(repo: Path) -> int:
@@ -533,24 +554,25 @@ def promote(repo: Path) -> int:
             return 1
         old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
         archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
-        if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+        if _push(repo, f"{old}:refs/tags/{archive}").returncode:
             print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
             archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
-            if _push(wt, f"{old}:refs/tags/{archive}").returncode:
+            if _push(repo, f"{old}:refs/tags/{archive}").returncode:
                 print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
                 return 1
         names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
         release = gitfiles.run(repo, "commit-tree", f"{head}^{{tree}}", "-p", old, "-m", f"Release {staging} {head[:8]}: {names}").stdout.strip()
-        if not release or _push(wt, f"{release}:refs/heads/{main}").returncode:
+        if not release or _push(repo, f"{release}:refs/heads/{main}").returncode:
             print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
             return 1
         print(f"{main} gained one commit, {release[:8]}, with the files of {staging} at {head[:8]}, which carries {names}.")
         fix = f"Run `git merge -s ours origin/{main}` on {staging} and push it before the next promote."
-        if _push(wt, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
+        if _push(repo, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
             print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}")
             return 1
         merged = gitfiles.run(wt, "merge", "-s", "ours", "--no-edit", "-m", f"Merge {main} into {staging} after the release", release)
-        if merged.returncode or _push(wt, f"HEAD:refs/heads/{staging}").returncode:
+        merged_sha = gitfiles.out(wt, "rev-parse", "HEAD").strip()
+        if merged.returncode or not merged_sha or _push(repo, f"{merged_sha}:refs/heads/{staging}").returncode:
             print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}")
             return 1
         unlabeled = [n for n in stories if land_steps.gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
@@ -598,7 +620,7 @@ def rollback(repo: Path) -> int:
         if not passed:
             print(f"Refused: the repo's validation failed on the content of {tag}, so {main} was not moved. Failing gate output:\n{tail}")
             return 1
-        pushed = _push(wt, f"{new}:refs/heads/{main}")
+        pushed = _push(repo, f"{new}:refs/heads/{main}")
         if pushed.returncode:
             print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{pushed.stdout}{pushed.stderr}".strip())
             return 1

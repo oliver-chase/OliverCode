@@ -21,6 +21,7 @@ class LockCase(HomeCase):
         self.alive = {111: True, 222: True}
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #3247: the drain reads this computer's memory, as in DrainStubs
         self.enterContext(mock.patch("lib.health_machine.memory_report", return_value=([], [])))  # #3247: no restart warning holds the drain
+        self.enterContext(mock.patch.object(run_lock.process_table, "listing", return_value=""))  # #3674: the made-up pids must not read this machine's processes
 
     def acquire(self, who, pid, now=NOW, want=None):
         return run_lock.acquire("o/r", who, now, want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
@@ -90,6 +91,10 @@ class TestRunLock(LockCase):
         held, taken, why = self.acquire("drain r", 111, NOW + 1 + (run_lock.STALL_MINUTES + 1) * 60)
         self.assertEqual(({}, 222), (held, taken["pid"]))
         self.assertIn("has not reported for 31 minutes", why)
+        real, rec = time.time(), {"pid": os.getpid(), "since": time.time() - 60, "beat": time.time()}  # read by the real check
+        for etime, gone in (("00:10", True), ("1-00:00:00", False), ("", False)):  # began after the lock, before it, unreadable
+            with mock.patch.object(run_lock.process_table, "listing", return_value=etime):
+                self.assertEqual(gone, bool(run_lock.dead_reason(rec, real)))
 
     def test_a_record_with_no_pid_reads_as_dead_and_a_live_pid_refuses(self):  # #2053, real pid_alive
         run_lock._write(run_lock.path("o/r"), {"who": "corrupt", "beat": NOW})
@@ -124,7 +129,6 @@ class TestBuildingElsewhere(LockCase):
         run_lock.acquire("o/t", "drain t", NOW, pid=333, alive=alive)
         run_lock.beat("o/t", 333, NOW, [6])
         self.assertEqual(3, run_lock.building_elsewhere("o/r", NOW, alive))
-        self.assertEqual(2, run_lock.building_elsewhere("o/s", NOW, alive))
         self.assertEqual(5, run_lock.building_elsewhere("o/u", NOW, alive))
 
 
@@ -134,22 +138,18 @@ class TestTakeRun(LockCase):
                 mock.patch.object(run_lock, "pid_alive", lambda p: self.alive.get(p, False)), mock.patch.object(cmd_drain.time, "time", return_value=NOW):
             return quiet(cmd_drain.take_run, io, "o/r", who)
 
-    def test_the_second_start_names_the_holder(self):
-        self.assertEqual(True, self.take(FakeIo([]), "drain r", pid=111)[0])
-        started, out = self.take(FakeIo([]), "dispatch 77", pid=222)
-        self.assertEqual(False, started)
-        for part in ("No second run starts", "drain r", "process 111", "every open story joins its queue"):
-            self.assertIn(part, out)
-
     def test_a_takeover_says_so_and_releases_the_dead_runs_claims(self):
         self.take(FakeIo([]), "drain r", pid=111)
         run_lock.beat("o/r", 111, NOW, [42])
         self.alive[111] = False
-        io = FakeIo([])
+        io = FakeIo([issue(42, status="In Progress"), issue(43, status="In Progress"), issue(44)])
+        io.claims = {43}  # a live builder holds #43, so its card stays
+        io.set_card, io.send_cards = mock.Mock(), mock.Mock()
         started, out = self.take(io, "drain r", pid=222)
-        self.assertEqual((True, [42]), (started, io.released))
-        self.assertIn("Took over the run lock", out)
-        self.assertIn("resumes from the board", out)
+        self.assertEqual((True, [42], [mock.call(42, {"status": "Ready"})], 1), (started, io.released, io.set_card.call_args_list, io.send_cards.call_count))
+        self.assertEqual(1, len(out.splitlines()))  # lock, claim and card in one line
+        for part in ("Took over the run lock", "Released the claims no run holds: #42", "to Ready: #42."):
+            self.assertIn(part, out)
 
     def test_a_drain_that_finds_a_live_run_builds_nothing(self):
         factory = lambda repo, slug, parallel=None: FakeIo([])

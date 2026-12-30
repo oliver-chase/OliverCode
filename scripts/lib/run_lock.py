@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import failure_log, gh_budget, saved_state
+from lib import failure_log, gh_budget, process_table, saved_state
 
 REPO_STOP_SECONDS = 8 * 3600
 
@@ -77,11 +77,15 @@ def stop_refusal(*slugs: str) -> str:
     return ""
 
 
+def _records() -> list[tuple[str, dict]]:
+    """Every run record as (slug, record). The slug comes from the file name, whose owner never holds a double underscore."""
+    return [(file.stem.replace("__", "/", 1), saved_state.read(file)) for file in sorted((gh_budget.home() / "runs").glob("*.json"))]
+
+
 def live_pids(now: float, alive=None) -> list[int]:
     """The process of every live run lock, and of each run still finishing after a hand over."""
     pids = []
-    for record in sorted((gh_budget.home() / "runs").glob("*.json")):
-        rec = saved_state.read(record)
+    for _, rec in _records():
         if not dead_reason(rec, now, alive):
             pids.append(int(rec["pid"]))
         if kept := _finishing(rec, alive):
@@ -101,11 +105,20 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def started_after(pid: int, since: float) -> bool:
+    """True when `ps` shows the process began after SINCE, so the number now belongs to another program. An unreadable start is no verdict."""
+    try:
+        return time.time() - process_table.elapsed(process_table.listing("-o", "etime=", "-p", str(int(pid))).strip()) > since + 5  # etime counts whole seconds
+    except ValueError:
+        return False
+
+
 def dead_reason(rec: dict, now: float, alive=None) -> str:
     """Why the record's run is dead ('its process is gone', 'it has not reported for N minutes'), or '' while it is live."""
     if not rec:
         return "no run is recorded"
-    if not (alive or pid_alive)(rec.get("pid", 0)):
+    gone = not (alive or pid_alive)(rec.get("pid", 0))
+    if gone or (alive is None and rec.get("since") and started_after(rec["pid"], float(rec["since"]))):  # a restart hands the number to another program
         return f"its process {rec.get('pid')} is gone"
     quiet = now - float(rec.get("beat", 0))
     if quiet > STALL_MINUTES * 60:
@@ -114,14 +127,8 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
 
 
 def locks(now: float, alive=None) -> list[tuple[str, dict, str]]:
-    """Each run lock as (slug, record, why it is dead or ''). The slug comes from the file name, whose owner never holds a double underscore.
-    A record with no process, such as one that only keeps a finishing run, is left out."""
-    found = []
-    for file in sorted((gh_budget.home() / "runs").glob("*.json")):
-        rec = saved_state.read(file)
-        if rec.get("pid"):
-            found.append((file.stem.replace("__", "/", 1), rec, dead_reason(rec, now, alive)))
-    return found
+    """Each run lock as (slug, record, why it is dead or ''). A record with no process, such as one that only keeps a finishing run, is left out."""
+    return [(slug, rec, dead_reason(rec, now, alive)) for slug, rec in _records() if rec.get("pid")]
 
 
 def live_locks(now: float | None = None, alive=None) -> list[tuple[str, dict]]:
@@ -149,16 +156,14 @@ def active(slug: str, now: float | None = None, alive=None) -> dict:
     return {} if dead_reason(rec, now if now is not None else time.time(), alive) else rec
 
 
+def _others(slug: str, now: float | None, alive) -> list[dict]:
+    now = time.time() if now is None else now
+    return [rec for other, rec in _records() if other != slug and not dead_reason(rec, now, alive)]
+
+
 def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     """How many stories live runs in other repos are building, which count against the machine-wide builder limit (#1055)."""
-    now = time.time() if now is None else now
-    own = path(slug).name
-    total = 0
-    for record in path(slug).parent.glob("*.json"):
-        rec = saved_state.read(record)
-        if record.name != own and not dead_reason(rec, now, alive):
-            total += len(rec.get("building") or [])
-    return total
+    return sum(len(rec.get("building") or []) for rec in _others(slug, now, alive))
 
 
 def wait(slug: str, pid: int, waiting: bool) -> None:
@@ -171,10 +176,7 @@ def wait(slug: str, pid: int, waiting: bool) -> None:
 
 def waiting_elsewhere(slug: str, now: float | None = None, alive=None) -> bool:
     """Whether a live run in another repo waits for a builder."""
-    now = time.time() if now is None else now
-    own = path(slug).name
-    return any(record.name != own and (rec := saved_state.read(record)).get("waiting") and not dead_reason(rec, now, alive)
-               for record in path(slug).parent.glob("*.json"))
+    return any(rec.get("waiting") for rec in _others(slug, now, alive))
 
 
 def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
@@ -187,16 +189,16 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
         if set(rec) - {"v"} == {"finishing"}:  # no holder, only the run still finishing
             rec = {}
         why = dead_reason(rec, now, alive)
+        mine = {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": []}
         if rec and not why and rec.get("pid") != pid and rec.get("handing"):  # its code moved
             old = {"pid": rec.get("pid"), "building": rec.get("building") or [], "stories": rec.get("stories") or []}
-            _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [],
-                            "queue": rec.get("queue") or [], "finishing": old})
+            _write(target, {**mine, "queue": rec.get("queue") or [], "finishing": old})
             return {}, {}, ""
         if rec and not why and rec.get("pid") != pid:
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
             _write(target, rec)
             return rec, {}, ""
-        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": [], **({"finishing": kept} if kept else {})})
+        _write(target, {**mine, **({"finishing": kept} if kept else {})})
         return {}, (rec if rec else {}), (why if rec else "")
 
 
@@ -227,11 +229,8 @@ def release(slug: str, pid: int) -> list[int]:
         if rec.get("pid") != pid:
             return []
         queued = list(rec.get("queue") or [])
-        if queued:
-            rec["queue"] = []
-        else:  # a run that handed over outlasts this one, so its stories stay on record
-            rec = {key: value for key, value in rec.items() if key == "finishing"}
-        _write(target, rec)
+        # a run that handed over outlasts this one, so its stories stay on record
+        _write(target, {**rec, "queue": []} if queued else {key: value for key, value in rec.items() if key == "finishing"})
         return queued
 
 
@@ -244,19 +243,13 @@ def hand_off(slug: str, pid: int, stories=()) -> None:
 
 
 def finisher(slug: str, alive=None) -> dict:
-    """The live run that handed this repo over and still finishes its stories, as
-    {"pid", "building", "stories"}, else {}."""
+    """The live run that handed this repo over and still finishes its stories, as {"pid", "building", "stories"}, else {}."""
     return _finishing(saved_state.read(path(slug)), alive)
 
 
 def finishers(now: float, alive=None) -> list[tuple[str, dict]]:
     """Each (slug, finishing record) whose record has no live holder and whose finishing process is alive, read as locks reads the runs folder."""
-    found = []
-    for file in sorted((gh_budget.home() / "runs").glob("*.json")):
-        rec = saved_state.read(file)
-        if dead_reason(rec, now, alive) and (kept := _finishing(rec, alive)):
-            found.append((file.stem.replace("__", "/", 1), kept))
-    return found
+    return [(slug, kept) for slug, rec in _records() if dead_reason(rec, now, alive) and (kept := _finishing(rec, alive))]
 
 
 def _finishing(rec: dict, alive=None) -> dict:

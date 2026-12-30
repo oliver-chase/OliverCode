@@ -2,6 +2,46 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.2.6 - 2026-12-29
+
+Faster landings and fixes for unattended runs. Upgrade: none; run `olivercode update`.
+
+### Faster tests and landings
+
+A named-test check no longer waits for a validation turn, a base that passed in the last hour is not tested again, and a landing whose tests passed but another check failed is refused without a second full run. Health reads every repo's GitHub checks at once, and a drain says when testing takes a third of a build round.
+
+### Failed and passed checks are read in full
+
+A failed pytest or Node validation is named by its failing tests. The reader and fix sessions see the whole output of a passed validation.
+
+### A stopped run is cleaned up
+
+A new drain frees the lock, the claims and the cards a dead run left.
+
+### Fewer stuck stories
+
+A validation that rewrites a file, or a new font or image, no longer refuses a landing. A story waiting on you stays in Backlog, new story worktrees set up correctly, and builders are told how to prove browser checks their sandbox cannot run. The report for the last hours counts only real runs.
+
+### Safer builds
+
+A validation on macOS cannot read or change your sign-ins. A landing refuses an edited expected-result file the story did not name, and the commit check finds secrets in binary-like files. An update moves a leftover 2.0 fleet repo into backups and keeps its open items. A web app's small Mac window files pass the story check, and the test suite passes when run by hand on a Mac.
+
+## 3.2.5 - 2026-12-29
+
+Quieter chats and clearer failures. Upgrade: none; run `olivercode update`.
+
+### The run report comes when you ask
+
+A new chat no longer opens with a run report or a daily summary. Ask for it, or run `olivercode report --run` for the last run or `olivercode report --since HOURS` for a period.
+
+### Failures and documentation
+
+A failed Node validation is named by its failing tests. The README covers heads-down runs, what stays with the owner, usage and cost, and the six skills. An audit test no longer reads a real local configuration.
+
+### The reader on checks and data files
+
+A passed named check's listing now shows its exit code, says it is what the story wants and says the runner already ran it, so a passed absence check is never reported as failing. The reader accepts unread data files: a `.json`, `.jsonl`, `.csv` or `.tsv` file left unread no longer holds a story by itself when it is in the diff; unread code still holds.
+
 ## 3.2.4 - 2026-12-28
 
 Fixes for unattended builds. Upgrade: none; run `olivercode update`.

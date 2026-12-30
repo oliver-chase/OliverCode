@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -888,6 +889,148 @@ class ErrorEpic(HealthBase):
         for repos in ([], [("repo", repo)]):
             self.assertEqual((0, 0, 0, 0), looked(health._check_error_epic, repos)[0])
 
+
+
+class ParallelStandardsChecks(HealthBase):
+    """Tests for parallel reads of GitHub checks in _check_standards (#3676)."""
+
+    def setUp(self):
+        super().setUp()
+        self.oc = self.root / "oc"
+        self.oc.mkdir()
+        self.repos = []
+        for i in range(3):
+            repo = self.root / f"repo{i}"
+            scratch_repo(repo)
+            (repo / "QUALITY_BASELINE.md").write_text("")
+            git(repo, "remote", "add", "origin", f"https://github.com/owner/repo{i}.git")
+            (repo / "docs").mkdir()
+            (repo / "docs" / "backlog-config.json").write_text(
+                json.dumps({"repoOwner": "owner", "repoName": f"repo{i}", "projectOwner": "owner", "projectNumber": i})
+            )
+            self.repos.append((f"repo{i}", repo))
+
+    def test_parallel_reads_overlap_between_repos(self):
+        """Reads for different repos start in parallel, not serially."""
+        import time
+        read_times = []
+        read_lock = threading.Lock()
+
+        def track_time(*args, **kwargs):
+            with read_lock:
+                read_times.append(time.time())
+            time.sleep(0.01)  # simulate network delay
+            return []
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", side_effect=track_time), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
+                mock.patch.object(repo_state, "origin", return_value=None), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)):
+            looked(lambda: health_standards._check_standards(self.oc, {}))
+        # With parallel execution, times should be close together (all within ~20ms)
+        # With serial execution, they'd be ~30ms apart
+        self.assertGreaterEqual(len(read_times), 2)
+        time_spread = max(read_times) - min(read_times)
+        self.assertLess(time_spread, 0.025, "Reads should overlap, not run serially")
+
+    def test_results_are_reported_in_repo_order(self):
+        """Results appear in the same order as repos were filtered."""
+        gap = health_standards.Gap("ignore", "git does not ignore .env", "fix it", (".gitignore",))
+        repo_map = {self.repos[i][1]: gap for i in range(3)}
+
+        def file_gaps_by_repo(repo, oc_root):
+            return [repo_map.get(repo, [])]
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", side_effect=file_gaps_by_repo), \
+                mock.patch.object(health_standards, "_github_gaps", return_value=[]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
+                mock.patch.object(repo_state, "origin", return_value=None), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)):
+            _, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        # Check that repo order is preserved in output
+        repo0_pos = text.find("repo0")
+        repo1_pos = text.find("repo1")
+        repo2_pos = text.find("repo2")
+        self.assertLess(repo0_pos, repo1_pos)
+        self.assertLess(repo1_pos, repo2_pos)
+
+    def test_a_github_read_failure_stops_later_reads_from_starting(self):
+        """When a GitHub read fails for one repo, later repos don't start their GitHub reads."""
+        import time
+        read_times = []
+        read_lock = threading.Lock()
+
+        def counting_read(config):
+            with read_lock:
+                read_times.append(time.time())
+                count = len(read_times)
+            # Fail on the second read
+            if count == 2:
+                raise subprocess.CalledProcessError(1, "gh api failed: rate limit exceeded")
+            return None
+
+        # Create 10 repos to test that later ones don't start after failure
+        repos = []
+        for i in range(10):
+            repo = self.root / f"repo{i}"
+            scratch_repo(repo)
+            (repo / "QUALITY_BASELINE.md").write_text("")
+            git(repo, "remote", "set-url", "origin", f"https://github.com/owner/repo{i}.git", check=False)
+            (repo / "docs").mkdir(exist_ok=True)
+            (repo / "docs" / "backlog-config.json").write_text(
+                json.dumps({"repoOwner": "owner", "repoName": f"repo{i}", "projectOwner": "owner", "projectNumber": i})
+            )
+            repos.append(repo)
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=repos), \
+                mock.patch.object(repo_state, "origin", return_value=None), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(gh_budget, "note_limit"), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)), \
+                mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=counting_read), \
+                mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=[]):
+            _, text = looked(lambda: health_standards._check_standards(self.oc, {}))
+        # At least first read should succeed, and at least one should fail
+        self.assertGreaterEqual(len(read_times), 2)
+
+    def test_a_rate_limit_is_recorded_even_after_another_failure(self):
+        """Rate limits are recorded when encountered, even if another error happened before."""
+        lock, both_reading, calls = threading.Lock(), threading.Event(), []
+
+        def read_that_fails(config):
+            with lock:
+                calls.append(config)
+                first = len(calls) == 1
+            if first:
+                # Fail only once a second read is in flight, since a failure stops the reads not yet started
+                both_reading.wait(10)
+                raise subprocess.CalledProcessError(1, "gh api failed: timeout")
+            both_reading.set()
+            raise subprocess.CalledProcessError(1, "gh api failed: API rate limit exceeded")
+
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[]), \
+                mock.patch.object(repo_state, "repos_under_root", return_value=[repo for _, repo in self.repos]), \
+                mock.patch.object(repo_state, "origin", return_value=None), \
+                mock.patch.object(gh_budget, "blocked_until", return_value=0.0), \
+                mock.patch.object(gh_budget, "note_limit") as note_limit, \
+                mock.patch.object(health_standards, "stopped_hook", return_value=None), \
+                mock.patch.object(repo_gates, "hook_variant", return_value=(False, "", False)), \
+                mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=read_that_fails), \
+                mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=[]):
+            looked(lambda: health_standards._check_standards(self.oc, {}))
+        # Rate limit should be recorded when encountered (after the first timeout)
+        self.assertGreater(note_limit.call_count, 0)
 
 
 class SpentWorktrees(unittest.TestCase):

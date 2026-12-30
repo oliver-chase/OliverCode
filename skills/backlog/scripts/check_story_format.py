@@ -581,6 +581,9 @@ def main(argv=None):
         except RuntimeError as e:
             problems.append(("Overlap check", f"the open stories could not be read ({e}), so this story cannot be checked against them; "
                                               "run it again once gh can reach GitHub"))
+    if args.new and kind_of(body) == "Story" and intake.technology(root) == "mac-swift":
+        print("Advice: a web page in a Mac window matches its mockup by construction, while Swift redraws every screen "
+              "and recompiles on each test without Xcode; the repo records mac-swift, so a web page is advised for this story.")
     for part, fix in problems:
         print(f"MISSING {part}. Fix: {fix}")
     if problems:

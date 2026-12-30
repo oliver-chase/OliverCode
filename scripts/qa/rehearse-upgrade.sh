@@ -4,7 +4,8 @@
 # the fleet registry and one adopted repo (bootstrapped from main, outside privateRepos, no remote), moves that
 # install's origin to REF (staging's head), then runs `olivercode update`, `health` and `sync-hooks` there. The update
 # must print no unknown-command error and name the registry repo. Update must name the
-# adopted repo with the command that syncs it (or as current) and change no file in it. Each fix health prints for it
+# adopted repo with the command that syncs it (or as current) and change no file in it. A 2.0 fleet repo (the template's wording,
+# no origin, one open queue item) beside the checkout must be moved to the backups folder with its item carried over. Each fix health prints for it
 # runs and is committed in the sandbox, then health must pass. Every hook command in the sandbox's settings.json and
 # every file in ~/.local/bin must still name a file that exists. On macOS, every launchd job scheduled before
 # the update and after it must name a command the launcher still has. Nothing outside the sandbox is touched.
@@ -52,6 +53,10 @@ out="$(git clone -q --no-hardlinks "$UP" "$OC" 2>&1)" || stop "clone main into t
 step "install from main" oc install
 git init -q "$ROOT/rehearsal-repo" && mkdir -p "$H/.olivercode/fleet" || stop "make the registry repo" ""
 printf '{"profiles": {"rehearsal-repo": {"path": "%s"}}}\n' "$ROOT/rehearsal-repo" > "$H/.olivercode/fleet/repo-profiles.json"
+FLEET="$ROOT/olivercode-fleet"  # a 2.0 fleet repo: the template's own wording, no origin, one open owner-queue item
+git init -q "$FLEET" || stop "make the 2.0 fleet repo" ""
+printf '# x agent rules\n\nThis private repo holds one person'"'"'s OliverCode fleet: the registry.\n' > "$FLEET/CLAUDE.md"
+printf '{"id": 1, "status": "open", "step": "rehearsal-carried-item", "decision": "release"}\n' > "$FLEET/owner-queue.jsonl"
 # The adopted repo sits under the sandbox repo root (repoRoot defaults to OliverCode's parent) and has no remote, so no GitHub read happens.
 ADOPTED="$ROOT/adopted-repo"
 git init -q "$ADOPTED" || stop "make the adopted repo" ""
@@ -90,6 +95,8 @@ case "$named" in
   *"[NOT SYNCED] adopted-repo:"*"olivercode sync-hooks"*|*"[OK] adopted-repo:"*) ;;
   *) fail "olivercode update did not name the adopted repo with the command that syncs it" "$UPDATED" ;;
 esac
+[ ! -e "$FLEET" ] && [ -f "$(ls -d "$H"/.olivercode/backups/olivercode-fleet.* 2>/dev/null | head -n 1)/CLAUDE.md" ] || fail "olivercode update did not move the 2.0 fleet repo to the backups folder" "$UPDATED"
+grep -q rehearsal-carried-item "$H/.olivercode/owner-queue.jsonl" 2>/dev/null || fail "olivercode update did not carry the fleet repo's open queue item over" "$UPDATED"
 AFTER="$(snapshot "$ADOPTED")" || fail "read the adopted repo after update" "$AFTER"
 [ "$BEFORE" = "$AFTER" ] || fail "olivercode update changed a file in the adopted repo" "$(diff <(printf '%s\n' "$BEFORE") <(printf '%s\n' "$AFTER"))"
 # update has pulled; the install now has the identity of a real clone, which health reads.
@@ -142,6 +149,6 @@ sys.exit(1 if bad else 0)
 PY
 out="$(cd "$OC" && HOME="$H" python3 "$ROOT/check-upgrade.py" "$ROOT/agents-before" 2>&1)" || fail "settings.json hooks and launchd jobs" "$out"
 report  # exits 1 and prints every recorded failure, or returns here when all checks passed
-msg="Upgrade rehearsal passed: update, health and sync-hooks exit 0, the registry repo is named, the adopted repo is named by update, left unchanged and passes health after its fixes, every hook and command file exists"
+msg="Upgrade rehearsal passed: update, health and sync-hooks exit 0, the registry repo is named, the 2.0 fleet repo is retired, the adopted repo is named by update, left unchanged and passes health after its fixes, every hook and command file exists"
 [ "$(uname)" = "Darwin" ] && msg="$msg and every scheduled job's command is still there"
 echo "$msg."
