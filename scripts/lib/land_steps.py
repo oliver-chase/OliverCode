@@ -265,7 +265,7 @@ def stack(items: list[tuple[Path, str]]) -> bool:
     if not main:
         return False
     with tempfile.TemporaryDirectory(prefix="land-stack-") as tmp:
-        scratch = Path(tmp)
+        scratch = Path(tmp).resolve()  # a check that compares its own path with the one it was started by runs nothing through a linked folder (macOS /var)
         gitfiles.run(main, "fetch", "-q", "origin")
         with gitfiles.temp_worktree(main, f"origin/{base}", scratch) as made:
             if not made:

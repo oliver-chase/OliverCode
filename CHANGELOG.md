@@ -6,6 +6,10 @@ Each section is one release, written by hand in the release commit (`docs/VERSIO
 
 Faster landings and fixes for unattended runs. Upgrade: none; run `olivercode update`.
 
+### Landings run every check
+
+On macOS, a batch landing and the promote check now validate in the resolved temporary folder. A check script could start through the linked folder, do nothing and report a pass
+
 ### Faster tests and landings
 
 A named-test check no longer waits for a validation turn, a base that passed in the last hour is not tested again, and a landing whose tests passed but another check failed is refused without a second full run. Health reads every repo's GitHub checks at once, and a drain says when testing takes a third of a build round.
