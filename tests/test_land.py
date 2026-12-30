@@ -1714,7 +1714,7 @@ class TestLandStaysInStory(Base):
 
     def test_a_rewritten_expected_file_is_refused_unless_the_files_area_grants_it(self):  # #3677
         base_files = {"tests/native/boxes/org-chart.json": '{"x": 1}\n', "mockups/org-chart.png": "a",
-                      "tests/fixtures/data.json": '{"y": 1}\n', "a.snap": "old\n"}
+                      "tests/fixtures/data.json": '{"y": 1}\n', "tests/golden/g.json": '{"y": 1}\n', "a.snap": "old\n"}
         for path, text in base_files.items():
             self.put(path, text)
         self.push()
@@ -1734,8 +1734,8 @@ class TestLandStaysInStory(Base):
              {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
             ("a box file whose drawing is named and redrawn", "Files area: mockups/org-chart.png",
              {"tests/native/boxes/org-chart.json": '{"x": 2}\n', "mockups/org-chart.png": "b"}, ""),
-            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, "tests/fixtures/data.json"),
-            ("a fixture file the Files area names", "Files area: tests/fixtures/data.json", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a golden file with no Files area", "", {"tests/golden/g.json": '{"y": 2}\n'}, "tests/golden/g.json"),
             ("a .snap file with no Files area", "", {"a.snap": "new\n"}, "a.snap"),
             ("a .snap file the Files area names", "Files area: a.snap", {"a.snap": "new\n"}, ""),
             ("an expected file only added or deleted", "", {"tests/native/boxes/org-chart.json": None, "tests/native/boxes/new.json": "{}\n"}, ""),
@@ -1744,6 +1744,12 @@ class TestLandStaysInStory(Base):
             with self.subTest(name):
                 result = changed(body, **edits)
                 self.assertIn(expect, result) if expect else self.assertEqual("", result)
+
+        with self.subTest("a box file in a repo that tracks no mockups"):
+            git(self.wt, "rm", "-q", "mockups/org-chart.png"); git(self.wt, "commit", "-q", "-m", "Drop drawing (#9)")
+            base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+            self.assertEqual("", changed("", **{"tests/native/boxes/org-chart.json": '{"x": 3}\n'}))
+            git(self.wt, "reset", "-q", "--hard", "HEAD~1")
 
         # the landing itself refuses the same way, under the weakened-test word, and names the file
         self.put("tests/native/boxes/org-chart.json", '{"x": 2}\n')
