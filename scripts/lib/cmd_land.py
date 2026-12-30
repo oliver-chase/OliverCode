@@ -488,10 +488,11 @@ def _release_refusal(repo: Path) -> str:
 def _detached(repo: Path, commit: str):
     """A temporary worktree of repo at commit, with its dependency folders, removed on exit. None when git cannot make one."""
     with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
-        with gitfiles.temp_worktree(repo, commit, Path(tmp)) as made:
+        scratch = Path(tmp).resolve()  # as land_steps does for a batch: a check started through a linked folder can run nothing
+        with gitfiles.temp_worktree(repo, commit, scratch) as made:
             if made:
-                land_steps.link_venv(repo, Path(tmp))
-            yield Path(tmp) if made else None
+                land_steps.link_venv(repo, scratch)
+            yield scratch if made else None
 
 
 def _push(repo: Path, refspec: str) -> subprocess.CompletedProcess:
