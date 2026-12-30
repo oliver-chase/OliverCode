@@ -170,6 +170,7 @@ class FilesAreaFolders(unittest.TestCase):
                 ("mac-swift", "web/app.css", "\nDeletes: the old screen\n", True), ("mac-swift", "mockup/app.css", "", False),
                 ("mac-swift", "src/books.js", "", False), ("mac-swift", "src/ui/money.js", "", True),
                 ("website", "App/View.swift", "", True), ("single-html", "App/View.swift", "", True), (None, "web/app.css", "", False),
+                ("website", "mac/main.swift", "", False), ("single-html", "mac/Shell.swift", "", False), ("website", "mac/Other.swift", "", True),
                 ("rust", "web/app.css", "", True))
         for tech, path, extra, refused in rows:
             with self.subTest(tech=tech, path=path, extra=extra), tempfile.TemporaryDirectory() as tmp:
@@ -183,9 +184,15 @@ class FilesAreaFolders(unittest.TestCase):
                     self.assertTrue(path in found[0] or tech == "rust")
         with tempfile.TemporaryDirectory() as tmp:  # prose on a Change line is not read
             (Path(tmp) / "docs").mkdir()
-            (Path(tmp) / "docs" / "backlog-config.json").write_text('{"technology": "mac-swift"}')
+            config = Path(tmp) / "docs" / "backlog-config.json"
+            config.write_text('{"technology": "mac-swift", "repoOwner": "acme", "repoName": "widget"}')
             self.assertEqual("", intake.wrong_technology("Change: edit src/a.swift, take colors from shared.css\n", tmp))
             self.assertIn("shared.css", intake.wrong_technology("Change: edit shared.css\n", tmp))
+            out = io.StringIO()  # a new story in a mac-swift repo is told why a web page is advised, and the check still passes it
+            with mock.patch.object(sf, "open_stories", return_value={}), mock.patch.object(sf, "read_problems", return_value=[]), \
+                    contextlib.redirect_stdout(out):
+                sf.main([GOOD_PATH, "--new", "--config", str(config)])
+            self.assertIn("a web page is advised", out.getvalue())
 
 
 class Overlap(unittest.TestCase):
