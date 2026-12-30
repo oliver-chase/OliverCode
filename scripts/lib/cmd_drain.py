@@ -673,8 +673,8 @@ def parse_args(argv: list[str]) -> dict | None:
         arg = args.pop(0)
         if not arg.startswith("-"):
             options["repos"].append(arg)
-        elif arg == "--foreground":
-            options["foreground"] = True
+        elif arg in ("--foreground", "--no-cap"):
+            options[arg[2:].replace("-", "_")] = True
         elif arg not in ("--parallel", "--hours", "--cap", "--goal") or not args or args[0].startswith("--"):
             return None
         elif arg == "--goal":
@@ -690,9 +690,9 @@ def parse_args(argv: list[str]) -> dict | None:
     if "goal" in options or "hours" in options:  # a goal alone is a drain to zero, with no end time
         options.setdefault("hours", None)
         options.setdefault("cap", None)
-        fits = options["repos"] and not options.keys() & {"parallel", "foreground"}
+        fits = options["repos"] and not options.keys() & {"parallel", "foreground"} and not ("no_cap" in options and options["cap"])
     else:
-        fits = len(options["repos"]) == 1
+        fits = len(options["repos"]) == 1 and "no_cap" not in options
     return options if fits else None
 
 
@@ -714,7 +714,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 print(f"Refused: {options['repos'][0]} is not a repo with docs/backlog-config.json.")
                 return 1
             return cmd_headsdown.stop(run, options["now"], slug_of(repo) if repo else "")
-        return cmd_headsdown.start(options["repos"], options["hours"], options["cap"], options.get("goal", ""), io=run)
+        return cmd_headsdown.start(options["repos"], options["hours"], options["cap"], options.get("goal", ""), io=run, no_cap=options.get("no_cap", False))
     name = options["repos"][0]
     repo = resolve_repo(name)
     if repo is None:

@@ -292,7 +292,7 @@ class Io:
 
 
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
-          goal: str = "", io=None, autonomous: bool = False) -> int:
+          goal: str = "", io=None, autonomous: bool = False, no_cap: bool = False) -> int:
     """Write the run record and start the run in its own session. A start while a run is in
     progress adds its repos to that run if new."""
     io = io or Io()
@@ -301,6 +301,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         return 1
     if not repos or (hours is not None and not hours > 0) or (cap is not None and not cap > 0):
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
+        return 1
+    if cap is not None and no_cap:
+        print("Refused: --cap and --no-cap cannot both be given.")
         return 1
     if (scope := io.scope(repos)) is None:
         return 1
@@ -331,11 +334,11 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running["stopped"] = sorted(set(running.get("stopped", [])) - set(scope))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
-            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]
+            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous), ("--no-cap", no_cap)) if value]
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
-        if cap is None and not goal:  # a goal run has no default cap, so it runs to its goal unless a cap is named
+        if cap is None and not no_cap:  # every run holds the default cap unless the owner asks for none
             cap = cmd_drain.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
@@ -892,8 +895,9 @@ def main(argv: list[str], io=None) -> int:
         if 0 < (amount := float(argv[1])) <= cmd_drain.MOST:
             return cap_change(amount, io=io)
     # a switch takes no value, so it is set aside before the values are read
-    autonomous = argv[0] == "start" and "--autonomous" in argv
-    argv = [a for a in argv if not (autonomous and a == "--autonomous")]
+    switches = {a for a in ("--autonomous", "--no-cap") if argv[0] == "start" and a in argv}
+    argv = [a for a in argv if a not in switches]
+    autonomous, no_cap = "--autonomous" in switches, "--no-cap" in switches
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
         values, repos = parsed
@@ -904,10 +908,10 @@ def main(argv: list[str], io=None) -> int:
         if all((0 <= number <= cmd_drain.MOST) if name == "after" else (0 < number <= cmd_drain.MOST) for name, number in numbers.items()):  # also refuses nan; an id may be 0
             if argv[0] == "start":
                 return start(repos, numbers.get("hours"), numbers.get("cap"),
-                             values.get("--goal", ""), io=io, autonomous=autonomous)
+                             values.get("--goal", ""), io=io, autonomous=autonomous, no_cap=no_cap)
             if not repos:
                 return follow(int(numbers.get("after", 0)), io)
-    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS]'
+    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS | --no-cap]'
           ' [--goal "TEXT"] [--autonomous] | follow [--after ID] | cap DOLLARS')
     return 2
 

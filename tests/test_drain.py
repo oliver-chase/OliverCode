@@ -1343,13 +1343,18 @@ class HeadsDown(unittest.TestCase):
             record = cmd_headsdown.read()
             self.assertEqual((12.5, "clear the P1s", None),
                              (record["cap"], record["goal"], record["until"]))
+        cmd_headsdown.record_path().unlink()
+        with self.subTest("no cap asked for"):
+            self.assertEqual(0, self.command("--goal", "clear the P1s", a, "--no-cap")[0])
+            self.assertIsNone(cmd_headsdown.read()["cap"])
 
     def test_wrong_use_prints_the_use_and_starts_nothing(self):
         a, b, _ = self.repos
         wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"],
                  [a, "--stop", "--stop"], [a, b, "--stop"], [a, "--hours"],
                  [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
-                 [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"]]
+                 [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"],
+                 [a, "--no-cap"], [a, "--hours", "2", "--cap", "5", "--no-cap"]]
         wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]
         for argv in wrong:
             with self.subTest(argv=argv):
