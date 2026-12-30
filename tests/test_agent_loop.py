@@ -843,8 +843,12 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
     def test_passing_checks_are_listed_and_a_story_naming_none_starts_the_reader_as_before(self):  # #2964
-        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n", "`test -f scripts/validate.sh` passes"),
-                 ("Scenario: x\n  Then it works\n", None))
+        (self.repo / "data.txt").write_text("nothing here\n")
+        cases = (("Scenario: x\n  Then `test -f scripts/validate.sh` exists\n",
+                  "`test -f scripts/validate.sh` exits 0, which is what the story wants; the runner already ran it."),
+                 ("Scenario: x\n  Then it works\n", None),
+                 ("Scenario: x\n  Then `grep -c nomatch data.txt` finds none\n",  # #3690: a passed absence check names its exit code, not just "passes"
+                  "`grep -c nomatch data.txt` exits 1, which is what the story wants; the runner already ran it."))
         for task, listed in cases:
             with self.subTest(task=task):
                 run, seen = self.reader_seen()
@@ -1210,7 +1214,12 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual(expected, got)
 
     def test_a_diff_too_large_to_read_whole_is_a_file_and_any_unread_file_holds_the_story(self):
-        big = "diff --git a/a.py b/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
+        big = ("diff --git a/a.py b/a.py\n+" + "y" * agent_loop.DIFF_LIMIT + "\n"
+               "diff --git a/data.json b/data.json\n+{}\n"
+               "diff --git a/.hidden/data.json b/.hidden/data.json\n+{}\n"
+               "diff --git a/hooks/data.json b/hooks/data.json\n+{}\n"
+               "diff --git a/package.json b/package.json\n+{}\n"
+               "diff --git a/index.html b/index.html\n+<p>x</p>\n")
         seen = {}
 
         def run(prompt, cwd, **kw):
@@ -1218,7 +1227,11 @@ class TestLoop(unittest.TestCase):
             seen.update(prompt=prompt, text=open(path).read())
             return answers.pop(0)
 
-        for name, answer, verdict in (("none unread", {"unread": "none"}, "pass"), ("a file unread", {"unread": "a.py"}, "findings"), ("no answer", {}, "findings")):
+        cases = (("none unread", {"unread": "none"}, "pass"), ("a file unread", {"unread": "a.py"}, "findings"), ("no answer", {}, "findings"),
+                 ("a data file in the diff", {"unread": "data.json"}, "pass"), ("html", {"unread": "index.html"}, "findings"),
+                 ("package.json", {"unread": "package.json"}, "findings"), ("a dot folder", {"unread": ".hidden/data.json"}, "findings"),
+                 ("a hooks folder", {"unread": "hooks/data.json"}, "findings"), ("a name not in the diff", {"unread": "missing.json"}, "findings"))
+        for name, answer, verdict in cases:
             with self.subTest(name):
                 (self.home / "run-log.jsonl").unlink(missing_ok=True)
                 answers = [{**reply("PASS"), "structured": {"verdict": "pass", **answer}}]

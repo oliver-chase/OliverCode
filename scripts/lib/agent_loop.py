@@ -769,7 +769,27 @@ def story_checks(task: str, cwd: str | Path) -> tuple[str, str]:
         if stated is not None and last != stated:
             return f"`{command}` fails:\nprints {last or 'nothing'}, the story says {stated}", ""
     return "", "\n\nThe story's named checks:\n" + "\n".join(
-        f"`{c}` passes" if want is not None else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
+        f"`{c}` exits {code}, which is what the story wants; the runner already ran it." if want is not None
+        else f"`{c}` is evidence only, exit {code}:\n{output[:500]}" for c, want, code, output in ran) if ran else ""
+
+
+DATA_FILE = re.compile(r"\.(?:json|jsonl|csv|tsv)$", re.I)  # left unread, these hold nothing; left out: HTML, which can be authored code
+
+
+def diff_files(diff: str) -> set[str]:
+    """The b-side path of every file `diff` touches."""
+    return set(re.findall(r"^diff --git a/\S+ b/(\S+)", diff, re.M))
+
+
+def excused_unread(left: str, full: str) -> bool:
+    """Whether every file the reader names in `left` (comma separated) is a .json, .jsonl, .csv or .tsv file that is in the diff `full`, outside a dot folder
+    or a hooks folder and not package.json: such a file holds nothing unread, so a reader naming only these still passes."""
+    names = [n.strip() for n in left.split(",") if n.strip()]
+    if not names:
+        return False
+    present = diff_files(full)
+    return all(name in present and DATA_FILE.search(name) and not name.endswith("package.json")
+               and not any(part.startswith(".") or part == "hooks" for part in Path(name).parts) for name in names)
 
 
 def _run_cli(prompt: str, cwd: str, session: str = "", **kw) -> dict:  # the default `run` seam: `session` names the call for an injected fake, and model.run_cli takes no label
@@ -813,7 +833,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             path = Path(folder) / "story.diff"
             path.write_text(full)
             shown = (f"[The diff is {len(full)} characters, too large to read at once. It is the file {path}. Read it in parts with Read's offset and limit until every file of it is read, "
-                     "and name in `unread` each file you did not read in full, or `none`.]")
+                     "and name in `unread` each file you did not read in full, or `none`. A .json, .jsonl, .csv or .tsv data file needs no full read.]")
         prompt = brief.format(task=task, diff=shown, tail=tail, earlier=earlier)
         for attempt in range(1, attempts + 1):
             began = time.time()
@@ -831,7 +851,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
                     # never empty: the loop knows a second findings verdict by the first one's text
                     text = str(answer.get("findings") or "").strip() or text or f"The reader answered {verdict} and listed nothing."
                     left = str(answer.get("unread") or "").strip()
-                    if big and left.lower() not in ("none", "n/a"):  # a missing answer counts as unread
+                    if big and left.lower() not in ("none", "n/a") and not excused_unread(left, full):  # a missing answer counts as unread
                         verdict, text = "findings", f"The diff was too large to read at once and the reader left unread: {left or 'it did not say what it read'}.\n{text if answer.get('verdict') != 'pass' else ''}".strip()
                     log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
                     log_review(session, verdict, text, **({"diff": key} if key else {}))

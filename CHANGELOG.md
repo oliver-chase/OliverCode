@@ -14,6 +14,10 @@ A new chat no longer opens with a run report or a daily summary. Ask for it, or 
 
 A failed Node validation is named by its failing tests. The README covers heads-down runs, what stays with the owner, usage and cost, and the six skills. An audit test no longer reads a real local configuration.
 
+### The reader on checks and data files
+
+A passed named check's listing now shows its exit code, says it is what the story wants and says the runner already ran it, so a passed absence check is never reported as failing. The reader accepts unread data files: a `.json`, `.jsonl`, `.csv` or `.tsv` file left unread no longer holds a story by itself when it is in the diff; unread code still holds.
+
 ## 3.2.4 - 2026-12-28
 
 Fixes for unattended builds. Upgrade: none; run `olivercode update`.
