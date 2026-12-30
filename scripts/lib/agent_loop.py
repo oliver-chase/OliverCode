@@ -117,7 +117,7 @@ STEP_GAP = 60  # seconds after a drop in which no process drops the limits again
 
 
 def turns() -> int:
-    """How many validations this computer runs at once."""
+    """How many full validations this computer runs at once; a run naming its tests takes no turn."""
     return limit("validationTurns")
 
 
@@ -312,7 +312,7 @@ def holding(kind: str, fresh: bool = False):
 
 def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     """(exit code, the end of its output, both streams merged as land logs them). A pass is recorded for the worktree's tree, so land never runs the same validation again.
-    Given `tests`, only those files run and no pass is recorded; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one.
+    Given `tests`, only those files run, no pass is recorded and no turn is taken, so the run starts at once; a clean tree with a recorded pass takes no turn unless `holding` asked for a fresh one.
     The command runs sealed from the owner's sign-ins (model.sealed, #3684)."""
     holder, fresh = HOLDER.get()
     holder = holder or "session"
@@ -325,7 +325,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         shutil.rmtree(image_folder(cwd) or "", ignore_errors=True)  # no earlier run's images stay beside a pass that drew none
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
         return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
-    with turn() as (waited, env):
+    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"})) if tests else turn()) as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
         began, before = time.monotonic(), _changed(cwd)

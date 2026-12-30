@@ -271,10 +271,14 @@ class TestValidationTurns(unittest.TestCase):
             with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
                 self.assertEqual((100, 1), (waited, len(self.said)))
 
-    def test_a_validation_inside_a_validation_takes_no_turn(self):
+    def test_a_validation_inside_a_validation_or_naming_its_tests_takes_no_turn(self):
         self.hold()
         with mock.patch.dict(os.environ, {agent_loop.TURN_MARK: "1"}), self.clock(lambda: self.fail("it waited")):
             self.assertEqual(((0, ""), ""), quiet(agent_loop.validate_code, self.repo))
+        (self.repo / "test_mark.py").write_text(f"import os, unittest\nclass T(unittest.TestCase):\n    def test_mark(self):\n        self.assertEqual('1', os.environ[{agent_loop.TURN_MARK!r}])\n")
+        with self.clock(lambda: self.fail("it waited")):  # a named-test run takes no turn and keeps the mark
+            self.assertEqual(0, quiet(agent_loop.validate_code, self.repo, None, ("test_mark.py",))[0][0])
+        self.assertEqual(0, json.loads(agent_loop.run_log_lines()[-1])["waited"])
 
     def test_a_run_marks_its_environment_and_frees_its_turn_when_it_ends_or_raises(self):
         self.assertEqual(0, agent_loop.validate_code(self.repo)[0])  # the script fails without the mark
