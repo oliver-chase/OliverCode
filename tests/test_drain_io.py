@@ -54,7 +54,10 @@ class TestRealIo(unittest.TestCase):
                 mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
                 mock.patch.object(drain_io.validated, "is_validated", return_value=recorded), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", validate):
-            return self.io.base_failure(**kw)
+            try:
+                return self.io.base_failure(**kw)
+            finally:
+                drain_io.validated.path().unlink(missing_ok=True)  # a base pass the check records must not answer the next check
 
     def test_the_fence_probe_stops_a_drain_only_on_a_known_cause(self):  # #3635
         git(self.repo, "remote", "add", "origin", str(self.repo))
@@ -100,20 +103,33 @@ class TestRealIo(unittest.TestCase):
         fresh = record.read_text()
         past = datetime.now(timezone.utc) - timedelta(minutes=15)
         old = re.sub(r'"time": "[^"]+"', f'"time": "{past:{drain_io.validated.STAMP}}"', fresh)
-        for name, bodies, passed, runs in (
-                ("drain landing", [entry, close.format("pushed")], fresh, 0),
-                ("no close", [entry], fresh, 1),
+        now = drain_io.validated.working_tree(self.repo)
+        def rows_of(*specs):
+            stamp = lambda minutes: f"{datetime.now(timezone.utc) - timedelta(minutes=minutes):{drain_io.validated.STAMP}}"
+            return "".join(json.dumps({"tree": now, "time": stamp(m), "exit": 0, **({"base": True} if base else {})}) + "\n" for m, base in specs)
+        for name, bodies, passed, runs, again in (
+                ("drain landing", [entry, close.format("pushed")], fresh, 0, False),
+                ("no close", [entry], fresh, 1, False),
                 ("closed without a landing", [entry, close.format("already on the engine branch")],
-                 fresh, 1),
-                ("pass is 15 minutes old", [entry, close.format("pushed")], old, 1)):
+                 fresh, 1, False),
+                ("pass is 15 minutes old", [entry, close.format("pushed")], old, 1, False),
+                ("a base pass 30 minutes old", [entry], rows_of((30, True)), 0, True),
+                ("a base pass 2 hours old and a session's pass 5 minutes old", [entry], rows_of((120, True), (5, False)), 1, True),
+                ("a base failure recorded under load for this commit after a recent base pass", [entry], rows_of((30, True)), 1, True)):
             with self.subTest(name):
                 record.write_text(passed)
                 rows = [{"body": b, "author_association": "OWNER"} for b in bodies]
                 done = subprocess.CompletedProcess([], 0, json.dumps([rows]), "")
                 self.io.runner, ran = lambda args: done, []
-                _, said = quiet(self.base, lambda wt: ran.append(wt) or (0, ""))
-                self.assertEqual((runs, not runs), (len(ran), "last passing base was kept" in said))
-        record.unlink()
+                self.io.base_failed.clear()
+                failed = "failure" in name
+                if failed:  # loaded and now calm, so the recorded failure does not answer and the recent pass must not either
+                    self.io.base_failed[git(self.repo, "rev-parse", "HEAD").stdout.strip()] = (BROKEN, True)
+                with mock.patch.object(drain_io.os, "getloadavg", return_value=(0.0, 0, 0)):
+                    line, said = quiet(self.base, lambda wt: ran.append(wt) or ((1, f"{BROKEN}\n") if failed else (0, "")), fresh=again)
+                self.assertEqual((runs, BROKEN if failed else ""), (len(ran), line))
+                self.assertEqual(not runs and not again, "last passing base was kept" in said)
+        record.unlink(missing_ok=True)
         for output, line in (("ok\nBuild failed because of webpack errors\nFAIL\n", "Build failed because of webpack errors"), ("FAIL\n", "FAIL")):
             self.io.base_failed.clear()
             self.assertEqual(line, quiet(self.base, lambda wt: (1, output), fresh=True)[0], output)  # a step's cause before a bare FAIL names the base

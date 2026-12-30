@@ -277,11 +277,16 @@ class Io:
         """The repo's own validation command, which a story needs before a builder starts."""
         return agent_loop.validation_command(self.repo)
 
-    def base_passes(self, wt: Path) -> bool:
-        """True when the base worktree `wt` needs no validation, which the run log then says."""
+    def base_passes(self, wt: Path, fresh: bool = False) -> bool:
+        """True when the base worktree `wt` needs no validation, which the run log then says. A fresh check accepts only a base check's pass under an hour old."""
         ref = f"origin/{self.branch()}"
+        tree = validated.working_tree(wt)
+        if fresh:
+            if not validated.recorded_pass(tree, validated.BASE_PASS_AGE, base=True):
+                return False
+            said = f"a base pass of {ref}'s tree under an hour old was used"
         # a recorded full pass for this tree means running it again learns nothing
-        if validated.is_validated(validated.working_tree(wt)):
+        elif validated.is_validated(tree):
             said = f"the recorded pass for {ref}'s tree was used"
         elif validated.only_drain_landings(self.repo, ref, self.slug, self.gh):
             said = f"the last passing base was kept, since {ref} moved only by drain landings"
@@ -313,7 +318,7 @@ class Io:
             land_steps.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
                 return ""
-            if not fresh and self.base_passes(wt):
+            if not (fresh and commit in self.base_failed) and self.base_passes(wt, fresh):  # a failure recorded for this commit is never answered by an older pass
                 return ""
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")
@@ -330,6 +335,7 @@ class Io:
                 detail = f": {line} (whole output: {saved})"
                 self.base_failed[commit], self.base_red = (line, os.getloadavg()[0] > (os.cpu_count() or 1)), line
             else:
+                validated.record(wt, base=True)
                 self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
                 self.base_red = ""
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
