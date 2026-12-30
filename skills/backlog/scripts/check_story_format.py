@@ -558,7 +558,7 @@ def main(argv=None):
         return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new, home=args.new)
     problems += name_problems(body, slug, root)
-    if args.new:
+    if args.new and discovery_required(body, root):
         problems += read_problems(args.title)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):

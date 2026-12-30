@@ -434,6 +434,20 @@ class DiscoveryBrief(unittest.TestCase):
     """discovery_problems: a story that needs the read names its trigger, and once a Discovery line is there, its
     Measure, Options considered, Existing candidates, cited files and open questions carry real substance (#3368)."""
 
+    def test_the_role_read_is_asked_only_of_a_story_that_needs_discovery(self):
+        """A small story is filed with no brief; a size of M is refused until a read names its title (#3706)."""
+        def new_filing(body):
+            with mock.patch.object(sf, "read_problems", return_value=[("Role read", "start the read-roles agent")]), \
+                    mock.patch("sys.stdin", io.StringIO(body)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = sf.main(["-", "--new", "--offline"])
+            return code, out.getvalue()
+        self.assertNotIn("Role read", new_filing(FULL)[1])
+        large_code, large_out = new_filing(FULL.replace("Size: S", "Size: M"))
+        self.assertEqual(1, large_code)
+        self.assertIn("MISSING Role read.", large_out)
+
     ROOT = HERE.parents[2]
 
     def test_a_story_that_needs_the_read_has_none(self):
