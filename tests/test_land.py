@@ -383,6 +383,20 @@ class TestLand(Base):
             self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
             self.assertFalse((self.wt / "debris-leftover").exists() or (self.wt / "stray file.txt").exists())
 
+        # a landing reruns a failure once, unless smoke passed and a fixed check failed
+        gate = "echo \"=== validate: gate '%s' %s in 1s ===\"\n"
+        for name, script, runs in (("fixed check failed", gate % ("smoke", "passed") + gate % ("layers", "failed (exit 1)") + "exit 1\n", 1),
+                                   ("smoke stalled", gate % ("layers", "failed (exit 1)") + "echo \"=== validate: stalled gate 'smoke': no result ===\"\nexit 1\n", 2),
+                                   ("smoke failed", gate % ("smoke", "failed (exit 1)") + "exit 1\n", 2),
+                                   ("no gate line", "exit 1\n", 2)):
+            with self.subTest(name):
+                self.setUp()
+                (self.wt / "scripts" / "validate.sh").write_text(script)
+                git(self.wt, "commit", "-qam", "a failing validation")
+                before = len(validation_rows())
+                self.assertIn("RESULT validate-failed", self.blocked())
+                self.assertEqual(runs, len(validation_rows()) - before)
+
     def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
         (self.main / ".venv").mkdir()
         (self.wt / "scripts" / "validate.sh").write_text('test -d .venv || exit 1\n')

@@ -90,7 +90,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         with agent_loop.turn(waiting) as (waited, env):
             if waited and after_wait and after_wait(waited):
                 return True
-            before, edited = _untracked(wt), agent_loop._changed(wt)
+            before, edited, fixed = _untracked(wt), agent_loop._changed(wt), False
             began, output, code = time.monotonic(), [], None
             command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
@@ -119,6 +119,12 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 if code == 0:
                     validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
                     return True
+                # a fixed check failed and the tests passed, so a second run gives the same result
+                fixed = not proc.timed_out and f"{PROGRESS}'smoke' passed" in text and re.search(rf"^{re.escape(PROGRESS)}'[^']+' failed \(exit", text, re.M) is not None
+        if fixed:
+            log.write("--- validate failed on a fixed check with smoke passed, not rerun\n")
+            log.flush()
+            return False
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
