@@ -736,6 +736,7 @@ class TestResumeWorktree(unittest.TestCase):
     """#877: a story whose first headless session stopped is restarted on the same branch."""
 
     def setUp(self):
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # a resumed worktree's own git calls are not about sandboxing here (#3686)
         self.root = temp_dir(self, resolve=True) / "Repos"
         self.repo = scratch_repo(self.root / "app", branch="main")
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "start")
@@ -836,6 +837,7 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
         p = mock.patch.dict(os.environ, git_env(), clear=True); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))); p.start(); self.addCleanup(p.stop)  # a prepared worktree's own git calls are not about sandboxing here (#3686)
         self.repo, self.wt = scratch_repo(self.root / "app", branch="main"), self.root / "wt"
 
     def hooks(self, folder):

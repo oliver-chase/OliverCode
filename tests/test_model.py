@@ -80,6 +80,9 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual([str((self.home / "run").resolve())], fence(str(main))["filesystem"]["allowWrite"])  # a main checkout gets the call's temp folder and nothing else (#2933)
         self.assertIn(str((self.home / "run").resolve()), allowed)
         self.assertEqual(str((self.home / "run").resolve()), self.call(cwd=str(work))[0].call_args.kwargs["folder"])  # the run uses that folder, so tempfile never falls back to the worktree
+        own = (main / ".git").resolve() / "worktrees" / "work"
+        (own / "commondir").write_text(str(self.home / "elsewhere"))  # no longer own/../.., the normal layout worktree_writes trusts
+        self.assertEqual([], model.worktree_writes(str(work)))  # an altered pointer grants the worktree no write at all
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]

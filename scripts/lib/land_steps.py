@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, board_api, gitfiles, intake, local_config, maintain, repo_gates, standard, validated
+from lib import agent_loop, backlog_setup, board_api, gitfiles, intake, local_config, maintain, model, repo_gates, standard, validated
 from lib.limits import TEST_FILE
 from lib.repo_state import main_checkout
 
@@ -80,8 +80,10 @@ def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
     if main and main != wt:
         link_venv(main, wt)
     builder = wt / "scripts" / "build-hooks.py"
-    if builder.is_file() and subprocess.run([sys.executable, str(builder)], cwd=wt, capture_output=True).returncode:
-        problems.append("scripts/build-hooks.py failed, so the hooks are not built")
+    if builder.is_file():
+        command, env = model.sealed([sys.executable, str(builder)], wt)  # a story's own build script, sealed from the owner's sign-ins (#3686)
+        if subprocess.run(command, cwd=wt, capture_output=True, env=env).returncode:
+            problems.append("scripts/build-hooks.py failed, so the hooks are not built")
     if gitfiles.run(wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
         problems.append("git would not set core.hooksPath for this worktree")
     return problems

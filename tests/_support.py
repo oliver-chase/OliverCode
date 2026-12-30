@@ -93,6 +93,13 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def unseal_git(case):
+    """Patch model.sealed to seal nothing, for the span of `case`: a worktree's own git calls are sealed from the owner's sign-ins
+    (gitfiles.run, #3686), and a test about something else runs it plain, as it did before that seal existed."""
+    from lib import model  # local: a module every test file need not import
+    case.enterContext(mock.patch.object(model, "sealed", side_effect=lambda command, cwd, env=None: (list(command), dict(env) if env is not None else dict(os.environ))))
+
+
 def fake_gh_path(case, script: str) -> str:
     """Write a fake `gh` SCRIPT to a scratch bin folder and return the PATH entry that puts it ahead of the real one."""
     bin_dir = temp_dir(case, "olivercode-fakegh-")
@@ -209,6 +216,15 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True, files=None):
         write_files(path, files)
         commit_paths(path, "t")
     return path
+
+
+def linked_worktree(home, branch="story/1"):
+    """A main repo at home/"main" with one commit, and a linked worktree for it at home/"work" on BRANCH. Returns (main, work)."""
+    main = scratch_repo(Path(home) / "main")
+    git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    work = Path(home) / "work"
+    git(main, "worktree", "add", "-q", "-b", branch, str(work))
+    return main, work
 
 
 class RepoCase(unittest.TestCase):

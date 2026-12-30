@@ -832,7 +832,8 @@ class Io:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.
         A failed fetch, uncommitted changes, a detached HEAD or a failed rebase leaves the branch and files as they were, and it returns the conflicting files, else none."""
         base = f"origin/{self.branch()}"
-        if gitfiles.run(worktree, "fetch", "-q", "origin", self.branch()).returncode:
+        # fetched from the main checkout, unsealed, since the worktree is sealed and a fetch needs the owner's own sign-in (#3686)
+        if gitfiles.run(self.repo, "fetch", "-q", "origin", self.branch()).returncode:
             return []
         status = gitfiles.run(worktree, "status", "--porcelain")
         if status.returncode or status.stdout.strip() or gitfiles.run(worktree, "symbolic-ref", "-q", "HEAD").returncode:

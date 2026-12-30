@@ -5,10 +5,9 @@ from __future__ import annotations
 import ast
 import re
 import shlex
-import subprocess
 from pathlib import Path
 
-from lib import agent_loop, intake, smoke_runner, standard
+from lib import agent_loop, gitfiles, intake, smoke_runner, standard
 from lib.smoke_runner import SMOKE_MAX
 from lib.claims import CHECK_SECTION
 from lib.local_config import OC_ROOT
@@ -82,11 +81,8 @@ DECLARATION = re.compile(r"\b(?:function|func|fn|def|sub)\s+(?:\([^)]*\)\s*)?(\w
 
 def _referencing_tests(repo: Path, name: str) -> list[tuple[str, str]]:
     """Up to TESTS_PER_FUNCTION (file, test_function) tuples where test files reference the name."""
-    try:
-        # Find all files referencing the name
-        ran = subprocess.run(["git", "-C", str(repo), "grep", "-l", re.escape(name)], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    # gitfiles.run: sealed on a story worktree, so a planted gitattributes filter or textconv sees no owner sign-in (#3686)
+    ran = gitfiles.run(repo, "grep", "-l", re.escape(name), timeout=30)
     all_files = ran.stdout.splitlines()
     test_files = [f for f in all_files if TEST_PATH.search(f)]
     found = []
@@ -144,10 +140,7 @@ def _functions(path: Path, body: str) -> list[tuple[str, str]]:
 def _callers(repo: Path, name: str, skip: str) -> list[str]:
     """Up to CALLERS_PER_FUNCTION `file:line: code` lines in the repo that call the function, not counting its own definition."""
     module = Path(skip).stem
-    try:
-        ran = subprocess.run(["git", "-C", str(repo), "grep", "-n", "-E", rf"(^|[^A-Za-z0-9_]){name}\(", "--", f"*{Path(skip).suffix}"], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    ran = gitfiles.run(repo, "grep", "-n", "-E", rf"(^|[^A-Za-z0-9_]){name}\(", "--", f"*{Path(skip).suffix}", timeout=30)
     found = []
     for line in ran.stdout.splitlines():
         if re.search(rf"(def|function|func|fn|sub) +(\([^)]*\) *)?{re.escape(name)}\b", line) or line.startswith(skip + ":"):

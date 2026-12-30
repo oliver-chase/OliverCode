@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, write_files
+from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir, unseal_git, write_files
 
-from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, owner_queue, run_lock, storage  # noqa: E402
+from lib import agent_loop, claims, cmd_drain, cmd_land, cmd_status, drain_io, drain_story, land_steps, limits, maintain_state, model, owner_queue, run_lock, storage  # noqa: E402
 from lib import story_state  # noqa: E402
 from lib.story_state import Stop  # noqa: E402
 from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
@@ -43,6 +43,7 @@ class TestRealIo(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        unseal_git(self)  # a story worktree's own git calls are not about sandboxing here (#3686)
         self.repo = self.scratch()
         self.io = drain_io.Io(self.repo, "o/r")
 
@@ -859,6 +860,7 @@ class CurrentBase(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        unseal_git(self)  # a story worktree's own git calls are not about sandboxing here (#3686)
         self.origin = scratch_repo(temp_dir(self), bare=True, branch="main")
         self.repo = scratch_repo(temp_dir(self), branch="main")
         git(self.repo, "remote", "add", "origin", str(self.origin))

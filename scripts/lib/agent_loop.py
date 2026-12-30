@@ -475,7 +475,7 @@ def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
     """The story's whole diff against origin's default branch, or only what came after the commit `since`, cut at DIFF_LIMIT characters with a
     marker that names the files it cut unless `cut` is False, or '' when git cannot give it."""
     span = f"{since}..HEAD" if since else f"origin/{default_branch(cwd)}...HEAD"
-    ran = subprocess.run(["git", "-C", str(cwd), "diff", span], capture_output=True, text=True)
+    ran = gitfiles.run(cwd, "diff", span)
     if ran.returncode != 0:
         return ""
     return cut_diff(ran.stdout) if cut else ran.stdout

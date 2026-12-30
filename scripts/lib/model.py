@@ -50,9 +50,10 @@ def _rev_parse_path(cwd: str, flag: str) -> Path | None:
 
 def worktree_writes(cwd: str) -> list[str]:
     """What a sandboxed commit in a linked worktree writes beyond its folder: the worktree's own git folder and the main repo's objects, refs, logs and
-    packed-refs. The main repo's hooks and config stay closed. [] for a folder that is no linked worktree, or when git cannot say."""
+    packed-refs. The main repo's hooks and config stay closed. [] for a folder that is no linked worktree, when git cannot say, or when its pointer
+    files (the worktree's own git-dir and the common-dir they should share) were altered to name folders outside that normal layout (#3686)."""
     own, common = _rev_parse_path(cwd, "--absolute-git-dir"), _rev_parse_path(cwd, "--git-common-dir")
-    if not own or not common or own == common:
+    if not own or not common or own == common or own.parent.parent != common:
         return []
     return [str(p) for p in (own, common / "objects", common / "refs", common / "logs", common / "packed-refs")]
 
