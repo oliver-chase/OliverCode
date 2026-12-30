@@ -10,7 +10,7 @@ import shutil
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusing_git, scratch_repo, ship_earlier_runner, quiet, tree_bytes
+from _support import REPO_ROOT, commit_paths, git, git_env, load_script, refusing_git, scratch_repo, ship_earlier_runner, quiet, tree_bytes, unseal_git
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
@@ -77,6 +77,7 @@ class TestCommandSyncHooks(FleetCase):
         self.assertFalse((listed / ".githooks").exists())
 
     def test_a_worktree_of_a_listed_repo_is_synced_and_a_worktree_of_a_stranger_is_not(self):
+        unseal_git(self)  # runs the worktrees' git calls plain; a linked worktree's git is sealed by gitfiles.sealed_repo (#3686, #3693)
         listed = scratch_repo(self.tmp / "vault")
         stranger = scratch_repo(self.tmp / "stranger")
         trees = {}
@@ -754,6 +755,7 @@ class TestSyncHooksAdopted(FleetCase):
     def test_update_marks_the_install_and_sync_it_starts(self):
         """#3315: FROM_UPDATE_ENV also marks update's own install call, so it never runs the `olivercode repos` walkthrough."""
         seen = []
+        unseal_git(self)
         with mock.patch("lib.update_state.problem", return_value=None), mock.patch("lib.update_state.rewritten", return_value=False), \
                 mock.patch.object(update_state.agent_loop, "append_run_log"), \
                 mock.patch.object(update_state.subprocess, "run",
