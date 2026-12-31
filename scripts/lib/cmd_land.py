@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -184,6 +185,45 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     print(line, flush=True)
 
 
+PROBE_FENCE = ("import json, sys; sys.path.insert(0, 'scripts'); from lib import model; "
+               "print(json.dumps(model.build_fence(sys.argv[1], sys.argv[2], model.builder_env())))")
+
+
+SIGNED_OUT = re.compile(r"not logged in|please run /login|invalid api key|authentication_error|oauth token|\b401\b", re.I)
+
+
+def _probe_session(wt: Path, base: str) -> str:
+    """"" when the branch leaves scripts/lib/model.py alone or the fence it builds starts one real session, else why not.
+    The branch's code only prints its fence in a sealed run; installed code keeps the sandbox and permissions keys, builds the arguments, and starts claude with no tools."""
+    if not agent_loop.is_engine_repo(wt) or not gitfiles.out(wt, "diff", "--name-only", f"origin/{base}...HEAD", "--", "scripts/lib/model.py").strip():
+        return ""
+    if not shutil.which("claude"):
+        return "The probe could not run: claude is not on PATH."
+    with tempfile.TemporaryDirectory() as folder:
+        folder = os.path.realpath(folder)
+        command, env = model.sealed([sys.executable, "-c", PROBE_FENCE, folder, folder], wt)
+        try:
+            read = subprocess.run(command, capture_output=True, text=True, timeout=120, cwd=wt, env=env)
+            theirs = json.loads(read.stdout)
+            fence = {key: theirs[key] for key in ("sandbox", "permissions")}
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as err:
+            return f"The branch's session settings could not be read: {err}"
+        argv = ["claude", "-p", "--output-format", "json", "--max-turns", "1", "--strict-mcp-config", "--mcp-config", model.EMPTY_MCP,
+                "--setting-sources", "project,local", "--settings", json.dumps(fence), "--tools", ""]
+        try:
+            ran = subprocess.run(argv, input="Reply with ok.", capture_output=True, text=True, timeout=300, cwd=folder, env=model.builder_env())
+        except (OSError, subprocess.TimeoutExpired) as err:
+            return f"The probe could not run: {err}"
+    try:
+        failed = bool(json.loads(ran.stdout).get("is_error"))
+    except (ValueError, AttributeError):
+        failed = True
+    said = (ran.stderr + ran.stdout).strip()[-800:]
+    if (ran.returncode or failed) and SIGNED_OUT.search(said):
+        return f"The probe could not run: claude is signed out. {said}"
+    return f"Claude Code refused the session settings: {said}" if ran.returncode or failed else ""
+
+
 def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[str, str]:
     """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
     body is the story's body, None when it could not be read."""
@@ -205,6 +245,9 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
     if text := land_steps.grew(wt, base, title, body):
         log.write(text + "\n")
         return "grew", ""
+    if text := _probe_session(wt, base):
+        log.write(text + "\n")
+        return "validate-failed", ""
     # the branch's own commits, put back when nothing is pushed
     head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
     rebased = functools.partial(_rebased, wt, story, body, head, base, set(), log)

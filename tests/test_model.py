@@ -219,6 +219,11 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual(("builder-tok", "ok"), (sent["GH_TOKEN"], sent["PLAIN"]))
         self.assertNotIn("GH_TOKEN", envdeny)
         self.assertNotIn("my.odd_TOKEN", sent)
+        held = {"MY_TOKEN": "x", "my.odd_TOKEN": "x"}
+        fence = model.build_fence(str(self.home), "/scratch", held)
+        self.assertEqual({"MY_TOKEN": "x"}, held)  # a name a setting cannot hold leaves the environment
+        self.assertIn("/scratch", fence["sandbox"]["filesystem"]["allowWrite"])
+        self.assertIn({"name": "MY_TOKEN", "mode": "deny"}, fence["sandbox"]["credentials"]["envVars"])
 
     def test_a_missing_claude_command_says_how_to_get_it(self):
         with mock.patch("shutil.which", return_value=None):

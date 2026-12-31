@@ -1639,6 +1639,47 @@ class TestPromote(PromoteBase):
         self.assertEqual(["repos/o/r/issues/7/labels"], self.labels)
         self.assertEqual(new, self.sha(f"{self.sha('origin/main')}^"))
 
+class TestSessionProbe(Base):
+    """A branch that changes scripts/lib/model.py starts one real session before it lands."""
+
+    def change(self):
+        self.put("scripts/lib/model.py", "x = 1\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change the fence (#9)")
+
+    def probe(self, fence, ran=None, engine=True):
+        read = mock.Mock(returncode=0, stdout=json.dumps(fence), stderr="")
+        calls, real = [], subprocess.run
+
+        def fake(argv, **kw):
+            if cmd_land.PROBE_FENCE not in argv and argv[0] != "claude":
+                return real(argv, **kw)  # git
+            calls.append(argv)
+            return ran if argv[0] == "claude" else read
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(cmd_land.subprocess, "run", side_effect=fake), \
+                mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=engine):
+            return cmd_land._probe_session(self.wt, "main"), calls
+
+    def test_only_the_sandbox_and_permissions_keys_reach_the_session_and_each_outcome_is_told(self):
+        plain = {"sandbox": {}, "permissions": {}}
+        self.assertEqual(("", []), self.probe(plain))  # the branch leaves the settings alone
+        self.change()
+        self.assertEqual(("", []), self.probe(plain, engine=False))  # a repo that is not OliverCode starts nothing
+        fence = {"sandbox": {"enabled": True}, "permissions": {"deny": []}, "env": {"X": "1"}, "hooks": {"Stop": []}, "apiKeyHelper": "run"}
+        said, calls = self.probe(fence, mock.Mock(returncode=1, stdout="", stderr="Invalid settings"))
+        self.assertIn("Invalid settings", said)
+        argv = calls[-1]
+        self.assertEqual({"sandbox", "permissions"}, set(json.loads(argv[argv.index("--settings") + 1])))
+        self.assertEqual("", argv[argv.index("--tools") + 1])
+        said, _ = self.probe(fence, mock.Mock(returncode=0, stdout=json.dumps({"is_error": True, "result": "bad"}), stderr=""))
+        self.assertIn("refused", said)
+        said, _ = self.probe(plain, mock.Mock(returncode=1, stdout="", stderr="Not logged in. Please run /login"))
+        self.assertIn("probe could not run", said)  # signed out is not a settings fault
+        said, _ = self.probe(plain, mock.Mock(returncode=0, stdout=json.dumps({"result": "ok"}), stderr=""))
+        self.assertEqual("", said)
+        with mock.patch("shutil.which", return_value=None), mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=True):
+            self.assertIn("probe could not run", cmd_land._probe_session(self.wt, "main"))
+
+
 class TestLandsOnAnyDefaultBranch(Base):
     """Land reads the repo's default branch and validation, and fast-forwards the story's own repo."""
 

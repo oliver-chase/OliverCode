@@ -177,6 +177,17 @@ def builder_env() -> dict:
     return _no_credential_helper(env, builder_token(claude_dir()) or "no-builder-token", "olivercode-builder-gh")
 
 
+def build_fence(cwd: str, folder: str, env: dict) -> dict:
+    """FENCE for a call in `cwd` with temp folder `folder`: the folders it may write and a deny for each secret in `env`.
+    A secret whose name has characters a setting cannot name leaves `env` instead."""
+    held = {k for k in env if _secret(k) and k != "GH_TOKEN"}
+    for name in [k for k in held if not re.fullmatch(r"[A-Za-z0-9_]+", k)]:
+        held.discard(name)
+        del env[name]
+    deny = sorted(held | set(SECRET_NAMES))
+    return {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}, "credentials": {"envVars": [{"name": name, "mode": "deny"} for name in deny]}}}
+
+
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT,
             system: str = "", model: str = "", resume: str = "", schema: dict | None = None, stop: threading.Event | None = None) -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'structured'}; `resume` continues an earlier session, `schema` is a JSON Schema the reply must fit, and `stop` as an event ends the session as at the timeout and raises ModelStopped.
@@ -191,13 +202,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         argv += ["--setting-sources", "project,local"]
     folder = os.path.realpath(run_scope.make_folder())  # the call's temp folder: without it in the fence, Python's tempfile falls back to the worktree (#2933)
     env = builder_env()
-    # the setting names variables exactly, so a secret under a name of other characters cannot be denied there and leaves the environment instead
-    held = {k for k in env if _secret(k) and k != "GH_TOKEN"}
-    for name in [k for k in held if not re.fullmatch(r"[A-Za-z0-9_]+", k)]:
-        held.discard(name)
-        del env[name]
-    deny = sorted(held | set(SECRET_NAMES))
-    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}, "credentials": {"envVars": [{"name": name, "mode": "deny"} for name in deny]}}}
+    fence = build_fence(cwd, folder, env)
     argv += ["--settings", json.dumps({**fence, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
