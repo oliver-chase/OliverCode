@@ -529,6 +529,10 @@ def _release_refusal(repo: Path) -> str:
     """Why this checkout cannot move main, else "" with origin fetched."""
     if not local_config.is_maintainer() or not agent_loop.is_engine_repo(repo):
         return "Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo."
+    if gitfiles.sealed_repo(repo):  # a sealed folder hides the owner's sign-in from git, so the first push would fail after the rehearsal
+        common = gitfiles.out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        home = Path(common).parent if common else "the main checkout"
+        return f"Refused: {repo} is a linked worktree, which cannot push with the maintainer's sign-in, so nothing was done. Run it from the main checkout: {home}."
     if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
         return "Refused: git fetch origin failed, so staging and main are unknown."
     return ""
@@ -549,6 +553,11 @@ def _push(repo: Path, refspec: str) -> subprocess.CompletedProcess:
     """Push refspec from the main checkout REPO to origin, unsealed, which the push hook allows for a release. refspec names its commit or tag
     by sha, never HEAD, since repo's own HEAD (not the scratch worktree's) is what a bare "HEAD" would mean here (#3686)."""
     return gitfiles.run(repo, "push", "origin", refspec, env={**os.environ, "ALLOW_BRANCH_PUSH": "1"})
+
+
+def _why(pushed: subprocess.CompletedProcess) -> str:
+    """Git's own words for a refused push."""
+    return (pushed.stdout + pushed.stderr).strip()
 
 
 def promote(repo: Path) -> int:
@@ -608,23 +617,26 @@ def promote(repo: Path) -> int:
         if _push(repo, f"{old}:refs/tags/{archive}").returncode:
             print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
             archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
-            if _push(repo, f"{old}:refs/tags/{archive}").returncode:
-                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
+            if (pushed := _push(repo, f"{old}:refs/tags/{archive}")).returncode:
+                print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.\n{_why(pushed)}")
                 return 1
         names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
         release = gitfiles.run(repo, "commit-tree", f"{head}^{{tree}}", "-p", old, "-m", f"Release {staging} {head[:8]}: {names}").stdout.strip()
-        if not release or _push(repo, f"{release}:refs/heads/{main}").returncode:
-            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+        pushed = _push(repo, f"{release}:refs/heads/{main}") if release else None
+        if not release or pushed.returncode:
+            print(f"Refused: the release commit could not be made, or origin/{main} moved or rejected the push, so nothing was promoted. Run promote again."
+                  + (f"\n{_why(pushed)}" if pushed else ""))
             return 1
         print(f"{main} gained one commit, {release[:8]}, with the files of {staging} at {head[:8]}, which carries {names}.")
         fix = f"Run `git merge -s ours origin/{main}` on {staging} and push it before the next promote."
-        if _push(repo, f"{head}:refs/tags/released/{staging}-{head[:8]}").returncode:
-            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}")
+        if (pushed := _push(repo, f"{head}:refs/tags/released/{staging}-{head[:8]}")).returncode:
+            print(f"Refused: the tag released/{staging}-{head[:8]} could not be pushed, so the next release cannot tell which stories it carries, and no label changed. Push that tag at {head[:8]}, then {fix[0].lower()}{fix[1:]}\n{_why(pushed)}")
             return 1
         merged = gitfiles.run(wt, "merge", "-s", "ours", "--no-edit", "-m", f"Merge {main} into {staging} after the release", release)
         merged_sha = gitfiles.out(wt, "rev-parse", "HEAD").strip()
-        if merged.returncode or not merged_sha or _push(repo, f"{merged_sha}:refs/heads/{staging}").returncode:
-            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}")
+        pushed = _push(repo, f"{merged_sha}:refs/heads/{staging}") if not merged.returncode and merged_sha else None
+        if not pushed or pushed.returncode:
+            print(f"Refused: {main} is released but {staging} could not take it, and no label changed. {fix}" + (f"\n{_why(pushed)}" if pushed else ""))
             return 1
         unlabeled = [n for n in stories if land_steps.gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
         if unlabeled:
@@ -673,7 +685,7 @@ def rollback(repo: Path) -> int:
             return 1
         pushed = _push(repo, f"{new}:refs/heads/{main}")
         if pushed.returncode:
-            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{pushed.stdout}{pushed.stderr}".strip())
+            print(f"Refused: the push to {main} failed, so nothing was rolled back.\n{_why(pushed)}")
             return 1
     staging = local_config.setting("engineBranch")
     print(f"{main} holds the content of {tag} again, in the new commit {new[:8]} on {bad[:8]}. Before the next promote, run "

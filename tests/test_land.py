@@ -1586,10 +1586,10 @@ class TestPromote(PromoteBase):
                 self.assert_refused(said)
 
     def test_both_archive_tags_failing_or_a_repo_that_is_not_the_engine_moves_nothing(self):
-        tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1))
+        tags = mock.patch.object(cmd_land, "_push", return_value=mock.Mock(returncode=1, stdout="", stderr="remote: denied"))
         engine = mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=False)
         drain = mock.patch.object(cmd_land.run_lock, "active", return_value={"pid": 1})
-        for name, patch, said in (("tags", tags, "could not be pushed at main's old head"), ("engine", engine, "settings name none for this repo"),
+        for name, patch, said in (("tags", tags, "could not be pushed at main's old head, so main was not moved and nothing was promoted.\nremote: denied"), ("engine", engine, "settings name none for this repo"),
                                   ("drain", drain, "a drain is running")):
             with self.subTest(name), patch:
                 self.assert_refused(said, validations=int(name == "tags"))  # the tag push comes after the validation
@@ -1657,6 +1657,13 @@ class TestPromote(PromoteBase):
             code, out = quiet(cmd_land.promote, self.main)
         self.assertEqual(1, code)
         self.assertIn("drain is running", out)
+        self.assertEqual([], self.runs)
+        linked = self.root / "linked"  # a linked worktree is refused before the rehearsal, by promote and by rollback
+        git(self.main, "worktree", "add", "-q", "--detach", str(linked))
+        for run in (cmd_land.promote, cmd_land.rollback):
+            code, out = quiet(run, linked)
+            self.assertEqual(1, code)
+            self.assertIn(f"main checkout: {self.main.resolve()}", out)
         self.assertEqual([], self.runs)
 
     def test_promote_writes_one_commit_and_the_next_release_labels_only_its_own_story(self):
