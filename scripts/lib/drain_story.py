@@ -237,13 +237,12 @@ def usage_stop(io, n: int, state: dict, out: dict) -> bool:
     return stopped
 
 
-def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str, ask: bool = True) -> bool:
+def struggling_stop(io, n: int, worktree: Path, note: str, plain: str, reason: str) -> bool:
     """Stop a story that is struggling (spending too much, held twice by the reader, out of turns twice, stuck or at the hard backstop): save what the builder left uncommitted and name the files, else comment `plain`.
-    Outside a heads down run it queues one owner item naming the story, the reason and what to ask for in chat, unless `ask` is False; REASON is the stop's, unless saved work makes it saved-work."""
+    It queues no owner item, since none of these stops is an owner decision: the comment holds the finding and the run's settle pass judges it. REASON is the stop's, unless saved work makes it saved-work."""
     saved = io.save_work(worktree, n)
     comment = f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}" if saved else plain
-    next = "owner" if ask and io.agent != "headsdown" else "reader" if saved or not ask else "builder"  # a story that timed out has its card in Backlog for the drain's end to settle
-    return io.keep_open(n, "saved-work" if saved else reason, next, comment, {"why": f"{note} Ask Claude in chat to resume story #{n}."})
+    return io.keep_open(n, "saved-work" if saved else reason, "reader", comment)  # its card waits in Backlog for the drain's end to settle
 
 
 def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
@@ -369,9 +368,8 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
                 if turn_stops == 2:  # a story too large for one builder is split once, not resumed again
                     note = f"The builder ran out of turns twice without a commit, so the story needs a split. {note}"
                     return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap"), tokens
-        if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides
-            return io.keep_open(n, "idle", "owner", f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}",
-                         {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."}), tokens
+        if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: a reader judges it and no owner line is queued
+            return io.keep_open(n, "idle", "reader", f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}"), tokens
         if policy_stopped(io, n, worktree):
             return False, tokens
         said = f"{note}\n{out.get('summary', '')}"
@@ -390,7 +388,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         if out.get("repeated_validation"):  # the stronger round failed the same way: a second reviewer judges it, and the owner is asked only if that verdict is owner
             state.setdefault("stuck", {})[n] = time.time()
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or the backstop decided the story stops; the stopped row takes this comment as its reason
-            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap", ask=not (out.get("timed_out") or out.get("repeated_validation"))), tokens
+            return struggling_stop(io, n, worktree, note, f"Drain stopped: {note}", "end-or-cap"), tokens
     saved = io.save_work(worktree, n)
     if saved:  # the one comment names where the work is, so a split starts from it
         return io.keep_open(n, "saved-work", "reader", f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens

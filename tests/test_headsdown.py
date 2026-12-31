@@ -996,12 +996,12 @@ class TestHeadsDownPhrase(HeadsDownCase):
         for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0),
                                  (["--cap", "5"], None, 5.0), (["--cap", "250"], None, 250.0),
                                  (["--cap", "5", "--hours", "2"], 2, 5.0),
-                                 (["--autonomous"], None, 100.0)):
+                                 (["--ask"], None, 100.0), (["--autonomous"], None, 100.0)):
             cmd_headsdown.record_path().unlink(missing_ok=True)
             io_ = FakeDrains()
             self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
             record = cmd_headsdown.read()
-            expect = (hours and record["start"] + hours * 3600, cap, "--autonomous" in said)
+            expect = (hours and record["start"] + hours * 3600, cap, "--ask" not in said)
             self.assertEqual(expect, (record["until"], record["cap"], record["autonomous"]), said)
 
     def test_a_wrong_call_prints_the_use_and_starts_nothing(self):

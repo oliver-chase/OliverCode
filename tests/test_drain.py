@@ -117,9 +117,9 @@ class DrainCase(Patched):
                 self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_story_that_stops_with_saved_work_gets_one_comment_naming_branch_files_and_reason(self):
-        for build, detail, queued in (([{"done": False, "reason": "max_turns"}] * 2, "max_turns", False),  # #2956: a held stop also queues the owner
+        for build, detail, queued in (([{"done": False, "reason": "max_turns"}] * 2, "max_turns", False),
                                       ([{"done": False, "stuck": True, "split": True, "held": "a.py: no test", "earlier": "",
-                                         "reason": "Split: the fresh reader returned findings a second time, so it splits."}], "splits", True)):
+                                         "reason": "Split: the fresh reader returned findings a second time, so it splits."}], "splits", False)):
             with self.subTest(detail=detail):
                 io = FakeIo([issue(1)], cap=1, builds={1: build})
                 io.saves = {1: ["a.py", "b.py"]}
@@ -170,7 +170,7 @@ class DrainCase(Patched):
             _, _, st = self.run_drain(io)
             self.assertEqual(([1], [1], [1], 1), (io.started, io.kept, list(st["stops"]), st["sessions"]), flag)
             self.assertEqual([(1, f"Drain stopped: {reason}")], io.comments)
-            self.assertEqual([(1, {"why": f"{reason} Ask Claude in chat to resume story #1."})], io.owner)
+            self.assertEqual([], io.owner)
         repeat = {"done": False, "stuck": True, "repeated_validation": True, "reason": "Stuck: rounds 2 and 3 failed validation the same way."}
         io = FakeIo([issue(1)], builds={1: [repeat]})
         with mock.patch.object(cmd_drain, "settle_stuck") as settle:  # the stronger round's repeat is a second reviewer's to judge, so it queues no owner step
@@ -203,7 +203,7 @@ class DrainCase(Patched):
             self.assertEqual(1, len(io.comments))
             self.assertTrue(io.comments[0][1].startswith(drain_story.IDLE))
             self.assertIn("I cannot meet scenario 2.", io.comments[0][1])
-            self.assertEqual([1], [n for n, _ in io.owner])
+            self.assertEqual([], io.owner)  # no owner line, even beside a policy ask
             self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
@@ -788,7 +788,7 @@ class DrainCase(Patched):
         self.assertEqual(([1], [1], [1], 1), (io.started, io.kept, list(st["stops"]), len(io.comments)))  # no third build: it splits on the first
         self.assertIn("nothing was pushed", io.comments[0][1])
         self.assertIn(drain_io.HELD, io.comments[0][1])
-        self.assertEqual(1, len(io.owner))
+        self.assertEqual([], io.owner)  # the comment holds the finding and the settle pass judges it
 
     def test_a_builder_with_no_commit_closes_on_a_report_the_reader_passes_and_else_waits(self):  # #1793
         report = "Scenario: A\nRun output:\nOK"
