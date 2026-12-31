@@ -7,6 +7,7 @@ import contextlib
 import contextvars
 import functools
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -48,6 +49,8 @@ TAIL_CHARS = 6000
 FAILING_SHOWN, FAILING_LINES, FAILING_CHARS = 5, 8, 800  # failing tests named above the tail, lines and characters of each
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
+SANDBOX_CHECK_TIMEOUT = 900  # seconds the repo's sandboxCheck gets before it counts as a failure
+SANDBOX_CHECK_RESUMES = 2  # times a round resumes its session with a failing sandboxCheck, before full validation runs as before
 IMAGE_DIR = "check-images"
 OUTPUT_FILE = "validation-output.txt"  # beside IMAGE_DIR: the whole output of the last passed validation
 IMAGE_LIST = 20  # images a brief names
@@ -581,6 +584,30 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
         return asked
     kept = added_tests(branch_diff(cwd, cut=False))
     return {**asked, "kept": f"\n\nThe builder was asked to place its new test functions and kept {', '.join(kept)}. Its reason: {asked['summary'].strip()[:500]}" if kept else ""}
+
+
+def sandbox_check_command(cwd: str) -> list[str]:
+    """The argv of the `sandboxCheck` key of docs/backlog-config.json as the default branch holds it, so a builder cannot change what it gets run, else []."""
+    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    try:
+        command = json.loads(shown.stdout).get("sandboxCheck") if shown.returncode == 0 else None
+        return shlex.split(command) if isinstance(command, str) else []
+    except (ValueError, AttributeError):
+        return []
+
+
+def sandbox_check(cwd: str) -> str:
+    """'' when the named check passes, no key is named or it cannot start, else the end of its output, run sealed outside the builder's sandbox."""
+    if not (argv := sandbox_check_command(cwd)):
+        return ""
+    sealed, env = model.sealed(argv, cwd)
+    try:
+        ran = subprocess.run(sealed, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=SANDBOX_CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"`{shlex.join(argv)}` ran past {SANDBOX_CHECK_TIMEOUT} seconds and was stopped."
+    except OSError:
+        return ""
+    return "" if ran.returncode == 0 else f"`{shlex.join(argv)}` exited {ran.returncode}:\n{gate_tail(ran.stdout)}"
 
 
 def story_and_diff(task: str, cwd: str | Path) -> str:
@@ -1293,6 +1320,15 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             if "done" in placed:
                 return placed
             claude_session, tokens, summary, kept = [placed[k] for k in ("claude_session", "tokens", "summary", "kept")]
+        for _ in range(SANDBOX_CHECK_RESUMES if claude_session and ahead != "0" else 0):  # the check the builder's sandbox cannot run, seen before validation
+            if not (found := sandbox_check(cwd)):
+                break
+            tell(f"Round {n}: the sandbox check failed. The same session fixes it before validation runs.")
+            fixed = build_attempt(run, f"The runner ran your repo's sandboxCheck, which your sandbox cannot run, and it failed. Fix what it reports and commit by explicit path, then stop.\n\n{found}",
+                                  cwd, session, model_name, claude_session, why, tell, {"rounds": n, "tokens": tokens, "summary": summary}, turns, system, warn)
+            if "done" in fixed:
+                return fixed
+            claude_session, tokens, summary = [fixed[k] for k in ("claude_session", "tokens", "summary")]
         passed, tail = check(cwd)
         if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
             made = int(ahead)

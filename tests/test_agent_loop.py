@@ -465,6 +465,21 @@ class TestExitOne(unittest.TestCase):
         agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted(capped, {**reply(), "cost_usd": 2.30}, {**reply(), "cost_usd": 2.50}),
                             check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
         self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
+        for outcomes, resumed in ((["boom", ""], 1), ([""], 0), (["a", "b", "c"], 2)):  # a failing sandboxCheck resumes the same session at most twice, then validation runs as before
+            with self.subTest(outcomes=outcomes):
+                run, checks = Scripted(*[reply("committed", session_id="sess") for _ in range(3)]), []
+                with mock.patch.object(agent_loop, "sandbox_check", side_effect=outcomes):
+                    out = agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: checks.append(1) or (True, ""), say=lambda *_: None, model_name="haiku", review_mode="none")
+                self.assertTrue(out["done"])
+                self.assertEqual(resumed, sum("sandboxCheck" in p for p in run.prompts))
+                self.assertEqual(["sess"] * resumed, run.resumes[1:1 + resumed])
+                self.assertEqual(1, len(checks))
+        for config, want in (('{"sandboxCheck": "false"}', ["false"]), ("{}", []), ("not json", [])):  # the command comes from the default branch, and a repo naming none runs nothing
+            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
+                self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))
+                self.assertEqual("origin/main:docs/backlog-config.json", shown.call_args.args[-1])
+        with mock.patch.object(agent_loop, "sandbox_check_command", return_value=["false"]):
+            self.assertIn("`false` exited", agent_loop.sandbox_check(str(self.repo)))
 
     def test_a_turn_cap_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
         limit = agent_loop.RESUME_LIMIT
