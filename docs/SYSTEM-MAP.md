@@ -71,7 +71,7 @@ flowchart LR
 | Landing | Validates, squashes and pushes a change, then closes its story. `olivercode land` |
 | Commit and tool guards | Refuse secrets, personal data, unsafe commands and pushes. Always on once `olivercode install` has run |
 | Health and maintenance | Checks the machine and each adopted repo and repairs setup gaps. `olivercode health`, `olivercode maintain --fix` |
-| Audit | Reads a repo end to end and files one rewrite for each scattered job. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route |
+| Audit | Reads a repo end to end and files one rewrite for each scattered job. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route, or say "audit the screens" to press every control of the app and read the table of what is wrong before anything is filed |
 | Status | Shows what is building, what landed, what needs you and the spend. Say "where are we" or run `olivercode where` |
 | Setup | Installs OliverCode and adopts a repo. `olivercode install`, `olivercode bootstrap REPO` |
 

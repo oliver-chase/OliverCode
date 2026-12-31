@@ -2,7 +2,7 @@
 """The audit's screen checks: start an app on made-up data in its own Chrome, sealed from the internet and the owner's records.
 
 Usage:
-    screens.py [repo]    # starts the app the `screenApp` key of docs/backlog-config.json names, presses every control once, prints what did nothing or raised an error, stops it
+    screens.py [repo]    # starts the app the `screenApp` key of docs/backlog-config.json names, presses every control once, prints the table `table` makes (what did nothing, raised an error or differs from its Controls line, with what was reached, left unpressed or not run), stops it
 `screenApp` is one command, read from the default branch, with `{port}` where the app takes its port, such as
 `python3 -m http.server {port} --bind 127.0.0.1`. The repo's start command must serve made-up data only. It runs sealed, and Chrome runs in
 a new profile folder with every address but this computer's refused (a dead proxy) and stand-ins on PATH for `open`, `osascript`, `lp` and `pbcopy`.
@@ -14,6 +14,7 @@ Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -26,7 +27,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib
-from lib import agent_loop, model
+from lib import agent_loop, intake, model
 from lib.cli import gap_line
 
 CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser", "chrome"]
@@ -38,10 +39,11 @@ MAX_SECONDS = 120  # seconds one run of presses may take
 # One page script finds the controls, and with press=true presses the one at `index`. A real click would focus it, so the click is made by script and only a focus change the app makes counts.
 PRESS_JS = r"""(async (index, press) => {
   const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };
+  const label = e => (e.getAttribute('aria-label') || e.textContent || e.value || e.id || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
   const all = [...document.querySelectorAll('button, a[href], summary, input[type=button], input[type=submit], input[type=reset], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch]')].filter(shown);
   if (index >= all.length) return {total: all.length};
   const el = all[index];
-  const out = {total: all.length, screen: location.pathname + location.search, control: (el.getAttribute('aria-label') || el.textContent || el.value || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60)};
+  const out = {total: all.length, screen: location.pathname + location.search, control: label(el), names: all.map(label)};
   if (!press) return out;
   let effect = '';
   const mark = k => { effect = effect || k; }, errors = [];
@@ -244,14 +246,17 @@ def _page(app: App, expression: str):
 
 
 def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECONDS) -> dict:
-    """Press each control once from a fresh load. Returns {"pressed", "unpressed", "dead": [...], "errors": [...]}, each entry {"screen", "control", "detail"}.
-    A press that unloads the page is a navigation, an effect. What the limits leave is counted in "unpressed"."""
-    result = {"pressed": 0, "unpressed": 0, "dead": [], "errors": []}
+    """Press each control once from a fresh load. Returns {"pressed", "unpressed", "left", "screens", "effects", "dead", "errors"}: "left" names the controls the limits
+    leave and "unpressed" counts them, "screens" the paths reached, "effects" each press as {"screen", "control", "effect"}, "dead" and "errors" each {"screen", "control", "detail"}.
+    A press that unloads the page is a navigation, an effect."""
+    result = {"pressed": 0, "unpressed": 0, "left": [], "screens": [], "effects": [], "dead": [], "errors": []}
     end = time.time() + seconds
     index, total = 0, 1
     while index < total:
         if result["pressed"] >= limit or time.time() > end:
-            result["unpressed"] = total - index
+            _load(app)
+            result["left"] = ((_page(app, f"{PRESS_JS}({index}, false)") or {}).get("names") or [])[index:]
+            result["unpressed"] = len(result["left"])
             break
         _load(app)
         info = _page(app, f"{PRESS_JS}({index}, false)")
@@ -260,45 +265,94 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
         total = info["total"]
         if index >= total:
             break
+        if info["screen"] not in result["screens"]:
+            result["screens"].append(info["screen"])
         entry = {"screen": info["screen"], "control": info["control"], "detail": ""}
         pressed = _page(app, f"{PRESS_JS}({index}, true)")
         result["pressed"] += 1
         index += 1
-        if not isinstance(pressed, dict):
-            continue  # the page unloaded: a navigation
-        if pressed["errors"]:
+        effect = pressed["effect"] if isinstance(pressed, dict) else "navigation"  # a page that unloaded navigated
+        result["effects"].append({**entry, "effect": effect})
+        if isinstance(pressed, dict) and pressed["errors"]:
             result["errors"].append({**entry, "detail": pressed["errors"][0]})
-        elif not pressed["effect"]:
+        elif not effect:
             result["dead"].append(entry)
     return result
 
 
-def main(argv: list[str]) -> int:
-    repo = argv[0] if argv else "."
+# shortcut: a claim word is matched by keyword and only a download, copy, print or dialog claim is checked against its effect; any other claim needs some effect, upgrade when audits show misses
+CLAIMS = ((r"download|export", {"download"}), (r"\bcop(y|ies)\b", {"copy"}), (r"\bprint", {"print"}), (r"dialog|confirm|\basks?\b", {"dialog"}))
+
+
+def _clauses(bodies):
+    """Each control clause of the bodies' Controls lines, such as `Save button saves the name`."""
+    lines = (intake.screens(b)[1]["Controls"] for b in bodies)
+    return [c.strip() for line in lines if line and not intake.NO_SCREEN.match(line) for c in line.split(",") if c.strip()]
+
+
+def _wrong_lines(effects, clauses):
+    """(the controls whose effect is not what their line says, each as a row, the controls with no line)."""
+    wrong, bare = [], []
+    for e in effects:
+        line = next((c for c in clauses if c.lower().startswith(e["control"].lower())), None)
+        if line is None:
+            bare.append(e["control"])
+            continue
+        claim = next((ok for word, ok in CLAIMS if re.search(word, line, re.I)), None)
+        if not e["effect"] or claim and e["effect"] not in claim:
+            wrong.append({"screen": e["screen"], "control": e["control"], "what": f"line `{line}`, effect {e['effect'] or 'none'}"})
+    return wrong, bare
+
+
+def audit(repo, bodies=()):
+    """The record of a screens audit of REPO: start the app, press every control, check each against the Controls lines of BODIES (story texts) and run the repo's drawing comparison.
+    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, comparison (a failure's output, or a "did not run" reason, else "")."""
+    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "comparison": ""}
     command = app_command(repo)
     if not command:
         likely = detect_command(repo)
         hint = f"name `screenApp` in docs/backlog-config.json on the default branch, likely `{likely}`" if likely else "name `screenApp` in docs/backlog-config.json on the default branch"
-        print(gap_line("App not opened: no `screenApp` command is named, so nothing was run", hint))
-        return 1
+        rec["gap"] = gap_line("App not opened: no `screenApp` command is named, so nothing was run", hint)
+        return rec
     try:
         app = start_app(repo, command)
     except AppNotOpened as err:
-        print(gap_line(str(err), "fix the `screenApp` command or this computer, then run it again"))
-        return 1
+        rec["gap"] = gap_line(str(err), "fix the `screenApp` command or this computer, then run it again")
+        return rec
     try:
         found = press_controls(app)
     except AppNotOpened as err:
-        print(gap_line(str(err), "run it again"))
-        return 1
+        rec["gap"] = gap_line(str(err), "run it again")
+        return rec
     finally:
         stop_app(app)
-    print(f"Pressed {found['pressed']} controls at {app.url}, {found['unpressed']} left unpressed")
-    for item in found["dead"]:
-        print(f"Screen {item['screen']}: `{item['control']}` did nothing")
-    for item in found["errors"]:
-        print(f"Screen {item['screen']}: `{item['control']}` raised a page error: {item['detail']}")
-    return 0
+    wrong, bare = _wrong_lines(found["effects"], _clauses(bodies))
+    drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
+    story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
+    rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
+               wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong)
+    rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
+    return rec
+
+
+def table(rec):
+    """The record as text: what is wrong first, then each screen reached, control left unpressed and check that did not run."""
+    if not rec["opened"]:
+        return f"{rec['gap']}\nDid not run: every screen check"
+    rows = ["| Screen | Control | What is wrong |", "|---|---|---|"] + [f"| {w['screen']} | `{w['control']}` | {w['what']} |" for w in rec["wrong"]]
+    comparison = rec["comparison"]
+    result = "passed" if not comparison else comparison if comparison.startswith("did not run") else f"did not pass: {comparison}"
+    return "\n".join([*(rows if rec["wrong"] else ["Nothing wrong found."]),
+                      f"Screens reached: {', '.join(rec['screens']) or 'none'}. Pressed {rec['pressed']} controls.",
+                      f"Left unpressed: {', '.join(f'`{c}`' for c in rec['left']) or 'none'}.",
+                      f"No line: {', '.join(f'`{c}`' for c in rec['no_line']) or 'none'}.",
+                      f"Drawing comparison: {result}."])
+
+
+def main(argv: list[str]) -> int:
+    rec = audit(argv[0] if argv else ".")
+    print(table(rec))
+    return 0 if rec["opened"] else 1
 
 
 if __name__ == "__main__":

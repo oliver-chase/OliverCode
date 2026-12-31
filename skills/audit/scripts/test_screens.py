@@ -59,6 +59,16 @@ class OpenTests(unittest.TestCase):
         self.assertEqual(set(Path(os.environ.get("TMPDIR", "/tmp")).glob("screens-*")), before)
 
     def test_presses_name_dead_and_error_not_clean_and_count_unpressed(self):
+        bodies = ["Controls: Export button downloads a file, Save button saves the name, Cancel button closes the screen\nScreens: mockups/a.png"]
+        effects = [{"screen": "/", "control": c, "effect": e} for c, e in (("Export", "change"), ("Save", "change"), ("Cancel", ""), ("Help", "dialog"))]
+        wrong, bare = screens._wrong_lines(effects, screens._clauses(bodies))  # a control that differs from its line is named, one with none is listed
+        self.assertEqual([(w["control"], w["what"]) for w in wrong],
+                         [("Export", "line `Export button downloads a file`, effect change"), ("Cancel", "line `Cancel button closes the screen`, effect none")])
+        self.assertEqual(bare, ["Help"])
+        rec = {"opened": True, "gap": "", "screens": ["/"], "pressed": 1, "left": ["Later"], "wrong": [], "no_line": ["Help"], "comparison": "`cmp` exited 1:\nbox moved"}
+        for part in ("Nothing wrong found.", "Left unpressed: `Later`.", "No line: `Help`.", "Drawing comparison: did not pass: `cmp` exited 1"):
+            self.assertIn(part, screens.table(rec))
+        self.assertIn("App not opened", screens.table(screens.audit(os.devnull)))  # a repo with no app
         if WHY_NOT:
             return
         app = screens.start_app(".", SERVE)
@@ -69,7 +79,7 @@ class OpenTests(unittest.TestCase):
             self.assertEqual((found["pressed"], found["unpressed"]), (5, 0))
             left = screens.press_controls(app, limit=2)
             self.assertEqual((left["pressed"], left["unpressed"]), (2, 3))
-            self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 1)
+            self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 5)
         finally:
             screens.stop_app(app)
 
