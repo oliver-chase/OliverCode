@@ -150,10 +150,17 @@ def _repair_story(path: Path) -> str | None:
         return None
     if same:
         return str(same[0])
-    body = (f"`olivercode update` finds the hooks or test runner of {path} differ from OliverCode's current copy, so syncing them needs a story to cite.\n\n"
-            f"Fit: run `olivercode sync-hooks --repo {path} --commit` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
-    number = board_api.file_story(slug, path, title, body, board_api.gh_api, status="Ready")
-    return str(number) if number else None
+    number = board_api.file_story(slug, path, title, _hook_sync_body(path, epic, "(its own number)"), board_api.gh_api, status="Ready")
+    if not number:
+        return None
+    board_api.gh_api(["-X", "PATCH", f"repos/{slug}/issues/{number}", "-f", f"body={_hook_sync_body(path, epic, f'#{number}')}"])  # the number is known only once filed
+    return str(number)
+
+
+def _hook_sync_body(path: Path, epic: int, story: str) -> str:
+    """The story text: why the sync needs a story, and the command that syncs the repo under it."""
+    return (f"`olivercode update` finds the hooks or test runner of {path} differ from OliverCode's current copy, so syncing them needs a story to cite.\n\n"
+            f"Fit: run `olivercode sync-hooks {path} --commit --story {story}` and commit the synced hook files.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
 def _close_repair_story(path: Path, number: str) -> None:
@@ -204,7 +211,7 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])], env=env).returncode
     for path in _included_to_sync(root):  # each included repo gets its own story and its own sync
         ref = None if gitfiles.changed_paths(path, ".githooks", repo_gates.RUNNER) else _repair_story(path)
-        code = subprocess.run([*launcher, "sync-hooks", "--repo", str(path), *(["--commit", "--story", ref] if ref else [])], env=env).returncode
+        code = subprocess.run([*launcher, "sync-hooks", str(path), *(["--commit", "--story", ref] if ref else [])], env=env).returncode
         if ref and not code:  # the sync commit landed, so the story is done
             _close_repair_story(path, ref)
         sync_code = sync_code or code

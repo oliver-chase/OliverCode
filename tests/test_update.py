@@ -308,8 +308,8 @@ class UpdateSyncsIncludedRepos(unittest.TestCase):
 
     def test_each_included_repo_gets_its_own_story_and_an_excluded_one_gets_none(self):
         code, argvs, closed = self.run_fleet(("a", "b", "c"), ["c"], lambda argv: 0)
-        repo_runs = [a[a.index("--repo"):] for a in argvs if "--repo" in a]
-        self.assertEqual([["--repo", "/fleet/a", "--commit", "--story", "11"], ["--repo", "/fleet/b", "--commit", "--story", "12"]], repo_runs)
+        repo_runs = [a[3:] for a in argvs if len(a) > 3 and a[3].startswith("/fleet/")]
+        self.assertEqual([["/fleet/a", "--commit", "--story", "11"], ["/fleet/b", "--commit", "--story", "12"]], repo_runs)
         self.assertEqual([("a", "11"), ("b", "12")], closed)
 
     def test_a_failed_repo_sync_does_not_stop_the_next_repo_and_its_story_stays_open(self):
@@ -326,6 +326,31 @@ class UpdateSyncsIncludedRepos(unittest.TestCase):
                 mock.patch.object(update_state.board_api, "file_story") as filed:
             self.assertEqual("7", update_state._repair_story(Path("/fleet/a")))
         filed.assert_not_called()
+
+    def test_the_repo_sync_argv_is_accepted_and_the_repos_hooks_match_the_template_under_its_story(self):
+        base = temp_dir(self, resolve=True)
+        fleet = base / "fleet"
+        repo = scratch_repo(fleet / "included", branch="main", files={"QUALITY_BASELINE.md": "baseline\n"})  # adopted, so sync-hooks takes it
+        config = base / "olivercode.local.json"
+        config.write_text(json.dumps({"repoRoot": str(fleet), "repairIncluded": True, "includedRepos": ["included"]}))
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HOME": str(base / "home"), "OLIVERCODE_LOCAL_CONFIG": str(config), "OLIVERCODE_HOME": str(base / "ochome"), "OLIVERCODE_ARCHIVED": "off"}))
+        real_run = subprocess.run
+
+        def fake_run(argv, **kwargs):
+            if argv[0] == "git" and "pull" in argv:  # OliverCode's own checkout is never pulled here
+                return mock.Mock(returncode=0)
+            if argv[0] == "git" or (str(repo) in argv and "sync-hooks" in argv):  # the included repo's git and its sync run for real
+                return real_run(argv, **kwargs)
+            return mock.Mock(returncode=0)  # install and the walk over OliverCode's own repos are not under test here
+        with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run), \
+                mock.patch("lib.update_state.problem", return_value=None), \
+                mock.patch.object(update_state, "_repair_story", return_value="5"), \
+                mock.patch.object(update_state, "_close_repair_story"):
+            code = update_state.command_update(story=None)
+        self.assertEqual(0, code)
+        self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (REPO_ROOT / "core" / "templates" / "project" / "pre-commit").read_bytes())
+        self.assertIn("#5", git(repo, "log", "-1", "--format=%B"))
 
 
 class UpdateLeavesARow(Checkout):
