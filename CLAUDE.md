@@ -17,3 +17,4 @@ It applies to every reply and file, and skill messages and drafted documents go 
 - Before committing, run the repo's own validation per its `CLAUDE.md`, never OliverCode's
 - `$OC/docs/GATES.md` lists the gates, and `.githooks/pre-commit` fails open when `core.hooksPath` is unset
 - A request that changes files is filed and built per `$OC/docs/RULES.md` ("The backlog"), and a chat never builds a board story by hand. The `audit` skill runs only when named, except that a size question (how a repo could be smaller) counts as naming it
+- Record each finding with `olivercode found add` when you state it, and close it with a story number or a reason
