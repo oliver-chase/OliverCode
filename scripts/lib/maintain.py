@@ -458,7 +458,7 @@ def close_resolved() -> int:
         key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
         if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
                 and key and board_api.epic_state(key[1], int(key[2])) == "closed"):
-            done += move(Story(types.SimpleNamespace(slug=key[1]), int(key[2]), "owner-waits"), "closed", "maintenance", text="Closed: the story it waits on is closed")  # shortcut: the move reads only the slug, so no Io is built, upgrade when a move out of owner-waits writes a card
+            done += move(Story(types.SimpleNamespace(slug=key[1]), int(key[2]), "owner-waits"), "closed", "maintenance", reason="its story closed", text="Closed: the story it waits on is closed")  # shortcut: the move reads only the slug, so no Io is built, upgrade when a move out of owner-waits writes a card
     return done
 
 

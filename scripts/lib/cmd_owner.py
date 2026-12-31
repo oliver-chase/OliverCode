@@ -3,8 +3,10 @@ A secret in any field is refused, `done ID` appends a line with the same id and 
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -67,6 +69,14 @@ def summary() -> str:
     return "\n".join([head, *blocks])
 
 
+def _close_closed_stories() -> None:
+    """Close each open question whose story GitHub reports closed, before list and summary read the queue, so a finished story's question is never shown (#3717).
+    A read that fails closes nothing and the queue is shown as it is."""
+    from lib import maintain  # it imports this module's queue, so the import waits for the call
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):  # shortcut: a failed read is silent here, the daily run reports it, upgrade when the owner asks for the reason on this command
+        maintain.close_resolved()
+
+
 def _owner_confirms(target: str, skip: str) -> bool:
     """True when someone at a terminal types the step's number to approve the skip. A headless run and a stdin that is no terminal
     cannot. shortcut: a program that drives a pseudo-terminal can type the number, the limit is the owner's terminal, when to upgrade: a second factor the agent cannot reach (#3456)"""
@@ -100,6 +110,8 @@ def command_owner(argv: list[str]) -> int:
             return 1
         print(f"Queued owner step #{item['id']} in {path()}")
         return 0
+    if sub in ("list", "summary") and not rest:
+        _close_closed_stories()
     if sub == "list" and not rest:
         from lib import cmd_status  # the one line a group of decisions shows is the Needs me line's (#3487)
         blocks = ["\n".join(_show(i) for i in g) if len(g) == 1 else cmd_status.needs_list(g)[0]["line"] + "\n" + "\n".join(_show(i) for i in g)
