@@ -30,7 +30,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "addAllowRules": True, "allowOutside": [], "autoCompactWindow": 250_000, "clearToolCaches": [], "dailyCapDollars": 100,
+    "addAllowRules": True, "allowOutside": [], "autoCompactWindow": 250_000, "clearToolCaches": [], "contrastComments": False, "dailyCapDollars": 100,
     "dailyRepoChanges": False,
     "designFile": None, "engineBranch": None, "excludedRepos": [], "fixedLimits": [], "handoffSummaries": 5, "includedRepos": [],
     "maxBuilders": None,
@@ -38,8 +38,8 @@ DEFAULTS: dict = {
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repairIncluded": False,
     "repoRoot": None, "rescuedDays": None,
     "scanOutside": [],
-    "skillsRoot": None, "statusBand": True, "timeZone": "local",
-    "validationTurns": None, "voiceFile": None, "watchRoots": None, "workRoot": None,
+    "skillsRoot": None, "sonnetSubagents": False, "statusBand": True, "timeZone": "local",
+    "validationTurns": None, "voiceFile": None, "watchRoots": [], "workRoot": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file

@@ -125,6 +125,7 @@ class TestHelperGuard(unittest.TestCase):
         self.assertEqual("", self.start("t2", chat="other"))
 
     def test_a_call_another_guard_refused_is_not_counted(self):
+        self.config.write_text('{"sonnetSubagents": true}')
         self.assertIn("Sonnet", self.start("t1", model="opus"))
         self.assertEqual("", self.start("t2"))
 

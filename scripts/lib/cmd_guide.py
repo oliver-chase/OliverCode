@@ -59,6 +59,7 @@ SETTING_LINES = {
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
     "autoCompactWindow": "The context size Claude Code summarizes a chat against, which install writes to ~/.claude/settings.json; 250000 by default",
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
+    "contrastComments": "True refuses a Write or Edit that adds a comment with contrast framing; off by default",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
@@ -78,13 +79,14 @@ SETTING_LINES = {
     "repairIncluded": "Whether the owner said, in `olivercode repos`, to bring every included repo to a working state",
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "rescuedDays": "Days a rescued patch is kept before prune removes it; unset, rescued patches are kept",
+    "sonnetSubagents": "True keeps subagents on Sonnet: refuses another model you did not name and adds Sonnet to an untyped one; off by default",
     "scanOutside": "The only folders outside the repo root that `olivercode place` reads for strays; none by default",
     "skillsRoot": "Your personal skills folder, which health checks",
     "statusBand": "False keeps install and update from adding the status band mod to env.CLAUDE_CODE_PLUGIN_DIRS; on by default",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
-    "watchRoots": "The folders the write guard refuses loose files in",
+    "watchRoots": "The folders the write guard refuses loose files and scratch names in; none by default, so it refuses nothing",
     "workRoot": "The one folder for files that are not part of a repo (default `_work` inside the repo root)",
 }
 # One line for each mode a user asks for by words in a chat: what it does and how to ask.

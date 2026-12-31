@@ -19,6 +19,8 @@ _WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
 def loose_violation(dest: Path, cfg: Config, request: Callable[[], str] = lambda: "") -> str:
     """The refusal text when `dest` is under a watch root or the iCloud folder and sits in no repo, worktree, allowOutside folder or the work folder, or ''.
     A place the user's `request` (their messages in this chat, read only when needed) asks for is allowed: a folder as "my NAME", "to NAME", "on (the) NAME", "NAME folder" or a path ending in it, a file by its full name."""
+    if not cfg.watch:
+        return ""
     dest = dest.resolve()
     places = [*cfg.watch, *(Path.home() / p for p in LOOSE_PLACES)]
     home = next((p for p in places if inside(dest, p)), None)
@@ -57,7 +59,7 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
         dest = (cwd / _p(target)).resolve()
         if loose := loose_violation(dest, cfg, request):
             return loose
-        if SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
+        if cfg.watch and SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
             return f"{dest.name} is a scratch file, so write it in {cfg.work}/ instead. See docs/RULES.md, File locations."
     return ""
 
