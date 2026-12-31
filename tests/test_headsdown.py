@@ -92,6 +92,35 @@ class TestHeadsDown(HeadsDownCase):
                 self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
                 self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
 
+    def test_a_story_filed_in_a_done_repo_starts_its_drain_at_the_look_ten_minutes_after_the_last_and_a_stopped_one_starts_none(self):  # #3747
+        # repo b is done after two empty drains at T; a's one drain works on. Each tick is one 15-second look.
+        def filed(io):
+            io.stories["b"] = [{"number": 8, "held": "", "blocked_by": []}]
+            io.clock += 60
+            return True
+
+        def a_still_builds(io):  # b's third drain starts at T+630, while a's first drain is still live
+            self.assertEqual(["a", "b", "b", "b"], io.started())
+            self.assertIn("a", io.live)
+            return True
+
+        def left_to_backlog(io):  # the "leave" verdict takes story 8 off Ready, as the board does, so the repo's hold rule has nothing to try
+            io.stories["b"] = []
+            return ending(a={}, b={})(io)
+
+        io = FakeDrains({"a": [(0, 0)]}, stops={"b": [[], [], [(8, "idle", "leave")]]},
+                        ticks=[ending(b={}), ending(b={}), filed, *[working] * 34, sees(self, "a", "b", "b"), a_still_builds, left_to_backlog])
+        record = self.run_it(io)
+        self.assertEqual("leave", record["repos"][1]["judgements"]["8"]["outcome"])
+        # after the leave, b's one more empty drain ends it, and the look that ends it reopens nothing for the story left
+        self.assertEqual(["a", "b", "b", "b", "a", "b"], io.started())
+
+    def test_a_done_repo_with_no_new_story_stays_done_for_ten_minutes_while_another_repo_builds(self):  # #3747
+        io = FakeDrains({"a": [(0, 0)]}, ticks=[ending(b={}), ending(b={}), *[working] * 40, sees(self, "a", "b", "b"), ending(a={})])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", "b", "a"], io.started())  # a's second drain lands nothing and ends the run; b is never started again
+        self.assertEqual(cmd_headsdown.NO_PROGRESS, record["repos"][1]["why"])
+
     def test_a_stop_goes_back_to_ready_once_when_idle_with_files_or_fixed_by_a_newer_commit_and_other_stops_stay(self):  # #3649, #3716
         io = FakeDrains({"a": [(0, 0)] * 4}, stops={"a": [[], [(9, "idle", "leave", ["x.py"]), (8, "idle", "leave"), (7, "idle", "owner", ["y.py"])]]})
         self.run_it(io, repos=[self.repos[0]])
@@ -563,6 +592,11 @@ def passes(seconds):
         return True
 
     return tick
+
+
+def working(io):
+    """A tick: the drains keep working through this look, and the clock moves on by the sleep alone."""
+    return True
 
 
 def sees(case, *started):

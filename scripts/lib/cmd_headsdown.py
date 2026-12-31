@@ -37,6 +37,7 @@ EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#19
 UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
 REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
 FAULT_STOPS = ("crashed", "environment")  # the newest stops of a machine fault, which a newer OliverCode commit may have fixed (#3716)
+REOPEN_SECONDS = 600  # seconds between two looks at the finished repos while another repo's drain works on, so a story filed Ready there starts within ten minutes (#3747)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -773,6 +774,7 @@ def run(io=None) -> int:
     calm = None  # the builder limit's state, which `tune` moves at each look
     if "plan" not in record:
         record["repos"] = plan_order(io, record["repos"])  # once: a restart keeps the order it began with
+    reopened = io.now()  # the last look at the finished repos, which a long drain of another repo must not hold back (#3747)
     while True:
         record["beat"] = io.now()
         calm = io.tune(calm)
@@ -799,8 +801,9 @@ def run(io=None) -> int:
                 agent_loop.log_stage("run-heads-down", "heads-down", "restart-failed", reason=why)
                 print(why)
                 write(record)
-        if ended:
+        if ended or io.now() - reopened >= REOPEN_SECONDS:
             reopen_new(io, record)
+            reopened = io.now()
         # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
         for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
             if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
