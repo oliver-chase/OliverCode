@@ -262,9 +262,21 @@ class TestSealed(unittest.TestCase):
             needle = f'(subpath "{real[:-3]}")' if path.endswith("/**") else f'(literal "{real}")'
             self.assertIn(needle, profile)
         for needle in (f'(literal "{self.home}/.claude/settings.json")', f'(subpath "{self.home}/Library/LaunchAgents")',
-                       f'(literal "{self.home}/.zshrc")', f'(subpath "{git_dir / "hooks"}")', f'(literal "{git_dir / "config"}")',
+                       f'(literal "{self.home}/.zshrc")', f'(literal "{self.home}/.zshenv")', f'(literal "{self.home}/.gitconfig")',
+                       f'(literal "{self.home}/.config/git/config")', f'(subpath "{model.Path(model.__file__).resolve().parents[2] / "scripts"}")', f'(subpath "{git_dir / "hooks"}")', f'(literal "{git_dir / "config"}")',
                        '(deny process-exec (literal "/usr/bin/security"))', '(allow process-exec (literal "/bin/ps") (with no-sandbox))'):
             self.assertIn(needle, profile)
+        oc = Path(model.__file__).resolve().parents[2]  # when OliverCode is the repo under test, its own folders stay writable
+        self.assertNotIn(f'(subpath "{oc / "scripts"}")', model._seal_profile(str(self.home), str(oc)))
+        target = self.home / "elsewhere" / "launcher"  # each link is denied together with the file it points to
+        target.parent.mkdir()
+        target.write_text("x")
+        (self.home / ".local" / "bin").mkdir(parents=True)
+        (self.home / ".local" / "bin" / "olivercode").symlink_to(target)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": ""}):
+            linked = model._seal_profile(str(self.home), str(repo))
+        for needle in (f'(subpath "{self.home}/.local/bin/olivercode")', f'(subpath "{target.resolve()}")', f'(subpath "{self.home}/.olivercode/bin")'):
+            self.assertIn(needle, linked)
 
     def test_a_sealed_run_adds_no_profile_when_already_sealed_headless_or_not_darwin(self):
         plain = ["bash", "scripts/validate.sh"]

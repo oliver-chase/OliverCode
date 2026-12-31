@@ -41,7 +41,7 @@ _SECRET_SUFFIX = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_ACCESS_KEY", "
 SECRET_NAMES = ("AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS")  # secrets no ending catches, dropped by name and always denied to a builder's commands
 SEALED_ENV = "OLIVERCODE_SEALED"  # set in a sealed run's own environment, so a validation it starts seals no second time (sandbox-exec cannot nest)
 SEALED_GH_DIR = "olivercode-sealed-gh"  # in ~/.claude, never made: a sealed run's gh finds no config and falls back to its dud token
-SHELL_STARTUP = (".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile")  # what a new shell reads and runs, so a sealed run may not rewrite one
+SHELL_STARTUP = (".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile", ".zshenv", ".zlogin", ".bash_login", ".zlogout", ".bash_logout")  # what a new shell reads and runs, so a sealed run may not rewrite one
 
 
 def _rev_parse_path(cwd: str, flag: str) -> Path | None:
@@ -75,16 +75,33 @@ def _no_credential_helper(env: dict, gh_token: str, gh_dir: str) -> dict:
     return env
 
 
+def _link_and_target(path: Path) -> list[str]:
+    """`path` and, when it is a symlink, the file or folder it points to, as profile filters: a deny on the link alone leaves its target writable."""
+    out = [f'(subpath "{path}")']
+    if path.is_symlink():
+        out.append(f'(subpath "{path.resolve()}")')
+    return out
+
+
 def _seal_profile(home: str, cwd: str) -> str:
     """The sandbox-exec profile a sealed run executes under: it denies reading CREDENTIALS under `home` and starting the security tool, and denies
-    writing the Claude settings, a shell startup file, the LaunchAgents folder and cwd's shared git hooks and config; it allows everything else,
+    writing the Claude settings, a shell startup file, the global and XDG git config, the LaunchAgents folder, cwd's shared git hooks and config and,
+    unless cwd belongs to this OliverCode checkout, its scripts, core, skills, git hooks and local settings plus the launcher and Python links with their targets; it allows everything else,
     including /bin/ps running unsandboxed, since ps is setuid and a plain deny breaks it. A deny the Discovery trial could not verify without a
     pop-up, denying the keychain lookup itself, is left out; emptying the git credential helper and gh's token above cover its usual doors instead."""
     reads = [f'(subpath "{path.replace("~", home, 1)[:-3]}")' if path.endswith("/**") else f'(literal "{path.replace("~", home, 1)}")' for path in CREDENTIALS]
     writes = [f'(literal "{home}/.claude/settings.json")', f'(subpath "{home}/Library/LaunchAgents")']
     writes += [f'(literal "{home}/{name}")' for name in SHELL_STARTUP]
-    if common := _rev_parse_path(cwd, "--git-common-dir"):
+    writes += [f'(literal "{home}/.gitconfig")', f'(literal "{home}/.config/git/config")']
+    common = _rev_parse_path(cwd, "--git-common-dir")
+    if common:
         writes += [f'(subpath "{common / "hooks"}")', f'(literal "{common / "config"}")']
+    oc = Path(__file__).resolve().parents[2]
+    if common != _rev_parse_path(str(oc), "--git-common-dir") and not Path(cwd).resolve().is_relative_to(oc):
+        for name in ("scripts", "core", "skills", ".githooks", ".claude/settings.local.json", "olivercode.local.json"):
+            writes.append(f'(subpath "{oc / name}")')
+        for link in (Path(home) / ".local/bin/olivercode", Path(os.environ.get("OLIVERCODE_HOME") or Path(home) / ".olivercode") / "bin"):
+            writes += _link_and_target(link)
     return "\n".join((
         "(version 1)",
         "(allow default)",
