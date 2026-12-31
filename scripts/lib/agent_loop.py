@@ -348,10 +348,11 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
             ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None,
                                  on_quiet=release and quiet_release(cwd, release))
         except subprocess.TimeoutExpired as exc:
-            stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+            printed = exc.output if isinstance(exc.output, str) else ""
+            stopped = stopped_tail(printed)
             if kept := output_file(cwd):
                 kept.unlink(missing_ok=True)
-            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder, len(kept_images(cwd)))
+            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, printed, holder, len(kept_images(cwd)))
             return TIMED_OUT, stopped
         restore_rewritten(cwd, before)
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
@@ -487,6 +488,15 @@ def gate_tail(output: str) -> Tail:
     last = "\n".join(lines[-TAIL_LINES:])[-TAIL_CHARS:]
     tail = Tail("\n".join(blocks) + "\n...\n" + last if blocks else last)
     tail.key, tail.whole = failure_key(output), output
+    return tail
+
+
+def stopped_tail(output: str) -> str:
+    """The failure of a validation stopped at its time limit: the sentence, then the last lines it printed. The sentence alone is the key, so two stopped runs count as one failure."""
+    sentence = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+    last = gate_tail(output) if output.strip() else ""
+    tail = Tail(f"{sentence}\nIt had printed, last:\n{last}" if last else sentence)
+    tail.key, tail.whole = failure_key(sentence), sentence
     return tail
 
 

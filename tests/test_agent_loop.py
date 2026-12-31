@@ -116,6 +116,13 @@ class TestValidateOnce(unittest.TestCase):
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
             self.assertIn("ran past", agent_loop.validate(self.repo)[1])
         record.assert_not_called()
+        seen = []
+        for last in ("test_a ...\ntest_b hangs", "test_c ...\ntest_d hangs"):  # a stopped run's last lines reach the caller, and never change its key
+            with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1, output=last)):
+                seen.append(agent_loop.validate_code(self.repo)[1])
+        self.assertRegex(seen[0], r"(?s)^Validation ran past \d+ seconds and was stopped\..*test_b hangs$")
+        self.assertEqual(seen[0].key, seen[1].key)
+        self.assertEqual(agent_loop.stopped_tail("").strip(), agent_loop.stopped_tail("").splitlines()[0])  # a silent run keeps the sentence alone
 
     def test_every_story_validates_whatever_its_review(self):
         for mode in ("none", "full"):

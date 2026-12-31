@@ -116,7 +116,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 text = "".join(output)
                 tail = agent_loop.gate_tail(text)
                 if proc.timed_out:
-                    code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
+                    code, tail = agent_loop.TIMED_OUT, agent_loop.stopped_tail(text)
                 agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text, "landing")
                 if code == 0:
                     validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())

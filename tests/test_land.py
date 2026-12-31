@@ -405,11 +405,13 @@ class TestLand(Base):
                 started.append(1)
                 if went_quiet:
                     agent_loop.WENT_QUIET.add(str(self.wt))
-                yield mock.Mock(stdout=[], wait=lambda: 1, timed_out=True)
+                yield mock.Mock(stdout=["test_b hangs\n"], wait=lambda: 1, timed_out=True)
 
-            with self.subTest(went_quiet=went_quiet), (self.root / "log").open("w+") as log, mock.patch.object(cmd_land.run_scope, "popen", popen):
+            with self.subTest(went_quiet=went_quiet), (self.root / "log").open("w+") as log, mock.patch.object(cmd_land.run_scope, "popen", popen), \
+                    mock.patch.object(agent_loop, "log_validation") as logged:
                 self.assertFalse(cmd_land._validates(self.wt, log))
             self.assertEqual(runs, len(started))
+            self.assertRegex(logged.call_args.args[4], r"(?s)was stopped\..*test_b hangs$")  # the landing's failure holds the last lines
 
     def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
         (self.main / ".venv").mkdir()
