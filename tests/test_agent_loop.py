@@ -273,8 +273,20 @@ class TestValidationTurns(unittest.TestCase):
                 self.assertTrue(release())
                 with agent_loop.turn(self.fail) as (waited, _, release):  # the freed turn starts the next with no wait
                     self.assertEqual(0.0, waited)
-                    with mock.patch.object(agent_loop, "turns", return_value=1):
-                        self.assertFalse(release())  # one turn set keeps it
+                    with mock.patch.object(limits, "setting", side_effect={"validationTurns": 1}.get):
+                        self.assertFalse(release())  # one turn saved keeps it
+        with self.subTest("a level cut to 1 under a saved 2 still releases, and the ceiling is the saved 2"):
+            home = temp_dir(self)
+            self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
+            self.enterContext(mock.patch.object(limits, "setting", side_effect={"validationTurns": 2}.get))
+            self.enterContext(mock.patch.object(limits, "default_turns", return_value=1))
+            self.assertEqual(2, limits.ceiling("validationTurns"))
+            agent_loop.saved_state.write(limits.state_file(), {"validationTurns": {"start": 2, "level": 1, "why": ""}})
+            with agent_loop.turn(self.fail) as (_, _, release):
+                self.assertTrue(release())
+            agent_loop.quiet_release(self.repo, lambda: False)()
+            self.assertIn(str(self.repo), agent_loop.WENT_QUIET)  # remembered though no turn was freed
+            agent_loop.WENT_QUIET.discard(str(self.repo))
 
     def test_a_validation_inside_a_validation_or_naming_its_tests_takes_no_turn(self):
         self.hold()

@@ -115,10 +115,11 @@ def drain_env() -> dict:
 
 
 def validate_twice(cwd: str | Path, story: int = 0, tests=(), fresh=False) -> tuple[int, str]:
-    """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
+    """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run, unless it went quiet, which a rerun would repeat. The log says so for `story`."""
     with agent_loop.holding("drain", fresh):
+        agent_loop.WENT_QUIET.discard(str(cwd))
         code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
-        if code == agent_loop.TIMED_OUT:
+        if code == agent_loop.TIMED_OUT and str(cwd) not in agent_loop.WENT_QUIET:
             if story:
                 print(f"#{story}: validation ran out of time and runs again.", flush=True)
             code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
@@ -325,7 +326,7 @@ class Io:
             began = time.monotonic()
             code, tail = validate_twice(wt, fresh=fresh)
             if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging, so build everything
-                print("Base validation timed out twice, so staging is unknown and stories of every priority build.")
+                print("Base validation timed out, so staging is unknown and stories of every priority build.")
                 return ""
             line, detail = "", ""
             if code:

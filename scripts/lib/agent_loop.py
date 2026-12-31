@@ -113,6 +113,7 @@ TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 
 QUIET: set[str] = set()  # the folders whose running validation gave up its turn, for its row
+WENT_QUIET: set[str] = set()  # the folders whose validation went quiet, turn freed or not, until went_quiet reads it
 TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
@@ -296,7 +297,7 @@ def turn(say=print):
             pass
 
     def release() -> bool:
-        if held and turns() > 1:
+        if held and pin_of("validationTurns") != 1:
             held.close()
             return True
         return False
@@ -428,6 +429,7 @@ def restore_rewritten(cwd: str | Path, before: dict[str, str]) -> list[str]:
 def quiet_release(cwd: str | Path, release):
     """The `on_quiet` call of a validation: it names the run and gives up its turn, and the run keeps going."""
     def quiet() -> None:
+        WENT_QUIET.add(str(cwd))
         if release():
             print(f"Validation of {origin_of(cwd) or cwd} story {_story_of(cwd) or '-'} gives up its turn: its processes used under {run_scope.QUIET_CPU} seconds of CPU in {run_scope.QUIET_AFTER} seconds.", flush=True)
             QUIET.add(str(cwd))

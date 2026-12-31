@@ -88,6 +88,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         print(line, flush=flush)
 
     for _ in range(2):
+        agent_loop.WENT_QUIET.discard(str(wt))
         with agent_loop.turn(waiting) as (waited, env, release):
             if waited and after_wait and after_wait(waited):
                 return True
@@ -122,6 +123,10 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                     return True
                 # a fixed check failed and the tests passed, so a second run gives the same result
                 fixed = not proc.timed_out and f"{PROGRESS}'smoke' passed" in text and re.search(rf"^{re.escape(PROGRESS)}'[^']+' failed \(exit", text, re.M) is not None
+        if str(wt) in agent_loop.WENT_QUIET and code == agent_loop.TIMED_OUT:  # a rerun would hang the same way
+            log.write("--- validate went quiet and ran out of time, not rerun\n")
+            log.flush()
+            return False
         if fixed:
             log.write("--- validate failed on a fixed check with smoke passed, not rerun\n")
             log.flush()

@@ -142,13 +142,11 @@ def start_of(name: str) -> int:
 
 def ceiling(name: str) -> int:
     """How far a limit may rise. Validations: default_turns(), or a saved maxBuilders
-    when that is lower. Builders: the cores and memory rule, never below the start."""
+    when that is lower, never below a saved validationTurns. Builders: the cores and memory rule, never below the start."""
     if name == "maxBuilders":
         return max(start_of(name), local_config.default_builders())
-    saved = setting("maxBuilders")
-    if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1:
-        return default_turns()
-    return min(default_turns(), saved)
+    saved = pin_of("maxBuilders")
+    return max(pin_of(name) or 1, default_turns() if saved is None else min(default_turns(), saved))
 
 
 def limit(name: str) -> int:

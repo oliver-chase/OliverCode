@@ -397,6 +397,20 @@ class TestLand(Base):
                 self.assertIn("RESULT validate-failed", self.blocked())
                 self.assertEqual(runs, len(validation_rows()) - before)
 
+        for went_quiet, runs in ((True, 1), (False, 2)):  # a time-out that went quiet would hang the same way again
+            started = []
+
+            @contextlib.contextmanager
+            def popen(*_, **__):
+                started.append(1)
+                if went_quiet:
+                    agent_loop.WENT_QUIET.add(str(self.wt))
+                yield mock.Mock(stdout=[], wait=lambda: 1, timed_out=True)
+
+            with self.subTest(went_quiet=went_quiet), (self.root / "log").open("w+") as log, mock.patch.object(cmd_land.run_scope, "popen", popen):
+                self.assertFalse(cmd_land._validates(self.wt, log))
+            self.assertEqual(runs, len(started))
+
     def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
         (self.main / ".venv").mkdir()
         (self.wt / "scripts" / "validate.sh").write_text('test -d .venv || exit 1\n')
@@ -642,7 +656,6 @@ class TestLandWaitsForATurn(Base):
             self.landed()
         self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
         self.assertEqual(1, len(validation_rows()))  # main gained only n.txt, so the pass stands
-
 
     def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
         log = (self.root / "log").open("w+")
