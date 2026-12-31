@@ -9,4 +9,8 @@
 <button id="wipe" onclick="note.value=''">Save</button> <!-- planted fault: loses the text -->
 <button id="boom" onclick="undefinedCall()">Export</button> <!-- planted fault: throws -->
 <form onsubmit="return confirm('Delete the made-up rows?') && (rows.textContent='', false)"><button id="delete">Delete all</button></form> <!-- warns first -->
+<div id="wide" style="width:600px">A box wider than a phone</div> <!-- planted fault: runs past the page at 360 -->
+<div style="overflow-x:auto"><table style="width:900px"><tr><td>A table that scrolls in its own box</td></tr></table></div> <!-- clean -->
+<span id="twice"></span><span id="twice"></span> <!-- planted fault: an id used twice -->
+<div onclick="note.value=''">Clear</div> <!-- planted fault: the keyboard cannot reach it -->
 </body></html>

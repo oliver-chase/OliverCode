@@ -140,6 +140,27 @@ class OpenTests(unittest.TestCase):
         self.assertIn("Not checked: `notes` after a restart", screens.table({"opened": True, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [],
                                                                              "not_checked": ignores["not_checked"], "comparison": ""}))
 
+    def test_layout_faults_are_named_once_and_a_scrolling_box_is_not(self):
+        rows = {"over": 0, "who": [], "ids": [["twice", 2]], "sizes": {}, "parts": {}, "popups": []}
+        self.assertEqual(screens._measured({**rows, "over": 240, "who": ["div#wide"]}, 360, True),
+                         [("div#wide", "runs 240 px past the screen edge at 360 wide"), ("#twice", "id used 2 times, at 360 wide")])
+        self.assertEqual(screens._measured(rows, 768, False), [])  # a table in its own scrolling box leaves the page as wide as the screen
+        look = {"sizes": {"16px": 9, "12px": 2}, "parts": {"button": {"a": 3, "b": 1}, "link": {"c": 2}}, "popups": {"x": ["Edit"], "y": ["Delete"]}}
+        self.assertEqual(screens._design(look), ["font sizes in use: 12px x2, 16px x9", "buttons drawn 2 ways, used 3, 1 times", "pop-ups differ, 2 looks: `Edit`; `Delete`"])
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", SERVE)
+        try:
+            found = screens.probe_layout(app)
+        finally:
+            screens.stop_app(app)
+        self.assertEqual([f["control"] for f in found["faults"]], ["div#wide", "#twice"])  # at 360 wide only, in light and dark alike
+        self.assertRegex(found["faults"][0]["what"], r"^runs \d+ px past the screen edge at 360 wide$")
+        self.assertEqual(found["faults"][1]["what"], "id used 2 times, at 360 wide")
+        self.assertEqual([u["control"] for u in found["unreached"]], ["Clear"])
+        self.assertEqual(found["not_checked"], [])
+        self.assertIn("16px", found["sizes"])
+
 
 if __name__ == "__main__":
     unittest.main()

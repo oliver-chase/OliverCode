@@ -11,6 +11,8 @@ press_controls loads the app fresh for each control it finds by standard roles (
 route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
 probe_text_survival then types a marker into each form and leaves it by Cancel, Escape, a click outside, the reload shortcut and closing the window, and presses its save: a form that loses the marker (not warned first, not
 kept in its page, storage or the SCREENS_DATA folder the app is started with) is named with the way out, and a save not kept after a reload or after the app is started again on that folder is named lost. An app that writes nothing to SCREENS_DATA has its restart "not checked".
+probe_layout then measures each screen reached at 360, 768, 1024, 1440 and 1920 wide in light and dark: a page that runs past the screen edge (a box that scrolls on its own is not named) or an id used twice is a fault, as is a control Tab never reaches.
+At 1024 in light it lists, for a person to judge, the font sizes in use, buttons, links and fields drawn more than one way, and pop-ups that differ.
 Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 """
 
@@ -28,6 +30,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))  # OliverCode's lib
 from lib import agent_loop, intake, model
@@ -40,6 +43,8 @@ WAIT = 30  # seconds the app and Chrome get to answer
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
 MAX_PROBES = 100  # form exits and saves tried in one run
+WIDTHS = (360, 768, 1024, 1440, 1920)  # pixels wide a screen is measured at, each in light and dark
+LOOK = (1024, "light")  # the width and scheme the component system is measured at
 WAYS = ("Cancel", "Escape", "a click outside", "the reload shortcut", "closing the window")  # the ways a person leaves a form
 # One page script finds the controls, and with press=true presses the one at `index`. A real click would focus it, so the click is made by script and only a focus change the app makes counts.
 SHOWN_JS = "const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };\n"
@@ -102,6 +107,33 @@ PROBE_JS = "((op, g) => {\n" + SHOWN_JS + r"""
   const b = button(root, op === 'cancel' ? /cancel|close|discard|dismiss|back/i : /\b(save|submit|send|add|create|post|ok|done|update)\b/i);
   if (b) b.click();
   return !!b;
+})"""
+
+# One page script measures the screen as drawn now: how far it runs past the edge and which boxes do it (not one inside a box that scrolls), ids used twice, the font sizes, the looks of buttons, links and fields, and pop-ups.
+LAYOUT_JS = "(() => {\n" + SHOWN_JS + r"""
+  const edge = p => p === document.body || p === document.documentElement;
+  const clipped = e => { for (let p = e.parentElement; p && !edge(p); p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
+  const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '');
+  const look = e => { const s = getComputedStyle(e); return [s.fontSize, s.color, s.backgroundColor, s.borderRadius, s.borderTopWidth, s.paddingTop, s.paddingLeft, s.boxShadow].join(' ');};
+  const count = (list, key) => { const m = {}; for (const e of list) { const k = key(e); m[k] = (m[k] || 0) + 1; } return m; };
+  const boxes = [...document.body.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  const past = boxes.filter(e => { const r = e.getBoundingClientRect(); return (r.right > innerWidth + 1 && r.left < innerWidth || r.left < -1 && r.right > 0) && !clipped(e) && getComputedStyle(e).position !== 'fixed'; });
+  const ids = count(document.querySelectorAll('[id]'), e => e.id);
+  const kinds = {button: 'button, [role=button], input[type=button], input[type=submit]', link: 'a[href]', field: 'input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea, select'};
+  return {over: document.documentElement.scrollWidth - innerWidth, who: past.filter(e => !past.includes(e.parentElement)).slice(0, 3).map(name),
+    ids: Object.keys(ids).filter(i => ids[i] > 1).map(i => [i, ids[i]]),
+    sizes: count(boxes.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())), e => getComputedStyle(e).fontSize),
+    parts: Object.fromEntries(Object.entries(kinds).map(([k, q]) => [k, count([...document.querySelectorAll(q)].filter(shown), look)])),
+    popups: [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]')].filter(shown).map(look)};
+})()"""
+# 'start' begins counting what Tab focuses and returns how many controls a person could aim at, 'left' names those Tab never reached (null when Tab moved no focus at all, so nothing can be judged).
+KEYS_JS = "((op) => {\n" + SHOWN_JS + r"""
+  const aim = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [onclick]';
+  const targets = () => [...document.querySelectorAll('*')].filter(e => shown(e) && (e.matches(aim) || getComputedStyle(e).cursor === 'pointer'));
+  if (op === 'start') { window.__focused = new Set(); addEventListener('focusin', e => window.__focused.add(e.target)); if (document.activeElement) document.activeElement.blur(); return targets().length; }
+  const got = [...window.__focused];
+  if (!got.length) return null;
+  return targets().filter(e => !got.some(f => e === f || e.contains(f) || f.contains(e))).map(e => (e.getAttribute('aria-label') || e.textContent || e.id || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 60));
 })"""
 
 
@@ -422,6 +454,89 @@ def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_
     return result
 
 
+def _at(app: App, width: int, scheme: str) -> None:
+    app.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    app.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]})
+    app.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+
+
+def _measured(got: dict, width: int, first: bool) -> list[tuple[str, str]]:
+    """The (control, what) faults of one LAYOUT_JS measurement at WIDTH. An id used twice does not change with width, so it is named once, with the first width."""
+    faults = [(", ".join(got["who"]) or "page", f"runs {got['over']} px past the screen edge at {width} wide")] if got["over"] > 0 else []
+    return faults + ([(f"#{i}", f"id used {n} times, at {width} wide") for i, n in got["ids"]] if first else [])
+
+
+def _unreached(app: App):
+    """The controls Tab never reaches on the page now, or None when Tab moved no focus."""
+    count = _page(app, f"{KEYS_JS}('start')") or 0
+    for _ in range(min(count, MAX_PRESSES) + 2):
+        for kind in ("rawKeyDown", "keyUp"):
+            app.send("Input.dispatchKeyEvent", {"type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
+    return _page(app, f"{KEYS_JS}('left')")
+
+
+def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
+    """Measure each of PATHS at each of WIDTHS in light and dark, then at LOOK the component system. Returns {"faults", "unreached", "sizes", "parts", "popups", "not_checked"}:
+    "faults" are {"screen", "control", "what"} for a page past the screen edge or an id used twice (a box that scrolls on its own is not named), "unreached" the same for controls Tab never reaches,
+    "sizes" counts font sizes, "parts" counts each look of a button, link or field, "popups" maps each look of a pop-up to the controls that open it, "not_checked" says what could not be judged."""
+    result = {"faults": [], "unreached": [], "sizes": {}, "parts": {}, "popups": {}, "not_checked": []}
+    end, seen = time.time() + seconds, {}
+    try:
+        for path in paths:
+            for n, (width, scheme) in enumerate(itertools.product(WIDTHS, ("light", "dark"))):
+                if time.time() > end:
+                    result["not_checked"].append(f"`{path}` at {width} wide in {scheme}: the time ran out")
+                    continue
+                _at(app, width, scheme)
+                app.send("Page.navigate", {"url": urljoin(app.url, path)})
+                _ready(app)
+                got = _page(app, LAYOUT_JS)
+                if not isinstance(got, dict):
+                    raise AppNotOpened("Chrome gave no answer from the page")
+                for control, what in _measured(got, width, n == 0):
+                    seen.setdefault((path, control, what), set()).add(scheme)
+                if (width, scheme) == LOOK:
+                    for k, v in got["sizes"].items():
+                        result["sizes"][k] = result["sizes"].get(k, 0) + v
+                    for kind, looks in got["parts"].items():
+                        held = result["parts"].setdefault(kind, {})
+                        for look, v in looks.items():
+                            held[look] = held.get(look, 0) + v
+                    if (left := _unreached(app)) is None:
+                        result["not_checked"].append(f"keyboard on `{path}`: Tab moved no focus")
+                    else:
+                        result["unreached"] += [{"screen": path, "control": c, "what": "the keyboard cannot reach it"} for c in left]
+        _at(app, *LOOK)
+        _load(app)
+        info = _page(app, f"{PRESS_JS}(0, false)") or {}
+        for press in range(-1, min(info.get("total", 0), MAX_PRESSES)):
+            if time.time() > end:
+                result["not_checked"].append("pop-ups: the time ran out")
+                break
+            _load(app, press)
+            label = "on load" if press < 0 else info["names"][press]
+            for look in (_page(app, LAYOUT_JS) or {}).get("popups", []):
+                result["popups"].setdefault(look, [])
+                result["popups"][look] += [label] * (label not in result["popups"][look])
+    finally:
+        app.send("Emulation.clearDeviceMetricsOverride")
+        app.send("Emulation.setEmulatedMedia", {"features": []})
+    for (path, control, what), schemes in seen.items():
+        result["faults"].append({"screen": path, "control": control, "what": what + ("" if len(schemes) == 2 else f", {next(iter(schemes))} mode only")})
+    return result
+
+
+def _design(look: dict) -> list[str]:
+    """What probe_layout measured that a person judges, as lines: the font sizes in use, a kind of part drawn more than one way and pop-ups that differ."""
+    lines = []
+    if look["sizes"]:
+        lines.append("font sizes in use: " + ", ".join(f"{k} x{v}" for k, v in sorted(look["sizes"].items(), key=lambda kv: float(kv[0][:-2]))))
+    lines += [f"{kind}s drawn {len(looks)} ways, used {', '.join(str(v) for v in sorted(looks.values(), reverse=True))} times" for kind, looks in look["parts"].items() if len(looks) > 1]
+    if len(look["popups"]) > 1:
+        lines.append(f"pop-ups differ, {len(look['popups'])} looks: " + "; ".join(", ".join(f"`{c}`" for c in group) for group in look["popups"].values()))
+    return lines
+
+
 # shortcut: a claim word is matched by keyword and only a download, copy, print or dialog claim is checked against its effect; any other claim needs some effect, upgrade when audits show misses
 CLAIMS = ((r"download|export", {"download"}), (r"\bcop(y|ies)\b", {"copy"}), (r"\bprint", {"print"}), (r"dialog|confirm|\basks?\b", {"dialog"}))
 
@@ -448,8 +563,8 @@ def _wrong_lines(effects, clauses):
 
 def audit(repo, bodies=()):
     """The record of a screens audit of REPO: start the app, press every control, check each against the Controls lines of BODIES (story texts) and run the repo's drawing comparison.
-    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, not_checked, comparison (a failure's output, or a "did not run" reason, else "")."""
-    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "not_checked": [], "comparison": ""}
+    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, not_checked, design (lines to judge, not filed), comparison (a failure's output, or a "did not run" reason, else "")."""
+    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "not_checked": [], "design": [], "comparison": ""}
     command = app_command(repo)
     if not command:
         likely = detect_command(repo)
@@ -464,6 +579,7 @@ def audit(repo, bodies=()):
     try:
         found = press_controls(app)
         kept = probe_text_survival(app)
+        look = probe_layout(app, found["screens"] or ("/",))
     except AppNotOpened as err:
         rec["gap"] = gap_line(str(err), "run it again")
         return rec
@@ -473,9 +589,9 @@ def audit(repo, bodies=()):
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
     rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               not_checked=kept["not_checked"],
+               not_checked=kept["not_checked"] + look["not_checked"], design=_design(look),
                wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
-               + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"]])
+               + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"]] + look["faults"] + look["unreached"])
     rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
     return rec
 
@@ -491,6 +607,7 @@ def table(rec):
                       f"Screens reached: {', '.join(rec['screens']) or 'none'}. Pressed {rec['pressed']} controls.",
                       f"Left unpressed: {', '.join(f'`{c}`' for c in rec['left']) or 'none'}.",
                       f"No line: {', '.join(f'`{c}`' for c in rec['no_line']) or 'none'}.",
+                      "Design to judge, not filed: " + ("; ".join(rec.get("design") or []) or "none") + ".",
                       f"Not checked: {'; '.join(rec.get('not_checked') or []) or 'none'}.",
                       f"Drawing comparison: {result}."])
 
