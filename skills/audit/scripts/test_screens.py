@@ -18,6 +18,41 @@ def _sealed_inside():
     return os.environ.get(model.SEALED_ENV) == "1" or sys.platform == "darwin" and subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "true"], capture_output=True).returncode != 0
 
 
+FORM = "<form id={0}><input name={0}> {1}</form>"
+PAGES = {  # each form is told apart by its id; every form but `leaving-loses` keeps a draft in localStorage and puts it back on load
+    "forms": "<body><script>var d=(f,v)=>{f.value=v;delete localStorage[f.name]};onload=()=>{for(const i of document.querySelectorAll('input'))i.value=localStorage[i.name]||''};"
+             "addEventListener('input',e=>{if(e.target.name!='leaving-loses')localStorage[e.target.name]=e.target.value})</script>" + "".join(
+        FORM.format(n, b) for n, b in (
+            ("cancel-loses", "<button type=button onclick=\"d(this.form[0],'')\">Cancel</button>"),
+            ("escape-loses", "<script>addEventListener('keydown',e=>{if(e.key=='Escape')d(document.forms['escape-loses'][0],'')})</script>"),
+            ("outside-loses", "<script>addEventListener('click',e=>{if(!document.forms['outside-loses'].contains(e.target))d(document.forms['outside-loses'][0],'')})</script>"),
+            ("leaving-loses", ""),
+            ("drafts", ""),
+            ("warns", "<button type=button onclick=\"confirm('Discard?')\">Cancel</button><script>addEventListener('keydown',e=>{if(e.key=='Escape')confirm('Discard?')});"
+                      "addEventListener('click',e=>{if(!document.forms.warns.contains(e.target))confirm('Discard?')});addEventListener('beforeunload',e=>e.preventDefault())</script>"))),
+    "save": "<body><form id=notes><input name=note><button type=button onclick=\"fetch('/save',{method:'POST',body:this.form.note.value}).then(()=>list.textContent='Saved')\">Save</button></form><ul id=list></ul>"
+            "<script>fetch('/notes').then(r=>r.text()).then(t=>list.textContent=t)</script>",
+}
+SERVER = "PAGES = " + repr(PAGES) + """
+import http.server, os, sys
+mode, saved = sys.argv[2], []
+path = os.path.join(os.environ["SCREENS_DATA"], "notes.txt")
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, body, kind):
+        self.send_response(200); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        if self.path == "/notes": self.reply(open(path).read() if mode == "keep" and os.path.exists(path) else "".join(saved), "text/plain")
+        else: self.reply(PAGES["forms" if mode == "forms" else "save"], "text/html")
+    def do_POST(self):
+        text = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if mode == "keep": open(path, "a").write(text)
+        else: saved.append(text)
+        if mode == "memory": open(os.path.join(os.environ["SCREENS_DATA"], "log.txt"), "a").write("saved\\n")
+        self.reply("ok", "text/plain")
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+"""
+
 WHY_NOT = "skipped inside a sealed run" if _sealed_inside() else "" if any(shutil.which(c) for c in screens.CHROMES) else "no Chrome"
 
 
@@ -82,6 +117,28 @@ class OpenTests(unittest.TestCase):
             self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 5)
         finally:
             screens.stop_app(app)
+
+    def test_lost_text_and_unkept_saves_are_named_and_safe_forms_are_not(self):
+        if WHY_NOT:
+            return
+
+        def probe(mode):
+            app = screens.start_app(".", ["python3", "-c", SERVER, "{port}", mode])
+            try:
+                return screens.probe_text_survival(app)
+            finally:
+                screens.stop_app(app)
+
+        forms = probe("forms")  # `warns` asks first and `drafts` keeps a draft, so neither is named
+        self.assertEqual(sorted((d["form"], d["what"]) for d in forms["lost"]),
+                         [("cancel-loses", "typed text lost on Cancel"), ("escape-loses", "typed text lost on Escape"), ("leaving-loses", "typed text lost on closing the window"),
+                          ("leaving-loses", "typed text lost on the reload shortcut"), ("outside-loses", "typed text lost on a click outside")])
+        saved = lambda found: [(d["form"], d["what"]) for d in found["lost"] if d["what"].startswith("saved")]
+        self.assertEqual((saved(probe("keep")), saved(probe("memory"))), ([], [("notes", "saved text lost after a restart")]))
+        ignores = probe("ignore")  # an app that ignores SCREENS_DATA cannot have its restart judged
+        self.assertEqual((saved(ignores), len(ignores["not_checked"])), ([], 1))
+        self.assertIn("Not checked: `notes` after a restart", screens.table({"opened": True, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [],
+                                                                             "not_checked": ignores["not_checked"], "comparison": ""}))
 
 
 if __name__ == "__main__":

@@ -9,9 +9,12 @@ a new profile folder with every address but this computer's refused (a dead prox
 A start that cannot prove the refusal is "App not opened", never a pass. stop_app ends both processes and removes the folder.
 press_controls loads the app fresh for each control it finds by standard roles (visible, enabled, so open dialogs count), presses it once and counts a DOM or field change, focus move, scroll,
 route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
+probe_text_survival then types a marker into each form and leaves it by Cancel, Escape, a click outside, the reload shortcut and closing the window, and presses its save: a form that loses the marker (not warned first, not
+kept in its page, storage or the SCREENS_DATA folder the app is started with) is named with the way out, and a save not kept after a reload or after the app is started again on that folder is named lost. An app that writes nothing to SCREENS_DATA has its restart "not checked".
 Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 """
 
+import itertools
 import json
 import os
 import re
@@ -36,9 +39,11 @@ OUTSIDE = "http://192.0.2.1/"  # a documentation-only address, asked for to prov
 WAIT = 30  # seconds the app and Chrome get to answer
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
+MAX_PROBES = 100  # form exits and saves tried in one run
+WAYS = ("Cancel", "Escape", "a click outside", "the reload shortcut", "closing the window")  # the ways a person leaves a form
 # One page script finds the controls, and with press=true presses the one at `index`. A real click would focus it, so the click is made by script and only a focus change the app makes counts.
-PRESS_JS = r"""(async (index, press) => {
-  const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };
+SHOWN_JS = "const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };\n"
+PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   const label = e => (e.getAttribute('aria-label') || e.textContent || e.value || e.id || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
   const all = [...document.querySelectorAll('button, a[href], summary, input[type=button], input[type=submit], input[type=reset], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch]')].filter(shown);
   if (index >= all.length) return {total: all.length};
@@ -71,6 +76,33 @@ PRESS_JS = r"""(async (index, press) => {
   if (scrollY !== y) mark('scroll');
   return Object.assign(out, {effect, errors});
 })"""
+# One page script for the form probe. 'list' names each form (a form, dialog or the page around a visible text field), 'type' focuses the field of form g and makes any dialog or
+# confirm ask-and-stay, 'cancel', 'save' and 'outside' act on form g, 'warn' says whether the page would warn before unloading, 'snap' is every place the page keeps text.
+PROBE_JS = "((op, g) => {\n" + SHOWN_JS + r"""
+  if (op === 'snap') {
+    const out = [document.body ? document.body.textContent : '', ...[...document.querySelectorAll('input, textarea, select')].map(i => i.value)];
+    for (const s of ['localStorage', 'sessionStorage']) { try { out.push(JSON.stringify(window[s])); } catch (e) {} }
+    return out.join('\n') + document.cookie;
+  }
+  if (op === 'warn') {
+    const e = new Event('beforeunload', {cancelable: true}); let set = false;
+    Object.defineProperty(e, 'returnValue', {get: () => '', set: () => { set = true; }});
+    window.dispatchEvent(e);
+    return !!(e.defaultPrevented || set || (typeof onbeforeunload === 'function' && onbeforeunload(e)));
+  }
+  const kinds = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel], [contenteditable=true], [contenteditable=""]';
+  const forms = [];
+  for (const f of [...document.querySelectorAll(kinds)].filter(shown)) { const r = f.closest('form, dialog, [role=dialog]') || document.body; if (!forms.some(x => x.root === r)) forms.push({root: r, field: f}); }
+  const button = (root, re) => [...root.querySelectorAll('button, [role=button], input[type=button], input[type=submit]')].filter(shown).find(b => re.test((b.getAttribute('aria-label') || b.textContent || b.value || '').trim()));
+  if (op === 'list') return forms.map(({root, field}) => ({screen: location.pathname + location.search, form: root.id || root.getAttribute('aria-label') || field.name || field.placeholder || field.id || root.tagName.toLowerCase()}));
+  const {root, field} = forms[g] || {};
+  if (!root) return null;
+  if (op === 'type') { window.__asked = 0; for (const n of ['alert', 'confirm', 'prompt']) window[n] = () => { window.__asked++; return false; }; field.focus(); return true; }
+  if (op === 'outside') { const r = root.getBoundingClientRect(); return root === document.body ? null : [[3, 3], [innerWidth - 3, 3], [3, innerHeight - 3], [innerWidth - 3, innerHeight - 3]].find(([x, y]) => x < r.left || x > r.right || y < r.top || y > r.bottom) || null; }
+  const b = button(root, op === 'cancel' ? /cancel|close|discard|dismiss|back/i : /\b(save|submit|send|add|create|post|ok|done|update)\b/i);
+  if (b) b.click();
+  return !!b;
+})"""
 
 
 class AppNotOpened(RuntimeError):
@@ -90,6 +122,8 @@ class App:
         self._buf = b""
         self._id = 0
         self.session = ""
+        self.data = base / "data"  # SCREENS_DATA: the folder the app is asked to keep its data in
+        self.restart = lambda: None
 
     def send(self, method: str, params: dict | None = None, session: str | None = None) -> dict:
         """The result of one Chrome command in the page, or the error it answered."""
@@ -168,7 +202,7 @@ def stop_app(app: App) -> None:
 
 
 def start_app(repo: str | Path, argv: list[str]) -> App:
-    """Start `argv` in `repo` sealed, with `{port}` filled in, and open it in a new Chrome. Raises AppNotOpened, and leaves nothing running or on disk then."""
+    """Start `argv` in `repo` sealed, with `{port}` filled in and an empty folder in `SCREENS_DATA`, and open it in a new Chrome. `app.restart()` starts it again on that folder. Raises AppNotOpened, and leaves nothing running or on disk then."""
     if not argv:
         raise AppNotOpened("no `screenApp` command is named")
     chrome = _chrome()
@@ -186,20 +220,25 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
             port = probe.getsockname()[1]
         argv = [a.replace("{port}", str(port)) for a in argv]
         sealed, env = model.sealed(argv, repo)
-        env.update(PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}", PORT=str(port))
-        with open(base / "app.log", "w") as log:
-            procs.append(subprocess.Popen(sealed, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True))
-        end = time.time() + WAIT
-        while True:
-            if (code := procs[0].poll()) is not None:
-                raise AppNotOpened(f"`{shlex.join(argv)}` exited {code}: {(base / 'app.log').read_text(errors='replace')[-400:].strip()}")
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
-                break
-            except OSError:
-                if time.time() > end:
-                    raise AppNotOpened(f"`{shlex.join(argv)}` did not answer on port {port} in {WAIT} seconds")
-                time.sleep(0.2)
+        (base / "data").mkdir()
+        env.update(PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}", PORT=str(port), SCREENS_DATA=str(base / "data"))
+
+        def launch():
+            with open(base / "app.log", "a") as log:
+                procs[0:1] = [subprocess.Popen(sealed, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)]
+            end = time.time() + WAIT
+            while True:
+                if (code := procs[0].poll()) is not None:
+                    raise AppNotOpened(f"`{shlex.join(argv)}` exited {code}: {(base / 'app.log').read_text(errors='replace')[-400:].strip()}")
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                    return
+                except OSError:
+                    if time.time() > end:
+                        raise AppNotOpened(f"`{shlex.join(argv)}` did not answer on port {port} in {WAIT} seconds")
+                    time.sleep(0.2)
+
+        launch()
         in_r, in_w = os.pipe()   # Chrome reads our commands on fd 3 and answers on fd 4
         out_r, out_w = os.pipe()
 
@@ -214,6 +253,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         os.close(out_w)
         app = App(base, procs, f"http://127.0.0.1:{port}/")
         app._to, app._from = in_w, out_r
+        app.restart = lambda: (_stop(procs[:1]), launch())
         app.chrome_pid = procs[1].pid
         target = app.send("Target.createTarget", {"url": "about:blank"}, session="")
         app.session = app.send("Target.attachToTarget", {"targetId": target.get("targetId", ""), "flatten": True}, session="").get("sessionId", "")
@@ -233,12 +273,19 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         raise
 
 
-def _load(app: App) -> None:
-    """Load the app's address again so each press starts from the app's own made-up data."""
-    app.send("Page.navigate", {"url": app.url})
+def _ready(app: App) -> None:
     end = time.time() + WAIT
     while time.time() < end and _page(app, "document.readyState") != "complete":
         time.sleep(0.1)
+
+
+def _load(app: App, press: int = -1) -> None:
+    """Load the app's address again so each press starts from the app's own made-up data, then press control number `press` when it is 0 or more."""
+    app.send("Page.navigate", {"url": app.url})
+    _ready(app)
+    if press >= 0:
+        _page(app, f"{PRESS_JS}({press}, true)")
+        _ready(app)
 
 
 def _page(app: App, expression: str):
@@ -280,6 +327,101 @@ def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECO
     return result
 
 
+def _folder(app: App) -> list[bytes]:
+    """What each file in the SCREENS_DATA folder holds."""
+    return [p.read_bytes() for p in app.data.rglob("*") if p.is_file()]
+
+
+def _seen(app: App, marker: str, press: int) -> bool:
+    """True when the marker is in the data folder, or on the page loaded again or with control `press` pressed again (its fields, text, storage and cookies)."""
+    if any(marker.encode() in held for held in _folder(app)):
+        return True
+    for number in {-1, press}:
+        _load(app, number)
+        if marker in _snap(app):
+            return True
+    return False
+
+
+def _snap(app: App) -> str:
+    return str(_page(app, f"{PROBE_JS}('snap', 0)") or "")
+
+
+def _leave(app: App, way: str, g: int):
+    """Leave form `g` the way `way` says: None when the form has no such way, True when the app warned first, else False."""
+    if way == "Cancel":
+        if not _page(app, f"{PROBE_JS}('cancel', {g})"):
+            return None
+    elif way == "Escape":
+        for kind in ("keyDown", "keyUp"):
+            app.send("Input.dispatchKeyEvent", {"type": kind, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+    elif way == "a click outside":
+        if not (point := _page(app, f"{PROBE_JS}('outside', {g})")):
+            return None
+        for kind in ("mousePressed", "mouseReleased"):
+            app.send("Input.dispatchMouseEvent", {"type": kind, "x": point[0], "y": point[1], "button": "left", "clickCount": 1})
+    else:
+        if _page(app, f"{PROBE_JS}('warn', 0)"):
+            return True
+        app.send("Page.navigate", {"url": "about:blank"}) if way == "closing the window" else app.send("Page.reload")
+        _ready(app)
+    time.sleep(0.3)  # let the app's handlers run
+    return bool(_page(app, "window.__asked"))
+
+
+def _save_lost(app: App, press: int, g: int, marker: str, form: str, not_checked: list) -> str:
+    """Where a save of the typed marker is gone, '' when kept or None when the form has no save control: after a reload, or after the app is started again on the same folder."""
+    if not _page(app, f"{PROBE_JS}('save', {g})"):
+        return None
+    time.sleep(0.5)
+    if not _seen(app, marker, press):
+        return "a reload"
+    held = _folder(app)
+    if any(marker.encode() in h for h in held):
+        return ""
+    if not held:
+        not_checked.append(f"`{form}` after a restart: the app wrote nothing to SCREENS_DATA")
+        return ""
+    app.restart()
+    return "" if _seen(app, marker, press) else "a restart"
+
+
+def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_SECONDS) -> dict:
+    """Type a marker into each form (one with a visible text field, in each state the controls open), leave it each of WAYS, then press its save and look again after a reload and a restart.
+    Returns {"probed", "left", "lost", "not_checked"}: "left" counts what the limits skipped, "lost" has {"screen", "form", "what"}, "not_checked" says why a restart could not be judged.
+    Text is kept when the app warned first or the marker is in the page again, its storage or the SCREENS_DATA folder; a restart is judged only when the app wrote to that folder."""
+    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    end, marks, done = time.time() + seconds, itertools.count(1), set()
+    _load(app)
+    total = (_page(app, f"{PRESS_JS}(0, false)") or {}).get("total", 0)
+    for press in range(-1, total):
+        _load(app, press)
+        for g, form in enumerate(_page(app, f"{PROBE_JS}('list', 0)") or []):
+            if (key := (form["screen"], form["form"])) in done:  # a form seen in an earlier state is probed once
+                continue
+            done.add(key)
+            for way in (*WAYS, "save"):
+                if result["probed"] >= limit or time.time() > end:
+                    result["left"] += 1
+                    continue
+                marker = f"screensprobe{next(marks):04d}"
+                _load(app, press)
+                _page(app, f"{PROBE_JS}('type', {g})")
+                app.send("Input.insertText", {"text": marker})
+                if way == "save":
+                    lost = _save_lost(app, press, g, marker, form["form"], result["not_checked"])
+                    what = f"saved text lost after {lost}"
+                else:
+                    lost = _leave(app, way, g)
+                    lost = None if lost is None else "" if lost or marker in _snap(app) or _seen(app, marker, press) else way
+                    what = f"typed text lost on {way}"
+                if lost is not None:
+                    result["probed"] += 1
+                if lost:
+                    result["lost"].append({"screen": form["screen"], "form": form["form"], "what": what})
+    return result
+
+
 # shortcut: a claim word is matched by keyword and only a download, copy, print or dialog claim is checked against its effect; any other claim needs some effect, upgrade when audits show misses
 CLAIMS = ((r"download|export", {"download"}), (r"\bcop(y|ies)\b", {"copy"}), (r"\bprint", {"print"}), (r"dialog|confirm|\basks?\b", {"dialog"}))
 
@@ -306,8 +448,8 @@ def _wrong_lines(effects, clauses):
 
 def audit(repo, bodies=()):
     """The record of a screens audit of REPO: start the app, press every control, check each against the Controls lines of BODIES (story texts) and run the repo's drawing comparison.
-    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, comparison (a failure's output, or a "did not run" reason, else "")."""
-    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "comparison": ""}
+    Keys: opened, gap (why not, as a gap line), screens, pressed, left, wrong (rows of screen, control, what), no_line, not_checked, comparison (a failure's output, or a "did not run" reason, else "")."""
+    rec = {"opened": False, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [], "not_checked": [], "comparison": ""}
     command = app_command(repo)
     if not command:
         likely = detect_command(repo)
@@ -321,6 +463,7 @@ def audit(repo, bodies=()):
         return rec
     try:
         found = press_controls(app)
+        kept = probe_text_survival(app)
     except AppNotOpened as err:
         rec["gap"] = gap_line(str(err), "run it again")
         return rec
@@ -330,7 +473,9 @@ def audit(repo, bodies=()):
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
     rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong)
+               not_checked=kept["not_checked"],
+               wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
+               + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"]])
     rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
     return rec
 
@@ -346,6 +491,7 @@ def table(rec):
                       f"Screens reached: {', '.join(rec['screens']) or 'none'}. Pressed {rec['pressed']} controls.",
                       f"Left unpressed: {', '.join(f'`{c}`' for c in rec['left']) or 'none'}.",
                       f"No line: {', '.join(f'`{c}`' for c in rec['no_line']) or 'none'}.",
+                      f"Not checked: {'; '.join(rec.get('not_checked') or []) or 'none'}.",
                       f"Drawing comparison: {result}."])
 
 
