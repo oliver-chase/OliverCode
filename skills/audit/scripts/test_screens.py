@@ -19,17 +19,18 @@ def _sealed_inside():
 
 
 FORM = "<form id={0}><input name={0}> {1}</form>"
+HEAD = ("<body><script>var d=(f,v)=>{f.value=v;delete localStorage[f.name]};onload=()=>{for(const i of document.querySelectorAll('input'))i.value=localStorage[i.name]||''};"
+             "addEventListener('input',e=>{if(e.target.name!='leaving-loses')localStorage[e.target.name]=e.target.value})</script>")
 PAGES = {  # each form is told apart by its id; every form but `leaving-loses` keeps a draft in localStorage and puts it back on load
-    "forms": "<body><script>var d=(f,v)=>{f.value=v;delete localStorage[f.name]};onload=()=>{for(const i of document.querySelectorAll('input'))i.value=localStorage[i.name]||''};"
-             "addEventListener('input',e=>{if(e.target.name!='leaving-loses')localStorage[e.target.name]=e.target.value})</script>" + "".join(
+    "forms": HEAD + "".join(
         FORM.format(n, b) for n, b in (
             ("cancel-loses", "<button type=button onclick=\"d(this.form[0],'')\">Cancel</button>"),
             ("escape-loses", "<script>addEventListener('keydown',e=>{if(e.key=='Escape')d(document.forms['escape-loses'][0],'')})</script>"),
             ("outside-loses", "<script>addEventListener('click',e=>{if(!document.forms['outside-loses'].contains(e.target))d(document.forms['outside-loses'][0],'')})</script>"),
             ("leaving-loses", ""),
-            ("drafts", ""),
-            ("warns", "<button type=button onclick=\"confirm('Discard?')\">Cancel</button><script>addEventListener('keydown',e=>{if(e.key=='Escape')confirm('Discard?')});"
-                      "addEventListener('click',e=>{if(!document.forms.warns.contains(e.target))confirm('Discard?')});addEventListener('beforeunload',e=>e.preventDefault())</script>"))),
+            ("drafts", ""))),
+    "warns": HEAD + FORM.format("warns", "<button type=button onclick=\"confirm('Discard?')\">Cancel</button><script>addEventListener('keydown',e=>{if(e.key=='Escape')confirm('Discard?')});"
+                      "addEventListener('click',e=>{if(!document.forms.warns.contains(e.target))confirm('Discard?')});addEventListener('beforeunload',e=>e.preventDefault())</script>"),  # on its own page, since it asks whatever is left
     "save": "<body><form id=notes><input name=note><button type=button onclick=\"fetch('/save',{method:'POST',body:this.form.note.value}).then(()=>list.textContent='Saved')\">Save</button></form><ul id=list></ul>"
             "<script>fetch('/notes').then(r=>r.text()).then(t=>list.textContent=t)</script>",
 }
@@ -45,7 +46,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body.encode())
     def do_GET(self):
         if self.path == "/notes": self.reply(open(path).read() if mode in KEEPS and os.path.exists(path) else "".join(saved), "text/plain")
-        else: self.reply(PAGES[mode if mode in ("forms", "says", "fragile") else "save"], "text/html")
+        else: self.reply(PAGES[mode if mode in PAGES else "save"], "text/html")
     def do_POST(self):
         text = self.rfile.read(int(self.headers["Content-Length"])).decode()
         if mode in KEEPS: open(path, "a").write(text)
@@ -131,10 +132,12 @@ class OpenTests(unittest.TestCase):
             finally:
                 screens.stop_app(app)
 
-        forms = probe("forms")  # `warns` asks first and `drafts` keeps a draft, so neither is named
+        forms = probe("forms")  # `drafts` keeps a draft, so it is not named
         self.assertEqual(sorted((d["form"], d["what"]) for d in forms["lost"]),
                          [("cancel-loses", "typed text lost on Cancel"), ("escape-loses", "typed text lost on Escape"), ("leaving-loses", "typed text lost on closing the window"),
                           ("leaving-loses", "typed text lost on the reload shortcut"), ("outside-loses", "typed text lost on a click outside")])
+        warns = probe("warns")  # asks first each way, and its open dialog does not stop the next load
+        self.assertEqual((warns["probed"], [d for d in warns["lost"] if d["what"].startswith("typed")]), (5, []))
         saved = lambda found: [(d["form"], d["what"]) for d in found["lost"] if d["what"].startswith("saved")]
         self.assertEqual((saved(probe("keep")), saved(probe("memory"))), ([], [("notes", "saved text lost after a restart")]))
         ignores = probe("ignore")  # an app that ignores SCREENS_DATA cannot have its restart judged

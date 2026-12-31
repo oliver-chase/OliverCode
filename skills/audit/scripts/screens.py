@@ -187,6 +187,9 @@ class App:
                 got = json.loads(raw)
                 if got.get("id") == self._id:
                     return got.get("result") or got.get("error") or {}
+                if got.get("method") == "Page.javascriptDialogOpening":  # an open dialog holds every command: leave the page when it asks, dismiss any other
+                    answer = {"accept": got["params"]["type"] == "beforeunload"}
+                    os.write(self._to, json.dumps({"id": 0, "method": "Page.handleJavaScriptDialog", "params": answer, "sessionId": got["sessionId"]}).encode() + b"\0")
             if select.select([self._from], [], [], 0.2)[0]:
                 data = os.read(self._from, 65536)
                 if not data:
@@ -304,6 +307,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         app.session = app.send("Target.attachToTarget", {"targetId": target.get("targetId", ""), "flatten": True}, session="").get("sessionId", "")
         if not app.session:
             raise AppNotOpened("Chrome gave no page to drive")
+        app.send("Page.enable")  # so `send` hears a dialog open
         if not app.send("Page.navigate", {"url": OUTSIDE}).get("errorText"):
             raise AppNotOpened("this computer cannot block outside traffic, so nothing was opened")
         if error := app.send("Page.navigate", {"url": app.url}).get("errorText"):
@@ -571,7 +575,7 @@ def _at(app: App, width: int, scheme: str) -> None:
 
 
 def _measured(got: dict, width: int, first: bool) -> list[tuple[str, str]]:
-    """The (control, what) faults of one LAYOUT_JS measurement at WIDTH. An id used twice does not change with width, so it is named once, with the first width."""
+    """The (control, what) faults of one LAYOUT_JS measurement at WIDTH. An id used twice does not change with width, so it is named at the first width only."""
     faults = [(", ".join(got["who"]) or "page", f"runs {got['over']} px past the screen edge at {width} wide")] if got["over"] > 0 else []
     return faults + ([(f"#{i}", f"id used {n} times, at {width} wide") for i, n in got["ids"]] if first else [])
 
@@ -603,7 +607,7 @@ def probe_layout(app: App, paths=("/",), seconds: float = MAX_SECONDS) -> dict:
                 got = _page(app, LAYOUT_JS)
                 if not isinstance(got, dict):
                     raise AppNotOpened("Chrome gave no answer from the page")
-                for control, what in _measured(got, width, n == 0):
+                for control, what in _measured(got, width, width == WIDTHS[0]):
                     seen.setdefault((path, control, what), set()).add(scheme)
                 if (width, scheme) == LOOK:
                     for k, v in got["sizes"].items():
