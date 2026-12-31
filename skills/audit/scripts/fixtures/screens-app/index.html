@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sample app</title></head>
+<body>
+<h1>Sample app</h1>
+<ul id="rows"><li>Made-up row</li></ul>
+<input id="note" value="made-up note">
+<button id="add" onclick="rows.append(Object.assign(document.createElement('li'),{textContent:note.value}))">Add</button> <!-- clean control -->
+<button id="dead">Does nothing</button> <!-- planted fault: no handler -->
+<button id="wipe" onclick="note.value=''">Save</button> <!-- planted fault: loses the text -->
+<button id="boom" onclick="undefinedCall()">Export</button> <!-- planted fault: throws -->
+<form onsubmit="return confirm('Delete the made-up rows?') && (rows.textContent='', false)"><button id="delete">Delete all</button></form> <!-- warns first -->
+</body></html>
