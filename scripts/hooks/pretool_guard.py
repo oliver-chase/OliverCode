@@ -186,7 +186,8 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     else:
         _deny(found, "placement_guard", cwd, placement_gate.write_violation, data.get("tool_input") or {}, cwd, None, _asked(data))
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
-    _deny(found, "model_guard", cwd, model_guard.reason, data)
+    if local_config.setting("sonnetSubagents"):
+        _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)
     decided = _safely(policy_guard.decide, data)
     if decided and decided[0]:
@@ -230,7 +231,7 @@ def main() -> int:
         print(json.dumps({"hookSpecificOutput": out}))
         return 0
     # Only a call no guard denied or held is allowed with its input changed.
-    updated = _safely(model_guard.default_input, data)
+    updated = _safely(model_guard.default_input, data) if local_config.setting("sonnetSubagents") else None
     if updated:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": updated}}))
     return 0

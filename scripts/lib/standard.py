@@ -40,8 +40,17 @@ TESTS = ("Edit an existing test first. Add one only where a failure does harm (r
          "function. A skill script, a scenario, a behavior change, a repo with no tests and an audit fix demand none on that ground alone. "
          "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
 
-BROWSER = ("Browser: no browser starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
-           "its failures. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round")
+BROWSER = ("When a scenario needs a browser: none starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
+           "its failures. A repo's sandboxCheck runs after your commit and its failure comes back to this session. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round. "
+           "A Chromium launch a test or script makes passes --use-mock-keychain and --password-store=basic, so no keychain dialog waits for someone at the screen")
+PROFILE = "--user-data-dir"
+KEYCHAIN_FLAGS = "--use-mock-keychain and --password-store=basic"
+LAUNCH_SUFFIXES = (".sh", ".py", ".js", ".mjs", ".cjs", ".ts")  # the files that can launch a browser; documents only describe one
+
+
+def unmocked(text: str) -> bool:
+    """Whether a file's text launches Chromium with --user-data-dir and never passes --use-mock-keychain."""
+    return PROFILE in text and "--use-mock-keychain" not in text and re.search(r"chrom", text, re.I) is not None
 
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",
@@ -50,7 +59,7 @@ BLOAT = ("an assertion on text no code prints", "a test that repeats another tes
 BUILD_TAIL = f"""These refuse your work, in these words:
 - "{DIRTY}": commit by explicit path or remove them
 - "{NO_VALIDATE}"
-- "{WEAKENS}": it "{SKIP_ADDED}", "{OR_TRUE_ADDED}" or changes a box, snapshot or fixture file no Files area names as the expected result it is checked against (naming the drawing it is measured from grants its box file). Deleting a test or an assertion is never refused
+- "{WEAKENS}": it "{SKIP_ADDED}", "{OR_TRUE_ADDED}" or changes a box, snapshot, golden or baseline file no Files area names as the expected result it is checked against (naming the drawing it is measured from grants its box file, and a box file is held only in a repo that tracks a mockup or mockups folder). Deleting a test or an assertion is never refused
 - "{UNPLANNED}": a new file needs a `Creates:` line and its Fit reason; a renamed file, a new test file, a new test helper and a binary font or raster image (woff, png) need none; a script or svg does
 - "{GREW}": a rewrite or shrink story removes more code and test lines than it adds
 - "{NO_RUN_OUTPUT}": your report pastes the real output of the story's own test run on such a line, and for a removed name the output of a search that finds no trace of it

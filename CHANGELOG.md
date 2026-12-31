@@ -2,6 +2,34 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.3.0 - 2026-12-31
+
+Safer unattended builds, quieter defaults and fewer stalled runs. Upgrade: run `olivercode update`. If you rely on the model, contrast comment or loose file rules, turn them on with `sonnetSubagents`, `contrastComments` and `watchRoots` in `olivercode.local.json`.
+
+### Builds cannot read your tokens
+
+A builder's commands start without your shell's tokens and keys. Story checks and Measure commands run sealed, a sealed run cannot write shell startup files, git config or OliverCode's code, and a change to session settings starts a real session before it lands.
+
+### Personal rules are off until you turn them on
+
+The model, contrast comment and loose file rules now start off. Daily maintenance changes no repo setting or description unless `dailyRepoChanges` is on.
+
+### Unattended runs need less from you
+
+A heads down run is autonomous by default and holds the default spend cap unless you pass `--no-cap`; `--ask` leaves open items for you. A held or idle story adds no line to your list, questions about closed stories are dropped, and a yes applies the rewrite you were shown. A story stopped by a machine fault returns to Ready after OliverCode updates.
+
+### Validation keeps moving
+
+A quiet validation gives up its turn so other repos keep building. A fix session sees how far a timed-out validation got, a builder sees its sandbox check result before validation, and a build with an uncommitted merge stops early. A merge of the default branch commits when its files already passed there. A day of long waits for a validation turn reaches you once.
+
+### Fewer refused stories
+
+A story can use any technology, only a story that needs Discovery gets the role read, and each repo's Scope test applies before a story is filed. Fixtures are ordinary test inputs. A story that changes more than code gets its full validation before review.
+
+### Browser and hook checks
+
+A build cannot add a Chromium launch that would open the macOS keychain, and a document that only describes a launch lands. Health warns when a repo's `pre-commit.local` runs the full validation inside a builder.
+
 ## 3.2.6 - 2026-12-29
 
 Faster landings and fixes for unattended runs. Upgrade: none; run `olivercode update`.

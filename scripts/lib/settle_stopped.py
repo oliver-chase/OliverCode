@@ -1,5 +1,5 @@
 """A second reviewer judges the stories a heads down run's drains stopped (#1655), and a rewrite it recommends is checked and applied (#1657); between drains the run calls `settle`, and each such story left in Backlog or Ready gets one fresh reader (`agent_loop.review`), once in the run.
-No reviewer reads a story that is owner-gated, blocked, claimed or written by an outside account, a reply with no verdict or holding a secret writes nothing to GitHub, a `rewrite` replaces a body only when `loosened` passes and a second reviewer agrees, and a `security` story's rewrite goes to the owner (see `settle`, `act`, `goal_check` and `split_stopped` for the rest)."""
+No reviewer reads a story that is owner-gated, blocked, claimed or written by an outside account, a reply with no verdict or holding a secret writes nothing to GitHub, a `rewrite` replaces a body only when `loosened` passes and a second reviewer agrees, or when the owner answers yes to the body its question showed (`kept_answer`, #3698), and a `security` story's rewrite goes to the owner (see `settle`, `act`, `goal_check` and `split_stopped` for the rest)."""
 
 from __future__ import annotations
 
@@ -205,6 +205,8 @@ def loosened(issue: dict, new: str, root) -> str:
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
     if added := [p for p in set(intake.files_area(new)) - set(intake.files_area(old)) if land_steps.expected_result(p) or land_steps.drawing(p)]:
         return f"the rewrite adds {', '.join(sorted(added))} to the Files area"
+    if extra := new.count("another repo") - old.count("another repo"):  # a reviewer that copies a repos line leaves these placeholders for names the story never had (#3698)
+        return f'the rewrite adds {extra} "another repo" placeholder(s), for repo names the story does not hold'
     problems = check_body(new, line_numbers=True, root=root, files=True, fit=True) + suite_problems(new)
     return f"the rewrite fails the format check: {problem_reason(problems)}" if problems else ""
 
@@ -290,6 +292,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         check = barred(issues[n], lifted) or check
     applied = rewrite and not check["held"]
     ask = policy or found["verdict"] == "owner" or bool(check.get("category"))
+    kept = {"body": found["body"], "mark": text_mark(issues[n])} if rewrite and ask and not policy else {}  # the owner's yes applies this body as shown (#3698)
     changed = found.get("changed", "")
     retry = found["verdict"] == "retry" and not NO_CHANGE.match(changed) and not lifted
     ref = re.search(r"#(\d+)", found.get("waits on", "")) if found["verdict"] == "leave" and not lifted else None  # the open story a leave waits on (#2568)
@@ -317,18 +320,20 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         lines += ["", waits]
     elif found["verdict"] == "retry":
         lines += ["", f"The card stays where it is, since {lifted or 'the reply names no change since the stop'}."]
+    if kept:
+        lines += ["", "The proposed new body, which replaces the story's when you answer yes:", ""] + [f"> {text}" for text in found["body"].splitlines()]
     line = None
     if ask:
         category = "permission" if policy else check.get("category") or found["category"]
         if rewrite and not policy:
-            question = f"The rewrite was not applied, since {check['held']}. Will you change the story as recommended?"
+            question = f"The rewrite was not applied, since {check['held']}. Will you apply the new body shown on the story?"
         else:
             question = found.get("question") or "Will you allow what the policy asked about, or change the story?"
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
         line = {"kind": "settle", "n": n, "step": f"Story #{n} waits on your answer ({category}): {question}{also}",
                 "decision": category if category in owner_queue.OWNER_DECISIONS else "permission",
-                "recommend": found["recommended"], "waits": ", ".join(f"#{i}" for i in [n, *held])}
+                "recommend": found["recommended"], "waits": ", ".join(f"#{i}" for i in [n, *held]), **kept}
     card = "Ready" if retry or applied or blocker else ""
     body = f"{found['body']}\n" if applied else edit[0] if blocker else ""
     to = "open" if card else "owner-waits" if ask else "settled"
@@ -350,6 +355,33 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     if card and (old := issues[n]["status"]) != card:
         record_change(repo, n, "Status", old, card)
     return "rewrite" if applied else "retry" if retry else "waits" if blocker else "owner" if ask else "leave", True
+
+def owner_yes(answer: str) -> bool:
+    """True when the owner's answer is the word yes, the one answer that applies a kept body as shown (#3698)."""
+    return re.fullmatch(r"yes\.?", answer.strip(), re.I) is not None
+
+def kept_answer(repo: dict, io, issue: dict, question: dict, still_open: set[int]) -> tuple[str, bool]:
+    """Apply the body the owner's yes answered, as its question showed it, and no reviewer reads it again. It is applied only when the story's title and body are
+    what they were at the question, the body loosens no gate and `left_alone` passes; otherwise the body stays and the story's comment says why and what the owner
+    does next. The question is answered either way and is never queued again (#3698)."""
+    n, answered = issue["number"], f"Answered with owner step #{question['id']}."
+    repo.setdefault("answers", []).append(question["id"])
+    why = ("the story's title or body changed since the question" if text_mark(issue) != question["mark"]
+           else loosened(issue, question["body"], io.repo) or left_alone(io, issue, still_open))
+    if why:
+        move(Story(io, n, "owner-waits"), "settled", "the settle pass", reason=answered,
+             note=f"{drain_io.JUDGED}: the owner answered yes, but the body is unchanged, since {why}. Edit the story as you want it and set its card to Ready, "
+                  "and the drain builds it as it is.")
+        return f"not rewritten, since {why}", True
+    refused = move(Story(io, n, "owner-waits"), "open", "the settle pass", reason=answered, card="Ready", body=f"{question['body']}\n",
+                   note=f"{drain_io.JUDGED}: the owner answered yes, so the new body replaces the old one, which GitHub's edit history keeps, and the story goes back to Ready.")
+    if refused:  # the note goes first, so a refused body is said after it
+        if refused == "body":
+            io.comment(n, f"{drain_io.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
+        return f"not rewritten, since GitHub refused the {refused}", refused == "body"
+    record_change(repo, n, "Status", issue["status"], "Ready")
+    repo.setdefault("rewrites", []).append({"story": n, "what": question["recommend"]})
+    return "rewrite", True
 
 def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | None:
     """(finished, total, bodies) when a stop reports `n of m items` with 0 < n < m, m is the story's scenario count, and the story has its scenario fence: each body is the story with the scenarios its builder did not finish, in batches of SPLIT_BATCH (#2042); None otherwise.
@@ -410,14 +442,12 @@ def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments:
     """Review one stopped story and act on it: (outcome, comment posted, usage limit met)."""
     n = issue["number"]
     session, limited = f"story-{n}", False
-    task = (f"Story #{n}: {issue.get('title', '')}\n"
-            f"Repos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
-            f"{issue.get('body') or ''}\n\n{claims.comment_section(comments)}")
+    task = f"Story #{n}: {issue.get('title', '')}\n\n{issue.get('body') or ''}\n\n{claims.comment_section(comments)}"  # the run's repos are kept out of it (#3698)
     said = [f"- {r.get('at')}: {r.get('reason') or 'no reason recorded'}" for r in rows]
     if question:
         said += [f"- The owner was then asked: {question['step']}",
                  f"- The owner answered: {question['answer']}"]
-    tail = "\n".join(said)
+    tail = "\n".join([*said, f"Repos in scope, which the story does not name: {', '.join(r['slug'] for r in record['repos'])}"])
     # shortcut: review() logs the reply as the story's own review row, so a failed one drops the
     # model step-up its last build earned; give it a row of its own once one is missed
     def review_with(brief: str, said: str) -> dict:
@@ -495,15 +525,19 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
                     judgements[key] = {"outcome": "split", "posted": True}
                 seen[key] = at
                 continue
-        allowed = functools.partial(may_review, True) if question else may_review
-        if limited or left_alone(io, issues[n], set(issues)) or not allowed():
-            continue
-        agent_loop.STORY_SLUG[session] = io.slug  # so the reviewer's cost counts toward this repo's story and the run's cap
-        if agent_loop.logged_spend(session, io.slug) >= agent_loop.BACKSTOP:
-            continue
-        judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
-        outcome, posted, limited = judge_story(
-            record, repo, io, issues[n], rows, comments, question, allowed, review)
+        if question and question.get("body") and owner_yes(question["answer"]):  # the body the owner approved is applied as shown, with no reviewer (#3698)
+            outcome, posted = kept_answer(repo, io, issues[n], question, set(issues))
+        else:
+            allowed = functools.partial(may_review, True) if question else may_review
+            if limited or left_alone(io, issues[n], set(issues)) or not allowed():
+                continue
+            agent_loop.STORY_SLUG[session] = io.slug  # so the reviewer's cost counts toward this repo's story and the run's cap
+            if agent_loop.logged_spend(session, io.slug) >= agent_loop.BACKSTOP:
+                continue
+            judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
+            outcome, posted, limited = judge_story(
+                record, repo, io, issues[n], rows, comments, question, allowed, review)
+        seen[key] = at
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
         if outcome in ("retry", "rewrite", "waits"):

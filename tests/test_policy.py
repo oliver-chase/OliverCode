@@ -15,9 +15,9 @@ from lib import policy  # noqa: E402
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 
-def run_guard(repo, tool_input, log, cwd=None):
+def run_guard(repo, tool_input, log, cwd=None, local=None):
     payload = json.dumps({"tool_input": tool_input, "cwd": str(cwd or repo)})
-    env = {**os.environ, "OLIVERCODE_FAILURE_LOG": str(log)}
+    env = {**os.environ, "OLIVERCODE_FAILURE_LOG": str(log), **({"OLIVERCODE_LOCAL_CONFIG": str(local)} if local else {})}
     done = subprocess.run([sys.executable, str(GUARD)], input=payload, capture_output=True, text=True, env=env)
     return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
@@ -356,6 +356,9 @@ class TestGuardProcess(unittest.TestCase):
         """A comment the file already holds passes."""
         py, sh = self.repo / "a.py", self.repo / "a.sh"
         py.write_text("# reads the cache, not the disk\nx = 1\n")
+        local = self.tmp / "on.json"
+        local.write_text('{"contrastComments": true}')
+        self.assertIsNone(run_guard(self.repo, {"file_path": str(py), "old_string": "x = 1", "new_string": "x = 2  # a count instead of a flag"}, self.log))  # off by default
         for path, tool_input, denied in (
                 (py, {"old_string": "x = 1", "new_string": "x = 2  # a count instead of a flag"}, True),
                 (py, {"content": 'def f():\n    """Reads the cache, not the disk."""\n'}, True),
@@ -363,7 +366,7 @@ class TestGuardProcess(unittest.TestCase):
                 (py, {"old_string": "x = 1", "new_string": "x = 2  # counts the retries"}, False),
                 (sh, {"content": 'echo "a, not a b"  # prints the usage line\n'}, False)):
             with self.subTest(tool_input=tool_input):
-                out = run_guard(self.repo, {"file_path": str(path), **tool_input}, self.log)
+                out = run_guard(self.repo, {"file_path": str(path), **tool_input}, self.log, local=local)
                 self.assertEqual(denied, bool(out) and "what the code does and what it is for" in out["permissionDecisionReason"])
 
 

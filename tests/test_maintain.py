@@ -159,15 +159,22 @@ class TestMemory(Base):
         (self.root / "README.md").write_text("# Widgets\n\n[![ci](x)](y)\n\nWidgets make [gadgets](u) fast. More text.\n", encoding="utf-8")
         with mock.patch.object(maintain.repo_repair, "adopted", return_value=[self.root]), \
                 mock.patch.object(maintain.repo_state, "origin", return_value="acme/widgets"), mock.patch("lib.board_api.default_runner", gh):
-            self.assertFalse(maintain.check_merge_setting(self.cfg, False)[0].fixed)
+            with mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=False):
+                held = maintain.check_merge_setting(self.cfg, True)
+            self.assertEqual([maintain.HELD_STEP], [p.step for p in held])
+            self.assertIn("dailyRepoChanges", held[0].text)
             self.assertFalse([a for a in calls if "PATCH" in a])
-            self.assertTrue(maintain.check_merge_setting(self.cfg, True)[0].fixed)
+            with mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=True):
+                self.assertFalse(maintain.check_merge_setting(self.cfg, False)[0].fixed)
+                self.assertFalse([a for a in calls if "PATCH" in a])
+                self.assertTrue(maintain.check_merge_setting(self.cfg, True)[0].fixed)
             written = [a for a in calls if "PATCH" in a]
             self.assertEqual(2, len(written))  # the setting and the empty description (#3584)
             self.assertIn("description=Widgets make gadgets fast.", written[0])
             calls.clear()
             description[0] = "mine"  # a written description is kept
-            maintain.check_merge_setting(self.cfg, True)
+            with mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=True):
+                maintain.check_merge_setting(self.cfg, True)
         self.assertEqual(1, len([a for a in calls if "PATCH" in a]))
 
     def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
@@ -274,6 +281,34 @@ class TestPullRequests(Base):
         self.assertIn("o/r#12", filed.call_args.args[2])
         gh.assert_called_once_with(["-X", "POST", "repos/o/r/issues/12/comments", "-f",
                                    "body=Filed #40 to land or close this pull request."])
+        self.assertEqual([], self.lines())
+
+class TestWaiting(Base):
+    """A UTC day with more than 2 hours of validation waiting is one open owner line, and a day within the limit closes it."""
+
+    def day(self, waited, back=1, stories=("a", "b", "c", "d")):
+        at = (datetime.now(timezone.utc) - timedelta(days=back)).strftime("%Y-%m-%dT12:00:00Z")
+        rows = [{"check": "validation", "at": at, "waited": waited // len(stories), "seconds": 10 * (n + 1), "story": s, "slug": "o/r"} for n, s in enumerate(stories)]
+        with (self.home / "run-log.jsonl").open("w") as log:
+            log.writelines(json.dumps(r) + "\n" for r in rows)
+        maintain_day = (datetime.now(timezone.utc) - timedelta(days=back)).strftime("%Y-%m-%d")
+        super().daily(real=("waiting",))
+        return maintain_day
+
+    def test_a_long_day_leaves_one_item_naming_the_three_longest_and_a_short_day_closes_it(self):
+        self.day(9000, back=3)
+        self.assertEqual([], self.lines())
+        first = self.day(8000)
+        [item] = owner_queue.open_items()
+        self.assertIn(first, item["step"])
+        self.assertIn("2.2 hours", item["step"])
+        self.assertEqual("permission", item["decision"])
+        self.assertIn("o/r d, o/r c, o/r b", item["step"])
+        self.assertNotIn("o/r a", item["step"])
+        self.day(9000)
+        [item] = owner_queue.open_items()
+        self.assertIn("2.5 hours", item["step"])
+        self.day(7200)
         self.assertEqual([], self.lines())
 
 class TestTemporary(Base):

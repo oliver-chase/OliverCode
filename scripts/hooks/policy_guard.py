@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from lib import policy, repo_checks, repo_gates  # noqa: E402
+from lib import local_config, policy, repo_checks, repo_gates  # noqa: E402
 
 
 def contrast_comment(tool_input: dict, path: Path) -> policy.Decision | None:
@@ -57,7 +57,7 @@ def decide(data: dict) -> tuple[policy.Decision | None, str]:
         root = _repo_of(Path(file_path).parent if Path(file_path).is_absolute() else cwd)
         rules = policy.load(root) if root else None
         denied = None if rules is None else policy.evaluate_path(rules, root, file_path)
-        return denied or contrast_comment(tool_input, cwd / file_path), root.name if root else ""
+        return denied or (contrast_comment(tool_input, cwd / file_path) if local_config.setting("contrastComments") else None), root.name if root else ""
     own = _repo_of(cwd)
 
     @functools.lru_cache(maxsize=None)

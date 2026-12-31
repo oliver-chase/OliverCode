@@ -115,10 +115,11 @@ def drain_env() -> dict:
 
 
 def validate_twice(cwd: str | Path, story: int = 0, tests=(), fresh=False) -> tuple[int, str]:
-    """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
+    """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run, unless it went quiet, which a rerun would repeat. The log says so for `story`."""
     with agent_loop.holding("drain", fresh):
+        agent_loop.WENT_QUIET.discard(str(cwd))
         code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
-        if code == agent_loop.TIMED_OUT:
+        if code == agent_loop.TIMED_OUT and str(cwd) not in agent_loop.WENT_QUIET:
             if story:
                 print(f"#{story}: validation ran out of time and runs again.", flush=True)
             code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
@@ -164,7 +165,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
         return "other", NO_AREA
     if wide := intake.folders(area, repo):
         return "other", f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
-    return ("other", reason) if (reason := intake.wrong_technology(issue.get("body") or "", repo)) else ("", "")
+    return "", ""
 
 
 def resolve_repo(name: str) -> Path | None:
@@ -325,7 +326,7 @@ class Io:
             began = time.monotonic()
             code, tail = validate_twice(wt, fresh=fresh)
             if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging, so build everything
-                print("Base validation timed out twice, so staging is unknown and stories of every priority build.")
+                print("Base validation timed out, so staging is unknown and stories of every priority build.")
                 return ""
             line, detail = "", ""
             if code:
@@ -778,7 +779,8 @@ class Io:
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, land_steps.MERGE_NOTE.format(base=base, n=n)])
-            code, tail = validate_twice(cwd, n, land_steps.validate_tests(cwd, base))  # the landing runs the full suite once
+            short = [] if land_steps.changed_other_code(cwd, base) else land_steps.validate_tests(cwd, base)  # page code needs the whole validation
+            code, tail = validate_twice(cwd, n, short)  # the landing runs the full suite once
             if code:
                 self.blame(tail, n)
             return code == 0, tail

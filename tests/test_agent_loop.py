@@ -116,6 +116,13 @@ class TestValidateOnce(unittest.TestCase):
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
             self.assertIn("ran past", agent_loop.validate(self.repo)[1])
         record.assert_not_called()
+        seen = []
+        for last in ("test_a ...\ntest_b hangs", "test_c ...\ntest_d hangs"):  # a stopped run's last lines reach the caller, and never change its key
+            with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1, output=last)):
+                seen.append(agent_loop.validate_code(self.repo)[1])
+        self.assertRegex(seen[0], r"(?s)^Validation ran past \d+ seconds and was stopped\..*test_b hangs$")
+        self.assertEqual(seen[0].key, seen[1].key)
+        self.assertEqual(agent_loop.stopped_tail("").strip(), agent_loop.stopped_tail("").splitlines()[0])  # a silent run keeps the sentence alone
 
     def test_every_story_validates_whatever_its_review(self):
         for mode in ("none", "full"):
@@ -268,8 +275,25 @@ class TestValidationTurns(unittest.TestCase):
         with mock.patch.object(agent_loop, "turns", return_value=2):
             first = self.hold()
             self.hold()
-            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
+            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _, release):
                 self.assertEqual((100, 1), (waited, len(self.said)))
+                self.assertTrue(release())
+                with agent_loop.turn(self.fail) as (waited, _, release):  # the freed turn starts the next with no wait
+                    self.assertEqual(0.0, waited)
+                    with mock.patch.object(limits, "setting", side_effect={"validationTurns": 1}.get):
+                        self.assertFalse(release())  # one turn saved keeps it
+        with self.subTest("a level cut to 1 under a saved 2 still releases, and the ceiling is the saved 2"):
+            home = temp_dir(self)
+            self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
+            self.enterContext(mock.patch.object(limits, "setting", side_effect={"validationTurns": 2}.get))
+            self.enterContext(mock.patch.object(limits, "default_turns", return_value=1))
+            self.assertEqual(2, limits.ceiling("validationTurns"))
+            agent_loop.saved_state.write(limits.state_file(), {"validationTurns": {"start": 2, "level": 1, "why": ""}})
+            with agent_loop.turn(self.fail) as (_, _, release):
+                self.assertTrue(release())
+            agent_loop.quiet_release(self.repo, lambda: False)()
+            self.assertIn(str(self.repo), agent_loop.WENT_QUIET)  # remembered though no turn was freed
+            agent_loop.WENT_QUIET.discard(str(self.repo))
 
     def test_a_validation_inside_a_validation_or_naming_its_tests_takes_no_turn(self):
         self.hold()
@@ -460,6 +484,21 @@ class TestExitOne(unittest.TestCase):
         agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted(capped, {**reply(), "cost_usd": 2.30}, {**reply(), "cost_usd": 2.50}),
                             check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
         self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
+        for outcomes, resumed in ((["boom", ""], 1), ([""], 0), (["a", "b", "c"], 2)):  # a failing sandboxCheck resumes the same session at most twice, then validation runs as before
+            with self.subTest(outcomes=outcomes):
+                run, checks = Scripted(*[reply("committed", session_id="sess") for _ in range(3)]), []
+                with mock.patch.object(agent_loop, "sandbox_check", side_effect=outcomes):
+                    out = agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: checks.append(1) or (True, ""), say=lambda *_: None, model_name="haiku", review_mode="none")
+                self.assertTrue(out["done"])
+                self.assertEqual(resumed, sum("sandboxCheck" in p for p in run.prompts))
+                self.assertEqual(["sess"] * resumed, run.resumes[1:1 + resumed])
+                self.assertEqual(1, len(checks))
+        for config, want in (('{"sandboxCheck": "false"}', ["false"]), ("{}", []), ("not json", [])):  # the command comes from the default branch, and a repo naming none runs nothing
+            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
+                self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))
+                self.assertEqual("origin/main:docs/backlog-config.json", shown.call_args.args[-1])
+        with mock.patch.object(agent_loop, "sandbox_check_command", return_value=["false"]):
+            self.assertIn("`false` exited", agent_loop.sandbox_check(str(self.repo)))
 
     def test_a_turn_cap_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
         limit = agent_loop.RESUME_LIMIT
@@ -703,7 +742,7 @@ class TestLoop(unittest.TestCase):
     def setUp(self):
         self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), agent_loop.model.SEALED_ENV: "1"}))  # sandbox-exec cannot nest inside a sealed test run
 
     def loop(self, run, results, **kw):
         checks = iter(results)
@@ -961,13 +1000,28 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 1, ["s1"]), (out["done"], out["rounds"], calls))  # done sends it to the drain's landing step
         self.assertIn("no commit on the branch", out["reason"])
 
-    def test_a_builder_with_no_commit_and_no_changed_file_is_stopped_before_any_validation(self):
-        run, calls = self.repo_run(self.nothing)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        checks = []
-        out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
-        self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader
-        self.assertIn("reply 1", out["reason"])  # the builder's own reason
+    def merge_in_progress(self):
+        git(self.repo, "checkout", "-q", "-b", "other")
+        (self.repo / "m.py").write_text("y = 1\n")
+        git(self.repo, "add", "m.py")
+        git(self.repo, "commit", "-q", "-m", "other")
+        git(self.repo, "checkout", "-q", "-")
+        (self.repo / "b.py").write_text("x = 1\n")
+        git(self.repo, "add", "b.py")
+        git(self.repo, "commit", "-q", "-m", "story")
+        git(self.repo, "merge", "--no-commit", "--no-ff", "other")
+
+    def test_a_builder_with_no_commit_or_an_uncommitted_merge_is_stopped_before_any_validation(self):
+        for effect, no_commit, reason in ((self.nothing, True, "reply 1"), (self.merge_in_progress, False, "merge that is not committed")):
+            with self.subTest(reason=reason):
+                self.setUp()  # each row starts a fresh repo
+                run, calls = self.repo_run(effect)
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                checks = []
+                out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
+                self.assertEqual(([], False, True, no_commit, ["s1"]), (checks, out["done"], out["stuck"], out.get("no_commit", False), calls))  # no_commit sends it to the report's reader
+                self.assertIn(reason, out["reason"])
+                self.assertIn("reply 1", out["reason"])  # the builder's own report
 
     def test_a_round_with_a_commit_on_the_branch_starts_the_reader_after_one_question_about_a_new_test_function(self):
         def commit(body="x = 1\n", name="tests/test_a.py"):
@@ -1307,6 +1361,9 @@ class TestLoop(unittest.TestCase):
     def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):
         marker = self.repo / "pwned"
         cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
+                 ("Then `git grep -O x` finds none", "pass", False),  # a pager option runs a program: not run
+                 ("Then `git grep -nO x` finds none", "pass", False),
+                 ("Then `git grep --open-files-in-pager=touch\\ pwned x` finds none", "pass", False),
                  ("Then `test -f nope.txt` exists", "findings", True),
                  ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),
                  ("Then `grep -c exit scripts/validate.sh` finds no match", "findings", True),  # an absence check that finds a match fails
@@ -1316,13 +1373,16 @@ class TestLoop(unittest.TestCase):
                 run, seen = self.reader_seen()
                 out = agent_loop.review(f"Scenario: x\n  {line}\n", self.repo, "s1", "gate", run=run, say=lambda *_: None)
                 self.assertFalse(marker.exists())
-                if "touch" in line:
+                if not ran:
                     self.assertEqual("pass", out["verdict"])
                     self.assertIn("not run", seen["prompt"])
                 else:
                     self.assertEqual(verdict, out["verdict"])
                     if verdict == "pass" and "wc" in line:
                         self.assertIn("evidence only", seen["prompt"])
+        with mock.patch.object(agent_loop.model, "sealed", wraps=agent_loop.model.sealed) as sealed:
+            agent_loop.run_named_checks(self.repo, [("test -f nope.txt", 0, None)])
+        sealed.assert_called_once()
 
 
     def test_a_check_line_is_judged_by_its_words_outside_the_backticks(self):

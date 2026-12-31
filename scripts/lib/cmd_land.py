@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -87,7 +88,8 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         print(line, flush=flush)
 
     for _ in range(2):
-        with agent_loop.turn(waiting) as (waited, env):
+        agent_loop.WENT_QUIET.discard(str(wt))
+        with agent_loop.turn(waiting) as (waited, env, release):
             if waited and after_wait and after_wait(waited):
                 return True
             before, edited, fixed = _untracked(wt), agent_loop._changed(wt), False
@@ -95,7 +97,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
             command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
                 with run_scope.popen(command, timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", on_quiet=agent_loop.quiet_release(wt, release)) as proc:
                     for line in proc.stdout:
                         log.write(line)
                         output.append(line)
@@ -114,13 +116,17 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 text = "".join(output)
                 tail = agent_loop.gate_tail(text)
                 if proc.timed_out:
-                    code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
+                    code, tail = agent_loop.TIMED_OUT, agent_loop.stopped_tail(text)
                 agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text, "landing")
                 if code == 0:
                     validated.record(wt, gitfiles.out(wt, "rev-parse", "HEAD^{tree}").strip())
                     return True
                 # a fixed check failed and the tests passed, so a second run gives the same result
                 fixed = not proc.timed_out and f"{PROGRESS}'smoke' passed" in text and re.search(rf"^{re.escape(PROGRESS)}'[^']+' failed \(exit", text, re.M) is not None
+        if str(wt) in agent_loop.WENT_QUIET and code == agent_loop.TIMED_OUT:  # a rerun would hang the same way
+            log.write("--- validate went quiet and ran out of time, not rerun\n")
+            log.flush()
+            return False
         if fixed:
             log.write("--- validate failed on a fixed check with smoke passed, not rerun\n")
             log.flush()
@@ -184,6 +190,45 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     print(line, flush=True)
 
 
+PROBE_FENCE = ("import json, sys; sys.path.insert(0, 'scripts'); from lib import model; "
+               "print(json.dumps(model.build_fence(sys.argv[1], sys.argv[2], model.builder_env())))")
+
+
+SIGNED_OUT = re.compile(r"not logged in|please run /login|invalid api key|authentication_error|oauth token|\b401\b", re.I)
+
+
+def _probe_session(wt: Path, base: str) -> str:
+    """"" when the branch leaves scripts/lib/model.py alone or the fence it builds starts one real session, else why not.
+    The branch's code only prints its fence in a sealed run; installed code keeps the sandbox and permissions keys, builds the arguments, and starts claude with no tools."""
+    if not agent_loop.is_engine_repo(wt) or not gitfiles.out(wt, "diff", "--name-only", f"origin/{base}...HEAD", "--", "scripts/lib/model.py").strip():
+        return ""
+    if not shutil.which("claude"):
+        return "The probe could not run: claude is not on PATH."
+    with tempfile.TemporaryDirectory() as folder:
+        folder = os.path.realpath(folder)
+        command, env = model.sealed([sys.executable, "-c", PROBE_FENCE, folder, folder], wt)
+        try:
+            read = subprocess.run(command, capture_output=True, text=True, timeout=120, cwd=wt, env=env)
+            theirs = json.loads(read.stdout)
+            fence = {key: theirs[key] for key in ("sandbox", "permissions")}
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as err:
+            return f"The branch's session settings could not be read: {err}"
+        argv = ["claude", "-p", "--output-format", "json", "--max-turns", "1", "--strict-mcp-config", "--mcp-config", model.EMPTY_MCP,
+                "--setting-sources", "project,local", "--settings", json.dumps(fence), "--tools", ""]
+        try:
+            ran = subprocess.run(argv, input="Reply with ok.", capture_output=True, text=True, timeout=300, cwd=folder, env=model.builder_env())
+        except (OSError, subprocess.TimeoutExpired) as err:
+            return f"The probe could not run: {err}"
+    try:
+        failed = bool(json.loads(ran.stdout).get("is_error"))
+    except (ValueError, AttributeError):
+        failed = True
+    said = (ran.stderr + ran.stdout).strip()[-800:]
+    if (ran.returncode or failed) and SIGNED_OUT.search(said):
+        return f"The probe could not run: claude is signed out. {said}"
+    return f"Claude Code refused the session settings: {said}" if ran.returncode or failed else ""
+
+
 def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[str, str]:
     """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
     body is the story's body, None when it could not be read."""
@@ -205,6 +250,9 @@ def land(wt: Path, story: str, log, body: str | None, title: str = "") -> tuple[
     if text := land_steps.grew(wt, base, title, body):
         log.write(text + "\n")
         return "grew", ""
+    if text := _probe_session(wt, base):
+        log.write(text + "\n")
+        return "validate-failed", ""
     # the branch's own commits, put back when nothing is pushed
     head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
     rebased = functools.partial(_rebased, wt, story, body, head, base, set(), log)
@@ -295,6 +343,8 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
         return {p for p in gitfiles.out(wt, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
     own = names(since, "HEAD")
     gained = names(prior, since)
+    if land_steps.other_code(own) and land_steps.other_code(gained):
+        return False
     tests = set(land_steps.validate_tests(wt, since))
     texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
                       for t in tests if (wt / t).is_file())

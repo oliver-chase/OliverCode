@@ -18,6 +18,7 @@ Waiting for the owner. Proposed: stories landed on the staging branch, where the
 
 - **Owner**: files requests in chat, answers the decisions the queue holds and confirms this brief.
 - **Builder, reader and audit agents**: build each story, read the change before it lands and audit a repo's jobs against this brief.
+- **Anyone who installs OliverCode on their own repos**: files requests in chat and runs the drain on their own project, with their own stack, hooks and habits.
 
 ## Data sources
 
@@ -30,7 +31,7 @@ echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging 
 ## Constraints
 
 - Runs on the owner's signed-in Claude Code subscription, with no API key and no per-token billing.
-- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets; a goal run has no default cap.
+- A drain stops starting work after 100 US dollars of spend at API prices, or the cap the owner sets, and every heads down run, a goal run too, holds that cap unless the owner says `--no-cap`.
 - Runs on macOS and Linux with git, bash, python3 3.12 or newer, gh and the Claude Code CLI.
 - GitHub calls stay within the shared budget.
 - Machine paths and personal values stay out of shared files, and go in `olivercode.local.json`, which is gitignored.
@@ -42,3 +43,7 @@ echo "$(date -u +%F) $(git log --since='30 days ago' --format=%s origin/staging 
 - **Tech choices inside a story**: the builder chooses the recommended option and records the reason in the commit message.
 - **Production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md)**: owner only.
 - **Deleting data, spending money, sending messages and owner-gated work**: owner, through the owner queue.
+
+## Scope test
+
+OliverCode is for anyone who installs it on their own projects. Their stacks, hooks, computers and habits differ from the maintainer's, and the maintainer's repos are only test cases. Before filing, rewriting or starting a story, name which differently set-up user hits the problem. If only the maintainer does, fix that repo or setting and change nothing in OliverCode. An edge case earns code when it loses work, leaks data, spends money or leaves a user stuck. A fault that stops OliverCode's own build or release passes.

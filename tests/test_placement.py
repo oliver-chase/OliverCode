@@ -87,7 +87,7 @@ class TestFindings(unittest.TestCase):
         self.assertTrue((self.other / "notes.txt").is_file())
 
     def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
-        for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
+        for value, expect in ((None, []), ([], []), (["~/x"], [Path.home() / "x"])):
             with self.subTest(value=value):
                 local = self.root / "local.json"
                 local.write_text(json.dumps({"watchRoots": value, "repoRoot": str(self.root)}))
@@ -358,7 +358,7 @@ class TestClean(unittest.TestCase):
 class TestViolation(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
-        self.cfg = make_config(base / "Repos", [])
+        self.cfg = make_config(base / "Repos", [base])
         self.cfg.root.mkdir()
         self.cwd = self.cfg.root / "app"
 
@@ -397,6 +397,12 @@ class TestViolation(unittest.TestCase):
                 with self.subTest(command=command):
                     self.assertEqual(refused, any(placement_gate.scratch_violation(words, self.cwd, self.cfg, lambda: "") for words in policy.write_segments(command)))
         self.assertIn(str(self.cfg.work), placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+        with mock.patch.object(Path, "home", return_value=home):  # no watched folder: neither rule refuses
+            none = make_config(self.cfg.root, [])
+            for target in (home / "Documents" / "tmp-x", self.cwd / "out-1.txt", home / "Library" / "Mobile Documents" / "a.md", home / "Elsewhere" / "a.md"):
+                with self.subTest(empty=str(target)):
+                    self.assertEqual("", placement_gate.scratch_violation(["touch", str(target)], self.cwd, none))
+                    self.assertEqual("", placement_gate.write_violation({"file_path": str(target)}, self.cwd, none))
         desktop = self.cfg.root.parent / "Desktop"  # a loose file or a Write under a watch root (#3374)
         repo = scratch_repo(desktop / "app")
         cfg = make_config(self.cfg.root, [desktop, self.cfg.root.parent])

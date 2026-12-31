@@ -224,8 +224,7 @@ def _p(value: str) -> Path:
 def config() -> Config:
     local = load_local()
     root = _p(local["repoRoot"]) if local.get("repoRoot") else OC_ROOT.parent
-    home = Path.home()
-    watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
+    watch = [_p(w) for w in local.get("watchRoots") or []]
     return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
                   watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])],
                   scan_outside=[_p(a) for a in local.get("scanOutside", [])],

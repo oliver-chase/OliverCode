@@ -367,8 +367,6 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         elif fit_text and EXTENDS.search(fit_text.group(1)) and not named_code(body, fit_text.group(1)):
             problems.append(("Fit names no code", "name the file or function extended in `Fit:`, which the Files area or coverage line also names, "
                                                   "or add a `Creates:` line and say why no home fits, as in " + TEMPLATE))
-    if files and root is not None and kind == "Story" and (reason := intake.wrong_technology(body, root)):
-        problems.append(("Files in the wrong technology", reason))
     if home and kind == "Story":
         problems += home_problems(body, root)
     if new and kind == "Story" and not REPEATABLE_LINE.search(body):
@@ -560,7 +558,7 @@ def main(argv=None):
         return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, new=args.new, home=args.new)
     problems += name_problems(body, slug, root)
-    if args.new:
+    if args.new and discovery_required(body, root):
         problems += read_problems(args.title)
     for line in body.splitlines():
         if re.match(r"\W*Deletes:", line, re.I):
@@ -581,9 +579,6 @@ def main(argv=None):
         except RuntimeError as e:
             problems.append(("Overlap check", f"the open stories could not be read ({e}), so this story cannot be checked against them; "
                                               "run it again once gh can reach GitHub"))
-    if args.new and kind_of(body) == "Story" and intake.technology(root) == "mac-swift":
-        print("Advice: a web page in a Mac window matches its mockup by construction, while Swift redraws every screen "
-              "and recompiles on each test without Xcode; the repo records mac-swift, so a web page is advised for this story.")
     for part, fix in problems:
         print(f"MISSING {part}. Fix: {fix}")
     if problems:

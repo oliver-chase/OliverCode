@@ -22,6 +22,16 @@ def imports(text: str, names: set[str]) -> bool:
     return any(re.search(rf"{start}{re.escape(n)}\b", text, re.M) for n in names)
 
 
+def other_code(paths) -> bool:
+    """Whether a path is a kind the short run cannot judge: any file outside .py, .sh and .md."""
+    return any(not p.endswith((".py", ".sh", ".md")) for p in paths if p)
+
+
+def changed_other_code(wt: Path, base: str) -> bool:
+    """Whether the story's diff from `base` holds a file the short run cannot judge."""
+    return other_code(gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0"))
+
+
 def validate_tests(wt: Path, base: str) -> list[str]:
     """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
@@ -218,12 +228,12 @@ def unplanned(wt: Path, since: str, body: str) -> str:
 
 
 BOX_FOLDER = re.compile(r"(?:^|/)boxes/")  # a measured screen, recorded against a drawing
-EXPECTED_FOLDER = re.compile(r"(?:^|/)(?:fixtures|golden|baselines|snapshots)/")
+EXPECTED_FOLDER = re.compile(r"(?:^|/)(?:golden|baselines|snapshots)/")
 DRAWING_FOLDER = re.compile(r"(?:^|/)mockups?/")
 
 
 def expected_result(path: str) -> bool:
-    """Whether `path` is a build's expected result: a measured box file, a `.snap` file, or one under a fixtures, golden, baselines or snapshots folder."""
+    """Whether `path` is a build's expected result: a measured box file, a `.snap` file, or one under a golden, baselines or snapshots folder."""
     return bool(BOX_FOLDER.search(path) or EXPECTED_FOLDER.search(path) or path.endswith(".snap"))
 
 
@@ -234,10 +244,11 @@ def drawing(path: str) -> bool:
 
 def rewrote_expected(wt: Path, since: str, area: list[str]) -> str:
     """The refusal of a commit that changes an existing expected-result file `area` does not grant, or "". A box file is granted when `area`
-    names and the commit also changes the drawing it is measured from; any other expected file needs its own name in `area`."""
+    names and the commit also changes the drawing it is measured from, and a box file is held only in a repo that tracks a mockup or mockups folder; any other expected file needs its own name in `area`."""
     changed = [p for p in gitfiles.run(wt, "diff", "--find-renames", "-z", "--name-only", "--diff-filter=M", since, "HEAD").stdout.split("\0") if p]
     redrawn = {p for p in changed if drawing(p)} & set(area)
-    extra = [p for p in changed if expected_result(p) and p not in area and not (BOX_FOLDER.search(p) and redrawn)]
+    drawn = any(drawing(p) for p in gitfiles.run(wt, "ls-files", "-z").stdout.split("\0"))  # a repo with no mockups has no drawing a box file is measured from
+    extra = [p for p in changed if expected_result(p) and p not in area and (drawn or not BOX_FOLDER.search(p)) and not (BOX_FOLDER.search(p) and redrawn)]
     return (f"Refused: this commit changes {', '.join(extra)}, an expected file the Files area does not name, so nothing landed. "
             "Name the file on the Files area, or name and change the mockup it is measured from.") if extra else ""
 

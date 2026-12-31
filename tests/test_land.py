@@ -397,6 +397,22 @@ class TestLand(Base):
                 self.assertIn("RESULT validate-failed", self.blocked())
                 self.assertEqual(runs, len(validation_rows()) - before)
 
+        for went_quiet, runs in ((True, 1), (False, 2)):  # a time-out that went quiet would hang the same way again
+            started = []
+
+            @contextlib.contextmanager
+            def popen(*_, **__):
+                started.append(1)
+                if went_quiet:
+                    agent_loop.WENT_QUIET.add(str(self.wt))
+                yield mock.Mock(stdout=["test_b hangs\n"], wait=lambda: 1, timed_out=True)
+
+            with self.subTest(went_quiet=went_quiet), (self.root / "log").open("w+") as log, mock.patch.object(cmd_land.run_scope, "popen", popen), \
+                    mock.patch.object(agent_loop, "log_validation") as logged:
+                self.assertFalse(cmd_land._validates(self.wt, log))
+            self.assertEqual(runs, len(started))
+            self.assertRegex(logged.call_args.args[4], r"(?s)was stopped\..*test_b hangs$")  # the landing's failure holds the last lines
+
     def test_a_fresh_worktree_gets_the_main_checkouts_venv_before_validation(self):
         (self.main / ".venv").mkdir()
         (self.wt / "scripts" / "validate.sh").write_text('test -d .venv || exit 1\n')
@@ -573,7 +589,7 @@ class TestLandReusesAPass(Base):
     def test_a_rebase_validates_again_only_when_it_picked_up_something_of_the_storys(self):
         lines = "1\n2\n3\n4\n5\n6\n7\n"
         # what staging changed, its new text, and the validations the landing then runs
-        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 0),
+        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 1),  # the story's lines.txt and this file are both page-like code, so the pass is not reused
                                  ("lines.txt", lines.replace("7", "seven"), 1),
                                  ("dep.py", "x = 1\n", 1),
                                  ("tests/test_new.py", "import b\n", 1),
@@ -632,7 +648,7 @@ class TestLandWaitsForATurn(Base):
         def moving(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push") and not pushes:
                 pushes.append(cmd)
-                self.move_main("n.txt")
+                self.move_main("n.md")
                 return False
             return real(wt, log, *cmd, env=env)
 
@@ -641,8 +657,7 @@ class TestLandWaitsForATurn(Base):
                 mock.patch.object(cmd_land.time, "monotonic", lambda: self.now):
             self.landed()
         self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
-        self.assertEqual(1, len(validation_rows()))  # main gained only n.txt, so the pass stands
-
+        self.assertEqual(1, len(validation_rows()))  # main gained only n.md, so the pass stands
 
     def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
         log = (self.root / "log").open("w+")
@@ -729,6 +744,11 @@ class TestTouchedTests(unittest.TestCase):
         git(repo, "commit", "-qam", "two")
         self.assertEqual(["tests/test_a.py"], land_steps.validate_tests(repo, "HEAD~1"))
         self.assertEqual([], land_steps.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
+        self.assertFalse(land_steps.changed_other_code(repo, "HEAD~1"), "python alone keeps the short run")
+        (repo / "scripts/lib/alpha.py").write_text("x = 3\n")
+        (repo / "page.js").write_text("a\n")
+        git(repo, "add", "."); git(repo, "commit", "-qm", "three")
+        self.assertTrue(land_steps.changed_other_code(repo, "HEAD~1"), "a diff with page code runs the whole validation")
         (repo / "scripts/validate.sh").unlink()
         self.assertEqual([], land_steps.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
 
@@ -1065,6 +1085,7 @@ class TestSyncedHook(CommitCheck):
             self.assertRegex(self.commits({}, {".githooks/pre-commit": synced + f"rm y {OR}\n"}), r"\.githooks/pre-commit:2 ")
             self.assertRegex(self.commits({}, {"validate.sh": synced}), r"validate\.sh:2 ")
 
+
 def _gated(module, reason="'needs the tool'", indent="    "):
     return indent + "@" + "unittest.skip" + f"Unless({module}.have(), {reason})\n"
 
@@ -1263,6 +1284,12 @@ class TestStopGuards(CommitCheck):
         self.put(".olivercode/policy.json", json.dumps({"tests": {"allow": ["tests/test_ok.py"]}}))
         self.assertEqual("", self.commits({}, {"tests/test_ok.py": "import unittest\n"}))
         self.assertIn(f"tests/test_new.py {land_gate.NOT_ALLOWED}", self.commits({}, {"tests/test_new.py": "import unittest\n"}))
+        launch = "run(['chromium', '--user-data-dir=/tmp/p'{}])\n"  # a browser launch with a profile needs the mock keychain flags
+        refused = self.commits({}, {"shot.py": launch.format("")})
+        self.assertIn(standard.KEYCHAIN_FLAGS, refused)
+        self.assertNotIn(standard.WEAKENS, refused)
+        self.assertEqual("", self.commits({}, {"shot.py": launch.format(", '--use-mock-keychain', '--password-store=basic'")}))
+        self.assertEqual("", self.commits({}, {"NOTES.md": "The app opens Google Chrome with its own `--user-data-dir`.\n"}))  # a document only describes a launch
 
     def test_an_owner_approved_skip_passes_once_and_only_in_its_file(self):
         """An approved file passes its first added skip; a second skip, another file and an added always-true fallback are still refused (#3250)."""
@@ -1633,6 +1660,47 @@ class TestPromote(PromoteBase):
         self.assertEqual(["repos/o/r/issues/7/labels"], self.labels)
         self.assertEqual(new, self.sha(f"{self.sha('origin/main')}^"))
 
+class TestSessionProbe(Base):
+    """A branch that changes scripts/lib/model.py starts one real session before it lands."""
+
+    def change(self):
+        self.put("scripts/lib/model.py", "x = 1\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change the fence (#9)")
+
+    def probe(self, fence, ran=None, engine=True):
+        read = mock.Mock(returncode=0, stdout=json.dumps(fence), stderr="")
+        calls, real = [], subprocess.run
+
+        def fake(argv, **kw):
+            if cmd_land.PROBE_FENCE not in argv and argv[0] != "claude":
+                return real(argv, **kw)  # git
+            calls.append(argv)
+            return ran if argv[0] == "claude" else read
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(cmd_land.subprocess, "run", side_effect=fake), \
+                mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=engine):
+            return cmd_land._probe_session(self.wt, "main"), calls
+
+    def test_only_the_sandbox_and_permissions_keys_reach_the_session_and_each_outcome_is_told(self):
+        plain = {"sandbox": {}, "permissions": {}}
+        self.assertEqual(("", []), self.probe(plain))  # the branch leaves the settings alone
+        self.change()
+        self.assertEqual(("", []), self.probe(plain, engine=False))  # a repo that is not OliverCode starts nothing
+        fence = {"sandbox": {"enabled": True}, "permissions": {"deny": []}, "env": {"X": "1"}, "hooks": {"Stop": []}, "apiKeyHelper": "run"}
+        said, calls = self.probe(fence, mock.Mock(returncode=1, stdout="", stderr="Invalid settings"))
+        self.assertIn("Invalid settings", said)
+        argv = calls[-1]
+        self.assertEqual({"sandbox", "permissions"}, set(json.loads(argv[argv.index("--settings") + 1])))
+        self.assertEqual("", argv[argv.index("--tools") + 1])
+        said, _ = self.probe(fence, mock.Mock(returncode=0, stdout=json.dumps({"is_error": True, "result": "bad"}), stderr=""))
+        self.assertIn("refused", said)
+        said, _ = self.probe(plain, mock.Mock(returncode=1, stdout="", stderr="Not logged in. Please run /login"))
+        self.assertIn("probe could not run", said)  # signed out is not a settings fault
+        said, _ = self.probe(plain, mock.Mock(returncode=0, stdout=json.dumps({"result": "ok"}), stderr=""))
+        self.assertEqual("", said)
+        with mock.patch("shutil.which", return_value=None), mock.patch.object(cmd_land.agent_loop, "is_engine_repo", return_value=True):
+            self.assertIn("probe could not run", cmd_land._probe_session(self.wt, "main"))
+
+
 class TestLandsOnAnyDefaultBranch(Base):
     """Land reads the repo's default branch and validation, and fast-forwards the story's own repo."""
 
@@ -1714,7 +1782,7 @@ class TestLandStaysInStory(Base):
 
     def test_a_rewritten_expected_file_is_refused_unless_the_files_area_grants_it(self):  # #3677
         base_files = {"tests/native/boxes/org-chart.json": '{"x": 1}\n', "mockups/org-chart.png": "a",
-                      "tests/fixtures/data.json": '{"y": 1}\n', "a.snap": "old\n"}
+                      "tests/fixtures/data.json": '{"y": 1}\n', "tests/golden/g.json": '{"y": 1}\n', "a.snap": "old\n"}
         for path, text in base_files.items():
             self.put(path, text)
         self.push()
@@ -1734,8 +1802,8 @@ class TestLandStaysInStory(Base):
              {"tests/native/boxes/org-chart.json": '{"x": 2}\n'}, "tests/native/boxes/org-chart.json"),
             ("a box file whose drawing is named and redrawn", "Files area: mockups/org-chart.png",
              {"tests/native/boxes/org-chart.json": '{"x": 2}\n', "mockups/org-chart.png": "b"}, ""),
-            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, "tests/fixtures/data.json"),
-            ("a fixture file the Files area names", "Files area: tests/fixtures/data.json", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a fixture file with no Files area", "", {"tests/fixtures/data.json": '{"y": 2}\n'}, ""),
+            ("a golden file with no Files area", "", {"tests/golden/g.json": '{"y": 2}\n'}, "tests/golden/g.json"),
             ("a .snap file with no Files area", "", {"a.snap": "new\n"}, "a.snap"),
             ("a .snap file the Files area names", "Files area: a.snap", {"a.snap": "new\n"}, ""),
             ("an expected file only added or deleted", "", {"tests/native/boxes/org-chart.json": None, "tests/native/boxes/new.json": "{}\n"}, ""),
@@ -1744,6 +1812,12 @@ class TestLandStaysInStory(Base):
             with self.subTest(name):
                 result = changed(body, **edits)
                 self.assertIn(expect, result) if expect else self.assertEqual("", result)
+
+        with self.subTest("a box file in a repo that tracks no mockups"):
+            git(self.wt, "rm", "-q", "mockups/org-chart.png"); git(self.wt, "commit", "-q", "-m", "Drop drawing (#9)")
+            base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+            self.assertEqual("", changed("", **{"tests/native/boxes/org-chart.json": '{"x": 3}\n'}))
+            git(self.wt, "reset", "-q", "--hard", "HEAD~1")
 
         # the landing itself refuses the same way, under the weakened-test word, and names the file
         self.put("tests/native/boxes/org-chart.json", '{"x": 2}\n')

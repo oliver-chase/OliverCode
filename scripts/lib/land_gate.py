@@ -391,4 +391,8 @@ def weakening(wt: Path, since: str, story: int = 0) -> str:
     common = gitfiles.run(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     repo = (Path(common).parent if common else wt).name  # the name a story's owner line carries as its repo
     found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story, repo), _shipped_hooks(wt, rows))
-    return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}." if found else ""
+    if found:
+        return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}."
+    bare = [path for path in sorted({p for p, _, sign, text, _ in rows if sign == "+" and standard.PROFILE in text and p.endswith(standard.LAUNCH_SUFFIXES)})
+            if standard.unmocked(gitfiles.run(wt, "show", f"HEAD:{path}").stdout)]
+    return f"Refused: a Chromium launch with a profile folder needs {standard.KEYCHAIN_FLAGS}, so nothing landed: {', '.join(bare)}." if bare else ""

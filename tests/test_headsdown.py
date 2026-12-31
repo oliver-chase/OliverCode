@@ -23,7 +23,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io, repos=self.repos[::-1], hours=2, goal="clear the P1s")
         record = cmd_headsdown.read()
-        self.assertEqual(("clear the P1s", None, io.clock, None),  # a goal run named no cap, so it has none
+        self.assertEqual(("clear the P1s", cmd_drain.SPEND_CAP, io.clock, None),  # a goal run named no cap, so it holds the default
                          (record["goal"], record["cap"], record["start"], record["ended"]))
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
@@ -92,11 +92,34 @@ class TestHeadsDown(HeadsDownCase):
                 self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
                 self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
 
-    def test_an_idle_stop_with_saved_files_goes_ready_once_when_the_repo_is_about_to_be_given_up_and_one_without_files_stays(self):  # #3649
+    def test_a_stop_goes_back_to_ready_once_when_idle_with_files_or_fixed_by_a_newer_commit_and_other_stops_stay(self):  # #3649, #3716
         io = FakeDrains({"a": [(0, 0)] * 4}, stops={"a": [[], [(9, "idle", "leave", ["x.py"]), (8, "idle", "leave"), (7, "idle", "owner", ["y.py"])]]})
         self.run_it(io, repos=[self.repos[0]])
         self.assertEqual([("a", [9])], io.relaunched)  # the second empty drain gives 9 one more build; 8 has no saved files and 7 an owner verdict, so both stay
         self.assertEqual(["a"] * 4, io.started())  # the relaunch restarts the drain count, so the repo is given up only after two more empty drains
+
+        # #3716: a machine-fault stop (crashed or environment) goes back to Ready once for each newer OliverCode commit; the run is on commit "new"
+        cases = (("a", "environment", "old"), ("b", "crashed", "old"), ("c", "environment", "new"), ("d", "reader-held", "old"))  # (repo, newest stop, the commit it was written on)
+        fault_io, repos = FakeDrains(), []
+        for n, (name, code, written) in enumerate(cases, 10):
+            agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "code": code, "commit": written, "at": "2026-12-24T00:00:00Z"})
+            fault_io.stories[name] = [{"number": n, "status": "Backlog", "labels": [], "body": ""}]
+            repos.append({"name": name, "slug": f"o/{name}", "path": str(self.root / name), "state": "done", "why": cmd_headsdown.NO_PROGRESS,
+                          "left": [n], "judgements": {str(n): {"outcome": "leave"}}})
+        record, put_back = {"why": "", "start": 0, "repos": repos}, [("a", [10]), ("b", [11])]
+
+        def look():
+            quiet(cmd_headsdown.reopen_new, fault_io, record)
+
+        with mock.patch.object(failure_log, "engine_commit", return_value="new"):
+            look()
+            self.assertEqual(put_back, fault_io.relaunched)
+            self.assertEqual(["waiting", "waiting", "done", "done"], [r["state"] for r in repos])
+            self.assertEqual(({}, {"10": "new"}), (repos[0]["judgements"], repos[0]["retried"]))  # the judgement is dropped, and the retry is kept for this commit
+            for r in repos:  # the same stops and the same commit: the look again puts nothing back on Ready
+                r.update(state="done", why=cmd_headsdown.NO_PROGRESS)
+            look()
+        self.assertEqual((put_back, ["done", "done", "done", "done"]), (fault_io.relaunched, [r["state"] for r in repos]))
 
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
@@ -205,24 +228,29 @@ class TestHeadsDown(HeadsDownCase):
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
 
-    def test_a_goal_run_has_no_default_cap_and_a_cap_set_on_it_is_held_and_reported(self):  # #3650
+    def test_a_goal_run_holds_the_default_cap_and_a_cap_set_on_it_is_held_and_reported(self):  # #3650
         io = FakeDrains()
 
         def ends():  # the run ends and writes its report, so the next start is a run of its own
             with mock.patch.object(cmd_repo, "command_clean", return_value=0):
                 return quiet(cmd_headsdown.main, [], io)[0]
 
-        self.start(io, repos=self.repos[:1], goal="clear the P1s")  # a goal run with no cap, which a cap is set on
+        self.start(io, repos=self.repos[:1], goal="clear the P1s", no_cap=True)  # a run with no cap, which a cap is set on
         self.assertEqual(0, cmd_headsdown.cap_change(25.0, io=io))
         self.assertEqual(0, ends())
         self.assertEqual(25.0, cmd_headsdown.read()["cap"])
         self.assertIn("The spending cap was no cap from", cmd_status.report_path().read_text())
-        for goal, cap, held in (("clear the P1s", None, None), ("", None, cmd_drain.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
+        for goal, cap, held in (("clear the P1s", None, cmd_drain.SPEND_CAP), ("", None, cmd_drain.SPEND_CAP), ("clear the P1s", 25.0, 25.0)):
             with self.subTest(goal=goal, cap=cap):
                 code, out = self.start(io, repos=self.repos[:1], goal=goal, cap=cap)
                 self.assertEqual((0, held), (code, cmd_headsdown.read()["cap"]))
-                self.assertIn("with no spending cap" if held is None else "with a spending cap of", out)
+                self.assertIn("with a spending cap of", out)
                 ends()
+        code, out = self.start(io, repos=self.repos[:1], no_cap=True)
+        self.assertEqual((0, None), (code, cmd_headsdown.read()["cap"]))
+        self.assertIn("with no spending cap", out)
+        ends()
+        self.assertEqual(1, quiet(cmd_headsdown.main, ["start", self.repos[0], "--cap", "5", "--no-cap"], io)[0])
 
     def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
@@ -991,19 +1019,19 @@ class TestHeadsDownPhrase(HeadsDownCase):
         for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0),
                                  (["--cap", "5"], None, 5.0), (["--cap", "250"], None, 250.0),
                                  (["--cap", "5", "--hours", "2"], 2, 5.0),
-                                 (["--autonomous"], None, 100.0)):
+                                 (["--ask"], None, 100.0), (["--autonomous"], None, 100.0)):
             cmd_headsdown.record_path().unlink(missing_ok=True)
             io_ = FakeDrains()
             self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
             record = cmd_headsdown.read()
-            expect = (hours and record["start"] + hours * 3600, cap, "--autonomous" in said)
+            expect = (hours and record["start"] + hours * 3600, cap, "--ask" not in said)
             self.assertEqual(expect, (record["until"], record["cap"], record["autonomous"]), said)
 
     def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
         for argv in (["stop"], ["start", self.repos[0], "--hours", "0"],
                      ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
                      ["follow", self.repos[0]], ["follow", "--after", "x"],
-                     ["follow", "--hours", "1"], ["cap", "0"]):
+                     ["follow", "--hours", "1"], ["cap", "0"], ["follow", "--no-cap"]):
             code, out = quiet(cmd_headsdown.main, argv, FakeDrains())
             self.assertEqual((2, True), (code, "Usage:" in out), argv)
         self.assertEqual({}, cmd_headsdown.read())

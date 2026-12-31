@@ -4,6 +4,7 @@
   "allowOutside": [],
   "autoCompactWindow": 250000,
   "clearToolCaches": [],
+  "contrastComments": false,
   "dailyCapDollars": 100,
   "dailyRepoChanges": false,
   "designFile": null,
@@ -25,10 +26,11 @@
   "rescuedDays": null,
   "scanOutside": [],
   "skillsRoot": null,
+  "sonnetSubagents": false,
   "statusBand": true,
   "timeZone": "local",
   "validationTurns": null,
   "voiceFile": null,
-  "watchRoots": null,
+  "watchRoots": [],
   "workRoot": null
 }

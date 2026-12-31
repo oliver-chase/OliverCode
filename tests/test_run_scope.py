@@ -271,8 +271,12 @@ class TestStoppedRun(Base):
         elsewhere.mkdir()
         older = self.detached(mine, "older")  # started before the run
         outside = self.detached(elsewhere, "outside")
-        with mock.patch.object(run_scope, "LOOK", 0.2), mock.patch.object(run_scope, "BASE", str(self.home)):  # run folders are in the scanned temp folders
-            with run_scope.popen(["bash", "scripts/validate.sh"], cwd=mine) as proc:
+        quiet = []
+        with mock.patch.object(run_scope, "LOOK", 0.2), mock.patch.object(run_scope, "BASE", str(self.home)), \
+                mock.patch.object(run_scope, "QUIET_AFTER", 1), mock.patch.object(run_scope, "QUIET_CPU", 0.3):  # run folders are in the scanned temp folders
+            with run_scope.popen([sys.executable, "-c", "while True: pass"], on_quiet=lambda: quiet.append("working")):
+                time.sleep(2.5)
+            with run_scope.popen(["bash", "scripts/validate.sh"], cwd=mine, on_quiet=lambda: quiet.append("idle")) as proc:
                 orphan_file, live_file = (self.home / f"seen.{name}" for name in ("orphan", "live"))
                 deadline = time.monotonic() + 30
                 while not (orphan_file.exists() and live_file.exists() and orphan_file.read_text() and live_file.read_text()):
@@ -289,6 +293,7 @@ class TestStoppedRun(Base):
                 live_child = subprocess.Popen([sys.executable, "-c", NAP], cwd=mine)  # a child of this test, still running when the run ends
                 self.addCleanup(live_child.wait)
                 self.addCleanup(live_child.kill)
+            self.assertEqual(["idle"], quiet)  # an idle run is called once across its windows and keeps running, a working one never
             self.assertEqual([False, False, True], [alive(p) for p in server])  # the server and its child end, its leftover in the group does not
             self.assertEqual([True] * 7, [alive(p) for p in (*older, *outside, live_child.pid)])
             self.assertTrue(any(str(server[0]) in row for row in agent_loop.run_log_lines()))

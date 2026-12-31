@@ -303,8 +303,11 @@ class TestClosedStoryLines(HomeCase):
             with self.subTest(state=state), mock.patch.object(board_api, "epic_state", return_value=state) as read:
                 self.assertEqual(closed, maintain.close_resolved())
                 read.assert_called_with("o/r", 2)
+                _, listed = quiet(cmd_owner.command_owner, ["list"])  # owner list drops a closed story's question and keeps the others (#3717)
+                self.assertEqual(state != "closed", "story #2" in listed)
         answers = [i["answer"] for i in owner_queue.items() if i["status"] == "done"]
         self.assertEqual(2, sum("Closed: the story it waits on is closed" in a for a in answers))
+        self.assertEqual(["its story closed"] * 2, [i["reason"] for i in owner_queue.items() if i["status"] == "done"])
         self.assertEqual([], owner_queue.open_items())
 
     def test_an_answer_closes_only_the_policy_stop_line_of_its_story(self):

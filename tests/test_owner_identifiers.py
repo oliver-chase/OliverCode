@@ -227,6 +227,67 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
         self.assertIn("skipped", self.assertAllowed(**self.never_ship_env([])).stdout)
 
 
+# A merge of origin's default branch passes a file that branch already lists, and any other merge reads HEAD's lists alone.
+MERGED = {
+    "owner": ("LICENSE", f"{NAME} wrote this\n", CONFIG, "localData", "  LICENSE:1 names the owner"),
+    "pii": ("NOTES.txt", "/Users/" + "jdoe/x\n", "docs/PII-GATE.json", "exempt", "BLOCKED: NOTES.txt contains PII"),
+}
+
+
+class TestMergedExemption(IdentifierSetup, GateHarness):
+    HOOK_FILE = ".githooks/pre-commit"
+
+    def merge_in_progress(self, gate, case):
+        """The story branch predates the default branch, which added the file and its exemption; CASE bends the merge."""
+        name, body, config, key, _ = MERGED[gate]
+        git(self.tmp, "checkout", "-q", "-b", "default")
+        self.stage(name, body)
+        listed = [name, "story.txt"]
+        self.stage(config, json.dumps({"configGlobs": [], "localData": [], "exempt": [], key: listed}))
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "default adds the file")
+        merged = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        if case == "withdrawn":
+            self.stage(config, json.dumps({"configGlobs": [], "localData": [], "exempt": []}))
+            git(self.tmp, "commit", "-q", "--no-verify", "-m", "default withdraws it")
+        tip = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "checkout", "-q", "-b", "story", "HEAD~" + ("2" if case == "withdrawn" else "1"))
+        self.stage("story.txt", "own\n")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "story work")
+        parents = [merged]
+        if case == "two":
+            git(self.tmp, "checkout", "-q", "-b", "other", "HEAD~1")
+            self.stage("b.txt", "b\n")
+            git(self.tmp, "commit", "-q", "--no-verify", "-m", "other")
+            other = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+            git(self.tmp, "checkout", "-q", "story")
+            parents.append(other)
+            tip = git(self.tmp, "commit-tree", f"{merged}^{{tree}}", "-p", merged, "-p", other, "-m", "both").stdout.strip()
+        git(self.tmp, "update-ref", "refs/remotes/origin/default", tip)
+        if case == "unpushed":
+            git(self.tmp, "update-ref", "refs/remotes/origin/default", "HEAD~1")
+        if case != "no_default":
+            git(self.tmp, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/default")
+        git(self.tmp, "merge", "-q", "--no-commit", "--no-ff", *parents)
+        if case == "edited":
+            self.stage(name, body + "more\n")
+        elif case == "mode":
+            git(self.tmp, "update-index", "--chmod=+x", name)
+        elif case == "own":
+            self.stage("story.txt", body)
+
+    def test_each_merge_gets_its_verdict(self):
+        cases = ("passes", "edited", "mode", "own", "unpushed", "two", "withdrawn", "no_default")
+        for gate, case in [(g, c) for g in MERGED for c in cases]:
+            with self.subTest(gate=gate, case=case):
+                self.tearDown()
+                self.setUp()
+                self.merge_in_progress(gate, case)
+                if case == "passes":
+                    self.assertAllowed()
+                else:
+                    self.assertIn(MERGED[gate][4] if case != "own" else "story.txt", self.assertBlocked(case).stdout)
+
+
 class TestIdentifiersPrivateTemplateHook(IdentifierSetup, GateHarness):
     HOOK_FILE = "core/templates/project/pre-commit-private"
 

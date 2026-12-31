@@ -134,7 +134,12 @@ AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type":
 
 class TestAgentDefaultModel(unittest.TestCase):
     def test_an_agent_call_with_no_model_is_allowed_on_sonnet(self):
-        with quiet_guards():
+        opus = {**AGENT, "tool_input": {**AGENT["tool_input"], "model": "opus"}}
+        with quiet_guards(), mock.patch.object(pretool.local_config, "setting", return_value=False):
+            self.assertIsNone(run_main(AGENT))
+            self.assertEqual([], pretool.verdicts(opus))
+        with quiet_guards(), mock.patch.object(pretool.local_config, "setting", return_value=True):
+            self.assertEqual("deny", pretool.verdicts(opus)[0][0])
             out = run_main(AGENT)
         self.assertEqual({"hookEventName": "PreToolUse", "permissionDecision": "allow",
                           "updatedInput": {**AGENT["tool_input"], "model": "sonnet"}}, out)

@@ -164,35 +164,6 @@ class FilesAreaFolders(unittest.TestCase):
             self.assertIn("Files area names the folder scripts/lib", [p for p, _ in sf.check_body(swap("scripts/lib, scripts/olivercode"), root=root)])
             self.assertIn("Files area names the folder docs/", [p for p, _ in sf.check_body(swap("docs/"), root=root)])
             self.assertEqual([], sf.check_body(swap("scripts/olivercode, scripts/lib/intake.py"), root=root))
-        # a file outside the recorded technology is refused unless deleted or a mockup
-        area = "Files area: skills/backlog/scripts/check_story_format.py"
-        rows = (("mac-swift", "web/app.css", "", True), ("mac-swift", "web/app.css", "\nDeletes: web/app.css\n", False),
-                ("mac-swift", "web/app.css", "\nDeletes: the old screen\n", True), ("mac-swift", "mockup/app.css", "", False),
-                ("mac-swift", "src/books.js", "", False), ("mac-swift", "src/ui/money.js", "", True),
-                ("website", "App/View.swift", "", True), ("single-html", "App/View.swift", "", True), (None, "web/app.css", "", False),
-                ("website", "mac/main.swift", "", False), ("single-html", "mac/Shell.swift", "", False), ("website", "mac/Other.swift", "", True),
-                ("rust", "web/app.css", "", True))
-        for tech, path, extra, refused in rows:
-            with self.subTest(tech=tech, path=path, extra=extra), tempfile.TemporaryDirectory() as tmp:
-                (Path(tmp) / "docs").mkdir()
-                (Path(tmp) / "docs" / "backlog-config.json").write_text(json.dumps({"technology": tech} if tech else {}))
-                text = GOOD.replace(area, f"{area}, {path}") + extra
-                found = [f for p, f in sf.check_body(text, root=tmp, files=True) if p == "Files in the wrong technology"]
-                self.assertEqual(refused, bool(found))
-                if refused:
-                    self.assertTrue(any(w in found[0] for w in (tech, "mac-swift")))
-                    self.assertTrue(path in found[0] or tech == "rust")
-        with tempfile.TemporaryDirectory() as tmp:  # prose on a Change line is not read
-            (Path(tmp) / "docs").mkdir()
-            config = Path(tmp) / "docs" / "backlog-config.json"
-            config.write_text('{"technology": "mac-swift", "repoOwner": "acme", "repoName": "widget"}')
-            self.assertEqual("", intake.wrong_technology("Change: edit src/a.swift, take colors from shared.css\n", tmp))
-            self.assertIn("shared.css", intake.wrong_technology("Change: edit shared.css\n", tmp))
-            out = io.StringIO()  # a new story in a mac-swift repo is told why a web page is advised, and the check still passes it
-            with mock.patch.object(sf, "open_stories", return_value={}), mock.patch.object(sf, "read_problems", return_value=[]), \
-                    contextlib.redirect_stdout(out):
-                sf.main([GOOD_PATH, "--new", "--config", str(config)])
-            self.assertIn("a web page is advised", out.getvalue())
 
 
 class Overlap(unittest.TestCase):
@@ -462,6 +433,20 @@ class HomeAndOrder(unittest.TestCase):
 class DiscoveryBrief(unittest.TestCase):
     """discovery_problems: a story that needs the read names its trigger, and once a Discovery line is there, its
     Measure, Options considered, Existing candidates, cited files and open questions carry real substance (#3368)."""
+
+    def test_the_role_read_is_asked_only_of_a_story_that_needs_discovery(self):
+        """A small story is filed with no brief; a size of M is refused until a read names its title (#3706)."""
+        def new_filing(body):
+            with mock.patch.object(sf, "read_problems", return_value=[("Role read", "start the read-roles agent")]), \
+                    mock.patch("sys.stdin", io.StringIO(body)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = sf.main(["-", "--new", "--offline"])
+            return code, out.getvalue()
+        self.assertNotIn("Role read", new_filing(FULL)[1])
+        large_code, large_out = new_filing(FULL.replace("Size: S", "Size: M"))
+        self.assertEqual(1, large_code)
+        self.assertIn("MISSING Role read.", large_out)
 
     ROOT = HERE.parents[2]
 

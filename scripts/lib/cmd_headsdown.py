@@ -36,6 +36,7 @@ HOLDS = 3  # times a repo with buildable stories left is held and drained again 
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
 UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
 REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
+FAULT_STOPS = ("crashed", "environment")  # the newest stops of a machine fault, which a newer OliverCode commit may have fixed (#3716)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -292,7 +293,7 @@ class Io:
 
 
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
-          goal: str = "", io=None, autonomous: bool = False) -> int:
+          goal: str = "", io=None, autonomous: bool = True, no_cap: bool = False) -> int:
     """Write the run record and start the run in its own session. A start while a run is in
     progress adds its repos to that run if new."""
     io = io or Io()
@@ -301,6 +302,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         return 1
     if not repos or (hours is not None and not hours > 0) or (cap is not None and not cap > 0):
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
+        return 1
+    if cap is not None and no_cap:
+        print("Refused: --cap and --no-cap cannot both be given.")
         return 1
     if (scope := io.scope(repos)) is None:
         return 1
@@ -331,11 +335,11 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running["stopped"] = sorted(set(running.get("stopped", [])) - set(scope))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
-            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--autonomous", autonomous)) if value]
+            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--ask", not autonomous), ("--no-cap", no_cap)) if value]
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0
-        if cap is None and not goal:  # a goal run has no default cap, so it runs to its goal unless a cap is named
+        if cap is None and not no_cap:  # every run holds the default cap unless the owner asks for none
             cap = cmd_drain.SPEND_CAP
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
@@ -355,7 +359,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     held = f"a spending cap of {figures.cost_words(cap)}" if cap is not None else "no spending cap"
     own = (" It answers open items with their recommendations, and holds the story"
-           " of an item with none." if autonomous else "")
+           " of an item with none." if autonomous else " It leaves open items for the owner.")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
           f"Log: {out.name}. {sleep}{own}")
     return 0
@@ -651,14 +655,34 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             repo.setdefault("relaunched", []).extend(again)
 
 
+def fault_retries(repo: dict, commit: str, open_: list[int]) -> list[int]:
+    """The open stories whose newest stop is a machine fault written on an older OliverCode commit than `commit`, and not yet put back on Ready for it (#3716).
+    shortcut: any other commit counts as newer, with no ancestry check, upgrade when a checkout can move back to an older commit."""
+    if not commit:
+        return []
+    retried = repo.get("retried", {})
+    return [n for n, rows in settle_stopped.stopped_stories(repo, 0).items()
+            if n in open_ and rows[-1].get("code") in FAULT_STOPS and (old := rows[-1].get("commit")) and old != commit
+            and retried.get(str(n)) != commit]
+
+
 def reopen_new(io, record: dict) -> bool:
-    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried. True when one reopens."""
+    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried, or a story a machine fault stopped that a newer
+    OliverCode commit may have fixed: that story goes back on Ready once for that commit, and its judgement is dropped (#3716). True when one reopens."""
     if record["why"]:
         return False
+    commit = failure_log.engine_commit()
     for repo in record["repos"]:
         if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
             tried = settle_stopped.stopped_stories(repo, record["start"])
-            if [n for n in buildable(io, repo) or [] if n not in repo.get("left", []) and n not in tried]:
+            open_ = buildable(io, repo) or []
+            if faults := fault_retries(repo, commit, open_):
+                io.relaunch(repo, faults)
+                for n in faults:
+                    repo.get("judgements", {}).pop(str(n), None)
+                repo.setdefault("retried", {}).update({str(n): commit for n in faults})
+                reopen_repo(repo)
+            elif [n for n in open_ if n not in repo.get("left", []) and n not in tried]:
                 reopen_repo(repo)
     return any(repo["state"] != "done" for repo in record["repos"])
 
@@ -892,8 +916,9 @@ def main(argv: list[str], io=None) -> int:
         if 0 < (amount := float(argv[1])) <= cmd_drain.MOST:
             return cap_change(amount, io=io)
     # a switch takes no value, so it is set aside before the values are read
-    autonomous = argv[0] == "start" and "--autonomous" in argv
-    argv = [a for a in argv if not (autonomous and a == "--autonomous")]
+    switches = {a for a in ("--autonomous", "--ask", "--no-cap") if argv[0] == "start" and a in argv}
+    argv = [a for a in argv if a not in switches]
+    autonomous, no_cap = "--ask" not in switches, "--no-cap" in switches  # --autonomous is still accepted and is the default
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
         values, repos = parsed
@@ -904,11 +929,11 @@ def main(argv: list[str], io=None) -> int:
         if all((0 <= number <= cmd_drain.MOST) if name == "after" else (0 < number <= cmd_drain.MOST) for name, number in numbers.items()):  # also refuses nan; an id may be 0
             if argv[0] == "start":
                 return start(repos, numbers.get("hours"), numbers.get("cap"),
-                             values.get("--goal", ""), io=io, autonomous=autonomous)
+                             values.get("--goal", ""), io=io, autonomous=autonomous, no_cap=no_cap)
             if not repos:
                 return follow(int(numbers.get("after", 0)), io)
-    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS]'
-          ' [--goal "TEXT"] [--autonomous] | follow [--after ID] | cap DOLLARS')
+    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS | --no-cap]'
+          ' [--goal "TEXT"] [--ask] | follow [--after ID] | cap DOLLARS')
     return 2
 
 

@@ -111,6 +111,7 @@ for number, line in enumerate(sys.stdin, 1):
       .secrets/*|scratch/*|.githooks/*|docs/backlog-config.json|docs/IDENTIFIER-GATE.json) continue ;;
     esac
     matches_glob "$id_file" "$ID_LOCAL" && continue
+    merged_exempt "$id_file" docs/IDENTIFIER-GATE.json localData && continue
     # The search above found the candidates fast; python re-reads each one, with the project's own names removed. A matcher
     # that exits with an error blocks, because a file it never judged must not pass.
     if ! id_found="$(staged_content "$id_file" 2>/dev/null | python3 -c "$ID_MATCHER" "$ID_LIST" "$ID_SELF" "$ID_NEVER")"; then

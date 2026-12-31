@@ -92,6 +92,20 @@ gate_list() {
     | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
     | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true
 }
+# merged_exempt PATH FILE KEY succeeds when a merge in progress brings PATH unchanged from origin's default branch, whose newest commit lists it under KEY in FILE.
+# A merge of that branch commits files that already passed there, which HEAD's lists cannot know. Anything else, as a second parent, an unpushed commit, an edited file or a withdrawn entry, fails and the gate reads HEAD alone.
+merged_exempt() {
+  local mh_file merged base staged theirs
+  mh_file="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" || return 1
+  [ -f "$mh_file" ] && [ "$(grep -c . "$mh_file")" = 1 ] || return 1
+  merged="$(cat "$mh_file")"
+  base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" || return 1
+  git merge-base --is-ancestor "$merged" "$base" 2>/dev/null || return 1
+  staged="$(git ls-files -s -- "$1" | awk '{print $1, $2, $3}')"
+  theirs="$(git ls-tree "$merged" -- "$1" | awk '{print $1, $3, 0}')"
+  [ -n "$staged" ] && [ "$staged" = "$theirs" ] || return 1
+  matches_glob "$1" "$(gate_list "$2" "$3" "$base")"
+}
 # matches_glob PATH GLOBS succeeds when PATH matches one of the newline-separated GLOBS.
 matches_glob() {
   local glob

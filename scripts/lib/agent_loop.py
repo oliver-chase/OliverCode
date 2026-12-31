@@ -7,6 +7,7 @@ import contextlib
 import contextvars
 import functools
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -48,6 +49,8 @@ TAIL_CHARS = 6000
 FAILING_SHOWN, FAILING_LINES, FAILING_CHARS = 5, 8, 800  # failing tests named above the tail, lines and characters of each
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
+SANDBOX_CHECK_TIMEOUT = 900  # seconds the repo's sandboxCheck gets before it counts as a failure
+SANDBOX_CHECK_RESUMES = 2  # times a round resumes its session with a failing sandboxCheck, before full validation runs as before
 IMAGE_DIR = "check-images"
 OUTPUT_FILE = "validation-output.txt"  # beside IMAGE_DIR: the whole output of the last passed validation
 IMAGE_LIST = 20  # images a brief names
@@ -109,6 +112,8 @@ PROCESSES = re.compile(r"^\s*Test processes at once: (\d+), set by (.+)$", re.M)
 TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 
+QUIET: set[str] = set()  # the folders whose running validation gave up its turn, for its row
+WENT_QUIET: set[str] = set()  # the folders whose validation went quiet, turn freed or not, until went_quiet reads it
 TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
@@ -264,7 +269,7 @@ def ease(rows: list[tuple[str, float, bool]], cores: int) -> None:
 
 @contextlib.contextmanager
 def turn(say=print):
-    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs; yields (seconds waited, the validation's environment).
+    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs; yields (seconds waited, the validation's environment, a release). The release gives the turn up early, as a quiet validation does, and does nothing when one turn is all there is.
     A run inside another validation, or with no home to write, takes none, and the system frees a turn when its holder dies."""
     held = began = calm = None
     told = False
@@ -290,8 +295,15 @@ def turn(say=print):
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass
+
+    def release() -> bool:
+        if held and pin_of("validationTurns") != 1:
+            held.close()
+            return True
+        return False
+
     try:
-        yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}
+        yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}, release
     finally:
         if held:
             held.close()
@@ -325,7 +337,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         shutil.rmtree(image_folder(cwd) or "", ignore_errors=True)  # no earlier run's images stay beside a pass that drew none
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
         return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
-    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"})) if tests else turn()) as (waited, env):
+    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"}, None)) if tests else turn()) as (waited, env, release):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
         began, before = time.monotonic(), _changed(cwd)
@@ -333,12 +345,14 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
             started()
         sealed_command, env = model.sealed(command, cwd, env)
         try:
-            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
+            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None,
+                                 on_quiet=release and quiet_release(cwd, release))
         except subprocess.TimeoutExpired as exc:
-            stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+            printed = exc.output if isinstance(exc.output, str) else ""
+            stopped = stopped_tail(printed)
             if kept := output_file(cwd):
                 kept.unlink(missing_ok=True)
-            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder, len(kept_images(cwd)))
+            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, printed, holder, len(kept_images(cwd)))
             return TIMED_OUT, stopped
         restore_rewritten(cwd, before)
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
@@ -413,6 +427,16 @@ def restore_rewritten(cwd: str | Path, before: dict[str, str]) -> list[str]:
     return rewrote
 
 
+def quiet_release(cwd: str | Path, release):
+    """The `on_quiet` call of a validation: it names the run and gives up its turn, and the run keeps going."""
+    def quiet() -> None:
+        WENT_QUIET.add(str(cwd))
+        if release():
+            print(f"Validation of {origin_of(cwd) or cwd} story {_story_of(cwd) or '-'} gives up its turn: its processes used under {run_scope.QUIET_CPU} seconds of CPU in {run_scope.QUIET_AFTER} seconds.", flush=True)
+            QUIET.add(str(cwd))
+    return quiet
+
+
 def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="", images: int = 0) -> None:
     """Append the run-log row of one validation, with the kind of `holder` of its turn. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
@@ -431,6 +455,9 @@ def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, ta
         row.update(processes=int(first[1]), processes_most=max(int(n) for n, _ in PROCESSES.findall(own)), processes_set_by=first[2])
     if images:
         row["images"] = images
+    if str(cwd) in QUIET:
+        QUIET.discard(str(cwd))
+        row["quiet"] = True
     if code:
         row["failing_line"] = drain_io.failing_line(tail)[:300]
     append_run_log(row)
@@ -461,6 +488,15 @@ def gate_tail(output: str) -> Tail:
     last = "\n".join(lines[-TAIL_LINES:])[-TAIL_CHARS:]
     tail = Tail("\n".join(blocks) + "\n...\n" + last if blocks else last)
     tail.key, tail.whole = failure_key(output), output
+    return tail
+
+
+def stopped_tail(output: str) -> str:
+    """The failure of a validation stopped at its time limit: the sentence, then the last lines it printed. The sentence alone is the key, so two stopped runs count as one failure."""
+    sentence = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+    last = gate_tail(output) if output.strip() else ""
+    tail = Tail(f"{sentence}\nIt had printed, last:\n{last}" if last else sentence)
+    tail.key, tail.whole = failure_key(sentence), sentence
     return tail
 
 
@@ -560,6 +596,30 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
         return asked
     kept = added_tests(branch_diff(cwd, cut=False))
     return {**asked, "kept": f"\n\nThe builder was asked to place its new test functions and kept {', '.join(kept)}. Its reason: {asked['summary'].strip()[:500]}" if kept else ""}
+
+
+def sandbox_check_command(cwd: str) -> list[str]:
+    """The argv of the `sandboxCheck` key of docs/backlog-config.json as the default branch holds it, so a builder cannot change what it gets run, else []."""
+    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    try:
+        command = json.loads(shown.stdout).get("sandboxCheck") if shown.returncode == 0 else None
+        return shlex.split(command) if isinstance(command, str) else []
+    except (ValueError, AttributeError):
+        return []
+
+
+def sandbox_check(cwd: str) -> str:
+    """'' when the named check passes, no key is named or it cannot start, else the end of its output, run sealed outside the builder's sandbox."""
+    if not (argv := sandbox_check_command(cwd)):
+        return ""
+    sealed, env = model.sealed(argv, cwd)
+    try:
+        ran = subprocess.run(sealed, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=SANDBOX_CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"`{shlex.join(argv)}` ran past {SANDBOX_CHECK_TIMEOUT} seconds and was stopped."
+    except OSError:
+        return ""
+    return "" if ran.returncode == 0 else f"`{shlex.join(argv)}` exited {ran.returncode}:\n{gate_tail(ran.stdout)}"
 
 
 def story_and_diff(task: str, cwd: str | Path) -> str:
@@ -752,6 +812,19 @@ def named_checks(task: str) -> list[tuple[str, int | None, str | None]]:
     return [(command, code, value) for command, (code, value) in found.items()]
 
 
+GREP_SHORT = frozenset("aceEFfGHhIiLlmnPpqrvwWzABC0123456789")  # no O: it opens a pager
+GREP_LONG = frozenset(f"--{n}" for n in ("count", "files-with-matches", "files-without-match", "line-number", "ignore-case", "invert-match", "word-regexp", "fixed-strings",
+                                         "extended-regexp", "basic-regexp", "perl-regexp", "no-index", "cached", "untracked", "quiet", "null", "full-name", "max-depth",
+                                         "recursive", "no-recursive", "text", "no-color", "heading", "show-function", "function-context", "and", "or", "not", "all-match", "e"))
+
+
+def _grep_option_ok(word: str) -> bool:
+    """Whether `word`, a git grep option, is one of the known options that run no program."""
+    if word.startswith("--"):
+        return word.split("=", 1)[0] in GREP_LONG
+    return word == "-" or set(word[1:]) <= GREP_SHORT
+
+
 def plain_argv(command: str) -> list[str] | None:
     """The words of `command`, or None when it holds a shell operator or a substitution, which nothing here runs."""
     try:
@@ -760,20 +833,25 @@ def plain_argv(command: str) -> list[str] | None:
         words = list(lexer)
     except ValueError:
         return None
-    return None if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words) else words
+    if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words):
+        return None
+    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:] if w.startswith("-"))):
+        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run
+    return words
 
 
 def run_named_checks(cwd: str | Path, checks: list[tuple[str, int | None, str | None]]) -> list[tuple[str, int | None, int | None, str]]:
-    """(command, wanted code, exit code, output) for each of `checks` run without a shell in `cwd`; a command with a shell operator or substitution is not run and is left to the reader.
+    """(command, wanted code, exit code, output) for each of `checks` run without a shell, sealed from the owner's sign-ins, in `cwd`; a command with a shell operator or substitution is not run and is left to the reader.
     A command past CHECK_TIMEOUT has no code and the timeout's own message."""
     results = []
     for command, want, _ in checks:
         argv = plain_argv(command)
         if argv is None:
-            results.append((command, None, None, "not run: it holds a shell operator or substitution"))
+            results.append((command, None, None, "not run: it holds a shell operator, a substitution or a git option that runs a program"))
             continue
         try:
-            ran = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+            sealed, env = model.sealed(argv, cwd)
+            ran = subprocess.run(sealed, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=CHECK_TIMEOUT)
             results.append((command, want, ran.returncode, (ran.stdout + ran.stderr).strip()))
         except (subprocess.SubprocessError, OSError) as exc:
             results.append((command, want, None, str(exc)))
@@ -1240,6 +1318,9 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate
             return {"done": True, "reason": "The story landed during the round, so its worktree is gone and validation is skipped.",
                     "rounds": n, "tokens": tokens, "summary": summary}
+        if gitfiles.run(cwd, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:  # the files are not the branch's commit, and a gate that refused the merge refuses it again
+            return {"done": False, "stuck": True, "reason": f"The builder ended its round with a merge that is not committed, so nothing is validated. Its report: {summary.strip()[:2000] or 'none'}",
+                    "rounds": n, "tokens": tokens, "summary": summary}
         ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
         if idle and not gitfiles.changed_paths(cwd) and ahead == "0":
@@ -1254,6 +1335,15 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             if "done" in placed:
                 return placed
             claude_session, tokens, summary, kept = [placed[k] for k in ("claude_session", "tokens", "summary", "kept")]
+        for _ in range(SANDBOX_CHECK_RESUMES if claude_session and ahead != "0" else 0):  # the check the builder's sandbox cannot run, seen before validation
+            if not (found := sandbox_check(cwd)):
+                break
+            tell(f"Round {n}: the sandbox check failed. The same session fixes it before validation runs.")
+            fixed = build_attempt(run, f"The runner ran your repo's sandboxCheck, which your sandbox cannot run, and it failed. Fix what it reports and commit by explicit path, then stop.\n\n{found}",
+                                  cwd, session, model_name, claude_session, why, tell, {"rounds": n, "tokens": tokens, "summary": summary}, turns, system, warn)
+            if "done" in fixed:
+                return fixed
+            claude_session, tokens, summary = [fixed[k] for k in ("claude_session", "tokens", "summary")]
         passed, tail = check(cwd)
         if passed and ahead.isdigit() and int(ahead) < commits and int(ahead) > made:  # a planned commit is left: the next one starts fresh and no reader runs yet
             made = int(ahead)

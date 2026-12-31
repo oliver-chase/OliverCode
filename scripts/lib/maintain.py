@@ -44,7 +44,7 @@ STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "
          "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
-                 "temp sweep", "backups", "update")
+                 "temp sweep", "backups", "update", "waiting")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
                      r"|, and origin has \d+ more"
@@ -458,7 +458,7 @@ def close_resolved() -> int:
         key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
         if (item["status"] == "open" and "After-landing step pending" not in str(item.get("step", ""))
                 and key and board_api.epic_state(key[1], int(key[2])) == "closed"):
-            done += move(Story(types.SimpleNamespace(slug=key[1]), int(key[2]), "owner-waits"), "closed", "maintenance", text="Closed: the story it waits on is closed")  # shortcut: the move reads only the slug, so no Io is built, upgrade when a move out of owner-waits writes a card
+            done += move(Story(types.SimpleNamespace(slug=key[1]), int(key[2]), "owner-waits"), "closed", "maintenance", reason="its story closed", text="Closed: the story it waits on is closed")  # shortcut: the move reads only the slug, so no Io is built, upgrade when a move out of owner-waits writes a card
     return done
 
 
@@ -600,17 +600,22 @@ def readme_summary(path) -> str:
 
 def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
     """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855), and fill an empty repository description from the README (#3584).
-    Without it, name each one and write nothing."""
+    Without it, or without dailyRepoChanges, name each one and write nothing: the line is a held one that names the setting."""
     from lib import board_api, health_standards
+    on = fix and local_config.daily_repo_changes()
     found = []
     for path in repo_repair.adopted(cfg):
         slug = repo_state.origin(path)
         if not slug or "delete-on-merge" in health_standards.contract_exceptions(path):
             continue
         try:
-            if board_api.delete_on_merge(*slug.split("/"), apply=fix, description=readme_summary(path) if fix else "") is False:
-                said = "turned on delete branch after merge" if fix else "delete branch after merge is off (run with --fix)"
-                found.append(Problem("delete-on-merge", f"{slug}: {said}", fixable=True, fixed=fix))
+            if board_api.delete_on_merge(*slug.split("/"), apply=on, description=readme_summary(path) if on else "") is False:
+                if on:
+                    found.append(Problem("delete-on-merge", f"{slug}: turned on delete branch after merge", fixable=True, fixed=True))
+                elif fix or not local_config.daily_repo_changes():
+                    found.append(Problem(HELD_STEP, f"{slug}: delete branch after merge is off. {TURN_ON}"))
+                else:
+                    found.append(Problem("delete-on-merge", f"{slug}: delete branch after merge is off (run with --fix)", fixable=True))
         except ValueError as error:
             found.append(Problem("delete-on-merge", f"{slug} was not checked or changed: {error}", fixable=True, unread=True))
             if gh_budget.refusal("rest"):  # a hold answers every later repo the same way
@@ -718,6 +723,27 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
         return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False, unread=True)]
 
 
+WAIT_LIMIT = 2 * 3600  # seconds of validation waiting in one UTC day before the owner is told
+
+
+def check_waiting() -> list[Problem]:
+    """The previous UTC day's validation rows: more than WAIT_LIMIT seconds waited in all is one owner finding with the date, the hours and the three repo and story pairs that validated longest. An unreadable log or a day with no rows is none."""
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+    try:
+        rows = [r for r in failure_log.run_log_rows() if r.get("check") == "validation" and str(r.get("at", "")).startswith(day)]
+    except OSError:
+        return []
+    waited = sum(r["waited"] for r in rows if isinstance(r.get("waited"), (int, float)))
+    if waited <= WAIT_LIMIT:
+        return []
+    ran: dict[str, float] = {}
+    for r in rows:
+        pair = f"{r.get('slug', '?')} {r.get('story', '?')}"
+        ran[pair] = ran.get(pair, 0) + (r["seconds"] if isinstance(r.get("seconds"), (int, float)) else 0)
+    longest = ", ".join(sorted(ran, key=ran.__getitem__, reverse=True)[:3])
+    return [Problem("waiting", f"stories spent {waited / 3600:.1f} hours of {day} waiting for a validation turn. Longest validations: {longest}", fixable=False)]
+
+
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, install=None, health_results=None) -> list[Problem]:
     """Every maintain step; `cfg` and `health=False` are test seams (a given config checks only its repoRoot and skips the machine steps, and health=False skips the health step), and `command_maintain` passes neither.
     `install` and `health_results` are the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
@@ -739,7 +765,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix),
-               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix)] if fleet is None else []
+               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix), *check_waiting()] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:
@@ -791,12 +817,13 @@ def _folded_step(problems: list[Problem]) -> list[str]:
 
 LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
-DECISION = {"pull requests": "public change"}  # the steps whose answer is an owner decision, by name; every other step is logged only
+DECISION = {"pull requests": "public change", "waiting": "permission"}  # the steps whose answer is an owner decision, by name; every other step is logged only
 OWN_CODE_STEPS = ("docs",)  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, file an issue in the OliverCode repo, since a user's install never edits OliverCode"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
+    "waiting": "look first at the named stories, since their validations ran longest and held the turns the others waited for",
     "docs": "update the document to match the code, since the code is what runs",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",

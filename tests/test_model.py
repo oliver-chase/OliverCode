@@ -206,6 +206,24 @@ class TestRunCli(unittest.TestCase):
                      "~/Library/Keychains/**", "~/.claude/.credentials.json", "~/.claude/olivercode-builder-token"):
             self.assertIn(f"Read({path})", denied)
         self.assertIn("Bash(security:*)", denied)
+        shell = {"AWS_SECRET_ACCESS_KEY": "x", "AWS_ACCESS_KEY_ID": "x", "DEPLOY_PRIVATE_KEY": "x", "npm_config__authToken": "x", "my.odd_TOKEN": "x", "PLAIN": "ok"}
+        with mock.patch.dict(os.environ, shell), mock.patch.object(model, "builder_token", return_value="builder-tok"):
+            run, _ = self.call()
+        argv = run.call_args[0][0]
+        entries = json.loads(argv[argv.index("--settings") + 1])["sandbox"]["credentials"]["envVars"]
+        self.assertEqual({"deny"}, {entry["mode"] for entry in entries})
+        envdeny = [entry["name"] for entry in entries]
+        for name in ("AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "DEPLOY_PRIVATE_KEY", "npm_config__authToken", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS"):
+            self.assertIn(name, envdeny)
+        sent = run.call_args[1]["env"]
+        self.assertEqual(("builder-tok", "ok"), (sent["GH_TOKEN"], sent["PLAIN"]))
+        self.assertNotIn("GH_TOKEN", envdeny)
+        self.assertNotIn("my.odd_TOKEN", sent)
+        held = {"MY_TOKEN": "x", "my.odd_TOKEN": "x"}
+        fence = model.build_fence(str(self.home), "/scratch", held)
+        self.assertEqual({"MY_TOKEN": "x"}, held)  # a name a setting cannot hold leaves the environment
+        self.assertIn("/scratch", fence["sandbox"]["filesystem"]["allowWrite"])
+        self.assertIn({"name": "MY_TOKEN", "mode": "deny"}, fence["sandbox"]["credentials"]["envVars"])
 
     def test_a_missing_claude_command_says_how_to_get_it(self):
         with mock.patch("shutil.which", return_value=None):
@@ -249,9 +267,21 @@ class TestSealed(unittest.TestCase):
             needle = f'(subpath "{real[:-3]}")' if path.endswith("/**") else f'(literal "{real}")'
             self.assertIn(needle, profile)
         for needle in (f'(literal "{self.home}/.claude/settings.json")', f'(subpath "{self.home}/Library/LaunchAgents")',
-                       f'(literal "{self.home}/.zshrc")', f'(subpath "{git_dir / "hooks"}")', f'(literal "{git_dir / "config"}")',
+                       f'(literal "{self.home}/.zshrc")', f'(literal "{self.home}/.zshenv")', f'(literal "{self.home}/.gitconfig")',
+                       f'(literal "{self.home}/.config/git/config")', f'(subpath "{model.Path(model.__file__).resolve().parents[2] / "scripts"}")', f'(subpath "{git_dir / "hooks"}")', f'(literal "{git_dir / "config"}")',
                        '(deny process-exec (literal "/usr/bin/security"))', '(allow process-exec (literal "/bin/ps") (with no-sandbox))'):
             self.assertIn(needle, profile)
+        oc = Path(model.__file__).resolve().parents[2]  # when OliverCode is the repo under test, its own folders stay writable
+        self.assertNotIn(f'(subpath "{oc / "scripts"}")', model._seal_profile(str(self.home), str(oc)))
+        target = self.home / "elsewhere" / "launcher"  # each link is denied together with the file it points to
+        target.parent.mkdir()
+        target.write_text("x")
+        (self.home / ".local" / "bin").mkdir(parents=True)
+        (self.home / ".local" / "bin" / "olivercode").symlink_to(target)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": ""}):
+            linked = model._seal_profile(str(self.home), str(repo))
+        for needle in (f'(subpath "{self.home}/.local/bin/olivercode")', f'(subpath "{target.resolve()}")', f'(subpath "{self.home}/.olivercode/bin")'):
+            self.assertIn(needle, linked)
 
     def test_a_sealed_run_adds_no_profile_when_already_sealed_headless_or_not_darwin(self):
         plain = ["bash", "scripts/validate.sh"]

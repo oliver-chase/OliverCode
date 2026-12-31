@@ -512,7 +512,7 @@ class TestRealIo(unittest.TestCase):
             with mock.patch("builtins.print") as out:
                 self.assertEqual(expected, self.base(lambda wt: queue.pop(0)))
             self.assertEqual([], queue)
-            self.assertEqual(said, any("timed out twice" in str(c) for c in out.call_args_list))
+            self.assertEqual(said, any("Base validation timed out" in str(c) for c in out.call_args_list))
 
     def test_a_clean_commit_or_one_that_deletes_a_test_starts_the_reader(self):  # #1551, #2929
         for name, tests, kwargs, want in (  # a commit that adds a test function asks the builder once first
@@ -887,7 +887,7 @@ class CurrentBase(unittest.TestCase):
         committed(self.wt, "story.txt", "story\n", "work (#7)")
         self.io = drain_io.Io(self.repo, "o/r", runner=reads([]))
 
-    def move_base(self, path="other.txt", text="other\n"):
+    def move_base(self, path="other.md", text="other\n"):
         """Another story lands on origin's main, and no checkout here has fetched it."""
         other = temp_dir(self) / "other"
         git(self.repo, "clone", "-q", str(self.origin), str(other))
@@ -986,7 +986,7 @@ class CurrentBase(unittest.TestCase):
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
         moved = self.move_base()
         committed(self.wt, "more.txt", "more\n", "more (#7)")
-        (self.wt / "scripts" / "validate.sh").write_text("test -f other.txt && test -f story.txt\n")
+        (self.wt / "scripts" / "validate.sh").write_text("test -f other.md && test -f story.txt\n")
         git(self.wt, "commit", "-qam", "gate (#7)")
         self.assertTrue(self.check()[0])
         self.assertEqual(moved, git(self.wt, "rev-parse", "HEAD~3").stdout.strip())  # the three commits sit on the fetched base
@@ -1285,6 +1285,15 @@ class NotTheStorysFailure(DrainStubs):
         with self.subTest("a second run that passes"):
             out, prompts, calls, said = self.timed([(124, "slow"), (0, "ok")])
             self.assertEqual((True, 1, [], [self.RERUN]), (out["done"], len(prompts), calls, said))
+        with self.subTest("a quiet time-out runs once, a busy one twice"):
+            for quiet_run, runs in ((True, 1), (False, 2)):
+                def hang(cwd, quiet_run=quiet_run, **_):
+                    if quiet_run:
+                        cmd_drain.agent_loop.WENT_QUIET.add(str(cwd))
+                    return 124, "slow"
+                with mock.patch.object(cmd_drain.agent_loop, "validate_code", side_effect=hang) as run:
+                    self.assertEqual(124, quiet(drain_io.validate_twice, "wt")[0][0])
+                    self.assertEqual(runs, run.call_count)
         with self.subTest("touched tests run again after a timeout"), mock.patch.object(cmd_drain.agent_loop, "validate_code", side_effect=[(124, "slow"), (0, "")]) as run:
             quiet(drain_io.validate_twice, "wt", 5, ["tests/test_a.py"])
             self.assertEqual([mock.call("wt", tests=["tests/test_a.py"])] * 2, run.call_args_list)

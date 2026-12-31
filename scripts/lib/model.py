@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,10 +37,11 @@ FENCE = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandbox
          "permissions": {"blockWritesOutsideWorkingDirectories": True, "deny": [f"Read({path})" for path in CREDENTIALS] + ["Bash(security:*)"]}}
 # The owner's own ways to sign in, which no headless call inherits. The API keys also keep a run on the subscription, never billed per token.
 OWNER_SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")
-_SECRET_SUFFIX = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD")  # beyond OWNER_SIGN_INS and GH_TOKEN, a sealed run drops any name ending one of these
+_SECRET_SUFFIX = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_ACCESS_KEY", "_PRIVATE_KEY", "_AUTHTOKEN")  # beyond OWNER_SIGN_INS and GH_TOKEN, a sealed run drops any name ending one of these, case ignored
+SECRET_NAMES = ("AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS")  # secrets no ending catches, dropped by name and always denied to a builder's commands
 SEALED_ENV = "OLIVERCODE_SEALED"  # set in a sealed run's own environment, so a validation it starts seals no second time (sandbox-exec cannot nest)
 SEALED_GH_DIR = "olivercode-sealed-gh"  # in ~/.claude, never made: a sealed run's gh finds no config and falls back to its dud token
-SHELL_STARTUP = (".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile")  # what a new shell reads and runs, so a sealed run may not rewrite one
+SHELL_STARTUP = (".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile", ".zshenv", ".zlogin", ".bash_login", ".zlogout", ".bash_logout")  # what a new shell reads and runs, so a sealed run may not rewrite one
 
 
 def _rev_parse_path(cwd: str, flag: str) -> Path | None:
@@ -59,8 +61,8 @@ def worktree_writes(cwd: str) -> list[str]:
 
 
 def _secret(name: str) -> bool:
-    """True for an environment name a sealed run drops: every name in OWNER_SIGN_INS and GH_TOKEN by name, and one ending in _SECRET_SUFFIX."""
-    return name in OWNER_SIGN_INS or name == "GH_TOKEN" or name.endswith(_SECRET_SUFFIX)
+    """True for an environment name a sealed run drops: every name in OWNER_SIGN_INS and GH_TOKEN by name, SECRET_NAMES, and one ending in _SECRET_SUFFIX in any case."""
+    return name in OWNER_SIGN_INS or name == "GH_TOKEN" or name in SECRET_NAMES or name.upper().endswith(_SECRET_SUFFIX)
 
 
 def _no_credential_helper(env: dict, gh_token: str, gh_dir: str) -> dict:
@@ -73,16 +75,33 @@ def _no_credential_helper(env: dict, gh_token: str, gh_dir: str) -> dict:
     return env
 
 
+def _link_and_target(path: Path) -> list[str]:
+    """`path` and, when it is a symlink, the file or folder it points to, as profile filters: a deny on the link alone leaves its target writable."""
+    out = [f'(subpath "{path}")']
+    if path.is_symlink():
+        out.append(f'(subpath "{path.resolve()}")')
+    return out
+
+
 def _seal_profile(home: str, cwd: str) -> str:
     """The sandbox-exec profile a sealed run executes under: it denies reading CREDENTIALS under `home` and starting the security tool, and denies
-    writing the Claude settings, a shell startup file, the LaunchAgents folder and cwd's shared git hooks and config; it allows everything else,
+    writing the Claude settings, a shell startup file, the global and XDG git config, the LaunchAgents folder, cwd's shared git hooks and config and,
+    unless cwd belongs to this OliverCode checkout, its scripts, core, skills, git hooks and local settings plus the launcher and Python links with their targets; it allows everything else,
     including /bin/ps running unsandboxed, since ps is setuid and a plain deny breaks it. A deny the Discovery trial could not verify without a
     pop-up, denying the keychain lookup itself, is left out; emptying the git credential helper and gh's token above cover its usual doors instead."""
     reads = [f'(subpath "{path.replace("~", home, 1)[:-3]}")' if path.endswith("/**") else f'(literal "{path.replace("~", home, 1)}")' for path in CREDENTIALS]
     writes = [f'(literal "{home}/.claude/settings.json")', f'(subpath "{home}/Library/LaunchAgents")']
     writes += [f'(literal "{home}/{name}")' for name in SHELL_STARTUP]
-    if common := _rev_parse_path(cwd, "--git-common-dir"):
+    writes += [f'(literal "{home}/.gitconfig")', f'(literal "{home}/.config/git/config")']
+    common = _rev_parse_path(cwd, "--git-common-dir")
+    if common:
         writes += [f'(subpath "{common / "hooks"}")', f'(literal "{common / "config"}")']
+    oc = Path(__file__).resolve().parents[2]
+    if common != _rev_parse_path(str(oc), "--git-common-dir") and not Path(cwd).resolve().is_relative_to(oc):
+        for name in ("scripts", "core", "skills", ".githooks", ".claude/settings.local.json", "olivercode.local.json"):
+            writes.append(f'(subpath "{oc / name}")')
+        for link in (Path(home) / ".local/bin/olivercode", Path(os.environ.get("OLIVERCODE_HOME") or Path(home) / ".olivercode") / "bin"):
+            writes += _link_and_target(link)
     return "\n".join((
         "(version 1)",
         "(allow default)",
@@ -94,8 +113,8 @@ def _seal_profile(home: str, cwd: str) -> str:
 
 
 def sealed(command: list[str], cwd: str | Path, env: dict | None = None) -> tuple[list[str], dict]:
-    """(command, environment) to run `command` in `cwd` sealed from the owner's sign-ins: every name in OWNER_SIGN_INS, GH_TOKEN, and one ending
-    _TOKEN, _API_KEY, _SECRET or _PASSWORD dropped from `env` (os.environ when None), gh given a dud token and an unmade config folder, and the git
+    """(command, environment) to run `command` in `cwd` sealed from the owner's sign-ins: every name in OWNER_SIGN_INS, GH_TOKEN, SECRET_NAMES, and one ending
+    _TOKEN, _API_KEY, _SECRET, _PASSWORD, _ACCESS_KEY, _PRIVATE_KEY or _AUTHTOKEN in any case dropped from `env` (os.environ when None), gh given a dud token and an unmade config folder, and the git
     credential helper emptied. On macOS, when the run is not already sealed or headless, `command` runs under a sandbox-exec profile (_seal_profile);
     a run already sealed or headless adds no prefix, since a second sandbox-exec fails inside the first. On another OS the variables are dropped and
     no profile is added."""
@@ -158,6 +177,17 @@ def builder_env() -> dict:
     return _no_credential_helper(env, builder_token(claude_dir()) or "no-builder-token", "olivercode-builder-gh")
 
 
+def build_fence(cwd: str, folder: str, env: dict) -> dict:
+    """FENCE for a call in `cwd` with temp folder `folder`: the folders it may write and a deny for each secret in `env`.
+    A secret whose name has characters a setting cannot name leaves `env` instead."""
+    held = {k for k in env if _secret(k) and k != "GH_TOKEN"}
+    for name in [k for k in held if not re.fullmatch(r"[A-Za-z0-9_]+", k)]:
+        held.discard(name)
+        del env[name]
+    deny = sorted(held | set(SECRET_NAMES))
+    return {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}, "credentials": {"envVars": [{"name": name, "mode": "deny"} for name in deny]}}}
+
+
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT,
             system: str = "", model: str = "", resume: str = "", schema: dict | None = None, stop: threading.Event | None = None) -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'structured'}; `resume` continues an earlier session, `schema` is a JSON Schema the reply must fit, and `stop` as an event ends the session as at the timeout and raises ModelStopped.
@@ -171,7 +201,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     if project:
         argv += ["--setting-sources", "project,local"]
     folder = os.path.realpath(run_scope.make_folder())  # the call's temp folder: without it in the fence, Python's tempfile falls back to the worktree (#2933)
-    fence = {**FENCE, "sandbox": {**FENCE["sandbox"], "filesystem": {"allowWrite": [*worktree_writes(cwd), folder]}}}
+    env = builder_env()
+    fence = build_fence(cwd, folder, env)
     argv += ["--settings", json.dumps({**fence, **(json.loads(project_settings()) if project else {})})]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
@@ -191,7 +222,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         with tempfile.TemporaryFile("w+") as sent:  # the prompt goes on the session's input: an argument over ARG_MAX fails with "Argument list too long" (#3655)
             sent.write(prompt)
             sent.seek(0)
-            ran = run_scope.run(argv, folder=folder, cwd=cwd, stdin=sent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=builder_env(), **({"stop": stop} if stop else {}))
+            ran = run_scope.run(argv, folder=folder, cwd=cwd, stdin=sent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=env, **({"stop": stop} if stop else {}))
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     if stop and stop.is_set():
