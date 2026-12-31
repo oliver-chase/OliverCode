@@ -1000,13 +1000,28 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 1, ["s1"]), (out["done"], out["rounds"], calls))  # done sends it to the drain's landing step
         self.assertIn("no commit on the branch", out["reason"])
 
-    def test_a_builder_with_no_commit_and_no_changed_file_is_stopped_before_any_validation(self):
-        run, calls = self.repo_run(self.nothing)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        checks = []
-        out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
-        self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader
-        self.assertIn("reply 1", out["reason"])  # the builder's own reason
+    def merge_in_progress(self):
+        git(self.repo, "checkout", "-q", "-b", "other")
+        (self.repo / "m.py").write_text("y = 1\n")
+        git(self.repo, "add", "m.py")
+        git(self.repo, "commit", "-q", "-m", "other")
+        git(self.repo, "checkout", "-q", "-")
+        (self.repo / "b.py").write_text("x = 1\n")
+        git(self.repo, "add", "b.py")
+        git(self.repo, "commit", "-q", "-m", "story")
+        git(self.repo, "merge", "--no-commit", "--no-ff", "other")
+
+    def test_a_builder_with_no_commit_or_an_uncommitted_merge_is_stopped_before_any_validation(self):
+        for effect, no_commit, reason in ((self.nothing, True, "reply 1"), (self.merge_in_progress, False, "merge that is not committed")):
+            with self.subTest(reason=reason):
+                self.setUp()  # each row starts a fresh repo
+                run, calls = self.repo_run(effect)
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                checks = []
+                out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
+                self.assertEqual(([], False, True, no_commit, ["s1"]), (checks, out["done"], out["stuck"], out.get("no_commit", False), calls))  # no_commit sends it to the report's reader
+                self.assertIn(reason, out["reason"])
+                self.assertIn("reply 1", out["reason"])  # the builder's own report
 
     def test_a_round_with_a_commit_on_the_branch_starts_the_reader_after_one_question_about_a_new_test_function(self):
         def commit(body="x = 1\n", name="tests/test_a.py"):

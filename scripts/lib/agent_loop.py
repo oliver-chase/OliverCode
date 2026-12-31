@@ -1318,6 +1318,9 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate
             return {"done": True, "reason": "The story landed during the round, so its worktree is gone and validation is skipped.",
                     "rounds": n, "tokens": tokens, "summary": summary}
+        if gitfiles.run(cwd, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:  # the files are not the branch's commit, and a gate that refused the merge refuses it again
+            return {"done": False, "stuck": True, "reason": f"The builder ended its round with a merge that is not committed, so nothing is validated. Its report: {summary.strip()[:2000] or 'none'}",
+                    "rounds": n, "tokens": tokens, "summary": summary}
         ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
         if idle and not gitfiles.changed_paths(cwd) and ahead == "0":
