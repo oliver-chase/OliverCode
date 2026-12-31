@@ -83,17 +83,26 @@ class DrainCase(Patched):
         self.assertFalse(reread[0])  # the pick at the start keeps the shared board copy
         self.assertEqual(1, out.count("Skipped #2"))
 
-    def test_a_story_closed_during_its_build_stops_its_builder_and_one_never_read_in_progress_keeps_it(self):  # #3113, #3123
-        for gone in (True, False):
-            io = FakeIo([issue(1)], cap=1)
+    def test_a_story_closed_during_its_build_stops_its_builder_and_one_never_read_in_progress_keeps_it(self):  # #3113, #3123, #3749
+        for mode in ("gone", "queued", "again"):  # "again": read In Progress, set to Ready, claimed again while that claim's write is queued
+            io = FakeIo([issue(1)], cap=1, builds={1: [{"done": True}]})
             io.save_work = lambda wt, n: io.kept.append(("saved", n)) or ["f.py"]
+            if mode == "again":
+                io.commit_count = 0  # the first build leaves no commit, so the drain claims the story again
+            first, calls = io.build, []
             def build(i, wt, note):
-                io.issues[:] = [] if gone else [issue(1, status="Backlog")]  # the next live read finds the story gone, or the claim's write still queued
-                return {"done": False, "stopped": io.halts[1].wait(5 if gone else 0.3), "reason": "stopped", "tokens": 0, "summary": ""}
+                calls.append(note)
+                if mode == "again" and len(calls) == 1:
+                    io.issues[:] = [issue(1, status="In Progress")]
+                    time.sleep(0.3)  # the drain reads the card as In Progress
+                    io.issues[:] = [issue(1, status="Ready")]  # then the story is set back to Ready
+                    return first(i, wt, note)
+                io.issues[:] = [] if mode == "gone" else [issue(1, status="Backlog")]  # the next live read finds the story gone, or the claim's write still queued
+                return {"done": False, "stopped": io.halts[1].wait(5 if mode == "gone" else 0.3), "reason": "stopped", "tokens": 0, "summary": ""}
             io.build = build
             with mock.patch.object(cmd_drain, "RECHECK", 0.02):
                 _, _, st = self.run_drain(io)
-            self.assertEqual(gone, ("saved", 1) in io.kept and [] == st["closed"] and any("closed or moved" in c[1] for c in io.comments))
+            self.assertEqual(mode == "gone", ("saved", 1) in io.kept and [] == st["closed"] and any("closed or moved" in c[1] for c in io.comments), mode)
 
     def test_a_rebase_conflict_is_rebuilt_once_then_comments_its_refusal(self):  # #1539, #2448
         io = FakeIo([issue(1)])
