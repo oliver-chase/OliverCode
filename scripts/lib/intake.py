@@ -244,6 +244,17 @@ def missing(body, on_ref):
     return [p for p in files_area(body) if PATH_LIKE.search(p) and p.rstrip("/") not in on_ref and p.rstrip("/") not in made]
 
 
+SCREEN_LINES = {name: re.compile(rf"^[ \t*-]*{name}:[ \t*]*(\S[^\n]*)$", re.I | re.M) for name in ("Screens", "Parts", "Controls")}
+NO_SCREEN = re.compile(r"none,\s*because\s+\S", re.I)  # the one form of a screen line that says there is nothing to name
+
+
+def screens(body, root=None):
+    """(tracks, lines): whether the repo at `root` tracks a folder whose name holds "mockup", and the text of the body's Screens, Parts and Controls lines (None for a line it lacks)."""
+    tracks = root is not None and any("mockup" in part.lower() for f in gitfiles.tracked_files(Path(root)) for part in f.split("/")[:-1])
+    found = {name: pattern.search(body or "") for name, pattern in SCREEN_LINES.items()}
+    return tracks, {name: m.group(1).strip() if m else None for name, m in found.items()}
+
+
 def fit(body, title, stories, root):
     """(the body, the lines to print) at filing, with no model call: open stories that share a Files area path get one Related line, which replaces an earlier one.
     Each named path not on the landing branch and not created prints with the ref read, then the map row of each Files area folder and the modules beside each Creates file (#2450); filing goes on either way."""

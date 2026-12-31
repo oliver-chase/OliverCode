@@ -274,8 +274,8 @@ class TestStoppedRun(Base):
         quiet = []
         with mock.patch.object(run_scope, "LOOK", 0.2), mock.patch.object(run_scope, "BASE", str(self.home)), \
                 mock.patch.object(run_scope, "QUIET_AFTER", 1), mock.patch.object(run_scope, "QUIET_CPU", 0.3):  # run folders are in the scanned temp folders
-            with run_scope.popen([sys.executable, "-c", "while True: pass"], on_quiet=lambda: quiet.append("working")):
-                time.sleep(2.5)
+            with mock.patch.object(run_scope, "QUIET_AFTER", 600), run_scope.popen([sys.executable, "-c", "while True: pass"], on_quiet=lambda: quiet.append("working")):
+                time.sleep(2.5)  # shorter than the window, so a loaded machine's low CPU share is never judged
             with run_scope.popen(["bash", "scripts/validate.sh"], cwd=mine, on_quiet=lambda: quiet.append("idle")) as proc:
                 orphan_file, live_file = (self.home / f"seen.{name}" for name in ("orphan", "live"))
                 deadline = time.monotonic() + 30

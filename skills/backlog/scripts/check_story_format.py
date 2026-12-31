@@ -329,6 +329,30 @@ def discovery_problems(body, root):
     return problems
 
 
+SAVES = re.compile(r"\b(?:saves?|saved|stores?|persists?)\b", re.I)
+REOPENS = re.compile(r"\bre-?opens?\b|\b(?:opens?|launch\w*|starts?)\b[^\n]*\bagain\b|\brelaunch\w*|\brestarts?\b", re.I)
+SCREEN_FORMS = {"Screens": "the path of the drawing under the mockup folder",
+                "Parts": "the shared parts the screen reuses, such as the header or the button",
+                "Controls": "each control and what it does, such as `Save button saves the name`"}
+
+
+def screen_problems(body, root):
+    """(part, fix) for a story in a repo that tracks a mockup folder: each missing Screens, Parts or Controls line, a drawing that is not a file there, and a saving control no scenario reopens the app to read."""
+    tracks, lines = intake.screens(body, root)
+    if not tracks:
+        return []
+    problems = []
+    for name, form in SCREEN_FORMS.items():
+        if lines[name] is None:
+            problems.append((f"{name} line", f"add `{name}: {form}` or `{name}: none, because <why>`, as in " + TEMPLATE))
+    if lines["Screens"] and not intake.NO_SCREEN.match(lines["Screens"]):
+        problems += [(f"Screens drawing {d} is not a file in the repo", "name the drawing under the mockup folder, as in " + TEMPLATE)
+                     for d in intake._tokens(lines["Screens"]) if not (Path(root) / d).is_file()]
+    if lines["Controls"] and SAVES.search(lines["Controls"]) and not any(REOPENS.search(m.group(0)) for m in SCENARIO_LINE.finditer(body)):
+        problems.append(("Scenario for a control that saves", "add a scenario that opens the app again and reads what the control saved"))
+    return problems
+
+
 def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, new=False, home=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
     `line_numbers`, `files`, `fit`, `home` and `new` switch on the checks the command and the settle path run; `root` is the repo the story changes."""
@@ -382,6 +406,8 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
         problems += count_value_problems(body) + analysis_problems(body) + suite_problems(body)
         if root is not None:
             problems += check_run_problems(body, root)
+    if new and kind == "Story" and root is not None:
+        problems += screen_problems(body, root)
     if new:
         problems += discovery_problems(body, root)
     p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in

@@ -598,19 +598,26 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
     return {**asked, "kept": f"\n\nThe builder was asked to place its new test functions and kept {', '.join(kept)}. Its reason: {asked['summary'].strip()[:500]}" if kept else ""}
 
 
-def sandbox_check_command(cwd: str) -> list[str]:
-    """The argv of the `sandboxCheck` key of docs/backlog-config.json as the default branch holds it, so a builder cannot change what it gets run, else []."""
+def sandbox_check_command(cwd: str, story: str = "") -> list[str]:
+    """The argv of the `sandboxCheck` key of docs/backlog-config.json as the default branch holds it, so a builder cannot change what it gets run, else [].
+    A "{screens}" argument becomes the drawings the story's Screens line names, and [] when it names none."""
     shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
     try:
         command = json.loads(shown.stdout).get("sandboxCheck") if shown.returncode == 0 else None
-        return shlex.split(command) if isinstance(command, str) else []
+        argv = shlex.split(command) if isinstance(command, str) else []
     except (ValueError, AttributeError):
         return []
+    if "{screens}" not in argv:
+        return argv
+    from lib import intake  # local import: intake imports this module
+    named = intake.screens(story)[1]["Screens"] or ""
+    drawings = [] if intake.NO_SCREEN.match(named) else named.replace(",", " ").split()
+    return [x for a in argv for x in (drawings if a == "{screens}" else [a])] if drawings else []
 
 
-def sandbox_check(cwd: str) -> str:
+def sandbox_check(cwd: str, story: str = "") -> str:
     """'' when the named check passes, no key is named or it cannot start, else the end of its output, run sealed outside the builder's sandbox."""
-    if not (argv := sandbox_check_command(cwd)):
+    if not (argv := sandbox_check_command(cwd, story)):
         return ""
     sealed, env = model.sealed(argv, cwd)
     try:
@@ -1336,7 +1343,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
                 return placed
             claude_session, tokens, summary, kept = [placed[k] for k in ("claude_session", "tokens", "summary", "kept")]
         for _ in range(SANDBOX_CHECK_RESUMES if claude_session and ahead != "0" else 0):  # the check the builder's sandbox cannot run, seen before validation
-            if not (found := sandbox_check(cwd)):
+            if not (found := sandbox_check(cwd, task)):
                 break
             tell(f"Round {n}: the sandbox check failed. The same session fixes it before validation runs.")
             fixed = build_attempt(run, f"The runner ran your repo's sandboxCheck, which your sandbox cannot run, and it failed. Fix what it reports and commit by explicit path, then stop.\n\n{found}",

@@ -31,6 +31,15 @@ def test_advice(repo=None) -> str:
     return f"The full suite is refused; the landing runs it once. Run only the test files that cover your change, at most {SMOKE_MAX}, with the repo's own test tool. {agent_loop.NAME_FILTER}"
 
 
+def screen_rule(body: str) -> str:
+    """The rule for a story that names a drawing, shared parts or controls: build from them and press each control."""
+    lines = {k: v for k, v in intake.screens(body)[1].items() if v and not intake.NO_SCREEN.match(v)}
+    if not lines:
+        return ""
+    named = "; ".join(f"{k.lower()}: {v}" for k, v in lines.items())
+    return f"- This story names its screen ({named}). Build from the drawing, reuse the shared parts and press each control, naming each press in your report\n"
+
+
 def check_rule(body: str, repo=None) -> str:
     """The builder's test rule, then its rule for the story's Check before landing: whole validation is the runner's, a targeted check is the builder's."""
     rule = f"- {test_advice(repo)}\n"
@@ -62,7 +71,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     body = (story.get("body") or "").strip()
     layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
     rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}{NOT_DONE_RULE}"
-             f"{check_rule(body, repo)}{layers}").rstrip("\n")
+             f"{check_rule(body, repo)}{screen_rule(body)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
     text = f"{stops_block(stops) if stops else ''}Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"
     if note:
