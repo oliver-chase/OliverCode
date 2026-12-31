@@ -92,11 +92,34 @@ class TestHeadsDown(HeadsDownCase):
                 self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
                 self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
 
-    def test_an_idle_stop_with_saved_files_goes_ready_once_when_the_repo_is_about_to_be_given_up_and_one_without_files_stays(self):  # #3649
+    def test_a_stop_goes_back_to_ready_once_when_idle_with_files_or_fixed_by_a_newer_commit_and_other_stops_stay(self):  # #3649, #3716
         io = FakeDrains({"a": [(0, 0)] * 4}, stops={"a": [[], [(9, "idle", "leave", ["x.py"]), (8, "idle", "leave"), (7, "idle", "owner", ["y.py"])]]})
         self.run_it(io, repos=[self.repos[0]])
         self.assertEqual([("a", [9])], io.relaunched)  # the second empty drain gives 9 one more build; 8 has no saved files and 7 an owner verdict, so both stay
         self.assertEqual(["a"] * 4, io.started())  # the relaunch restarts the drain count, so the repo is given up only after two more empty drains
+
+        # #3716: a machine-fault stop (crashed or environment) goes back to Ready once for each newer OliverCode commit; the run is on commit "new"
+        cases = (("a", "environment", "old"), ("b", "crashed", "old"), ("c", "environment", "new"), ("d", "reader-held", "old"))  # (repo, newest stop, the commit it was written on)
+        fault_io, repos = FakeDrains(), []
+        for n, (name, code, written) in enumerate(cases, 10):
+            agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "code": code, "commit": written, "at": "2026-12-24T00:00:00Z"})
+            fault_io.stories[name] = [{"number": n, "status": "Backlog", "labels": [], "body": ""}]
+            repos.append({"name": name, "slug": f"o/{name}", "path": str(self.root / name), "state": "done", "why": cmd_headsdown.NO_PROGRESS,
+                          "left": [n], "judgements": {str(n): {"outcome": "leave"}}})
+        record, put_back = {"why": "", "start": 0, "repos": repos}, [("a", [10]), ("b", [11])]
+
+        def look():
+            quiet(cmd_headsdown.reopen_new, fault_io, record)
+
+        with mock.patch.object(failure_log, "engine_commit", return_value="new"):
+            look()
+            self.assertEqual(put_back, fault_io.relaunched)
+            self.assertEqual(["waiting", "waiting", "done", "done"], [r["state"] for r in repos])
+            self.assertEqual(({}, {"10": "new"}), (repos[0]["judgements"], repos[0]["retried"]))  # the judgement is dropped, and the retry is kept for this commit
+            for r in repos:  # the same stops and the same commit: the look again puts nothing back on Ready
+                r.update(state="done", why=cmd_headsdown.NO_PROGRESS)
+            look()
+        self.assertEqual((put_back, ["done", "done", "done", "done"]), (fault_io.relaunched, [r["state"] for r in repos]))
 
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []

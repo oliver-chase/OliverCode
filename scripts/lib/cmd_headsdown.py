@@ -36,6 +36,7 @@ HOLDS = 3  # times a repo with buildable stories left is held and drained again 
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
 UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
 REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
+FAULT_STOPS = ("crashed", "environment")  # the newest stops of a machine fault, which a newer OliverCode commit may have fixed (#3716)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -654,14 +655,34 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             repo.setdefault("relaunched", []).extend(again)
 
 
+def fault_retries(repo: dict, commit: str, open_: list[int]) -> list[int]:
+    """The open stories whose newest stop is a machine fault written on an older OliverCode commit than `commit`, and not yet put back on Ready for it (#3716).
+    shortcut: any other commit counts as newer, with no ancestry check, upgrade when a checkout can move back to an older commit."""
+    if not commit:
+        return []
+    retried = repo.get("retried", {})
+    return [n for n, rows in settle_stopped.stopped_stories(repo, 0).items()
+            if n in open_ and rows[-1].get("code") in FAULT_STOPS and (old := rows[-1].get("commit")) and old != commit
+            and retried.get(str(n)) != commit]
+
+
 def reopen_new(io, record: dict) -> bool:
-    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried. True when one reopens."""
+    """Reopen each repo done for no progress that now holds a buildable story the run has not seen or tried, or a story a machine fault stopped that a newer
+    OliverCode commit may have fixed: that story goes back on Ready once for that commit, and its judgement is dropped (#3716). True when one reopens."""
     if record["why"]:
         return False
+    commit = failure_log.engine_commit()
     for repo in record["repos"]:
         if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
             tried = settle_stopped.stopped_stories(repo, record["start"])
-            if [n for n in buildable(io, repo) or [] if n not in repo.get("left", []) and n not in tried]:
+            open_ = buildable(io, repo) or []
+            if faults := fault_retries(repo, commit, open_):
+                io.relaunch(repo, faults)
+                for n in faults:
+                    repo.get("judgements", {}).pop(str(n), None)
+                repo.setdefault("retried", {}).update({str(n): commit for n in faults})
+                reopen_repo(repo)
+            elif [n for n in open_ if n not in repo.get("left", []) and n not in tried]:
                 reopen_repo(repo)
     return any(repo["state"] != "done" for repo in record["repos"])
 
