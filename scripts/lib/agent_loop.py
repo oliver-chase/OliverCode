@@ -806,7 +806,7 @@ CHECK_TIMEOUT = 60  # seconds a story's named check gets before it counts as a f
 CHECK_FAIL = re.compile(r"^`([^`]+)` fails:")  # story_checks' own finding, read back in run_loop to count a repeating check by its command
 
 
-ABSENCE = re.compile(r"\b(?:no|not|none|nothing|never|absent|without|zero|empty|gone|removed)\b", re.I)  # a Then line that expects a grep to find nothing
+ABSENCE = re.compile(r"\b(?:finds|prints) (?:no|nothing|none)\b", re.I)  # a Then line that expects a grep to find nothing; "never" or "without" elsewhere in the line does not count
 PRINTED = re.compile(r"(?<!code )(?<!status )\b(?:prints|is) (\d+)\b")  # a stated printed value, such as "prints 29"; "prints 0" is also a stated zero count
 
 

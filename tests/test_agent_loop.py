@@ -1398,7 +1398,8 @@ class TestLoop(unittest.TestCase):
         for line, code, value in (('And `grep -c "log could not be read" f.py` finds one match', 0, None), ('And `grep -c "phrase" f.py` finds no match', 1, None),
                                   ('Then `grep -c "^## Upward imports" docs/SYSTEM-MAP.md` prints 0', 1, "0"), ('Then `grep -c "x" f.py` count is 0', 1, "0"),
                                   ('Then `grep -c "x" f.py` exits 0', 0, None), ('Then `grep -c "x" f.py` exit code is 0', 0, None), ('Then `grep -c "x" f.py` returns 0', 0, None),
-                                  ('Then `grep -c "x" f.py` prints 10', 0, "10"), ('Then `grep -c "x" f.py` count is 100', 0, "100"), ('Then `wc -l f.py` count is 0', None, "0")):
+                                  ('Then `grep -c "x" f.py` prints 10', 0, "10"), ('Then `grep -c "x" f.py` count is 100', 0, "100"), ('Then `wc -l f.py` count is 0', None, "0"),
+                                  ('Then `grep -c "x" f.py` shows the AI is told never to open it', 0, None), ('Then `grep -c "x" f.py` finds nothing', 1, None)):
             self.assertEqual([(line.split("`")[1], code, value)], agent_loop.named_checks(line))
 
     def test_a_story_with_no_reader_is_held_by_a_failing_check_and_lands_when_they_pass(self):
