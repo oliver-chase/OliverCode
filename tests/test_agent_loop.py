@@ -1363,10 +1363,16 @@ class TestLoop(unittest.TestCase):
 
     def test_named_checks_run_without_a_shell_and_only_status_checks_hold(self):
         marker = self.repo / "pwned"
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "scripts/validate.sh"], cwd=self.repo, check=True)
         cases = ((f"Then `test -f nope.txt; touch {marker}` exists", "findings", False),  # an operator: not run, left to the reader
                  ("Then `git grep -O x` finds none", "pass", False),  # a pager option runs a program: not run
                  ("Then `git grep -nO x` finds none", "pass", False),
                  ("Then `git grep --open-files-in-pager=touch\\ pwned x` finds none", "pass", False),
+                 ("Then `git grep -q exit -- scripts/validate.sh` finds it", "pass", True),
+                 ("Then `git grep -q zzz-absent -- scripts/validate.sh` finds it", "findings", True),
+                 ("Then `git grep -q x -- -O` finds it", "findings", True),  # after the separator -O is a path
+                 ("Then `git grep -O x -- scripts` finds none", "pass", False),
                  ("Then `test -f nope.txt` exists", "findings", True),
                  ("Then `grep -c zzz-absent scripts/validate.sh` finds no match", "pass", True),
                  ("Then `grep -c exit scripts/validate.sh` finds no match", "findings", True),  # an absence check that finds a match fails

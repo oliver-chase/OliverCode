@@ -842,8 +842,8 @@ def plain_argv(command: str) -> list[str] | None:
         return None
     if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words):
         return None
-    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:] if w.startswith("-"))):
-        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run
+    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:][:words[2:].index("--") if "--" in words[2:] else None] if w.startswith("-"))):
+        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run; words after -- are paths
     return words
 
 
