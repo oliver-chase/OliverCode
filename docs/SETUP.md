@@ -173,7 +173,7 @@ For gate edits, run `scripts/olivercode sync-hooks` or `update` to re-sync adopt
 | Check a machine or a repo | `olivercode health`, `olivercode maintain`, `olivercode limits`, `olivercode never-ship` |
 | Run and land work | `olivercode drain`, `olivercode stop`, `olivercode resume`, `olivercode where`, `olivercode watch`, `olivercode report`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
-| Owner and decisions | `olivercode owner` |
+| Owner and decisions | `olivercode owner`, `olivercode found` |
 | Fleet and policy | `olivercode repos`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 

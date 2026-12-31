@@ -20,6 +20,7 @@ from _support import REPO_ROOT, load_script
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "early-stop-guard.py"
 guard = load_script(GUARD)
+from lib import cmd_found  # noqa: E402
 import audit  # noqa: E402  (the guard's load puts skills/audit/scripts on the path too)
 REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
@@ -49,6 +50,7 @@ def user(t):
     return {"type": "user", "message": {"role": "user", "content": t}}
 
 
+SUMMARY = text("Everything is done; here is the summary of the work.")
 WRAP_UP = "mcp__ccd_turn__wrap_up"
 
 
@@ -210,3 +212,51 @@ class EarlyStopGuard(unittest.TestCase):
         audit.open_audit("sess-1")
         audit.close("sess-1")
         self.assertFalse(self.blocks(user("x"), text("Everything is done; here is the summary of the work.")))
+
+    def found(self, session="sess-1"):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cmd_found.command_found(["add", "the cache never expires"]), 0)
+
+    def test_the_stop_cases_of_an_open_finding(self):
+        self.found()
+        self.found("other")
+        out = self.stop(user("x"), SUMMARY)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("#1 the cache never expires", out["reason"])
+        self.assertNotIn("#2", out["reason"])
+        self.assertIn("found done ID --story N", out["reason"])
+        self.assertIn("--reason", out["reason"])
+        audit.open_audit("sess-1")
+        both = self.stop(user("x"), SUMMARY)["reason"]
+        self.assertTrue("map, read, file, report" in both and "#1 the cache never expires" in both)
+        audit.close("sess-1")
+        with mock.patch.object(guard, "_follows_live_run", return_value=True):
+            self.assertFalse(self.blocks(user("x"), SUMMARY))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertFalse(self.blocks(user("x"), SUMMARY))
+        self.assertFalse(self.blocks(user("x"), SUMMARY, active=True))
+        self.assertFalse(self.blocks(user("x"), text("Which route should I run?")))
+        self.assertEqual(len(cmd_found.open_items()), 2)  # every allowed stop left the findings open
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cmd_found.command_found(["done", "1", "--reason", "not a bug"]), 0)
+        self.assertFalse(self.blocks(user("x"), SUMMARY))  # a closed finding allows the stop
+        audit.open_audit("sess-1")
+        with mock.patch.object(guard.cmd_found, "open_items", side_effect=OSError("denied")), mock.patch.object(guard.failure_log, "record") as record:
+            self.assertIn("map, read, file, report", self.stop(user("x"), SUMMARY)["reason"])  # an unreadable list leaves the audit check running
+        self.assertEqual(record.call_args.args[0], "hook-crash")
+
+    def test_the_command_round_trip_and_its_refusals(self):
+        def run(*argv, session="sess-1"):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}), contextlib.redirect_stdout(out):
+                return cmd_found.command_found(list(argv)), out.getvalue()
+        self.assertEqual(run("add", "a bug", session="")[0], 1)  # no session id
+        for bad in ("  ", "password: hunter2xyz"):
+            self.assertEqual(run("add", bad)[0], 1, bad)
+        self.assertEqual(cmd_found.open_items(), [])
+        self.assertEqual(run("add", "a bug")[0], 0)
+        for argv in (("done", "1"), ("done", "1", "--story", "5", "--reason", "x"), ("done", "1", "--story", "x"), ("done", "1", "--reason", " "), ("done", "9", "--story", "5")):
+            self.assertEqual(run(*argv)[0], 1, argv)
+        self.assertIn("a bug", run("list")[1])
+        self.assertEqual(run("done", "1", "--story", "5")[0], 0)
+        self.assertEqual(cmd_found.open_items(), [])

@@ -5,6 +5,7 @@ import contextlib
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -51,8 +52,11 @@ def out(repo: Path, *args: str, timeout: float | None = None, env: dict | None =
 
 
 def rebase(wt: Path, base: str, *flags: str) -> subprocess.CompletedProcess:
-    """`git rebase FLAGS BASE` in WT. A failed rebase is aborted before it returns, so the worktree is never left mid-rebase."""
-    done = run(wt, "rebase", *flags, base)
+    """`git rebase FLAGS BASE` in WT. A failed rebase is aborted before it returns, so the worktree is never left mid-rebase.
+    Two edits to different sentences of one docs/SYSTEM-MAP.md row both land, through merge_map.py."""
+    driver = Path(__file__).with_name("merge_map.py")
+    done = run(wt, "-c", f"core.attributesFile={driver.with_suffix('.attributes')}",
+               "-c", f"merge.map.driver={shlex.quote(sys.executable)} {shlex.quote(str(driver))} %A %O %B", "rebase", *flags, base)
     if done.returncode:
         run(wt, "rebase", "--abort")
     return done

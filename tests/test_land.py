@@ -99,6 +99,7 @@ class Base(Plain):
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the lane (#9)"); git(self.wt, "push", "-q", "origin", "HEAD:main")
 
     def move_main(self, name="m.txt", text="m"):
+        (self.main / name).parent.mkdir(exist_ok=True)
         (self.main / name).write_text(text)
         git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
 
@@ -186,6 +187,22 @@ class TestLandSquash(Base):
                 self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
                 self.assertEqual("story/9", git(self.wt, "branch", "--show-current").stdout.strip())
                 self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
+
+    def test_two_edits_to_one_map_row_both_land_and_two_to_one_sentence_are_refused(self):
+        row = "| Goals | Adds a goal. Shows a date. Saves a sum. Closes it. |\n"
+        for theirs, lands in ((row.replace("Closes it", "Closes it for good"), True), (row.replace("Adds a goal", "Adds a wish"), False)):
+            with self.subTest(lands=lands):
+                self.setUp()
+                self.move_main("docs/SYSTEM-MAP.md", row)
+                git(self.wt, "reset", "-q", "--hard", "main")
+                (self.wt / "docs" / "SYSTEM-MAP.md").write_text(theirs)
+                git(self.wt, "commit", "-qam", "one")
+                self.move_main("docs/SYSTEM-MAP.md", row.replace("Adds a goal", "Adds a named goal"))
+                if not lands:
+                    self.assertIn("RESULT rebase-conflict", self.blocked())
+                    continue
+                self.landed()
+                self.assertEqual(theirs.replace("Adds a goal", "Adds a named goal"), git(self.main, "show", "origin/main:docs/SYSTEM-MAP.md").stdout)
 
     def test_several_commits_land_as_one_with_the_title_and_number(self):  # another story's commit, left in the range by a history rewrite, names nothing
         for messages, landed in (

@@ -149,6 +149,10 @@ class TestAgentDefaultModel(unittest.TestCase):
         with quiet_guards():
             self.assertEqual([], pretool.verdicts(start))
             pretool.verdicts(other)
+        refused = {**start, "tool_input": {**start["tool_input"], "prompt": "Read the ask for Refused one."}}
+        with quiet_guards(), mock.patch.object(pretool, "helper_reason", return_value="Helper limit"):
+            self.assertEqual("deny", pretool.verdicts(refused)[0][0])
+        self.assertFalse(pretool.read_names("Refused one"))
         self.assertTrue(pretool.read_names("Add a flag") and pretool.read_names("fix the drain"))
         self.assertFalse(pretool.read_names("Other story") or pretool.read_names("Never read"))
 

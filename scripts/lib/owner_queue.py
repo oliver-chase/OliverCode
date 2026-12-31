@@ -198,3 +198,18 @@ def compact() -> int:
 def open_items() -> list[dict]:
     """The open steps the owner still has to act on."""
     return [i for i in items() if i["status"] == "open"]
+
+
+def found_path() -> Path:
+    return failure_log.home() / "found.jsonl"
+
+
+def save_found(text: str, **who) -> int | None:
+    """Append an open finding with `who` (a session, or the repo and story of a build) and return its id, or None when the same words from the same source are already listed."""
+    with failure_log.locked(found_path()):  # the next id and the append are one step
+        rows = items(found_path())
+        if any(i.get("text") == text and all(i.get(k) == v for k, v in who.items()) for i in rows):
+            return None
+        nxt = max((i["id"] for i in rows), default=0) + 1
+        saved_state.append(found_path(), {"id": nxt, "created": now().isoformat(timespec="seconds"), **who, "text": text, "status": "open"})
+    return nxt

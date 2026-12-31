@@ -173,7 +173,6 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = Path(data.get("cwd") or ".")
     found: list[tuple[str, str]] = []
-    _safely(note_read, data)
     if command:
         # No raw-text prefilter here: each guard below parses the shell line itself, so a verb
         # split by quoting still reaches it.
@@ -208,6 +207,8 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     # An allowed helper start counts as running, so it is only asked once nothing else has refused the call.
     if not any(kind == "deny" for kind, _ in found):
         _deny(found, "helper_guard", cwd, helper_reason, data)
+    if not any(kind == "deny" for kind, _ in found):
+        _safely(note_read, data)  # a refused start never ran, so it is not a read
     return found
 
 

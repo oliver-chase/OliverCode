@@ -1,0 +1,192 @@
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+import screens
+from lib import model
+
+FIXTURE = Path(__file__).parent / "fixtures" / "screens-app"
+SERVE = ["python3", "-m", "http.server", "{port}", "--bind", "127.0.0.1", "--directory", str(FIXTURE)]
+
+def _sealed_inside():
+    """True when this run is already inside a sandbox-exec, which cannot run inside itself."""
+    return os.environ.get(model.SEALED_ENV) == "1" or sys.platform == "darwin" and subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "true"], capture_output=True).returncode != 0
+
+
+FORM = "<form id={0}><input name={0}> {1}</form>"
+HEAD = ("<body><script>var d=(f,v)=>{f.value=v;delete localStorage[f.name]};onload=()=>{for(const i of document.querySelectorAll('input'))i.value=localStorage[i.name]||''};"
+             "addEventListener('input',e=>{if(e.target.name!='leaving-loses')localStorage[e.target.name]=e.target.value})</script>")
+PAGES = {  # each form is told apart by its id; every form but `leaving-loses` keeps a draft in localStorage and puts it back on load
+    "forms": HEAD + "".join(
+        FORM.format(n, b) for n, b in (
+            ("cancel-loses", "<button type=button onclick=\"d(this.form[0],'')\">Cancel</button>"),
+            ("escape-loses", "<script>addEventListener('keydown',e=>{if(e.key=='Escape')d(document.forms['escape-loses'][0],'')})</script>"),
+            ("outside-loses", "<script>addEventListener('click',e=>{if(!document.forms['outside-loses'].contains(e.target))d(document.forms['outside-loses'][0],'')})</script>"),
+            ("leaving-loses", ""),
+            ("drafts", ""))),
+    "warns": HEAD + FORM.format("warns", "<button type=button onclick=\"confirm('Discard?')\">Cancel</button><script>addEventListener('keydown',e=>{if(e.key=='Escape')confirm('Discard?')});"
+                      "addEventListener('click',e=>{if(!document.forms.warns.contains(e.target))confirm('Discard?')});addEventListener('beforeunload',e=>e.preventDefault())</script>"),  # on its own page, since it asks whatever is left
+    "save": "<body><form id=notes><input name=note><button type=button onclick=\"fetch('/save',{method:'POST',body:this.form.note.value}).then(()=>list.textContent='Saved')\">Save</button></form><ul id=list></ul>"
+            "<script>fetch('/notes').then(r=>r.text()).then(t=>list.textContent=t)</script>",
+}
+PAGES["says"] = PAGES["save"].replace("'Saved')", "'Saved',()=>list.textContent='Save failed')")
+PAGES["fragile"] = PAGES["says"].replace("list.textContent=t)</script>", "{if(!/^[a-z0-9]*$/.test(t))throw Error('bad data');list.textContent=t})</script>")
+SERVER = "PAGES = " + repr(PAGES) + """
+import http.server, os, sys
+mode, saved, KEEPS = sys.argv[2], [], ("keep", "says", "fragile")
+path = os.path.join(os.environ["SCREENS_DATA"], "notes.txt")
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, body, kind):
+        self.send_response(200); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        if self.path == "/notes": self.reply(open(path).read() if mode in KEEPS and os.path.exists(path) else "".join(saved), "text/plain")
+        else: self.reply(PAGES[mode if mode in PAGES else "save"], "text/html")
+    def do_POST(self):
+        text = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if mode in KEEPS: open(path, "a").write(text)
+        else: saved.append(text)
+        if mode == "memory": open(os.path.join(os.environ["SCREENS_DATA"], "log.txt"), "a").write("saved\\n")
+        self.reply("ok", "text/plain")
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+"""
+
+WHY_NOT = "skipped inside a sealed run" if _sealed_inside() else "" if any(shutil.which(c) for c in screens.CHROMES) else "no Chrome"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+class OpenTests(unittest.TestCase):
+    def setUp(self):
+        if WHY_NOT:
+            print(f"test_screens: {WHY_NOT}", file=sys.stderr)
+    def test_start_refuses_outside_and_stop_leaves_nothing(self):
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", SERVE)
+        pids = [p.pid for p in app.procs]
+        try:
+            title = app.send("Runtime.evaluate", {"expression": "document.title"})["result"]["value"]
+            self.assertEqual(title, "Sample app")
+            self.assertTrue(app.send("Page.navigate", {"url": "http://192.0.2.1/"}).get("errorText"))
+            self.assertTrue((app.base / "profile").is_dir())
+        finally:
+            screens.stop_app(app)
+        self.assertFalse(app.base.exists())
+        self.assertFalse(any(alive(p) for p in pids))
+
+    def test_not_opened_says_why_and_leaves_no_folder(self):
+        if WHY_NOT:
+            return
+        with self.assertRaisesRegex(screens.AppNotOpened, "App not opened: no `screenApp`"):
+            screens.start_app(".", [])
+        before = set(Path(os.environ.get("TMPDIR", "/tmp")).glob("screens-*"))
+        with self.assertRaisesRegex(screens.AppNotOpened, "App not opened: .*exited 3"):
+            screens.start_app(".", ["sh", "-c", "exit 3"])
+        self.assertEqual(set(Path(os.environ.get("TMPDIR", "/tmp")).glob("screens-*")), before)
+
+    def test_presses_name_dead_and_error_not_clean_and_count_unpressed(self):
+        bodies = ["Controls: Export button downloads a file, Save button saves the name, Cancel button closes the screen\nScreens: mockups/a.png"]
+        effects = [{"screen": "/", "control": c, "effect": e} for c, e in (("Export", "change"), ("Save", "change"), ("Cancel", ""), ("Help", "dialog"))]
+        wrong, bare = screens._wrong_lines(effects, screens._clauses(bodies))  # a control that differs from its line is named, one with none is listed
+        self.assertEqual([(w["control"], w["what"]) for w in wrong],
+                         [("Export", "line `Export button downloads a file`, effect change"), ("Cancel", "line `Cancel button closes the screen`, effect none")])
+        self.assertEqual(bare, ["Help"])
+        rec = {"opened": True, "gap": "", "screens": ["/"], "pressed": 1, "left": ["Later"], "wrong": [], "no_line": ["Help"], "comparison": "`cmp` exited 1:\nbox moved"}
+        for part in ("Nothing wrong found.", "Left unpressed: `Later`.", "No line: `Help`.", "Drawing comparison: did not pass: `cmp` exited 1"):
+            self.assertIn(part, screens.table(rec))
+        self.assertIn("App not opened", screens.table(screens.audit(os.devnull)))  # a repo with no app
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", SERVE)
+        try:
+            found = screens.press_controls(app)
+            self.assertEqual([(d["screen"], d["control"]) for d in found["dead"]], [("/", "Does nothing")])
+            self.assertEqual([(d["screen"], d["control"]) for d in found["errors"]], [("/", "Export")])
+            self.assertEqual((found["pressed"], found["unpressed"]), (5, 0))
+            left = screens.press_controls(app, limit=2)
+            self.assertEqual((left["pressed"], left["unpressed"]), (2, 3))
+            self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 5)
+        finally:
+            screens.stop_app(app)
+
+    def test_lost_text_unkept_saves_failed_saves_and_hard_data_are_named_and_safe_forms_are_not(self):
+        if WHY_NOT:
+            return
+
+        def probe(mode):
+            app = screens.start_app(".", ["python3", "-c", SERVER, "{port}", mode])
+            try:
+                return screens.probe_text_survival(app)
+            finally:
+                screens.stop_app(app)
+
+        forms = probe("forms")  # `drafts` keeps a draft, so it is not named
+        self.assertEqual(sorted((d["form"], d["what"]) for d in forms["lost"]),
+                         [("cancel-loses", "typed text lost on Cancel"), ("escape-loses", "typed text lost on Escape"), ("leaving-loses", "typed text lost on closing the window"),
+                          ("leaving-loses", "typed text lost on the reload shortcut"), ("outside-loses", "typed text lost on a click outside")])
+        warns = probe("warns")  # asks first each way, and its open dialog does not stop the next load
+        self.assertEqual((warns["probed"], [d for d in warns["lost"] if d["what"].startswith("typed")]), (5, []))
+        saved = lambda found: [(d["form"], d["what"]) for d in found["lost"] if d["what"].startswith("saved")]
+        self.assertEqual((saved(probe("keep")), saved(probe("memory"))), ([], [("notes", "saved text lost after a restart")]))
+        ignores = probe("ignore")  # an app that ignores SCREENS_DATA cannot have its restart judged
+        self.assertEqual((saved(ignores), len(ignores["not_checked"])), ([], 1))
+        self.assertIn("Not checked: `notes` after a restart", screens.table({"opened": True, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [],
+                                                                             "not_checked": ignores["not_checked"], "comparison": ""}))
+
+        def broken(mode):
+            app = screens.start_app(".", ["python3", "-c", SERVER, "{port}", mode])
+            try:
+                screens.probe_text_survival(app)  # writes the app's data
+                held = lambda: {p.name: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
+                before = held()
+                found = screens.probe_failure_states(app)
+                self.assertEqual(held(), before)  # the app's own data is as it was
+                return found
+            finally:
+                screens.stop_app(app)
+
+        named = lambda found: sorted((d["form"], d["what"]) for d in found["lost"])
+        self.assertEqual([f for f, _ in named(broken("keep"))], ["no connection", "notes"])  # a save that only fails: silent, and a page error with no connection
+        self.assertEqual(named(broken("says")), [])  # a save that fails with a message is not named
+        fragile = named(broken("fragile"))
+        self.assertEqual([f for f, _ in fragile], ["damaged data"])
+        self.assertIn("bad data", fragile[0][1])
+        ignores = broken("ignore")  # an app that keeps no data cannot be put into the hard states
+        self.assertEqual(len(ignores["not_checked"]), 1)
+
+    def test_layout_faults_are_named_once_and_a_scrolling_box_is_not(self):
+        rows = {"over": 0, "who": [], "ids": [["twice", 2]], "sizes": {}, "parts": {}, "popups": []}
+        self.assertEqual(screens._measured({**rows, "over": 240, "who": ["div#wide"]}, 360, True),
+                         [("div#wide", "runs 240 px past the screen edge at 360 wide"), ("#twice", "id used 2 times, at 360 wide")])
+        self.assertEqual(screens._measured(rows, 768, False), [])  # a table in its own scrolling box leaves the page as wide as the screen
+        look = {"sizes": {"16px": 9, "12px": 2}, "parts": {"button": {"a": 3, "b": 1}, "link": {"c": 2}}, "popups": {"x": ["Edit"], "y": ["Delete"]}}
+        self.assertEqual(screens._design(look), ["font sizes in use: 12px x2, 16px x9", "buttons drawn 2 ways, used 3, 1 times", "pop-ups differ, 2 looks: `Edit`; `Delete`"])
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", SERVE)
+        try:
+            found = screens.probe_layout(app)
+        finally:
+            screens.stop_app(app)
+        self.assertEqual([f["control"] for f in found["faults"]], ["div#wide", "#twice"])  # at 360 wide only, in light and dark alike
+        self.assertRegex(found["faults"][0]["what"], r"^runs \d+ px past the screen edge at 360 wide$")
+        self.assertEqual(found["faults"][1]["what"], "id used 2 times, at 360 wide")
+        self.assertEqual([u["control"] for u in found["unreached"]], ["Clear"])
+        self.assertEqual(found["not_checked"], [])
+        self.assertIn("16px", found["sizes"])
+
+
+if __name__ == "__main__":
+    unittest.main()

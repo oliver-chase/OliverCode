@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
@@ -47,7 +48,7 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: rule link check", exc)
     out += ([] if failure_log.headless() else  # a builder starts near its token budget, so it skips the placement scan (#911)
-            placement_notes()) + job_notes() + python_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
+            placement_notes()) + job_notes() + python_notes() + gh_notes() + found_notes() + checkout_notes() + install_notes(claude_dir)
     try:
         root = repo_gates.repo_root(cwd)
         if root:
@@ -63,6 +64,21 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: commit gate check", exc)
     return out
+
+
+def found_notes() -> list[str]:
+    """One line naming each finding a build saved, and each other finding open for over 24 hours, until it is closed. A headless builder is told none, since it would report them again as its own."""
+    if failure_log.headless():
+        return []
+    try:
+        from lib import cmd_found
+        from lib.owner_queue import now
+        cutoff = (now() - timedelta(hours=24)).isoformat(timespec="seconds")
+        old = [i for i in cmd_found.open_items() if i.get("repo") or i.get("created", "") < cutoff]
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: findings check", exc)
+        return []
+    return [f"Finding #{i['id']} " + (f"was saved by a build of {i['repo']} #{i['story']}" if i.get("repo") else "has been open over 24 hours") + f": {i['text']}. File a story and run `olivercode found done {i['id']} --story N`, or give a reason with `--reason \"TEXT\"`." for i in old]
 
 
 def old_changes(root: Path) -> list[str]:

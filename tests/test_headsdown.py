@@ -11,7 +11,7 @@ from unittest import mock
 from _support import load_script, quiet, temp_dir
 
 from lib import (agent_loop, cmd_drain, cmd_headsdown, cmd_status,  # noqa: E402
-                 drain_story, failure_log, figures, owner_queue, report_days, run_lock, settle_stopped)
+                 drain_io, drain_story, failure_log, figures, owner_queue, report_days, run_lock, settle_stopped)
 from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
@@ -92,20 +92,59 @@ class TestHeadsDown(HeadsDownCase):
                 self.assertEqual([("a", put_back)] if put_back else [], io.relaunched)
                 self.assertEqual(put_back, record["repos"][0].get("relaunched", []))
 
+    def test_a_story_filed_in_a_done_repo_starts_its_drain_at_the_look_ten_minutes_after_the_last_and_a_stopped_one_starts_none(self):  # #3747
+        # repo b is done after two empty drains at T; a's one drain works on. Each tick is one 15-second look.
+        def filed(io):
+            io.stories["b"] = [{"number": 8, "held": "", "blocked_by": []}]
+            io.clock += 60
+            return True
+
+        def a_still_builds(io):  # b's third drain starts at T+630, while a's first drain is still live
+            self.assertEqual(["a", "b", "b", "b"], io.started())
+            self.assertIn("a", io.live)
+            return True
+
+        def left_to_backlog(io):  # the "leave" verdict takes story 8 off Ready, as the board does, so the repo's hold rule has nothing to try
+            io.stories["b"] = []
+            return ending(a={}, b={})(io)
+
+        io = FakeDrains({"a": [(0, 0)]}, stops={"b": [[], [], [(8, "idle", "leave")]]},
+                        ticks=[ending(b={}), ending(b={}), filed, *[working] * 34, sees(self, "a", "b", "b"), a_still_builds, left_to_backlog])
+        record = self.run_it(io)
+        self.assertEqual("leave", record["repos"][1]["judgements"]["8"]["outcome"])
+        # after the leave, b's one more empty drain ends it, and the look that ends it reopens nothing for the story left
+        self.assertEqual(["a", "b", "b", "b", "a", "b"], io.started())
+
+    def test_a_done_repo_with_no_new_story_stays_done_for_ten_minutes_while_another_repo_builds(self):  # #3747
+        io = FakeDrains({"a": [(0, 0)]}, ticks=[ending(b={}), ending(b={}), *[working] * 40, sees(self, "a", "b", "b"), ending(a={})])
+        record = self.run_it(io)
+        self.assertEqual(["a", "b", "b", "a"], io.started())  # a's second drain lands nothing and ends the run; b is never started again
+        self.assertEqual(cmd_headsdown.NO_PROGRESS, record["repos"][1]["why"])
+
     def test_a_stop_goes_back_to_ready_once_when_idle_with_files_or_fixed_by_a_newer_commit_and_other_stops_stay(self):  # #3649, #3716
         io = FakeDrains({"a": [(0, 0)] * 4}, stops={"a": [[], [(9, "idle", "leave", ["x.py"]), (8, "idle", "leave"), (7, "idle", "owner", ["y.py"])]]})
         self.run_it(io, repos=[self.repos[0]])
         self.assertEqual([("a", [9])], io.relaunched)  # the second empty drain gives 9 one more build; 8 has no saved files and 7 an owner verdict, so both stay
         self.assertEqual(["a"] * 4, io.started())  # the relaunch restarts the drain count, so the repo is given up only after two more empty drains
 
-        # #3716: a machine-fault stop (crashed or environment) goes back to Ready once for each newer OliverCode commit; the run is on commit "new"
-        cases = (("a", "environment", "old"), ("b", "crashed", "old"), ("c", "environment", "new"), ("d", "reader-held", "old"))  # (repo, newest stop, the commit it was written on)
+        # #3716, #3748: a machine-fault stop (crashed or environment) goes back to Ready once for each newer OliverCode commit, unless another hold stands on
+        # its full Backlog card; the run is on commit "new". Each board row is read as board_open reads it, so `held` says why a drain would not start it now.
+        setups = {"capped": lambda name, n: cost_row(agent_loop.BACKSTOP, slug=f"o/{name}", story=f"story-{n}"),
+                  "owner-question": lambda name, n: ask(n, slug=f"o/{name}")}
+        cases = (("a", "environment", "old", {}), ("b", "crashed", "old", {}), ("c", "environment", "new", {}), ("d", "reader-held", "old", {}),  # (repo, newest stop, its commit, card changes)
+                 ("owner-gated", "environment", "old", {"labels": ["owner-gated"]}), ("labelled", "environment", "old", {"labels": ["held-in-backlog"]}),
+                 ("blocked", "environment", "old", {"blocked_by": [99]}), ("unsized", "environment", "old", {"size": None}),
+                 ("capped", "environment", "old", {}), ("owner-question", "environment", "old", {}))
         fault_io, repos = FakeDrains(), []
-        for n, (name, code, written) in enumerate(cases, 10):
+        for n, (name, code, written, changes) in enumerate(cases, 10):
             agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "code": code, "commit": written, "at": "2026-12-24T00:00:00Z"})
-            fault_io.stories[name] = [{"number": n, "status": "Backlog", "labels": [], "body": ""}]
-            repos.append({"name": name, "slug": f"o/{name}", "path": str(self.root / name), "state": "done", "why": cmd_headsdown.NO_PROGRESS,
-                          "left": [n], "judgements": {str(n): {"outcome": "leave"}}})
+            repo = {"name": name, "slug": f"o/{name}", "path": str(self.root / name), "state": "done", "why": cmd_headsdown.NO_PROGRESS,
+                    "left": [n], "judgements": {str(n): {"outcome": "leave"}}}
+            card = {"number": n, "status": "Backlog", "labels": [], "body": "Files area: x.py", "size": "S", "author_association": "OWNER", **changes}
+            fault_io.stories[name] = [{**card, "blocked_by": card.get("blocked_by", []), "held": drain_io.skip_reason(card, Path(repo["path"]))[1]}]
+            if name in setups:
+                setups[name](name, n)
+            repos.append(repo)
         record, put_back = {"why": "", "start": 0, "repos": repos}, [("a", [10]), ("b", [11])]
 
         def look():
@@ -114,12 +153,12 @@ class TestHeadsDown(HeadsDownCase):
         with mock.patch.object(failure_log, "engine_commit", return_value="new"):
             look()
             self.assertEqual(put_back, fault_io.relaunched)
-            self.assertEqual(["waiting", "waiting", "done", "done"], [r["state"] for r in repos])
+            self.assertEqual({"a": "waiting", "b": "waiting"}, {r["name"]: r["state"] for r in repos if r["state"] != "done"})  # every hold keeps its repo done
             self.assertEqual(({}, {"10": "new"}), (repos[0]["judgements"], repos[0]["retried"]))  # the judgement is dropped, and the retry is kept for this commit
             for r in repos:  # the same stops and the same commit: the look again puts nothing back on Ready
                 r.update(state="done", why=cmd_headsdown.NO_PROGRESS)
             look()
-        self.assertEqual((put_back, ["done", "done", "done", "done"]), (fault_io.relaunched, [r["state"] for r in repos]))
+        self.assertEqual((put_back, ["done"] * len(cases)), (fault_io.relaunched, [r["state"] for r in repos]))
 
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
@@ -565,6 +604,11 @@ def passes(seconds):
     return tick
 
 
+def working(io):
+    """A tick: the drains keep working through this look, and the clock moves on by the sleep alone."""
+    return True
+
+
 def sees(case, *started):
     """A tick: these drains, and no others, have started so far."""
     def tick(io):
@@ -618,15 +662,15 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         io = mock.Mock()
         io.open_stories.return_value = ([{"number": 4, "held": "", "blocked_by": []}, {"number": 5, "held": "owner-gated", "blocked_by": []},
                                          {"number": 6, "held": "", "blocked_by": [4]}], "")
-        self.assertEqual([4], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+        self.assertEqual([4], cmd_headsdown.buildable(cmd_headsdown.board_stories(io, {"slug": "o/r"}), {"slug": "o/r"}))
         io.open_stories.side_effect = OSError("no network")
-        self.assertIsNone(cmd_headsdown.buildable(io, {"slug": "o/r"}))  # an unread board is not an empty one
+        self.assertIsNone(cmd_headsdown.buildable(cmd_headsdown.board_stories(io, {"slug": "o/r"}), {"slug": "o/r"}))  # an unread board is not an empty one
 
     def test_a_story_that_spent_its_cap_is_not_buildable(self):  # #3325
         cost_row(agent_loop.BACKSTOP, slug="o/r", story="story-4")
         io = mock.Mock()
         io.open_stories.return_value = ([{"number": 4, "held": "", "blocked_by": []}, {"number": 5, "held": "", "blocked_by": []}], "")
-        self.assertEqual([5], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+        self.assertEqual([5], cmd_headsdown.buildable(cmd_headsdown.board_stories(io, {"slug": "o/r"}), {"slug": "o/r"}))
 
     def run_story9(self):
         io = WithStory9()

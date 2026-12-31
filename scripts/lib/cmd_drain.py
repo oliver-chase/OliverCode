@@ -275,6 +275,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         state["stops"].pop(n, None)  # its stop counted, and its retry may land
         state.setdefault("fix", {})[n] = brief
         io.saved.discard(n)
+        seen_building.discard(n)
         io.set_card(n, {"status": "In Progress"})  # its stop moved the card to Backlog, and the retry claims again
         io.halts[n] = threading.Event()
         running[pool.submit(work_story, io, issue, state, enqueue)] = issue
@@ -522,6 +523,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
+                seen_building.discard(issue["number"])  # a new claim forgets an earlier In Progress reading
                 state.setdefault("texts", {})[issue["number"]] = settle_stopped.text_mark(issue)  # the text its builder was given
                 io.halts[issue["number"]] = threading.Event()
                 running[pool.submit(work_story, io, issue, state, enqueue)] = issue

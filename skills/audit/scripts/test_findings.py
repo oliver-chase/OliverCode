@@ -292,7 +292,7 @@ class Verdicts(Base):
         findings.file_issue(self.led, "lead", "F1", 0, "a rewrite answers it")
         findings.file_issue(self.led, "lead", "F2", 900)
         findings._ready(self.led, "lead")
-        self.led["steps"] = ["map", "outcome", "read", "cut"]
+        self.led["steps"] = ["map", "outcome", "read", "cut", "screens"]
         findings.plan_record(self.led, "lead", [plan_group(["F1"])])  # F2 holds no plan group
         with self.assertRaisesRegex(findings.Refused, "F2"):
             findings._ready(self.led, "lead")
@@ -710,6 +710,10 @@ class Pipeline(Base):
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
         self.assertIsInstance(findings.load(self.path)["start_lines"], int)
         code, out = report()
+        self.assertEqual((code, "screens" in out), (1, True))  # filing before the screens step is refused
+        code, out = step("screens")  # a target with no app passes the step and says so
+        self.assertEqual((code, "App not opened" in out), (0, True))
+        code, out = report()
         self.assertEqual((code, "plan" in out), (1, True))  # filing before the plan step is refused
         self.assertEqual(step("plan")[0], 1)  # the bare step command carries no data, so it is refused too
         self.assertEqual(plan()[0], 0)
@@ -718,7 +722,7 @@ class Pipeline(Base):
         step("file")
         code, out = report(run=fake_run([], issues))
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, cut ok, plan ok, file ok, report ok"))
+        self.assertTrue(out.startswith("steps: map ok, outcome ok, read ok, cut ok, screens ok, plan ok, file ok, report ok"))
 
     def test_the_raw_file_command_also_refuses_until_the_ledger_records_read_the_cut_pass_and_the_plan(self):
         self.judged("skills/a.md:1")
@@ -733,7 +737,7 @@ class Pipeline(Base):
         self.set_steps("map", "outcome", "read")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "cut" in out), (1, True))
-        self.set_steps("map", "outcome", "read", "cut")
+        self.set_steps("map", "outcome", "read", "cut", "screens")
         code, out = self.run_cli("file", "--session", "lead", "--id", fid, "--issue", "900")
         self.assertEqual((code, "plan" in out), (1, True))  # a filing that skips the plan returns to patch stories
         plan_file = write_plan(self.tmp.name, [plan_group([fid])])
@@ -748,7 +752,7 @@ class Pipeline(Base):
         self.set_steps(*before_cut)
         self.assertRefused(findings.plan_record, self.led, "lead", [plan_group([fs[0]["id"]])])  # cut pass unrecorded
         self.assertNotIn("plan", self.led)
-        self.set_steps("map", "outcome", "read", "cut")
+        self.set_steps("map", "outcome", "read", "cut", "screens")
         for bad in ([{"ids": [fs[0]["id"]]}], [plan_group(["F9"])], [plan_group([fs[0]["id"]], priority="P9")]):
             self.assertRefused(findings.plan_record, self.led, "lead", bad)
         self.assertEqual(findings.plan_record(self.led, "lead", [plan_group([fs[0]["id"]])]), 1)
@@ -788,6 +792,7 @@ class Pipeline(Base):
         self.set_steps("map", "outcome", "read")
         cut = write_cut(self.tmp.name, **{"dead code": ["old.py: no caller"]})
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "cut", "--from", cut)[0], 0)
+        self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "screens")[0], 0)
         plan_file = write_plan(self.tmp.name, [plan_group(["F1"])])
         self.assertEqual(self.run_cli("plan", "--session", "lead", "--from", plan_file)[0], 0)
         self.assertEqual(self.run_cli("step", "--session", "lead", "--step", "file")[0], 0)
@@ -808,6 +813,19 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         self.assertTrue(out.startswith("steps: cut ok, file ok, report ok"))  # a cut route owes no unread file
         self.assertNotIn("full cut pass did not run", out)
+        record = {"opened": True, "gap": "", "screens": ["/"], "pressed": 2, "left": ["Later"], "no_line": ["Open"], "comparison": "",
+                  "wrong": [{"screen": "/", "control": "Save", "what": "line `Save button downloads a file`, effect change"}]}
+        led.update(route="screens", steps=["screens", "file"], screens=record)
+        findings.save(self.path, led)
+        with mock.patch.object(audit_ledger, "pending", return_value=["a.md"]):  # a file no reader marked: the screens route still closes, a full audit does not
+            code, out = self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))
+            self.assertEqual(code, 0, out)
+            for part in ("steps: screens ok, file ok, report ok", "## Screens", "| / | `Save` | line `Save button downloads a file`, effect change |",
+                         "Left unpressed: `Later`", "No line: `Open`", "Drawing comparison: passed"):
+                self.assertIn(part, out)
+            led.update(route="whole", steps=list(audit.route_steps("whole")))
+            findings.save(self.path, led)
+            self.assertEqual(self.run_cli("report", "--full", "--session", "lead", run=fake_run([], issues))[0], 1)
 
     def test_report_names_each_finding_unread_file_and_large_test_area_and_final_drops_the_ledger(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")

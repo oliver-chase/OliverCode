@@ -11,16 +11,17 @@ import failure_log  # noqa: E402
 import saved_state  # noqa: E402
 
 STEPS = ("map", "read", "file", "report")
-LEDGER_STEPS = ("map", "outcome", "read", "cut", "plan", "file", "report")
-ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut")
-WHOLE_ONLY = ("outcome", "cut", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route
-CUT_ROUTE = ("cut", "file", "report")  # a size question: the cut pass, its filing and its report, nothing wider
+LEDGER_STEPS = ("map", "outcome", "read", "cut", "screens", "plan", "file", "report")
+ROUTES = ("whole", "skills", "docs", "changes", "plan", "security", "leftovers", "cut", "screens")
+WHOLE_ONLY = ("outcome", "cut", "screens", "plan")  # ledger-only steps the whole-target route alone runs, the cut pass also on the cut route and the screens step on the screens route
+ONLY_ROUTES = {"cut": ("cut", "file", "report"),  # a size question: the cut pass, its filing and its report, nothing wider
+               "screens": ("screens", "file", "report")}  # "audit the screens": the screens step, its filing and its report
 
 
 def route_steps(route):
-    """The steps ROUTE owes, in order: the outcome step, the cut pass and the plan step only on the whole-target route, the cut route holds the cut pass alone."""
-    if route == "cut":
-        return CUT_ROUTE
+    """The steps ROUTE owes, in order: the outcome step, the cut pass, the screens step and the plan step only on the whole-target route, the cut and screens routes hold their own step alone."""
+    if route in ONLY_ROUTES:
+        return ONLY_ROUTES[route]
     return tuple(s for s in LEDGER_STEPS if s not in WHOLE_ONLY or route == "whole")
 
 

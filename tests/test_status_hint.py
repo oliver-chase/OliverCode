@@ -178,6 +178,8 @@ class HandedBack(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
+        read = hint.gh_budget.run  # the hook's 2 second limit is too short for the fake gh to start on a busy computer
+        self.enterContext(mock.patch.object(hint.gh_budget, "run", lambda args, **kw: read(args, **{**kw, "timeout": 60})))
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
@@ -216,7 +218,8 @@ class HandedBack(unittest.TestCase):
         self.assertIn(self.line(8), first)
         self.assertEqual({"marks"}, set(os.listdir(self.tmp)) - before)
         limits = {"stateEntries": len(before) + 1, "stateBytes": None, "stateLogBytes": None}
-        self.assertEqual((1, 0, 0, 0), looked(health_checks._check_state_folder, self.tmp, limits)[0])
+        with mock.patch.object(health_checks.process_table, "old_status_requests", return_value=[]):  # this computer's own processes
+            self.assertEqual((1, 0, 0, 0), looked(health_checks._check_state_folder, self.tmp, limits)[0])
 
     def test_a_headless_builder_and_a_message_the_owner_did_not_type_get_nothing(self):
         self.hand_back(7)

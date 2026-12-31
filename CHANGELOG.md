@@ -2,6 +2,30 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.3.1 - 2026-12-31
+
+An audit that opens your app and presses every button, findings that cannot be dropped, and unattended runs that keep moving. Upgrade: run `olivercode update` from any earlier version. On the first public version, from July 2026, the first run stops with an error, and a second run finishes the update. To use the screens audit in a repo with an app, set `screenApp` in its backlog config to the command that starts the app on made-up data.
+
+### Audit the screens
+
+Say "audit the screens" and OliverCode starts the app on made-up data, presses every control once and records what each one did. It types into every field, leaves the screen each way and restarts the app, and names any text or saved data that was lost. It measures each screen at five widths in light and dark, and lists the font sizes, repeated parts, pop-ups and any control the keyboard cannot reach. It also makes a save fail, cuts the connection and opens damaged, empty and very large data, and names each failure the app hides. It prints a table of what is wrong before it files anything. A full audit runs the same step.
+
+### A finding stays open until it is settled
+
+`olivercode found add` records a finding when it is stated, and `found done` closes it with a story number or a reason. A session is reminded of its open findings before it ends, and an unattended build saves what it finds outside its own story.
+
+### Waiting stories stay put
+
+A story filed to wait carries the `held-in-backlog` label, and no run builds it until the label is removed.
+
+### Unattended runs recover sooner
+
+A finished repo is looked at again every 10 minutes while another repo builds. A story stopped by a machine fault returns to Ready once a newer commit lands, unless another hold stands. A story claimed again in the same run keeps its builder.
+
+### An update repairs the repos you included
+
+With `repairIncluded` on, `olivercode update` syncs the hooks of every repo you included. Before this release the sync failed on each one and left its old hooks in place.
+
 ## 3.3.0 - 2026-12-31
 
 Safer unattended builds, quieter defaults and fewer stalled runs. Upgrade: run `olivercode update`. If you rely on the model, contrast comment or loose file rules, turn them on with `sonnetSubagents`, `contrastComments` and `watchRoots` in `olivercode.local.json`.

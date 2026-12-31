@@ -598,14 +598,22 @@ def place_tests(run, cwd: str, session: str, model_name: str, claude_session: st
     return {**asked, "kept": f"\n\nThe builder was asked to place its new test functions and kept {', '.join(kept)}. Its reason: {asked['summary'].strip()[:500]}" if kept else ""}
 
 
+def default_branch_config(cwd: str, key: str):
+    """The value of `key` in docs/backlog-config.json as the default branch holds it, so a builder's own branch cannot change it, else None."""
+    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    try:
+        return json.loads(shown.stdout).get(key) if shown.returncode == 0 else None
+    except (ValueError, AttributeError):
+        return None
+
+
 def sandbox_check_command(cwd: str, story: str = "") -> list[str]:
     """The argv of the `sandboxCheck` key of docs/backlog-config.json as the default branch holds it, so a builder cannot change what it gets run, else [].
     A "{screens}" argument becomes the drawings the story's Screens line names, and [] when it names none."""
-    shown = gitfiles.run(cwd, "show", f"origin/{default_branch(cwd)}:docs/backlog-config.json")
+    command = default_branch_config(cwd, "sandboxCheck")
     try:
-        command = json.loads(shown.stdout).get("sandboxCheck") if shown.returncode == 0 else None
         argv = shlex.split(command) if isinstance(command, str) else []
-    except (ValueError, AttributeError):
+    except ValueError:
         return []
     if "{screens}" not in argv:
         return argv
@@ -842,8 +850,8 @@ def plain_argv(command: str) -> list[str] | None:
         return None
     if "$(" in command or any(set(w) <= set(lexer.punctuation_chars) for w in words):
         return None
-    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:] if w.startswith("-"))):
-        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run
+    if words[:1] == ["git"] and not (words[1:2] == ["grep"] and all(_grep_option_ok(w) for w in words[2:][:words[2:].index("--") if "--" in words[2:] else None] if w.startswith("-"))):
+        return None  # a git grep option outside the known set (-O opens a pager, which runs a program) is not run; words after -- are paths
     return words
 
 

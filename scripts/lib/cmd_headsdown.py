@@ -37,6 +37,7 @@ EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#19
 UNREAD_WAIT = 300  # seconds a repo whose board cannot be read, or whose card moves are unsent, waits before its next drain
 REPEAT_STOPS = ("reader-held", "idle")  # the newest stops a rebuild repeats: the reader held the story or its rounds changed nothing, so a "leave" verdict keeps it left (#3544)
 FAULT_STOPS = ("crashed", "environment")  # the newest stops of a machine fault, which a newer OliverCode commit may have fixed (#3716)
+REOPEN_SECONDS = 600  # seconds between two looks at the finished repos while another repo's drain works on, so a story filed Ready there starts within ten minutes (#3747)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -237,7 +238,7 @@ class Io:
                    and not cmd_drain.owner_gated(s) and not held_in_backlog(s) and not s.get("blocked_by")]
         asked = [str(i.get("key")) for i in owner_queue.open_items()]  # an open owner line keyed to a story holds it until the owner answers it (#3527, #3671)
         reason = {n: "the run judged it" if str(n) in repo.get("judgements", {}) else "its owner question is open"  # a story the run judged stays where its reader left it
-                  for n in numbers if str(n) in repo.get("judgements", {}) or any(k.endswith(f":{repo['slug']}#{n}") for k in asked)}
+                  for n in numbers if str(n) in repo.get("judgements", {}) or owner_asked(repo, n, asked)}
         if fresh := [n for n in reason if n not in repo.setdefault("named", [])]:
             repo["named"].extend(fresh)
             for why in dict.fromkeys(reason[n] for n in fresh):
@@ -490,12 +491,17 @@ def start_drain(io, repo: dict, flags: tuple = ()):
     return started[0]
 
 
-def buildable(io, repo: dict) -> list[int] | None:
-    """The numbers of the repo's open stories a drain may start now, or None when the board cannot be read."""
+def board_stories(io, repo: dict) -> list[dict] | None:
+    """The repo's open stories as the board reads them, or None when the board cannot be read: an unread board is not an empty one."""
     try:
         stories, _ = io.open_stories(repo)
     except Exception:  # noqa: BLE001 -- an unreadable board is said, never read as no stories
         return None
+    return stories
+
+
+def buildable(stories: list[dict] | None, repo: dict) -> list[int] | None:
+    """The numbers of the repo's open stories a drain may start now, or None when the board was not read."""
     if stories is None:
         return None
     return [s["number"] for s in stories
@@ -636,7 +642,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             repo["empty"] = 0
         elif repo["empty"] >= EMPTY_PASSES:
             sent = io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
-            left = buildable(io, repo)
+            left = buildable(board_stories(io, repo), repo)
             if left is None or sent is False:  # nothing is known of the board, so the repo waits and is looked at again
                 repo["resume"] = io.now() + UNREAD_WAIT
                 repo_outcome(repo, "its board could not be read" if left is None else "its card moves are unsent", "paused")
@@ -655,15 +661,29 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             repo.setdefault("relaunched", []).extend(again)
 
 
-def fault_retries(repo: dict, commit: str, open_: list[int]) -> list[int]:
-    """The open stories whose newest stop is a machine fault written on an older OliverCode commit than `commit`, and not yet put back on Ready for it (#3716).
+def owner_asked(repo: dict, n: int, asked: list[str]) -> bool:
+    """True when an open owner line keyed to story n of the repo holds it until the owner answers it (#3527, #3671)."""
+    return any(k.endswith(f":{repo['slug']}#{n}") for k in asked)
+
+
+def ready_startable(story: dict, repo: dict, asked: list[str]) -> bool:
+    """True when a drain would start the story once its card is on Ready: the drain's own check with the status set, and the holds `promote` and `buildable`
+    keep on a Backlog story (#3748)."""
+    n = story["number"]
+    return (not drain_io.skip_reason({**story, "status": "Ready"}, Path(repo["path"]))[0] and not held_in_backlog(story)
+            and not story.get("blocked_by") and not agent_loop.capped(n, repo["slug"]) and not owner_asked(repo, n, asked))
+
+
+def fault_retries(repo: dict, commit: str, stories: list[dict], asked: list[str]) -> list[int]:
+    """The open stories whose newest stop is a machine fault written on an older OliverCode commit than `commit`, not yet put back on Ready for it (#3716),
+    and that a drain would start once back on Ready (#3748).
     shortcut: any other commit counts as newer, with no ancestry check, upgrade when a checkout can move back to an older commit."""
     if not commit:
         return []
-    retried = repo.get("retried", {})
+    retried, by_number = repo.get("retried", {}), {s["number"]: s for s in stories}
     return [n for n, rows in settle_stopped.stopped_stories(repo, 0).items()
-            if n in open_ and rows[-1].get("code") in FAULT_STOPS and (old := rows[-1].get("commit")) and old != commit
-            and retried.get(str(n)) != commit]
+            if n in by_number and rows[-1].get("code") in FAULT_STOPS and (old := rows[-1].get("commit")) and old != commit
+            and retried.get(str(n)) != commit and ready_startable(by_number[n], repo, asked)]
 
 
 def reopen_new(io, record: dict) -> bool:
@@ -675,8 +695,10 @@ def reopen_new(io, record: dict) -> bool:
     for repo in record["repos"]:
         if repo["state"] == "done" and repo["why"] == NO_PROGRESS:
             tried = settle_stopped.stopped_stories(repo, record["start"])
-            open_ = buildable(io, repo) or []
-            if faults := fault_retries(repo, commit, open_):
+            stories = board_stories(io, repo) or []
+            open_ = buildable(stories, repo) or []
+            asked = [str(i.get("key")) for i in owner_queue.open_items()]  # an open owner line keyed to a story holds it (#3527, #3671)
+            if faults := fault_retries(repo, commit, stories, asked):
                 io.relaunch(repo, faults)
                 for n in faults:
                     repo.get("judgements", {}).pop(str(n), None)
@@ -773,6 +795,7 @@ def run(io=None) -> int:
     calm = None  # the builder limit's state, which `tune` moves at each look
     if "plan" not in record:
         record["repos"] = plan_order(io, record["repos"])  # once: a restart keeps the order it began with
+    reopened = io.now()  # the last look at the finished repos, which a long drain of another repo must not hold back (#3747)
     while True:
         record["beat"] = io.now()
         calm = io.tune(calm)
@@ -799,8 +822,9 @@ def run(io=None) -> int:
                 agent_loop.log_stage("run-heads-down", "heads-down", "restart-failed", reason=why)
                 print(why)
                 write(record)
-        if ended:
+        if ended or io.now() - reopened >= REOPEN_SECONDS:
             reopen_new(io, record)
+            reopened = io.now()
         # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
         for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
             if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
