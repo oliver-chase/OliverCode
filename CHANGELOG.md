@@ -30,6 +30,10 @@ A story can use any technology, only a story that needs Discovery gets the role 
 
 A build cannot add a Chromium launch that would open the macOS keychain, and a document that only describes a launch lands. Health warns when a repo's `pre-commit.local` runs the full validation inside a builder.
 
+### Screen stories carry their drawing
+
+In a repo with a mockup folder, a new story names its drawing, shared parts and what each control does. The runner checks only the screens a story names right after the builder commits, so a wrong screen goes back in minutes.
+
 ## 3.2.6 - 2026-12-29
 
 Faster landings and fixes for unattended runs. Upgrade: none; run `olivercode update`.
