@@ -1289,6 +1289,7 @@ class TestStopGuards(CommitCheck):
         self.assertIn(standard.KEYCHAIN_FLAGS, refused)
         self.assertNotIn(standard.WEAKENS, refused)
         self.assertEqual("", self.commits({}, {"shot.py": launch.format(", '--use-mock-keychain', '--password-store=basic'")}))
+        self.assertEqual("", self.commits({}, {"NOTES.md": "The app opens Google Chrome with its own `--user-data-dir`.\n"}))  # a document only describes a launch
 
     def test_an_owner_approved_skip_passes_once_and_only_in_its_file(self):
         """An approved file passes its first added skip; a second skip, another file and an added always-true fallback are still refused (#3250)."""

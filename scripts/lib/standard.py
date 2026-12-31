@@ -45,6 +45,7 @@ BROWSER = ("When a scenario needs a browser: none starts in your sandbox. Add a 
            "A Chromium launch a test or script makes passes --use-mock-keychain and --password-store=basic, so no keychain dialog waits for someone at the screen")
 PROFILE = "--user-data-dir"
 KEYCHAIN_FLAGS = "--use-mock-keychain and --password-store=basic"
+LAUNCH_SUFFIXES = (".sh", ".py", ".js", ".mjs", ".cjs", ".ts")  # the files that can launch a browser; documents only describe one
 
 
 def unmocked(text: str) -> bool:

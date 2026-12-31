@@ -393,6 +393,6 @@ def weakening(wt: Path, since: str, story: int = 0) -> str:
     found = unguarded + weakened(rows, followed, guarded, added, allowed, owner_queue.skip_allowed(story, repo), _shipped_hooks(wt, rows))
     if found:
         return f"Refused: {standard.WEAKENS}, so nothing landed: {'; '.join(found)}."
-    bare = [path for path in sorted({p for p, _, sign, text, _ in rows if sign == "+" and standard.PROFILE in text})
+    bare = [path for path in sorted({p for p, _, sign, text, _ in rows if sign == "+" and standard.PROFILE in text and p.endswith(standard.LAUNCH_SUFFIXES)})
             if standard.unmocked(gitfiles.run(wt, "show", f"HEAD:{path}").stdout)]
     return f"Refused: a Chromium launch with a profile folder needs {standard.KEYCHAIN_FLAGS}, so nothing landed: {', '.join(bare)}." if bare else ""
