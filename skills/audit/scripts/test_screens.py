@@ -58,6 +58,21 @@ class OpenTests(unittest.TestCase):
             screens.start_app(".", ["sh", "-c", "exit 3"])
         self.assertEqual(set(Path(os.environ.get("TMPDIR", "/tmp")).glob("screens-*")), before)
 
+    def test_presses_name_dead_and_error_not_clean_and_count_unpressed(self):
+        if WHY_NOT:
+            return
+        app = screens.start_app(".", SERVE)
+        try:
+            found = screens.press_controls(app)
+            self.assertEqual([(d["screen"], d["control"]) for d in found["dead"]], [("/", "Does nothing")])
+            self.assertEqual([(d["screen"], d["control"]) for d in found["errors"]], [("/", "Export")])
+            self.assertEqual((found["pressed"], found["unpressed"]), (5, 0))
+            left = screens.press_controls(app, limit=2)
+            self.assertEqual((left["pressed"], left["unpressed"]), (2, 3))
+            self.assertEqual(screens.press_controls(app, seconds=-1)["unpressed"], 1)
+        finally:
+            screens.stop_app(app)
+
 
 if __name__ == "__main__":
     unittest.main()

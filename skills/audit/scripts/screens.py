@@ -2,11 +2,13 @@
 """The audit's screen checks: start an app on made-up data in its own Chrome, sealed from the internet and the owner's records.
 
 Usage:
-    screens.py [repo]    # starts the app the `screenApp` key of docs/backlog-config.json names, prints its address, stops it
+    screens.py [repo]    # starts the app the `screenApp` key of docs/backlog-config.json names, presses every control once, prints what did nothing or raised an error, stops it
 `screenApp` is one command, read from the default branch, with `{port}` where the app takes its port, such as
 `python3 -m http.server {port} --bind 127.0.0.1`. The repo's start command must serve made-up data only. It runs sealed, and Chrome runs in
 a new profile folder with every address but this computer's refused (a dead proxy) and stand-ins on PATH for `open`, `osascript`, `lp` and `pbcopy`.
 A start that cannot prove the refusal is "App not opened", never a pass. stop_app ends both processes and removes the folder.
+press_controls loads the app fresh for each control it finds by standard roles (visible, enabled, so open dialogs count), presses it once and counts a DOM or field change, focus move, scroll,
+route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
 Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 """
 
@@ -31,6 +33,42 @@ CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "goog
 STAND_INS = ("open", "osascript", "lp", "pbcopy")  # commands that open windows, print or copy, which a check must never run
 OUTSIDE = "http://192.0.2.1/"  # a documentation-only address, asked for to prove it is refused
 WAIT = 30  # seconds the app and Chrome get to answer
+MAX_PRESSES = 100  # controls pressed in one run
+MAX_SECONDS = 120  # seconds one run of presses may take
+# One page script finds the controls, and with press=true presses the one at `index`. A real click would focus it, so the click is made by script and only a focus change the app makes counts.
+PRESS_JS = r"""(async (index, press) => {
+  const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert]'); };
+  const all = [...document.querySelectorAll('button, a[href], summary, input[type=button], input[type=submit], input[type=reset], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch]')].filter(shown);
+  if (index >= all.length) return {total: all.length};
+  const el = all[index];
+  const out = {total: all.length, screen: location.pathname + location.search, control: (el.getAttribute('aria-label') || el.textContent || el.value || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60)};
+  if (!press) return out;
+  let effect = '';
+  const mark = k => { effect = effect || k; }, errors = [];
+  const vals = () => [...document.querySelectorAll('input, textarea, select')].map(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked : i.value).join('\u0001');
+  const before = vals(), focus = document.activeElement, y = scrollY;
+  addEventListener('error', e => errors.push(e.message || 'error'));
+  addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+  addEventListener('scroll', () => mark('scroll'), true);
+  addEventListener('hashchange', () => mark('navigation'));
+  addEventListener('submit', () => mark('submit'), true);
+  for (const n of ['alert', 'confirm', 'prompt']) window[n] = () => { mark('dialog'); return n === 'confirm' ? false : null; };
+  window.print = () => mark('print');
+  document.execCommand = c => { if (c === 'copy' || c === 'cut') mark('copy'); return true; };
+  if (navigator.clipboard) navigator.clipboard.writeText = async () => mark('copy');
+  for (const f of ['pushState', 'replaceState']) { const o = history[f]; history[f] = function () { mark('navigation'); return o.apply(this, arguments); }; }
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) mark('download'); return click.call(this); };
+  addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[download]'); if (a) mark('download'); }, true);
+  const seen = new MutationObserver(() => mark('change'));
+  seen.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  el.click();
+  await new Promise(r => setTimeout(r, 300));
+  if (vals() !== before) mark('change');
+  if (document.activeElement !== focus) mark('focus');
+  if (scrollY !== y) mark('scroll');
+  return Object.assign(out, {effect, errors});
+})"""
 
 
 class AppNotOpened(RuntimeError):
@@ -193,6 +231,48 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
         raise
 
 
+def _load(app: App) -> None:
+    """Load the app's address again so each press starts from the app's own made-up data."""
+    app.send("Page.navigate", {"url": app.url})
+    end = time.time() + WAIT
+    while time.time() < end and _page(app, "document.readyState") != "complete":
+        time.sleep(0.1)
+
+
+def _page(app: App, expression: str):
+    return app.send("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}).get("result", {}).get("value")
+
+
+def press_controls(app: App, limit: int = MAX_PRESSES, seconds: float = MAX_SECONDS) -> dict:
+    """Press each control once from a fresh load. Returns {"pressed", "unpressed", "dead": [...], "errors": [...]}, each entry {"screen", "control", "detail"}.
+    A press that unloads the page is a navigation, an effect. What the limits leave is counted in "unpressed"."""
+    result = {"pressed": 0, "unpressed": 0, "dead": [], "errors": []}
+    end = time.time() + seconds
+    index, total = 0, 1
+    while index < total:
+        if result["pressed"] >= limit or time.time() > end:
+            result["unpressed"] = total - index
+            break
+        _load(app)
+        info = _page(app, f"{PRESS_JS}({index}, false)")
+        if not isinstance(info, dict):
+            raise AppNotOpened("Chrome gave no answer from the page")
+        total = info["total"]
+        if index >= total:
+            break
+        entry = {"screen": info["screen"], "control": info["control"], "detail": ""}
+        pressed = _page(app, f"{PRESS_JS}({index}, true)")
+        result["pressed"] += 1
+        index += 1
+        if not isinstance(pressed, dict):
+            continue  # the page unloaded: a navigation
+        if pressed["errors"]:
+            result["errors"].append({**entry, "detail": pressed["errors"][0]})
+        elif not pressed["effect"]:
+            result["dead"].append(entry)
+    return result
+
+
 def main(argv: list[str]) -> int:
     repo = argv[0] if argv else "."
     command = app_command(repo)
@@ -206,8 +286,18 @@ def main(argv: list[str]) -> int:
     except AppNotOpened as err:
         print(gap_line(str(err), "fix the `screenApp` command or this computer, then run it again"))
         return 1
-    print(f"App open at {app.url}")
-    stop_app(app)
+    try:
+        found = press_controls(app)
+    except AppNotOpened as err:
+        print(gap_line(str(err), "run it again"))
+        return 1
+    finally:
+        stop_app(app)
+    print(f"Pressed {found['pressed']} controls at {app.url}, {found['unpressed']} left unpressed")
+    for item in found["dead"]:
+        print(f"Screen {item['screen']}: `{item['control']}` did nothing")
+    for item in found["errors"]:
+        print(f"Screen {item['screen']}: `{item['control']}` raised a page error: {item['detail']}")
     return 0
 
 
