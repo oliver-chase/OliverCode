@@ -887,7 +887,7 @@ class CurrentBase(unittest.TestCase):
         committed(self.wt, "story.txt", "story\n", "work (#7)")
         self.io = drain_io.Io(self.repo, "o/r", runner=reads([]))
 
-    def move_base(self, path="other.txt", text="other\n"):
+    def move_base(self, path="other.md", text="other\n"):
         """Another story lands on origin's main, and no checkout here has fetched it."""
         other = temp_dir(self) / "other"
         git(self.repo, "clone", "-q", str(self.origin), str(other))
@@ -986,7 +986,7 @@ class CurrentBase(unittest.TestCase):
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
         moved = self.move_base()
         committed(self.wt, "more.txt", "more\n", "more (#7)")
-        (self.wt / "scripts" / "validate.sh").write_text("test -f other.txt && test -f story.txt\n")
+        (self.wt / "scripts" / "validate.sh").write_text("test -f other.md && test -f story.txt\n")
         git(self.wt, "commit", "-qam", "gate (#7)")
         self.assertTrue(self.check()[0])
         self.assertEqual(moved, git(self.wt, "rev-parse", "HEAD~3").stdout.strip())  # the three commits sit on the fetched base

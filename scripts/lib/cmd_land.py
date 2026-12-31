@@ -343,6 +343,8 @@ def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[st
         return {p for p in gitfiles.out(wt, "diff", "--name-only", "--no-renames", "-z", a, b).split("\0") if p}
     own = names(since, "HEAD")
     gained = names(prior, since)
+    if land_steps.other_code(own) and land_steps.other_code(gained):
+        return False
     tests = set(land_steps.validate_tests(wt, since))
     texts = "\n".join((wt / t).read_text(encoding="utf-8", errors="replace")
                       for t in tests if (wt / t).is_file())

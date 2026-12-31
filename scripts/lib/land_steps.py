@@ -22,6 +22,16 @@ def imports(text: str, names: set[str]) -> bool:
     return any(re.search(rf"{start}{re.escape(n)}\b", text, re.M) for n in names)
 
 
+def other_code(paths) -> bool:
+    """Whether a path is a kind the short run cannot judge: any file outside .py, .sh and .md."""
+    return any(not p.endswith((".py", ".sh", ".md")) for p in paths if p)
+
+
+def changed_other_code(wt: Path, base: str) -> bool:
+    """Whether the story's diff from `base` holds a file the short run cannot judge."""
+    return other_code(gitfiles.run(wt, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", base, "HEAD").stdout.split("\0"))
+
+
 def validate_tests(wt: Path, base: str) -> list[str]:
     """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed .py file; [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched; a run of them records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""

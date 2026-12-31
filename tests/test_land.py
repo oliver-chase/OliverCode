@@ -587,7 +587,7 @@ class TestLandReusesAPass(Base):
     def test_a_rebase_validates_again_only_when_it_picked_up_something_of_the_storys(self):
         lines = "1\n2\n3\n4\n5\n6\n7\n"
         # what staging changed, its new text, and the validations the landing then runs
-        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 0),
+        for name, text, runs in (("docs/LIMITS.json", '{"limit": 900}', 1),  # the story's lines.txt and this file are both page-like code, so the pass is not reused
                                  ("lines.txt", lines.replace("7", "seven"), 1),
                                  ("dep.py", "x = 1\n", 1),
                                  ("tests/test_new.py", "import b\n", 1),
@@ -646,7 +646,7 @@ class TestLandWaitsForATurn(Base):
         def moving(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push") and not pushes:
                 pushes.append(cmd)
-                self.move_main("n.txt")
+                self.move_main("n.md")
                 return False
             return real(wt, log, *cmd, env=env)
 
@@ -655,7 +655,7 @@ class TestLandWaitsForATurn(Base):
                 mock.patch.object(cmd_land.time, "monotonic", lambda: self.now):
             self.landed()
         self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
-        self.assertEqual(1, len(validation_rows()))  # main gained only n.txt, so the pass stands
+        self.assertEqual(1, len(validation_rows()))  # main gained only n.md, so the pass stands
 
     def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
         log = (self.root / "log").open("w+")
@@ -742,6 +742,11 @@ class TestTouchedTests(unittest.TestCase):
         git(repo, "commit", "-qam", "two")
         self.assertEqual(["tests/test_a.py"], land_steps.validate_tests(repo, "HEAD~1"))
         self.assertEqual([], land_steps.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
+        self.assertFalse(land_steps.changed_other_code(repo, "HEAD~1"), "python alone keeps the short run")
+        (repo / "scripts/lib/alpha.py").write_text("x = 3\n")
+        (repo / "page.js").write_text("a\n")
+        git(repo, "add", "."); git(repo, "commit", "-qm", "three")
+        self.assertTrue(land_steps.changed_other_code(repo, "HEAD~1"), "a diff with page code runs the whole validation")
         (repo / "scripts/validate.sh").unlink()
         self.assertEqual([], land_steps.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
 
