@@ -11,11 +11,13 @@ press_controls loads the app fresh for each control it finds by standard roles (
 route change, dialog, download, copy, print or submit as an effect. A control with no effect is dead, one that raises a page error is named with it. Limits leave controls unpressed, and the count says how many.
 probe_text_survival then types a marker into each form and leaves it by Cancel, Escape, a click outside, the reload shortcut and closing the window, and presses its save: a form that loses the marker (not warned first, not
 kept in its page, storage or the SCREENS_DATA folder the app is started with) is named with the way out, and a save not kept after a reload or after the app is started again on that folder is named lost. An app that writes nothing to SCREENS_DATA has its restart "not checked".
+probe_failure_states then presses each save with the connection cut (a save that makes a request and shows nothing is named), opens the app on its SCREENS_DATA folder damaged, emptied and made very large (a blank page, a page error, an app that will not start or data rewritten on opening is named, and no data to change is "not checked"), and presses each control with no connection. The folder is put back after.
 probe_layout then measures each screen reached at 360, 768, 1024, 1440 and 1920 wide in light and dark: a page that runs past the screen edge (a box that scrolls on its own is not named) or an id used twice is a fault, as is a control Tab never reaches.
 At 1024 in light it lists, for a person to judge, the font sizes in use, buttons, links and fields drawn more than one way, and pop-ups that differ.
 Tests: python3 -m unittest test_screens   (from this scripts/ folder)
 """
 
+import contextlib
 import itertools
 import json
 import os
@@ -43,6 +45,7 @@ WAIT = 30  # seconds the app and Chrome get to answer
 MAX_PRESSES = 100  # controls pressed in one run
 MAX_SECONDS = 120  # seconds one run of presses may take
 MAX_PROBES = 100  # form exits and saves tried in one run
+LARGE = 20_000_000  # bytes a very large data file grows to
 WIDTHS = (360, 768, 1024, 1440, 1920)  # pixels wide a screen is measured at, each in light and dark
 LOOK = (1024, "light")  # the width and scheme the component system is measured at
 WAYS = ("Cancel", "Escape", "a click outside", "the reload shortcut", "closing the window")  # the ways a person leaves a form
@@ -82,13 +85,20 @@ PRESS_JS = "(async (index, press) => {\n" + SHOWN_JS + r"""
   return Object.assign(out, {effect, errors});
 })"""
 # One page script for the form probe. 'list' names each form (a form, dialog or the page around a visible text field), 'type' focuses the field of form g and makes any dialog or
-# confirm ask-and-stay, 'cancel', 'save' and 'outside' act on form g, 'warn' says whether the page would warn before unloading, 'snap' is every place the page keeps text.
+# confirm ask-and-stay, 'cancel', 'save' and 'outside' act on form g, 'net' counts the requests the page makes, 'seen' is what a person sees, the dialogs asked and the requests made, 'warn' says whether the page would warn before unloading, 'snap' is every place the page keeps text.
 PROBE_JS = "((op, g) => {\n" + SHOWN_JS + r"""
   if (op === 'snap') {
     const out = [document.body ? document.body.textContent : '', ...[...document.querySelectorAll('input, textarea, select')].map(i => i.value)];
     for (const s of ['localStorage', 'sessionStorage']) { try { out.push(JSON.stringify(window[s])); } catch (e) {} }
     return out.join('\n') + document.cookie;
   }
+  if (op === 'net') {
+    window.__sent = 0; const f = fetch, s = XMLHttpRequest.prototype.send;
+    window.fetch = function () { window.__sent++; return f.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () { window.__sent++; return s.apply(this, arguments); };
+    return true;
+  }
+  if (op === 'seen') return [document.body ? document.body.innerText : '', window.__asked || 0, window.__sent || 0];
   if (op === 'warn') {
     const e = new Event('beforeunload', {cancelable: true}); let set = false;
     Object.defineProperty(e, 'returnValue', {get: () => '', set: () => { set = true; }});
@@ -108,6 +118,9 @@ PROBE_JS = "((op, g) => {\n" + SHOWN_JS + r"""
   if (b) b.click();
   return !!b;
 })"""
+# What a page that opened on hard data shows: its errors from the start of the load, and whether nothing is drawn.
+ERRORS_JS = "window.__errs = []; addEventListener('error', e => __errs.push(e.message || 'error')); addEventListener('unhandledrejection', e => __errs.push(String(e.reason)));"
+BLANK_JS = "(!document.body || !document.body.innerText.trim() && !document.body.querySelector('img, canvas, svg, input, textarea, select, button, video'))"
 
 # One page script measures the screen as drawn now: how far it runs past the edge and which boxes do it (not one inside a box that scrolls), ids used twice, the font sizes, the looks of buttons, links and fields, and pop-ups.
 LAYOUT_JS = "(() => {\n" + SHOWN_JS + r"""
@@ -418,39 +431,136 @@ def _save_lost(app: App, press: int, g: int, marker: str, form: str, not_checked
     return "" if _seen(app, marker, press) else "a restart"
 
 
-def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_SECONDS) -> dict:
-    """Type a marker into each form (one with a visible text field, in each state the controls open), leave it each of WAYS, then press its save and look again after a reload and a restart.
-    Returns {"probed", "left", "lost", "not_checked"}: "left" counts what the limits skipped, "lost" has {"screen", "form", "what"}, "not_checked" says why a restart could not be judged.
-    Text is kept when the app warned first or the marker is in the page again, its storage or the SCREENS_DATA folder; a restart is judged only when the app wrote to that folder."""
-    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
-    end, marks, done = time.time() + seconds, itertools.count(1), set()
+def _forms(app: App):
+    """Each form once, as (the control pressed to reach it or -1, its number on that page, its {"screen", "form"}), from a fresh load. The caller loads the page again before it uses one."""
+    done = set()
     _load(app)
     total = (_page(app, f"{PRESS_JS}(0, false)") or {}).get("total", 0)
     for press in range(-1, total):
         _load(app, press)
         for g, form in enumerate(_page(app, f"{PROBE_JS}('list', 0)") or []):
-            if (key := (form["screen"], form["form"])) in done:  # a form seen in an earlier state is probed once
+            if (key := (form["screen"], form["form"])) not in done:  # a form seen in an earlier state is probed once
+                done.add(key)
+                yield press, g, form
+
+
+def probe_text_survival(app: App, limit: int = MAX_PROBES, seconds: float = MAX_SECONDS) -> dict:
+    """Type a marker into each form (one with a visible text field, in each state the controls open), leave it each of WAYS, then press its save and look again after a reload and a restart.
+    Returns {"probed", "left", "lost", "not_checked"}: "left" counts what the limits skipped, "lost" has {"screen", "form", "what"}, "not_checked" says why a restart could not be judged.
+    Text is kept when the app warned first or the marker is in the page again, its storage or the SCREENS_DATA folder; a restart is judged only when the app wrote to that folder."""
+    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    end, marks = time.time() + seconds, itertools.count(1)
+    for press, g, form in _forms(app):
+        for way in (*WAYS, "save"):
+            if result["probed"] >= limit or time.time() > end:
+                result["left"] += 1
                 continue
-            done.add(key)
-            for way in (*WAYS, "save"):
-                if result["probed"] >= limit or time.time() > end:
-                    result["left"] += 1
-                    continue
-                marker = f"screensprobe{next(marks):04d}"
-                _load(app, press)
-                _page(app, f"{PROBE_JS}('type', {g})")
-                app.send("Input.insertText", {"text": marker})
-                if way == "save":
-                    lost = _save_lost(app, press, g, marker, form["form"], result["not_checked"])
-                    what = f"saved text lost after {lost}"
-                else:
-                    lost = _leave(app, way, g)
-                    lost = None if lost is None else "" if lost or marker in _snap(app) or _seen(app, marker, press) else way
-                    what = f"typed text lost on {way}"
-                if lost is not None:
-                    result["probed"] += 1
-                if lost:
-                    result["lost"].append({"screen": form["screen"], "form": form["form"], "what": what})
+            marker = f"screensprobe{next(marks):04d}"
+            _load(app, press)
+            _page(app, f"{PROBE_JS}('type', {g})")
+            app.send("Input.insertText", {"text": marker})
+            if way == "save":
+                lost = _save_lost(app, press, g, marker, form["form"], result["not_checked"])
+                what = f"saved text lost after {lost}"
+            else:
+                lost = _leave(app, way, g)
+                lost = None if lost is None else "" if lost or marker in _snap(app) or _seen(app, marker, press) else way
+                what = f"typed text lost on {way}"
+            if lost is not None:
+                result["probed"] += 1
+            if lost:
+                result["lost"].append({"screen": form["screen"], "form": form["form"], "what": what})
+    return result
+
+
+@contextlib.contextmanager
+def _offline(app: App):
+    """The page's connection is cut inside this block."""
+    conditions = {"latency": 0, "downloadThroughput": -1, "uploadThroughput": -1}
+    app.send("Network.enable")
+    app.send("Network.emulateNetworkConditions", {**conditions, "offline": True})
+    try:
+        yield
+    finally:
+        app.send("Network.emulateNetworkConditions", {**conditions, "offline": False})
+
+
+def _hard_data(app: App, result: dict) -> None:
+    """Open the app on its SCREENS_DATA files damaged, emptied and made very large, one at a time, and name what breaks. The files are put back after, and the app started on them."""
+    saved = {p: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
+    if not saved:
+        result["not_checked"].append("damaged, empty and very large data: the app wrote nothing to SCREENS_DATA, so there is none to change")
+        return
+    changes = {"damaged data": lambda b: b"\0{[" + b[:len(b) // 2], "empty data": lambda b: b"", "very large data": lambda b: (b or b"0") * (LARGE // max(len(b), 1))}
+    try:
+        for state, change in changes.items():
+            _stop(app.procs[:1])
+            result["probed"] += 1
+            changed = {p: change(b) for p, b in saved.items()}
+            for p, b in changed.items():
+                p.write_bytes(b)
+            try:
+                app.restart()
+            except AppNotOpened:
+                result["lost"].append({"screen": "/", "form": state, "what": "the app did not start"})
+                continue
+            script = app.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS_JS}).get("identifier")
+            _load(app)
+            time.sleep(0.5)
+            got = _page(app, f"({{errs: window.__errs || [], blank: {BLANK_JS}}})") or {}
+            app.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": script})
+            what = ([f"raised a page error: {got['errs'][0]}"] if got.get("errs") else []) + (["left a blank page"] if got.get("blank") else [])
+            if state != "empty data" and any(not p.exists() or p.read_bytes() != b for p, b in changed.items()):
+                what.append("rewrote or removed the data it opened")
+            result["lost"] += [{"screen": "/", "form": state, "what": w} for w in what]
+    finally:
+        _stop(app.procs[:1])
+        for p in app.data.rglob("*"):
+            if p.is_file() and p not in saved:
+                p.unlink()
+        for p, b in saved.items():
+            p.write_bytes(b)
+        app.restart()
+
+
+def probe_failure_states(app: App, limit: int = MAX_PROBES, seconds: float = MAX_SECONDS) -> dict:
+    """Break the app on purpose. Press each form's save with the connection cut: a save that makes a request and shows nothing and asks nothing is named. Open the app on the SCREENS_DATA files damaged,
+    emptied and made very large, and press each control with no connection. Returns {"probed", "left", "lost", "not_checked"} as probe_text_survival does: a "lost" row is {"screen", "form", "what"},
+    "form" the data state or `no connection`. A state the app cannot be put into (it wrote no data) is in "not_checked". SCREENS_DATA is as it was after."""
+    result = {"probed": 0, "left": 0, "lost": [], "not_checked": []}
+    end = time.time() + seconds
+    for press, g, form in _forms(app):
+        if result["probed"] >= limit or time.time() > end:
+            result["left"] += 1
+            continue
+        _load(app, press)
+        _page(app, f"{PROBE_JS}('type', {g})")
+        app.send("Input.insertText", {"text": "screensfail"})
+        _page(app, f"{PROBE_JS}('net', 0)")
+        before = _page(app, f"{PROBE_JS}('seen', 0)")
+        with _offline(app):
+            if not _page(app, f"{PROBE_JS}('save', {g})"):
+                continue
+            time.sleep(0.5)
+            after = _page(app, f"{PROBE_JS}('seen', 0)")
+        result["probed"] += 1
+        if after and after[2] and after[:2] == before[:2]:
+            result["lost"].append({"screen": form["screen"], "form": form["form"], "what": "a failed save says nothing"})
+    _hard_data(app, result)
+    _load(app)
+    total = (_page(app, f"{PRESS_JS}(0, false)") or {}).get("total", 0)
+    for press in range(min(total, limit)):
+        if time.time() > end:
+            result["left"] += total - press
+            break
+        _load(app)
+        with _offline(app):
+            pressed = _page(app, f"{PRESS_JS}({press}, true)")
+            blank = _page(app, BLANK_JS)
+        result["probed"] += 1
+        if isinstance(pressed, dict):
+            what = [f"raised a page error: {pressed['errors'][0]}"] if pressed["errors"] else ["left a blank page"] if blank else []
+            result["lost"] += [{"screen": pressed["screen"], "form": "no connection", "what": f"`{pressed['control']}` {w}"} for w in what]
     return result
 
 
@@ -579,6 +689,7 @@ def audit(repo, bodies=()):
     try:
         found = press_controls(app)
         kept = probe_text_survival(app)
+        broke = probe_failure_states(app)
         look = probe_layout(app, found["screens"] or ("/",))
     except AppNotOpened as err:
         rec["gap"] = gap_line(str(err), "run it again")
@@ -589,9 +700,9 @@ def audit(repo, bodies=()):
     drawn = [d for b in bodies if (d := intake.screens(b)[1]["Screens"]) and not intake.NO_SCREEN.match(d)]
     story = "Screens: " + " ".join(drawn).replace(",", " ") if drawn else ""
     rec.update(opened=True, screens=found["screens"], pressed=found["pressed"], left=found["left"], no_line=bare,
-               not_checked=kept["not_checked"] + look["not_checked"], design=_design(look),
+               not_checked=kept["not_checked"] + broke["not_checked"] + look["not_checked"], design=_design(look),
                wrong=[{**d, "what": "did nothing"} for d in found["dead"]] + [{**d, "what": f"raised a page error: {d['detail']}"} for d in found["errors"]] + wrong
-               + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"]] + look["faults"] + look["unreached"])
+               + [{"screen": d["screen"], "control": d["form"], "what": d["what"]} for d in kept["lost"] + broke["lost"]] + look["faults"] + look["unreached"])
     rec["comparison"] = agent_loop.sandbox_check(repo, story) if agent_loop.sandbox_check_command(repo, story) else "did not run: no `sandboxCheck` command is named, or it names no drawing"
     return rec
 

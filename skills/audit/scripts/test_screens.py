@@ -33,20 +33,22 @@ PAGES = {  # each form is told apart by its id; every form but `leaving-loses` k
     "save": "<body><form id=notes><input name=note><button type=button onclick=\"fetch('/save',{method:'POST',body:this.form.note.value}).then(()=>list.textContent='Saved')\">Save</button></form><ul id=list></ul>"
             "<script>fetch('/notes').then(r=>r.text()).then(t=>list.textContent=t)</script>",
 }
+PAGES["says"] = PAGES["save"].replace("'Saved')", "'Saved',()=>list.textContent='Save failed')")
+PAGES["fragile"] = PAGES["says"].replace("list.textContent=t)</script>", "{if(!/^[a-z0-9]*$/.test(t))throw Error('bad data');list.textContent=t})</script>")
 SERVER = "PAGES = " + repr(PAGES) + """
 import http.server, os, sys
-mode, saved = sys.argv[2], []
+mode, saved, KEEPS = sys.argv[2], [], ("keep", "says", "fragile")
 path = os.path.join(os.environ["SCREENS_DATA"], "notes.txt")
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def reply(self, body, kind):
         self.send_response(200); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body.encode())
     def do_GET(self):
-        if self.path == "/notes": self.reply(open(path).read() if mode == "keep" and os.path.exists(path) else "".join(saved), "text/plain")
-        else: self.reply(PAGES["forms" if mode == "forms" else "save"], "text/html")
+        if self.path == "/notes": self.reply(open(path).read() if mode in KEEPS and os.path.exists(path) else "".join(saved), "text/plain")
+        else: self.reply(PAGES[mode if mode in ("forms", "says", "fragile") else "save"], "text/html")
     def do_POST(self):
         text = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        if mode == "keep": open(path, "a").write(text)
+        if mode in KEEPS: open(path, "a").write(text)
         else: saved.append(text)
         if mode == "memory": open(os.path.join(os.environ["SCREENS_DATA"], "log.txt"), "a").write("saved\\n")
         self.reply("ok", "text/plain")
@@ -118,7 +120,7 @@ class OpenTests(unittest.TestCase):
         finally:
             screens.stop_app(app)
 
-    def test_lost_text_and_unkept_saves_are_named_and_safe_forms_are_not(self):
+    def test_lost_text_unkept_saves_failed_saves_and_hard_data_are_named_and_safe_forms_are_not(self):
         if WHY_NOT:
             return
 
@@ -139,6 +141,27 @@ class OpenTests(unittest.TestCase):
         self.assertEqual((saved(ignores), len(ignores["not_checked"])), ([], 1))
         self.assertIn("Not checked: `notes` after a restart", screens.table({"opened": True, "gap": "", "screens": [], "pressed": 0, "left": [], "wrong": [], "no_line": [],
                                                                              "not_checked": ignores["not_checked"], "comparison": ""}))
+
+        def broken(mode):
+            app = screens.start_app(".", ["python3", "-c", SERVER, "{port}", mode])
+            try:
+                screens.probe_text_survival(app)  # writes the app's data
+                held = lambda: {p.name: p.read_bytes() for p in app.data.rglob("*") if p.is_file()}
+                before = held()
+                found = screens.probe_failure_states(app)
+                self.assertEqual(held(), before)  # the app's own data is as it was
+                return found
+            finally:
+                screens.stop_app(app)
+
+        named = lambda found: sorted((d["form"], d["what"]) for d in found["lost"])
+        self.assertEqual([f for f, _ in named(broken("keep"))], ["no connection", "notes"])  # a save that only fails: silent, and a page error with no connection
+        self.assertEqual(named(broken("says")), [])  # a save that fails with a message is not named
+        fragile = named(broken("fragile"))
+        self.assertEqual([f for f, _ in fragile], ["damaged data"])
+        self.assertIn("bad data", fragile[0][1])
+        ignores = broken("ignore")  # an app that keeps no data cannot be put into the hard states
+        self.assertEqual(len(ignores["not_checked"]), 1)
 
     def test_layout_faults_are_named_once_and_a_scrolling_box_is_not(self):
         rows = {"over": 0, "who": [], "ids": [["twice", 2]], "sizes": {}, "parts": {}, "popups": []}
