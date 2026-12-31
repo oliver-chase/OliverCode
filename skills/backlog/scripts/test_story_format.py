@@ -459,6 +459,22 @@ class DiscoveryBrief(unittest.TestCase):
         as_epic = FULL.replace("Work type: Story", "Work type: Epic").replace("Size: S", "Size: XS")  # isolate the epic trigger from size
         [fix] = [f for p, f in sf.check_body(as_epic, new=True) if p == "Discovery line"]
         self.assertIn("an epic work type", fix)
+        def screen_parts(text, files):  # a story names its drawing, parts and controls only where a mockup folder is tracked
+            with tempfile.TemporaryDirectory() as tmp:
+                _support.scratch_repo(tmp, files=files)
+                return [p for p in parts_of(text, new=True, root=Path(tmp)) if p.split()[0] in ("Screens", "Parts", "Controls", "Scenario")]
+        drawn, lines = {"mockups/home.png": "x"}, "\nScreens: mockups/home.png\nParts: header\nControls: Open button opens the list\n"
+        self.assertEqual(["Screens line", "Parts line", "Controls line"], screen_parts(FULL, drawn))
+        self.assertEqual([], screen_parts(FULL + "\nScreens: none, because no screen\nParts: none, because none\nControls: none, because none\n", drawn))
+        self.assertEqual([], screen_parts(FULL + lines, drawn))
+        self.assertEqual(["Screens drawing mockups/home.png is not a file in the repo"], screen_parts(FULL + lines, {"mockups/other.png": "x"}))
+        self.assertEqual(["Parts line", "Controls line"], screen_parts(FULL + "\nScreens: mockups/home.png\n", drawn))
+        saves = FULL + lines.replace("opens the list", "saves the name")
+        self.assertEqual(["Scenario for a control that saves"], screen_parts(saves, drawn))
+        reads = saves.replace("Then no message is sent", "Then no message is sent\n    And the owner opens the app again and reads the saved name")
+        self.assertEqual([], screen_parts(reads, drawn))
+        self.assertEqual([], screen_parts(FULL, {"docs/a.md": "x"}))
+        self.assertEqual(1, len(re.findall(r"^Screens: ", (HERE.parent / "references" / "story-template.md").read_text(encoding="utf-8"), re.M)))
 
     def test_a_repair_of_a_recently_repaired_function_triggers_the_read(self):
         change = "\nChange: repair skills/backlog/scripts/check_story_format.py::check_body, one fix\n"

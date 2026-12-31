@@ -199,6 +199,12 @@ class TestBriefRules(unittest.TestCase):
                 text = brief.headless_brief(77, story)
                 self.assertIn(line, text)
                 self.assertNotIn(absent, text)
+        named = dict(STORY, body=STORY["body"] + "\nScreens: mockups/a.png\nParts: header\nControls: Save button saves the name\n")
+        self.assertIn("screens: mockups/a.png; parts: header; controls: Save button saves the name", brief.headless_brief(77, named))
+        self.assertIn("press each control", brief.headless_brief(77, named))
+        self.assertNotIn("press each control", brief.headless_brief(77, STORY))
+        none = dict(STORY, body=STORY["body"] + "\nScreens: none, because no screen\n")
+        self.assertNotIn("press each control", brief.headless_brief(77, none))
 
     def test_a_stalled_story_gets_its_earlier_stops_first_and_a_progressing_one_none(self):
         rows = [{"reason": "blocked on a path", "rounds": 2, "files": ["a.py"]}, {"code": "idle", "rounds": 1}]
