@@ -67,7 +67,9 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
 
 
 def found_notes() -> list[str]:
-    """One line naming each finding a build saved, and each other finding open for over 24 hours, until it is closed."""
+    """One line naming each finding a build saved, and each other finding open for over 24 hours, until it is closed. A headless builder is told none, since it would report them again as its own."""
+    if failure_log.headless():
+        return []
     try:
         from lib import cmd_found
         from lib.owner_queue import now

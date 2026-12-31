@@ -24,8 +24,8 @@ WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
-FOUND = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Found:(?!\s*none\b)\s*(.+)$", re.M | re.I)  # a builder's line naming a problem outside its story
-NOT_DONE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Not done:(?!\s*none\b)\s*(.+)$", re.M | re.I)  # a builder's line naming a scenario its commit does not meet
+FOUND = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Found:(?:\*\*)?\s*(.*)$", re.I)  # a builder's line naming a problem outside its story, or the heading of a list of them
+NOT_DONE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Not done:(?:\*\*)?(?!\**\s*none\b)\s*(.+)$", re.M | re.I)  # a builder's line naming a scenario its commit does not meet
 NOT_PASSED = "the fresh reader did not pass the"  # in the comment of a no-commit stop on an unproven report, so a later commit on it is read before it lands
 BLOCKED = re.compile(r"^Blocked: (.+)$", re.M)  # the line a builder ends its report with when one file or command stops it
 STOP_LIMIT = 10  # different stories stopped, with none landed, before the run ends
@@ -173,11 +173,33 @@ def restart_hold(io, state: dict, say) -> str:
     return need
 
 
+def found_in(report: str) -> list[str]:
+    """Each problem a report names: the text of a `Found:` line, or each bullet under a `Found:` line with no text, with the lines a bullet wraps onto."""
+    out, listing = [], False
+    for line in report.splitlines():
+        if head := FOUND.match(line):
+            text = head[1]
+            listing = not text.strip()
+        elif not listing or not line.strip():
+            continue
+        elif bullet := re.match(r"\s*[-*]\s+(.+)", line):
+            text = bullet[1]
+        elif line[0].isspace() and out:
+            out[-1] += " " + line
+            continue
+        else:
+            listing = False
+            continue
+        if text.strip() and not re.match(r"none\b", text, re.I):
+            out.append(text)
+    return [" ".join(text.split()) for text in out]
+
+
 def save_found(report: str, repo: str, n: int) -> None:
-    """Put each `Found:` line of a builder's report on the findings list with its repo and story; a list that cannot be written goes to the failure log and the story goes on."""
-    for text in FOUND.findall(report or ""):
+    """Put each problem a builder's report names on the findings list with its repo and story; a list that cannot be written goes to the failure log and the story goes on."""
+    for text in found_in(report or ""):
         try:
-            owner_queue.save_found(" ".join(text.split()), repo=repo, story=n)
+            owner_queue.save_found(text, repo=repo, story=n)
         except Exception as exc:  # noqa: BLE001 -- a finding that cannot be saved never stops the story
             failure_log.record("found", f"story {n} found, not saved ({exc}): {text}", repo)
 

@@ -103,7 +103,9 @@ class FoundLines(unittest.TestCase):
     def test_each_found_line_of_a_report_is_saved_once_with_its_repo_and_story(self):
         cases = (("Found: the export drops the last row", ["the export drops the last row"]),
                  ("Not done: x\nFound: a\n- Found: b", ["a", "b"]),
-                 ("Found: none", []), ("all done", []), ("Found: a\nFound: a", ["a"]))
+                 ("Found: none", []), ("all done", []), ("Found: a\nFound: a", ["a"]),
+                 ("**Found:**\n- the list drops\n  a row\n\n- `x` fails\n\nDone.\n- not a finding", ["the list drops a row", "`x` fails"]),
+                 ("**Found:** a", ["a"]), ("**Found:**\n- none", []))
         for report, want in cases:
             with self.subTest(report=report), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
                 with mock.patch.object(cmd_found.failure_log, "home", return_value=Path(home)):

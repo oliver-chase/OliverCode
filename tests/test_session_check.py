@@ -233,6 +233,8 @@ class TestSessionCheck(RepoCase):
         cmd_found.save("build found this", repo="o/r", story=7)  # a build's finding is named with no 24 hour wait
         with mock.patch.object(session, "checkout_notes", return_value=[]):
             self.assertIn("Finding #3 was saved by a build of o/r #7: build found this", " ".join(session.notes(self.repo, self.claude)))
+            with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):  # a builder would report it again as its own
+                self.assertNotIn("Finding #", " ".join(session.notes(self.repo, self.claude)))
         cmd_found.command_found(["done", "1", "--reason", "no story needed"])
         cmd_found.command_found(["done", "3", "--reason", "no story needed"])
         with mock.patch.object(session, "checkout_notes", return_value=[]):
