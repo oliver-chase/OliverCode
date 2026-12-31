@@ -183,7 +183,7 @@ class GitHubStandards(HealthBase):
         self.assertIn("olivercode backlog-setup", by["board"].fix)
         self.assertTrue(by["board"].fix.endswith("--apply"))
         self.assertEqual(by["delete-on-merge"].fix, "gh repo edit owner/adopted --delete-branch-on-merge")
-        self.assertFalse(any(gap.warn for gap in gaps))
+        self.assertEqual({"board": False, "delete-on-merge": True}, {gap.requirement: gap.warn for gap in gaps})
 
     def test_a_hold_or_a_failed_read_skips_both_checks_and_makes_no_further_gh_read(self):
         cases = {

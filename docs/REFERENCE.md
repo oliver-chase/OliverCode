@@ -51,7 +51,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **run folders**: folders a crashed run left are removed, and the programs each one marks are ended first and named in the run log
 - **temporary**: the undo command of each `temporary` record whose condition is met runs from the OliverCode root, and the record is removed. A failed undo keeps the record and adds one owner queue line
 - **checkout**: a clean OliverCode checkout is fast-forwarded to `origin/main`
-- **delete-on-merge**: an adopted repo with a GitHub origin that keeps merged branches has delete branch after merge turned on, whatever `dailyRepoChanges` says
+- **delete-on-merge**: an adopted repo with a GitHub origin that keeps merged branches has delete branch after merge turned on, and an empty description filled, only with `dailyRepoChanges` on; off, maintenance prints a held line
 - **pull requests**: an open pull request with no update for 7 days, in a repo with a backlog config, gets a story to land or close it when OliverCode or a bot opened it (a `story/` branch counts) and no open story names it. Without `--fix` the line says it would file one. A person's idle pull request gets one owner line that recommends review, or close for a draft. Nothing is merged or closed
 - **epics**: with `--fix`, a finished epic of each repo with a backlog config naming its origin is closed
 - **outsiders**: an issue or comment from the last 7 days by an author outside the repo's own people is listed with whether it holds a link, and queues no owner line

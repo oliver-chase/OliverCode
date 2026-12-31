@@ -61,7 +61,7 @@ SETTING_LINES = {
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
     "contrastComments": "True refuses a Write or Edit that adds a comment with contrast framing; off by default",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
-    "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
+    "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos, file their repair stories and change their GitHub setting and description",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
     "engineBranch": "The branch of OliverCode whose stories start from and land on this install",
     "excludedRepos": "Repos under repoRoot `olivercode repos` excludes; update and maintain leave them unmentioned",

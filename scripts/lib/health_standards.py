@@ -388,7 +388,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
             raise ValueError("gh api gave no setting")
         if on:
             return None
-        return Gap("delete-on-merge", "GitHub keeps the branch of a merged pull request", f"gh repo edit {owner}/{name} --delete-branch-on-merge", ())
+        return Gap("delete-on-merge", "GitHub keeps the branch of a merged pull request", f"gh repo edit {owner}/{name} --delete-branch-on-merge", (), warn=True)
 
     gaps = []
     if has_backlog_config(repo):

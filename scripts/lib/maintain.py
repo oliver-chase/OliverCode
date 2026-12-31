@@ -600,17 +600,22 @@ def readme_summary(path) -> str:
 
 def check_merge_setting(cfg: placement.Config, fix: bool) -> list[Problem]:
     """With --fix, turn on delete branch after merge for each adopted repo with a GitHub origin that keeps merged branches (#2855), and fill an empty repository description from the README (#3584).
-    Without it, name each one and write nothing."""
+    Without it, or without dailyRepoChanges, name each one and write nothing: the line is a held one that names the setting."""
     from lib import board_api, health_standards
+    on = fix and local_config.daily_repo_changes()
     found = []
     for path in repo_repair.adopted(cfg):
         slug = repo_state.origin(path)
         if not slug or "delete-on-merge" in health_standards.contract_exceptions(path):
             continue
         try:
-            if board_api.delete_on_merge(*slug.split("/"), apply=fix, description=readme_summary(path) if fix else "") is False:
-                said = "turned on delete branch after merge" if fix else "delete branch after merge is off (run with --fix)"
-                found.append(Problem("delete-on-merge", f"{slug}: {said}", fixable=True, fixed=fix))
+            if board_api.delete_on_merge(*slug.split("/"), apply=on, description=readme_summary(path) if on else "") is False:
+                if on:
+                    found.append(Problem("delete-on-merge", f"{slug}: turned on delete branch after merge", fixable=True, fixed=True))
+                elif fix or not local_config.daily_repo_changes():
+                    found.append(Problem(HELD_STEP, f"{slug}: delete branch after merge is off. {TURN_ON}"))
+                else:
+                    found.append(Problem("delete-on-merge", f"{slug}: delete branch after merge is off (run with --fix)", fixable=True))
         except ValueError as error:
             found.append(Problem("delete-on-merge", f"{slug} was not checked or changed: {error}", fixable=True, unread=True))
             if gh_budget.refusal("rest"):  # a hold answers every later repo the same way
