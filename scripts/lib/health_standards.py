@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 from datetime import date
@@ -331,6 +332,13 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
                         (policy.POLICY_FILE,)))
     if gap := _branches_gap(repo):
         gaps.append(gap)
+    if sys.platform == "darwin":
+        listed = gitfiles.run(repo, "ls-files", "-z", "--", "*.sh", "*.py", "*.js", "*.mjs", "*.cjs", "*.ts").stdout.split("\0")
+        bare = [p for p in listed if p and standard.unmocked((repo / p).read_text(encoding="utf-8", errors="ignore") if (repo / p).is_file() else "")]
+        if bare:
+            why = cli.gap_line(f"{', '.join(bare)} launches Chromium with a profile folder and no mock keychain flag, so macOS may raise a keychain dialog",
+                               f"add {standard.KEYCHAIN_FLAGS} to the launch")
+            gaps.append(Gap("browser-keychain", why, "", tuple(bare), warn=True))
     return gaps
 
 

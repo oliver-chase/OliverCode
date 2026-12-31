@@ -41,7 +41,15 @@ TESTS = ("Edit an existing test first. Add one only where a failure does harm (r
          "A test runner can run one group alone, compiling only what that group needs; a builder adds to a group or splits one it touches")
 
 BROWSER = ("When a scenario needs a browser: none starts in your sandbox. Add a scenario's browser test to the repo's validation and commit it, so the run runs it and returns "
-           "its failures. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round")
+           "its failures. A test that commits browser-measured values prints them when they differ, and you write them in the next fix round. "
+           "A Chromium launch a test or script makes passes --use-mock-keychain and --password-store=basic, so no keychain dialog waits for someone at the screen")
+PROFILE = "--user-data-dir"
+KEYCHAIN_FLAGS = "--use-mock-keychain and --password-store=basic"
+
+
+def unmocked(text: str) -> bool:
+    """Whether a file's text launches Chromium with --user-data-dir and never passes --use-mock-keychain."""
+    return PROFILE in text and "--use-mock-keychain" not in text and re.search(r"chrom", text, re.I) is not None
 
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
          "a parameter only a test passes", "a test in another module's file", "a block copied from another function",

@@ -430,6 +430,21 @@ class SourceRepoTemplates(HealthBase):
         self.assertTrue(gap.warn)
         self.assertEqual((".githooks/pre-commit.local",), gap.paths)
         self.assertIn("OLIVERCODE_HEADLESS", gap.why)
+        repo = scratch_repo(self.root / "shots", files={"shot.sh": "chrome --user-data-dir=/tmp/p --headless\n"})
+
+        def keychain():
+            return [g for g in health_standards.file_gaps(repo, REPO_ROOT) if g.requirement == "browser-keychain"]
+
+        with mock.patch.object(health_standards.sys, "platform", "darwin"):
+            (gap,) = keychain()
+            self.assertTrue(gap.warn)
+            self.assertEqual(("shot.sh",), gap.paths)
+            self.assertIn("--use-mock-keychain and --password-store=basic", gap.why)
+            (repo / "shot.sh").write_text("chrome --user-data-dir=/tmp/p --use-mock-keychain --password-store=basic\n")
+            self.assertEqual([], keychain())
+        (repo / "shot.sh").write_text("chrome --user-data-dir=/tmp/p\n")
+        with mock.patch.object(health_standards.sys, "platform", "linux"):
+            self.assertEqual([], keychain())
 
 
 def _failing():

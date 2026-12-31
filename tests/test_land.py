@@ -1065,6 +1065,7 @@ class TestSyncedHook(CommitCheck):
             self.assertRegex(self.commits({}, {".githooks/pre-commit": synced + f"rm y {OR}\n"}), r"\.githooks/pre-commit:2 ")
             self.assertRegex(self.commits({}, {"validate.sh": synced}), r"validate\.sh:2 ")
 
+
 def _gated(module, reason="'needs the tool'", indent="    "):
     return indent + "@" + "unittest.skip" + f"Unless({module}.have(), {reason})\n"
 
@@ -1263,6 +1264,11 @@ class TestStopGuards(CommitCheck):
         self.put(".olivercode/policy.json", json.dumps({"tests": {"allow": ["tests/test_ok.py"]}}))
         self.assertEqual("", self.commits({}, {"tests/test_ok.py": "import unittest\n"}))
         self.assertIn(f"tests/test_new.py {land_gate.NOT_ALLOWED}", self.commits({}, {"tests/test_new.py": "import unittest\n"}))
+        launch = "run(['chromium', '--user-data-dir=/tmp/p'{}])\n"  # a browser launch with a profile needs the mock keychain flags
+        refused = self.commits({}, {"shot.py": launch.format("")})
+        self.assertIn(standard.KEYCHAIN_FLAGS, refused)
+        self.assertNotIn(standard.WEAKENS, refused)
+        self.assertEqual("", self.commits({}, {"shot.py": launch.format(", '--use-mock-keychain', '--password-store=basic'")}))
 
     def test_an_owner_approved_skip_passes_once_and_only_in_its_file(self):
         """An approved file passes its first added skip; a second skip, another file and an added always-true fallback are still refused (#3250)."""
