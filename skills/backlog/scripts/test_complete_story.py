@@ -583,6 +583,9 @@ class MeasureReadback(unittest.TestCase):
 
     CFG = {"repoOwner": "o", "repoName": "r"}
 
+    def setUp(self):  # a second sandbox-exec cannot nest inside a sealed run; the seal still drops the secrets
+        self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_SEALED": "1"}))
+
     def test_measure_line_reads_each_source_and_none_with_no_line(self):
         self.assertEqual(("command", "echo 12", 10.0, "2026-01-01"),
                          cs.measure_line("Measure: command `echo 12` >= 10 by 2026-01-01"))
@@ -612,6 +615,11 @@ class MeasureReadback(unittest.TestCase):
         comments = {6: ["Measure readback: met."]}
         found = cs.readback_due("o/r", self.search_runner(due, comments), ["echo 12"], today="2026-06-01")
         self.assertEqual([5], [n for n, _ in found])
+
+    def test_read_source_runs_a_command_without_the_owners_secrets(self):
+        with unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "s3cret", "MY_API_KEY": "s3cret"}):
+            self.assertEqual(12.0, cs.read_source("command", "echo 12", "."))
+            self.assertEqual(7.0, cs.read_source("command", 'test -z "$MY_API_KEY" && test "$GH_TOKEN" != s3cret && echo 7', "."))
 
     def test_readback_due_skips_an_issue_an_outsider_closed(self):
         """#3369: a self-closed issue with a crafted Measure line never reaches `readback`'s shell command, matching

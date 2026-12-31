@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import cli  # noqa: E402
+from lib import cli, model  # noqa: E402
 
 cli.use_newer_python(sys.argv, required=True)  # before the imports below, which fail on an old Python
 from lib import board_mirror  # noqa: E402  one name per module, so state is not split
@@ -427,11 +427,12 @@ def measure_line(body):
 
 
 def read_source(kind, source, root):
-    """The measure's own number, read from `source`: a file under `root`, or a command run there. None when it could not be read."""
+    """The measure's own number, read from `source`: a file under `root`, or a command run there sealed from the owner's sign-ins. None when it could not be read."""
     try:
         if kind == "file":
             return float((Path(root) / source).read_text(encoding="utf-8").strip())
-        done = subprocess.run(source, shell=True, cwd=root, capture_output=True, text=True, timeout=READ_SECONDS)
+        argv, env = model.sealed(["/bin/sh", "-c", source], root)
+        done = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=READ_SECONDS)
         return float(done.stdout.strip()) if done.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
