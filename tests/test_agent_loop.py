@@ -497,6 +497,9 @@ class TestExitOne(unittest.TestCase):
             with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, config, "")) as shown:
                 self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo)))
                 self.assertEqual("origin/main:docs/backlog-config.json", shown.call_args.args[-1])
+        for story, want in (("Screens: a.png, b/c.png", ["run", "a.png", "b/c.png"]), ("Screens: none, because no screen", []), ("no line", [])):  # "{screens}" takes the named drawings and a story naming none skips the check
+            with mock.patch.object(agent_loop, "default_branch", return_value="main"), mock.patch.object(agent_loop.gitfiles, "run", return_value=agent_loop.subprocess.CompletedProcess([], 0, '{"sandboxCheck": "run {screens}"}', "")):
+                self.assertEqual(want, agent_loop.sandbox_check_command(str(self.repo), story))
         with mock.patch.object(agent_loop, "sandbox_check_command", return_value=["false"]):
             self.assertIn("`false` exited", agent_loop.sandbox_check(str(self.repo)))
 
