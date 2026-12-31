@@ -46,7 +46,7 @@ The content gates read binary files too: a key, a personal address or an owner i
 
 Each repo is PII free and portable, the default, private repos included, or private only by the owner's choice, which drops the PII gate from its hook. `build-hooks.py` generates the four templates; OliverCode's own hooks link to them, and it never builds a variant repo's hook.
 
-A gate reads its config (`docs/PII-GATE.json`, `docs/IDENTIFIER-GATE.json`) from HEAD, so a commit that edits the config does not exempt itself. Bootstrap writes the variant by the same tag, and the public one when it cannot read the visibility of a tagged repo.
+A gate reads its config (`docs/PII-GATE.json`, `docs/IDENTIFIER-GATE.json`) from HEAD, so a commit that edits the config does not exempt itself. One exception: while a merge of origin's default branch is committed, a file unchanged from that branch (same mode and content) passes when the default branch's newest commit lists it under `exempt` or `localData`, the merged side's list. The merge must be one commit that the default branch contains. Any other merge, an unknown default branch or a withdrawn entry reads HEAD alone. `publicAddresses` is always read from HEAD. Bootstrap writes the variant by the same tag, and the public one when it cannot read the visibility of a tagged repo.
 
 ### Personal addresses
 

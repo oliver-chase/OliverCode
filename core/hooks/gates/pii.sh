@@ -83,6 +83,7 @@ if [ -n "$PII_CANDIDATES" ]; then
     esac
     matches_glob "$file" "$PII_EXEMPT" && continue
     case "$PII_HELD" in *$'\n'"$file"$'\n'*) continue ;; esac
+    merged_exempt "$file" docs/PII-GATE.json exempt && continue
     # Strip known non-PII strings before matching. `git@github.com` is the SSH form npm
     # writes into package-lock.json for a git dependency, a protocol user on a public host,
     # so a lockfile with a git dependency stays committable.
