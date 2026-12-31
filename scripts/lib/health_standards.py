@@ -300,6 +300,13 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
         if not claude.is_file() or run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):
             line = shlex.quote(f"Run `{run}` before every commit.")
             gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
+        # A builder's commit sets OLIVERCODE_HEADLESS (model.builder_env); a hook that runs the full run must skip it then
+        local = repo / ".githooks" / "pre-commit.local"
+        hook = local.read_text(encoding="utf-8", errors="ignore") if local.is_file() else ""
+        if run.removeprefix("bash ") in hook and "OLIVERCODE_HEADLESS" not in hook:
+            fix = f'in .githooks/pre-commit.local, guard the line that runs `{run}` with `[ "${{OLIVERCODE_HEADLESS:-0}}" = 1 ] ||`'
+            why = cli.gap_line(f"The repo's pre-commit.local runs `{run}` and never reads OLIVERCODE_HEADLESS, so a builder's commit repeats the full validation", fix)
+            gaps.append(Gap("headless-validation", why, "", (".githooks/pre-commit.local",), warn=True))
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
     changed, lagging = [], []
     # The repo holding the manifest is OliverCode, which keeps these templates under core/templates/ and has no root copies to check

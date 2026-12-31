@@ -405,13 +405,31 @@ class ManagedHooksOnly(HealthBase):
 
 
 class SourceRepoTemplates(HealthBase):
-    def test_the_repo_holding_the_manifest_is_not_asked_for_its_templates_and_an_adopted_repo_still_is(self):
+    def test_file_gaps_asks_an_adopted_repo_for_its_templates_and_warns_on_a_hook_that_ignores_headless(self):
         manifest = (REPO_ROOT / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8")
         source = scratch_repo(self.root / "OliverCode", files={"shared/project-bootstrap-manifest.json": manifest})
         gaps = [g for g in health_standards.file_gaps(source, REPO_ROOT) if g.requirement == "managed-files"]
         adopted = [g for g in health_standards.file_gaps(scratch_repo(self.root / "adopted"), REPO_ROOT) if g.requirement == "managed-files"]
         self.assertEqual([], gaps)
         self.assertIn("QUALITY_BASELINE.md", adopted[0].why)
+
+        widgets = scratch_repo(self.root / "widgets", files={"scripts/validate.sh": "", "CLAUDE.md": "Run `bash scripts/validate.sh` before every commit.\n"})
+
+        def headless_gaps():
+            return [g for g in health_standards.file_gaps(widgets, REPO_ROOT) if g.requirement == "headless-validation"]
+
+        self.assertEqual([], headless_gaps())  # no pre-commit.local: nothing to warn about
+        (widgets / ".githooks").mkdir()
+        local = widgets / ".githooks" / "pre-commit.local"
+        local.write_text('[ "${OLIVERCODE_HEADLESS:-0}" = 1 ] || bash scripts/validate.sh\n')
+        self.assertEqual([], headless_gaps())  # the hook reads the variable and skips the full run
+        local.write_text("bash scripts/lint.sh\n")
+        self.assertEqual([], headless_gaps())  # the hook runs no full validation
+        local.write_text("bash scripts/validate.sh\n")
+        (gap,) = headless_gaps()
+        self.assertTrue(gap.warn)
+        self.assertEqual((".githooks/pre-commit.local",), gap.paths)
+        self.assertIn("OLIVERCODE_HEADLESS", gap.why)
 
 
 def _failing():

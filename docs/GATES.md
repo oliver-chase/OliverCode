@@ -120,6 +120,8 @@ An org-owned repo shares its org name on purpose, so when `gh` reports the origi
 
 A repo adds its own blocking checks in an executable `pre-commit.local` file beside the hook in `.githooks/`. `sync-hooks` never writes or overwrites that file. Every hook variant runs it after its numbered gates with the staged file list on stdin, and a non-zero exit blocks the commit.
 
+A hook that runs the full validation skips it when OLIVERCODE_HEADLESS is 1, and the shared gates still run. `olivercode health` warns about a `pre-commit.local` that runs the validation command and never reads the variable.
+
 A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name", "files": [globs], "command"}]}`. Every variant runs each check on the staged files that match its globs.
 
 ### Commit guard limits
