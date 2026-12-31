@@ -109,6 +109,7 @@ PROCESSES = re.compile(r"^\s*Test processes at once: (\d+), set by (.+)$", re.M)
 TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 
+QUIET: set[str] = set()  # the folders whose running validation gave up its turn, for its row
 TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
@@ -264,7 +265,7 @@ def ease(rows: list[tuple[str, float, bool]], cores: int) -> None:
 
 @contextlib.contextmanager
 def turn(say=print):
-    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs; yields (seconds waited, the validation's environment).
+    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs; yields (seconds waited, the validation's environment, a release). The release gives the turn up early, as a quiet validation does, and does nothing when one turn is all there is.
     A run inside another validation, or with no home to write, takes none, and the system frees a turn when its holder dies."""
     held = began = calm = None
     told = False
@@ -290,8 +291,15 @@ def turn(say=print):
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass
+
+    def release() -> bool:
+        if held and turns() > 1:
+            held.close()
+            return True
+        return False
+
     try:
-        yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}
+        yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}, release
     finally:
         if held:
             held.close()
@@ -325,7 +333,7 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
         shutil.rmtree(image_folder(cwd) or "", ignore_errors=True)  # no earlier run's images stay beside a pass that drew none
         print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
         return 0, passed.get("output") or f"This tree passed the full validation at {passed['time']}."
-    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"})) if tests else turn()) as (waited, env):
+    with (contextlib.nullcontext((0.0, {**os.environ, TURN_MARK: "1"}, None)) if tests else turn()) as (waited, env, release):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
         began, before = time.monotonic(), _changed(cwd)
@@ -333,7 +341,8 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
             started()
         sealed_command, env = model.sealed(command, cwd, env)
         try:
-            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None)
+            ran = run_scope.run(sealed_command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT, keep=str(image_folder(cwd) or "") or None,
+                                 on_quiet=release and quiet_release(cwd, release))
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
             if kept := output_file(cwd):
@@ -413,6 +422,15 @@ def restore_rewritten(cwd: str | Path, before: dict[str, str]) -> list[str]:
     return rewrote
 
 
+def quiet_release(cwd: str | Path, release):
+    """The `on_quiet` call of a validation: it names the run and gives up its turn, and the run keeps going."""
+    def quiet() -> None:
+        if release():
+            print(f"Validation of {origin_of(cwd) or cwd} story {_story_of(cwd) or '-'} gives up its turn: its processes used under {run_scope.QUIET_CPU} seconds of CPU in {run_scope.QUIET_AFTER} seconds.", flush=True)
+            QUIET.add(str(cwd))
+    return quiet
+
+
 def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="", images: int = 0) -> None:
     """Append the run-log row of one validation, with the kind of `holder` of its turn. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
@@ -431,6 +449,9 @@ def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, ta
         row.update(processes=int(first[1]), processes_most=max(int(n) for n, _ in PROCESSES.findall(own)), processes_set_by=first[2])
     if images:
         row["images"] = images
+    if str(cwd) in QUIET:
+        QUIET.discard(str(cwd))
+        row["quiet"] = True
     if code:
         row["failing_line"] = drain_io.failing_line(tail)[:300]
     append_run_log(row)

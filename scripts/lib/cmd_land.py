@@ -87,7 +87,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
         print(line, flush=flush)
 
     for _ in range(2):
-        with agent_loop.turn(waiting) as (waited, env):
+        with agent_loop.turn(waiting) as (waited, env, release):
             if waited and after_wait and after_wait(waited):
                 return True
             before, edited, fixed = _untracked(wt), agent_loop._changed(wt), False
@@ -95,7 +95,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
             command, env = model.sealed(agent_loop.validation_command(wt) or ["false"], wt, env)
             try:
                 with run_scope.popen(command, timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", on_quiet=agent_loop.quiet_release(wt, release)) as proc:
                     for line in proc.stdout:
                         log.write(line)
                         output.append(line)

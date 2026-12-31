@@ -30,6 +30,8 @@ DRAIN = 30  # seconds `run` waits past its limit for output that a process it co
 TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
 TEMP_BYTES = 5 * 1024 ** 3
 LOOK = 15  # seconds between looks at a running command for processes it left with no parent
+QUIET_AFTER = 600  # seconds a run's processes may use under QUIET_CPU seconds of CPU before `on_quiet` is called
+QUIET_CPU = 6
 HOLDER_SECONDS = 60  # the limit on listing what processes hold
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 IMAGE_COUNT = 100  # images kept from one run, and their bytes, past which the rest are left
@@ -223,6 +225,20 @@ def _end_dead(folder: str) -> None:
         _log_ended(folder, ended, f"still running: {sorted(still)}" if still else "")
 
 
+def _cpu(pids: set[int]) -> dict[int, float]:
+    """The CPU seconds each of `pids` has used, read from `ps` (`[dd-][hh:]mm:ss[.cc]`)."""
+    used = {}
+    for line in _table("-o", "pid=,time="):
+        fields = line.split()
+        if len(fields) == 2 and int(fields[0]) in pids:
+            days, _, clock = fields[1].rpartition("-")
+            seconds = 0.0
+            for part in clock.split(":"):
+                seconds = seconds * 60 + float(part)
+            used[int(fields[0])] = seconds + 86400 * int(days or 0)
+    return used
+
+
 def _orphans(proc: subprocess.Popen, folder: str) -> set[int]:
     """The run's live processes whose parent ended, which init or the system's reaper now holds. The command itself and anything with a parent stay."""
     live = _found(proc, folder, set()) - {proc.pid}
@@ -356,10 +372,12 @@ class _Run:
                 self.closed = True
         _active.discard(self)
 
-    def watch(self, proc: subprocess.Popen, timeout: float | None, stop: threading.Event | None = None) -> None:
+    def watch(self, proc: subprocess.Popen, timeout: float | None, stop: threading.Event | None = None, on_quiet=None) -> None:
         """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit or `stop` is set. While it runs, end each process
-        whose parent ended, such as a test loop a finished command left behind, and leave the command and everything with a live parent."""
+        whose parent ended, such as a test loop a finished command left behind, and leave the command and everything with a live parent.
+        `on_quiet` is called once, and the run goes on, when its processes together gain under QUIET_CPU seconds of CPU in QUIET_AFTER seconds."""
         deadline = None if timeout is None else monotonic() + timeout
+        used, gained, window = {}, 0.0, monotonic()
         while True:
             left = None if deadline is None else deadline - monotonic()
             if left is not None and left <= 0:
@@ -376,6 +394,17 @@ class _Run:
                         for pid in _orphans(proc, self.folder):
                             with contextlib.suppress(ProcessLookupError, PermissionError):
                                 os.kill(pid, signal.SIGKILL)
+                        if on_quiet:
+                            now = _cpu(_found(proc, self.folder, set()))
+                            gained += sum(max(0.0, cpu - used.get(pid, 0.0)) for pid, cpu in now.items())
+                            if not now:  # a process list that cannot be read never counts as quiet
+                                window = monotonic()
+                            used = now
+                            if monotonic() - window >= QUIET_AFTER:
+                                if gained < QUIET_CPU:
+                                    on_quiet()
+                                    on_quiet = None
+                                used, gained, window = now, 0.0, monotonic()
         self.stop()
 
 
@@ -448,10 +477,10 @@ def _keep_images(folder: str, keep: str) -> None:
 
 
 @contextlib.contextmanager
-def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, keep: str | None = None, stdin=subprocess.DEVNULL, **kw):
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, folder: str | None = None, stop: threading.Event | None = None, keep: str | None = None, stdin=subprocess.DEVNULL, on_quiet=None, **kw):
     """subprocess.Popen inside a run folder of its own; `timed_out` on the process is True once the run passed `timeout` seconds and was stopped, and setting `stop` ends the run as the limit does.
     After stop_all it raises SystemExit, so no thread takes the stop for a crash or a failed run, and an older python3 first on PATH is replaced by the runner's interpreter (#1711); `folder` is one `make_folder` made.
-    `stdin` is the run's input, a file object, and nothing by default. Given `keep`, the images the run drew are copied there once its processes end and before the folder goes."""
+    `stdin` is the run's input, a file object, and nothing by default. `on_quiet` is called once when the run goes quiet, as in `watch`. Given `keep`, the images the run drew are copied there once its processes end and before the folder goes."""
     with _signals_unwind():
         run_ = None
         try:
@@ -465,7 +494,7 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 proc = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True, **kw)
                 proc.timed_out = False
                 run_.proc = proc
-            threading.Thread(target=run_.watch, args=(proc, timeout, stop), daemon=True).start()
+            threading.Thread(target=run_.watch, args=(proc, timeout, stop, on_quiet), daemon=True).start()
             with proc:
                 try:
                     yield proc
@@ -481,9 +510,9 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                 raise SystemExit("The runner is stopping, so the run has no result.")
 
 
-def run(argv: list[str], timeout: float | None = None, folder: str | None = None, stop: threading.Event | None = None, **kw) -> subprocess.CompletedProcess:
+def run(argv: list[str], timeout: float | None = None, folder: str | None = None, stop: threading.Event | None = None, on_quiet=None, **kw) -> subprocess.CompletedProcess:
     """subprocess.run inside a run folder of its own. Raises subprocess.TimeoutExpired once the run passed `timeout` seconds and was stopped."""
-    with popen(argv, timeout=timeout, folder=folder, stop=stop, **kw) as proc:
+    with popen(argv, timeout=timeout, folder=folder, stop=stop, on_quiet=on_quiet, **kw) as proc:
         out, err = proc.communicate(timeout=None if timeout is None else timeout + DRAIN)
     if proc.timed_out:
         raise subprocess.TimeoutExpired(argv, timeout, out, err)

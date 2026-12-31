@@ -268,8 +268,13 @@ class TestValidationTurns(unittest.TestCase):
         with mock.patch.object(agent_loop, "turns", return_value=2):
             first = self.hold()
             self.hold()
-            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
+            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _, release):
                 self.assertEqual((100, 1), (waited, len(self.said)))
+                self.assertTrue(release())
+                with agent_loop.turn(self.fail) as (waited, _, release):  # the freed turn starts the next with no wait
+                    self.assertEqual(0.0, waited)
+                    with mock.patch.object(agent_loop, "turns", return_value=1):
+                        self.assertFalse(release())  # one turn set keeps it
 
     def test_a_validation_inside_a_validation_or_naming_its_tests_takes_no_turn(self):
         self.hold()
