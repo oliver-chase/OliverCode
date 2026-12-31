@@ -1,12 +1,14 @@
 """drain_story: one story's work and the usage limit. Every effect is injected."""
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from _drain_case import END_AT, DrainStubs, FakeIo, Patched, issue, state
-from lib import cmd_headsdown, drain_io, drain_story, standard, story_state
+from lib import cmd_found, cmd_headsdown, owner_queue, drain_io, drain_story, standard, story_state
 
 
 class UsageLimitStop(DrainStubs):
@@ -93,6 +95,28 @@ class DrainCase(Patched):
             if not queues:
                 self.assertIn("still unfolded", io.comments[-1][1])
 
+
+
+class FoundLines(unittest.TestCase):
+    """A lost finding is never seen again, so each report case is proved."""
+
+    def test_each_found_line_of_a_report_is_saved_once_with_its_repo_and_story(self):
+        cases = (("Found: the export drops the last row", ["the export drops the last row"]),
+                 ("Not done: x\nFound: a\n- Found: b", ["a", "b"]),
+                 ("Found: none", []), ("all done", []), ("Found: a\nFound: a", ["a"]))
+        for report, want in cases:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
+                with mock.patch.object(cmd_found.failure_log, "home", return_value=Path(home)):
+                    drain_story.save_found(report, "o/r", 7)
+                    drain_story.save_found(report, "o/r", 7)  # the same report read twice
+                    rows = cmd_found.open_items()
+                self.assertEqual(want, [r["text"] for r in rows])
+                self.assertTrue(all((r["repo"], r["story"]) == ("o/r", 7) for r in rows))
+
+    def test_a_list_that_cannot_be_written_goes_to_the_failure_log_and_the_story_goes_on(self):
+        with mock.patch.object(owner_queue, "save_found", side_effect=OSError("denied")), mock.patch.object(drain_story.failure_log, "record") as record:
+            drain_story.save_found("Found: lost row", "o/r", 7)
+        self.assertIn("lost row", record.call_args.args[1])
 
 
 class EndTime(DrainStubs):

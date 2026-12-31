@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from lib import agent_loop, brief, drain_io, figures, gitfiles, gh_budget, local_config, placement, run_scope, spend_record, standard
+from lib import agent_loop, brief, drain_io, failure_log, figures, gitfiles, gh_budget, local_config, owner_queue, placement, run_scope, spend_record, standard
 from lib.drain_io import FINDING, HELD, REFUSED, NotTheStorys
 from lib.story_state import Story, move
 
@@ -24,6 +24,7 @@ WAYS_OUT = "Your commit was refused. Fix it in this round by undoing the skip or
 NO_RUN_OUTPUT = f"Your report has {standard.NO_RUN_OUTPUT}. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
+FOUND = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Found:(?!\s*none\b)\s*(.+)$", re.M | re.I)  # a builder's line naming a problem outside its story
 NOT_DONE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Not done:(?!\s*none\b)\s*(.+)$", re.M | re.I)  # a builder's line naming a scenario its commit does not meet
 NOT_PASSED = "the fresh reader did not pass the"  # in the comment of a no-commit stop on an unproven report, so a later commit on it is read before it lands
 BLOCKED = re.compile(r"^Blocked: (.+)$", re.M)  # the line a builder ends its report with when one file or command stops it
@@ -172,6 +173,15 @@ def restart_hold(io, state: dict, say) -> str:
     return need
 
 
+def save_found(report: str, repo: str, n: int) -> None:
+    """Put each `Found:` line of a builder's report on the findings list with its repo and story; a list that cannot be written goes to the failure log and the story goes on."""
+    for text in FOUND.findall(report or ""):
+        try:
+            owner_queue.save_found(" ".join(text.split()), repo=repo, story=n)
+        except Exception as exc:  # noqa: BLE001 -- a finding that cannot be saved never stops the story
+            failure_log.record("found", f"story {n} found, not saved ({exc}): {text}", repo)
+
+
 def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open with its card on Backlog, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
@@ -288,6 +298,7 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         state["sessions"] += 1
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
+        save_found(out.get("summary", ""), io.slug, n)
         if out.get("stopped"):  # the board closed or moved the story, so its card stays as it is and its work is kept on its branch
             io.comment(n, f"Builder stopped: its story was closed or moved on the board. The card is left as it is. Saved to story/{n}: {', '.join(io.save_work(worktree, n)) or 'nothing'}.")
             return False, tokens

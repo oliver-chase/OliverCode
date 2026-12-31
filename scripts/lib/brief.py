@@ -15,6 +15,7 @@ from lib.local_config import OC_ROOT
 MEASURE = shlex.quote(str(OC_ROOT / "skills" / "audit" / "scripts" / "change_check.py"))
 COMMIT_RULE = "- Reference the story as (#{n}) in every commit message\n"
 MEASURE_RULE = "- Before you commit, run `python3 {measure}` and clean what it prints once; it refuses nothing\n"
+FOUND_RULE = "- End your report with one line starting `Found:` for each problem outside your story that you did not fix, or none\n"
 NOT_DONE_RULE = "- For each scenario your commit does not meet, end your report with one line starting `Not done:` that names it\n"
 LAYER_RULE = "- This repo has docs/LAYERS.json: a new module goes in a layer there, and before you commit run `python3 scripts/lib/layer_check.py .` and fix what it prints\n"
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
@@ -70,7 +71,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "", repo=N
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
     layers = LAYER_RULE if repo and (Path(repo) / "docs" / "LAYERS.json").is_file() else ""
-    rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}{NOT_DONE_RULE}"
+    rules = (f"Builder rules:\n{COMMIT_RULE.format(n=n)}{standard.rules_section('Brief', repo)}\n- {model}\n{MEASURE_RULE.format(measure=MEASURE)}{NOT_DONE_RULE}{FOUND_RULE}"
              f"{check_rule(body, repo)}{screen_rule(body)}{layers}").rstrip("\n")
     added = extras + chr(10) if extras else ""
     text = f"{stops_block(stops) if stops else ''}Story #{n}: {story['title']}\n\n{body}\n\n{added}{rules}\n"

@@ -230,9 +230,15 @@ class TestSessionCheck(RepoCase):
             text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("Finding #1 has been open over 24 hours: stale finding", text)
         self.assertNotIn("fresh finding", text)
-        cmd_found.command_found(["done", "1", "--reason", "no story needed"])
+        cmd_found.save("build found this", repo="o/r", story=7)  # a build's finding is named with no 24 hour wait
         with mock.patch.object(session, "checkout_notes", return_value=[]):
-            self.assertNotIn("Finding #1", " ".join(session.notes(self.repo, self.claude)))
+            self.assertIn("Finding #3 was saved by a build of o/r #7: build found this", " ".join(session.notes(self.repo, self.claude)))
+        cmd_found.command_found(["done", "1", "--reason", "no story needed"])
+        cmd_found.command_found(["done", "3", "--reason", "no story needed"])
+        with mock.patch.object(session, "checkout_notes", return_value=[]):
+            text = " ".join(session.notes(self.repo, self.claude))
+        self.assertNotIn("Finding #1", text)
+        self.assertNotIn("Finding #3", text)
 
     def test_names_a_repo_with_no_gates(self):
         self.assertIn("no commit gates", " ".join(session.notes(self.repo, self.claude)))
