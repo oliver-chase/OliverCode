@@ -30,6 +30,8 @@ Run `python3 scripts/check_board_hygiene.py --config CONFIG --verify-baseline`. 
 
 The rule is in `docs/RULES.md`, "The backlog": every owner request that changes files becomes a story before work starts, and the procedure is "File a story or epic" below. A calling skill says "file via `backlog`" and does not repeat that procedure.
 
+When you state a problem you will not fix in this turn, record it with `olivercode found add "TEXT"`. Close it with `olivercode found done ID --story N` once filed, or `--reason "TEXT"` when it needs no story. The Stop hook holds the turn until each is closed.
+
 ## File a story or epic
 
 1. **Search first.** Search the open stories (command in `references/project-fields.md`, "Search before creating"). A request that duplicates an open story is added to it as a comment. Then search the closed ones for an idea the owner already rejected:

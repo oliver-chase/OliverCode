@@ -1,3 +1,4 @@
+import json
 import os
 import time
 import unittest
@@ -7,7 +8,7 @@ from unittest import mock
 from _support import REPO_ROOT, HomeCase, RepoCase, git, load_script, scratch_repo, started, temp_dir
 
 session = load_script("scripts/hooks/session_check.py")
-from lib import cli, cmd_install, local_config, maintain, placement  # noqa: E402
+from lib import cli, cmd_found, cmd_install, local_config, maintain, placement  # noqa: E402
 
 
 class TestUpdateNotice(HomeCase):
@@ -219,6 +220,19 @@ class TestSessionCheck(RepoCase):
         old.unlink()  # every changed file is now fresh
         with mock.patch.object(session, "checkout_notes", return_value=[]):
             self.assertNotIn("uncommitted", " ".join(session.notes(self.repo, self.claude)))
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s"}):
+            cmd_found.command_found(["add", "stale finding"])
+            cmd_found.command_found(["add", "fresh finding"])
+        rows = [json.loads(line) for line in cmd_found.path().read_text().splitlines()]
+        rows[0]["created"] = "2020-01-01T00:00:00+00:00"
+        cmd_found.path().write_text("".join(json.dumps(r) + "\n" for r in rows))
+        with mock.patch.object(session, "checkout_notes", return_value=[]):
+            text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("Finding #1 has been open over 24 hours: stale finding", text)
+        self.assertNotIn("fresh finding", text)
+        cmd_found.command_found(["done", "1", "--reason", "no story needed"])
+        with mock.patch.object(session, "checkout_notes", return_value=[]):
+            self.assertNotIn("Finding #1", " ".join(session.notes(self.repo, self.claude)))
 
     def test_names_a_repo_with_no_gates(self):
         self.assertIn("no commit gates", " ".join(session.notes(self.repo, self.claude)))

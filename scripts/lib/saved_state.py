@@ -32,6 +32,7 @@ def _rows(form: str, writer: str, cap: str, *names: str, days: int | None = None
 
 FILES: dict[str, Row] = {
     **_rows("rows", "owner_queue", "none", "owner-queue.jsonl"),
+    **_rows("rows", "cmd_found", "none", "found.jsonl"),
     **_rows("rows", "gh_budget, cmd_ghreplay", "none", "gh-queue.jsonl"),
     **_rows("object", "batch_project", "none", "gh-project-queue.json"),
     **_rows("object", "claims, drain_io", "entries past CLAIM_HOURS", "dispatch-claims.json"),

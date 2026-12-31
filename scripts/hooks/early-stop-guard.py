@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "audit" / "scripts"))
 from model_guard import owner_text  # noqa: E402
-from lib import spend_record, usage_sessions  # noqa: E402
+from lib import cmd_found, failure_log, spend_record, usage_sessions  # noqa: E402
 import audit  # noqa: E402
 
 PROMISE_RE = re.compile(
@@ -199,6 +199,18 @@ def _follows_live_run(transcript_path: Path) -> bool:
     return bool(open_ids) and bool(spend_record.active(time.time()))
 
 
+def _open_findings(session: str, transcript_path: Path) -> list[str]:
+    """The session's open findings as "#ID text", none for a headless builder, a session that follows a live run, or a list that cannot be read (recorded as a hook crash)."""
+    if not session or failure_log.headless():
+        return []
+    try:
+        rows = cmd_found.open_items(session)
+    except Exception as exc:  # noqa: BLE001 -- the audit and promise checks still run
+        failure_log.record("hook-crash", f"early-stop-guard: found list: {exc!r}")
+        return []
+    return [f"#{i['id']} {i['text']}" for i in rows] if rows and not _follows_live_run(transcript_path) else []
+
+
 def _block_reason(input_data: dict) -> str:
     """Why this stop is sent back to work, or "" when it may stand."""
     # Loop guard: never block twice in a row on the same stop.
@@ -219,9 +231,11 @@ def _block_reason(input_data: dict) -> str:
         return ""
     if _asks_owner(tail):
         return ""
-    left = audit.missing(str(input_data.get("session_id") or ""))
-    if left:
-        return AUDIT_OPEN_REASON.format(steps=", ".join(left))
+    session = str(input_data.get("session_id") or "")
+    left = audit.missing(session)
+    held = _open_findings(session, Path(transcript_path))
+    if left or held:
+        return " ".join(([AUDIT_OPEN_REASON.format(steps=", ".join(left))] if left else []) + ([FOUND_OPEN_REASON.format(list="; ".join(held))] if held else []))
     closing = _closing_sentence(tail)
     promise = PROMISE_RE.search(closing) and not CONDITIONAL_RE.search(closing)
     if promise and not _follows_live_run(Path(transcript_path)):
@@ -241,6 +255,10 @@ AUDIT_OPEN_REASON = (
     "This session's audit is still open. Missing step(s): {steps}. Do each in order and record it with "
     "`findings.py LEDGER step --session SESSION --step NAME` (skills/audit/scripts/findings.py), then run "
     "`findings.py LEDGER report --full` until it prints \"report: complete.\" End the turn only to ask the owner a question."
+)
+FOUND_OPEN_REASON = (
+    "This session found problems it has not filed: {list}. Close each with `olivercode found done ID --story N` after filing "
+    "a story, or `olivercode found done ID --reason \"TEXT\"` when it needs none. End the turn only to ask the owner a question."
 )
 HANDOFF_REASON = (
     "The previous response hands the owner a step that no tool call in this session ran and saw refused. Run the "
