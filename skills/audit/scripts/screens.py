@@ -209,7 +209,7 @@ def start_app(repo: str | Path, argv: list[str]) -> App:
 
         flags = [chrome, "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={base / 'profile'}", "--use-mock-keychain", "--password-store=basic",
                  "--no-first-run", "--no-default-browser-check", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=127.0.0.1;localhost", "about:blank"]
-        procs.append(subprocess.Popen(flags, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=to_fds, start_new_session=True))
+        procs.append(subprocess.Popen(flags, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=to_fds, pass_fds=(3, 4), start_new_session=True))
         os.close(in_r)
         os.close(out_w)
         app = App(base, procs, f"http://127.0.0.1:{port}/")
