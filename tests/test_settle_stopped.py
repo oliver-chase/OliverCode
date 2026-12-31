@@ -78,6 +78,15 @@ class SettleStoppedCase(unittest.TestCase):
     def queued(self):
         return [i for i in owner_queue.items() if i["status"] == "open"]
 
+    def owner_answers(self, io, item, text="yes", say=print):
+        """The owner's answer through `olivercode owner done`, judged with the test's io and reviewer, as a run without one judges it (#3698)."""
+        judge = functools.partial(settle_stopped.judge_answer, say=say)
+        real = functools.partial(settle_stopped.settle, review=self.review)
+        with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
+                mock.patch.object(settle_stopped.drain_io, "Io", return_value=io), \
+                mock.patch.object(settle_stopped.drain_io, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+            return answer(item, text)
+
 
 OLD_BODY = """**As the owner**, I want the thing to print its name, so that I can tell it ran.
 
@@ -111,6 +120,9 @@ def rewrite(body=NEW_BODY):
 
 def second_opinion(verdict="agree", reason="It asks no less.", **lines):
     return judgement(verdict, "", reason, **lines)
+
+
+DISAGREES = second_opinion("disagree", "It asks less.")
 
 
 class RewriteIo(SettleIo):
@@ -191,6 +203,7 @@ class TestRewrite(SettleStoppedCase):
                  (put("Files area: scripts/thing.py", "Files area: scripts/thing.py, mockups/x.png"),
                   "adds mockups/x.png to the Files area"),
                  (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line"),
+                 (put("Existing coverage checked:", "Existing coverage checked: another repo has it."), 'adds 1 "another repo" placeholder'),
                  (put("Then it prints its file name", "Then the full test suite passes"), 'Whole-suite run in "Then the full test suite passes"')]
         for body, why in cases:
             with self.subTest(why):
@@ -322,6 +335,44 @@ class TestRewrite(SettleStoppedCase):
                 self.stop(1, **row)
                 self.judge(io, rewrite(), second_opinion())
                 self.assertEqual((applied, not applied), (bool(io.writes), any(i.get("key") == "policy-stop:o/r#1" for i in owner_queue.open_items())))
+
+    def test_an_owner_yes_applies_the_body_shown_with_no_reviewer_to_a_disagreement_or_a_security_story(self):  # #3698
+        for name, labels in (("a disagreeing second reviewer", []), ("a security story", ["security"])):
+            with self.subTest(name):
+                owner_queue.path().unlink(missing_ok=True)
+                io = RewriteIo(labels=labels)
+                self.judge(io, rewrite(), DISAGREES)
+                (item,) = self.queued()
+                self.assertEqual((NEW_BODY, "Name the file."), (item["body"], item["recommend"]))
+                del self.asked[:]
+                self.owner_answers(io, item)
+                self.assertEqual((NEW_BODY + "\n", [(1, {"status": "Ready"})], [], []), (io.body(), io.cards, self.asked, self.queued()))
+
+    def test_a_yes_for_a_body_that_cannot_be_applied_leaves_it_says_why_and_queues_nothing(self):  # #3698
+        io = RewriteIo()
+        self.judge(io, rewrite(), DISAGREES)
+        (item,) = self.queued()
+        io.edit(body=OLD_BODY + "\nMore.\n")
+        del self.asked[:]
+        self.owner_answers(io, item)
+        self.assertEqual((OLD_BODY + "\nMore.\n", [], [], [], []), (io.body(), io.writes, io.cards, self.asked, self.queued()))
+        self.assertIn("since the story's title or body changed since the question", io.comments[-1][1])
+        loosened_io = RewriteIo()
+        gated = NEW_BODY.replace("Priority: P0", "Priority: P2")
+        question = {"id": 9, "body": gated, "mark": settle_stopped.text_mark(loosened_io.issues[0]), "recommend": "Name the file."}
+        self.assertEqual(("not rewritten, since the rewrite changes Priority", True),
+                         settle_stopped.kept_answer({"slug": "o/r"}, loosened_io, loosened_io.issues[0], question, {1}))
+        self.assertEqual((OLD_BODY, [], [], []), (loosened_io.body(), loosened_io.writes, loosened_io.cards, self.queued()))
+        self.assertIn("since the rewrite changes Priority", loosened_io.comments[-1][1])
+
+    def test_a_rewrite_that_copies_the_repos_in_scope_line_is_refused_and_the_task_does_not_hold_the_line(self):  # #3698
+        io = RewriteIo()
+        copied = NEW_BODY.replace("Files area:", "Repos in scope: another repo, another repo\nFiles area:")
+        self.assertEqual([], self.judge(io, rewrite(copied), second_opinion()))
+        self.assertKept(io)
+        self.assertIn('"another repo" placeholder', io.comments[0][1])
+        (_, task, tail, _) = self.asked[0]
+        self.assertEqual((False, True), ("Repos in scope" in task, "Repos in scope" in tail))
 
 
 
@@ -681,12 +732,7 @@ class TestOneMoreJudgement(SettleStoppedCase):
         del self.asked[:]
         self.replies["story-1"] = RETRY
         said = []
-        judge = functools.partial(settle_stopped.judge_answer, say=said.append)
-        real = functools.partial(settle_stopped.settle, review=self.review)
-        with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
-                mock.patch.object(settle_stopped.drain_io, "Io", return_value=io_), \
-                mock.patch.object(settle_stopped.drain_io, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
-            self.assertEqual(0, answer(question)[0])
+        self.assertEqual(0, self.owner_answers(io_, question, "Yes, allow it.", say=said.append)[0])
         self.assertEqual(["story-1"], [a[0] for a in self.asked])
         self.assertIn("The owner answered: Yes, allow it.", self.asked[0][2])
         self.assertIn("> The owner answered: Yes, allow it.", io_.notes[1][-1]["body"])
@@ -827,10 +873,12 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual([], self.settle(io))
         self.assertEqual(["story-1", "story-2"], [a[0] for a in self.asked])
         session, task, tail, kw = self.asked[0]
-        for part in ("Do it.", "Drain blocked: it failed.", "Repos in scope: o/r"):
+        for part in ("Do it.", "Drain blocked: it failed."):
             self.assertIn(part, task)
         self.assertNotIn("Claim", task)
+        self.assertNotIn("Repos in scope", task)
         self.assertIn("failed validation the same way", tail)
+        self.assertIn("Repos in scope, which the story does not name: o/r", tail)
         self.assertEqual((settle_stopped.JUDGE_BRIEF, 1), (kw["brief"], kw["attempts"]))
         self.assertEqual("o/r", agent_loop.STORY_SLUG["story-1"])
         self.assertEqual([1, 2], [n for n, _ in io.comments])
