@@ -44,7 +44,7 @@ STEPS = ("links", "worktrees", "branches", "run folders", "hookspath", "tidy", "
          "placement", "docs", "hooks", "stashes", "icloud", "copies", "gitsync", "dead weight")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "delete-on-merge", "outsiders", "pull requests", "queues", "gaps", "state",
-                 "temp sweep", "backups", "update")
+                 "temp sweep", "backups", "update", "waiting")
 # what a day alone changes in a problem's text
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
                      r"|, and origin has \d+ more"
@@ -723,6 +723,27 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
         return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False, unread=True)]
 
 
+WAIT_LIMIT = 2 * 3600  # seconds of validation waiting in one UTC day before the owner is told
+
+
+def check_waiting() -> list[Problem]:
+    """The previous UTC day's validation rows: more than WAIT_LIMIT seconds waited in all is one owner finding with the date, the hours and the three repo and story pairs that validated longest. An unreadable log or a day with no rows is none."""
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+    try:
+        rows = [r for r in failure_log.run_log_rows() if r.get("check") == "validation" and str(r.get("at", "")).startswith(day)]
+    except OSError:
+        return []
+    waited = sum(r["waited"] for r in rows if isinstance(r.get("waited"), (int, float)))
+    if waited <= WAIT_LIMIT:
+        return []
+    ran: dict[str, float] = {}
+    for r in rows:
+        pair = f"{r.get('slug', '?')} {r.get('story', '?')}"
+        ran[pair] = ran.get(pair, 0) + (r["seconds"] if isinstance(r.get("seconds"), (int, float)) else 0)
+    longest = ", ".join(sorted(ran, key=ran.__getitem__, reverse=True)[:3])
+    return [Problem("waiting", f"stories spent {waited / 3600:.1f} hours of {day} waiting for a validation turn. Longest validations: {longest}", fixable=False)]
+
+
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True, install=None, health_results=None) -> list[Problem]:
     """Every maintain step; `cfg` and `health=False` are test seams (a given config checks only its repoRoot and skips the machine steps, and health=False skips the health step), and `command_maintain` passes neither.
     `install` and `health_results` are the launcher's `command_install` and `health_results`: the command modules import this one, so it takes them as arguments."""
@@ -744,7 +765,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool, install, health_
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_merge_setting(cfg, fix), *check_epics(cfg, fix), *check_readbacks(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg, fix), *check_queues(fix),
-               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix)] if fleet is None else []
+               *check_failure_gaps(fix), *check_engine_failures(fix), *check_state(fix), *check_waiting()] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:
@@ -796,12 +817,13 @@ def _folded_step(problems: list[Problem]) -> list[str]:
 
 LOOSE_STEP = "maintain placement: loose files sit outside the repo root, so list them with `olivercode place`. Fix: `olivercode place`"
 RESTART_STEP = "maintain restart:"
-DECISION = {"pull requests": "public change"}  # the steps whose answer is an owner decision, by name; every other step is logged only
+DECISION = {"pull requests": "public change", "waiting": "permission"}  # the steps whose answer is an owner decision, by name; every other step is logged only
 OWN_CODE_STEPS = ("docs",)  # steps whose advice edits the repo a line names
 USER_ADVICE = "run `olivercode update`, and if the line stays, file an issue in the OliverCode repo, since a user's install never edits OliverCode"
 # By the step an owner line names. An autonomous run answers with these, so none deletes.
 RECOMMEND = {
     "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
+    "waiting": "look first at the named stories, since their validations ran longest and held the turns the others waited for",
     "docs": "update the document to match the code, since the code is what runs",
     "setup": "commit or stash the edits, then the next daily run files the repair; delete a branch only once you have read it",
     "hooks": "rebase each named worktree, since that alone refreshes its hooks",

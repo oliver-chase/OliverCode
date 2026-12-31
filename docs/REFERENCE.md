@@ -57,6 +57,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - **outsiders**: an issue or comment from the last 7 days by an author outside the repo's own people is listed with whether it holds a link, and queues no owner line
 - **queues**: an owner question whose story closed is closed
 - **test growth**: on the monthly day, one owner line per repo whose test lines pass twice its other lines asks for a cut
+- **waiting**: when the run log's validation rows of the previous UTC day add up to more than 2 hours of a day waiting for a turn, one owner line gives the date, the hours and the three repo and story pairs whose validations ran longest, and it closes once a day is within 2 hours
 - **update**: when the branch the OliverCode checkout tracks has new commits and no drain or landing runs, `olivercode update` pulls and installs them. A refused update is one owner queue line with the computer and the fix
 
 ## What daily maintenance removes and reports

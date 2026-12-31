@@ -283,6 +283,34 @@ class TestPullRequests(Base):
                                    "body=Filed #40 to land or close this pull request."])
         self.assertEqual([], self.lines())
 
+class TestWaiting(Base):
+    """A UTC day with more than 2 hours of validation waiting is one open owner line, and a day within the limit closes it."""
+
+    def day(self, waited, back=1, stories=("a", "b", "c", "d")):
+        at = (datetime.now(timezone.utc) - timedelta(days=back)).strftime("%Y-%m-%dT12:00:00Z")
+        rows = [{"check": "validation", "at": at, "waited": waited // len(stories), "seconds": 10 * (n + 1), "story": s, "slug": "o/r"} for n, s in enumerate(stories)]
+        with (self.home / "run-log.jsonl").open("w") as log:
+            log.writelines(json.dumps(r) + "\n" for r in rows)
+        maintain_day = (datetime.now(timezone.utc) - timedelta(days=back)).strftime("%Y-%m-%d")
+        super().daily(real=("waiting",))
+        return maintain_day
+
+    def test_a_long_day_leaves_one_item_naming_the_three_longest_and_a_short_day_closes_it(self):
+        self.day(9000, back=3)
+        self.assertEqual([], self.lines())
+        first = self.day(8000)
+        [item] = owner_queue.open_items()
+        self.assertIn(first, item["step"])
+        self.assertIn("2.2 hours", item["step"])
+        self.assertEqual("permission", item["decision"])
+        self.assertIn("o/r d, o/r c, o/r b", item["step"])
+        self.assertNotIn("o/r a", item["step"])
+        self.day(9000)
+        [item] = owner_queue.open_items()
+        self.assertIn("2.5 hours", item["step"])
+        self.day(7200)
+        self.assertEqual([], self.lines())
+
 class TestTemporary(Base):
     def test_a_saved_record_is_named_with_its_undo_and_a_fixing_run_drops_the_key(self):
         path = self.home / "local.json"
