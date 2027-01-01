@@ -35,9 +35,11 @@ class TestRunLog(unittest.TestCase):
             agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
             row = cmd_status.run_log()[-1]
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_the_clock_follows_the_timeZone_setting(self):
         at = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc).timestamp()
         with mock.patch.object(cmd_status.local_config, "zone", return_value=ZoneInfo("Asia/Tokyo")):
-            self.assertEqual("9:00 p.m. JST", cmd_status.clock(at, at))  # the clock follows the timeZone setting
+            self.assertEqual("9:00 p.m. JST", cmd_status.clock(at, at))
 
 
 class TestRunnerAlive(unittest.TestCase):
@@ -353,6 +355,15 @@ class TestWhere(unittest.TestCase):
         self.assertEqual(0, code)
         run_line_text = "\n".join(lines)
         self.assertNotIn("Heads down:", run_line_text)
+
+    def test_the_banner_leads_with_the_state(self):
+        now = 10000.0
+        for building, lead, first in (([("Fix the drain heartbeat now please", now - 3000, now - 60)], "", "Running long: Fix the drain heartbeat now, 50 minutes."),
+                                      ([("Fix the drain", now - 600, now - cmd_status.STALL_MINUTES * 60)], "", "Stuck: Fix the drain,"),
+                                      ([("Fix the drain", now - 600, now - 60)], "Needs you: sign", "Needs you: sign Run"),
+                                      ([], "", "Working, nothing needs you.")):
+            with self.subTest(first):
+                self.assertTrue(cmd_status.banner(now, now - 600, (1, 2, 3), building, lead).startswith(first))
 
 
 class TestRunReport(unittest.TestCase):  # #1662

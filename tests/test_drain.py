@@ -1,4 +1,4 @@
-"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment, the end time, the spend cap, heads-down runs and the disk. drain_io and drain_story have their own files. Every effect is injected."""
+"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment, the end time, the spend cap, heads-down runs and the disk. It also tests drain_io's skip reason and repo lookup and drain_story's audit stories; the rest of drain_io and drain_story have their own files. Every effect is injected."""
 
 import contextlib
 import json
@@ -486,15 +486,6 @@ class DrainCase(Patched):
             work = "Working, nothing needs you. Run under a minute: 0 landed, 0 stopped, 0 left. Now: Story 1, 0 min."
             self.assertEqual([(600, work), (1000, "Paused for GitHub's limit."), (1600, work)], sent[:3])
             self.assertTrue(sent[3][1].startswith("Working, nothing needs you.") and sent[4][1].startswith("Landed: Story 1."))
-
-    def test_the_banner_leads_with_the_state(self):
-        now = 10000.0
-        for building, lead, first in (([("Fix the drain heartbeat now please", now - 3000, now - 60)], "", "Running long: Fix the drain heartbeat now, 50 minutes."),
-                                      ([("Fix the drain", now - 600, now - cmd_status.STALL_MINUTES * 60)], "", "Stuck: Fix the drain,"),
-                                      ([("Fix the drain", now - 600, now - 60)], "Needs you: sign", "Needs you: sign Run"),
-                                      ([], "", "Working, nothing needs you.")):
-            with self.subTest(first):
-                self.assertTrue(cmd_status.banner(now, now - 600, (1, 2, 3), building, lead).startswith(first))
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")

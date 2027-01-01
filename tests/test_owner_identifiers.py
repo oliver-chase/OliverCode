@@ -1,4 +1,4 @@
-"""The owner-identifier gate (#79), run against each shipped pre-commit hook.
+"""The owner-identifier gate (#79), run against each shipped pre-commit hook. Its merge exemption is tested for both the owner-identifier and the PII gate; the PII gate's other cases are in test_precommit_gates.py.
 
 Offline: scratch repos from _support. The author name is built at runtime, so no real name
 appears in this file.
