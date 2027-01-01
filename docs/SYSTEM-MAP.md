@@ -71,7 +71,7 @@ flowchart LR
 | Landing | Validates, squashes and pushes a change, then closes its story. `olivercode land` |
 | Commit and tool guards | Refuse secrets, personal data, unsafe commands and pushes. Always on once `olivercode install` has run |
 | Health and maintenance | Checks the machine and each adopted repo and repairs setup gaps. `olivercode health`, `olivercode maintain --fix` |
-| Audit | Reads a repo end to end and files one rewrite for each scattered job. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route, or say "audit the screens" to press every control of the app and read the table of what is wrong before anything is filed |
+| Audit | Reads a repo end to end and files one rewrite for each scattered job. One command, `audit.py run`, runs every step, and a drain closes an audit story only when its record shows each step ran. Ask for an audit by name, or ask a size question (how a repo could be smaller), which runs its cut route, or say "audit the screens" to press every control of the app and read the table of what is wrong before anything is filed |
 | Status | Shows what is building, what landed, what needs you and the spend. Say "where are we" or run `olivercode where` |
 | Setup | Installs OliverCode and adopts a repo. `olivercode install`, `olivercode bootstrap REPO` |
 
@@ -83,5 +83,5 @@ This table is partial: it names three of the 63 rows of `saved_state.FILES` in `
 
 | File | Form | Writers | Readers | Limit | Loses work |
 |---|---|---|---|---|---|
-| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `AUDIT-FINDINGS-DATE.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file); `findings.start` sets a finished audit's record aside under its date; `drain_story.py` writes `runs/`, whose old records age out | `findings`, `audit` (`run`), `audit_ledger`, `done_check` | dated records kept, the epic is measured from them; `runs/` 30 days | Yes |
+| `audits/OWNER__REPO/AUDIT-FINDINGS.json`, `AUDIT-FINDINGS-DATE.json`, `runs/` | object, folder | `findings.save` (write through the lock and the temp file); `findings.start` sets a finished audit's record aside under its date; `run_lock.py` writes `runs/`, one lock record for each repo's drain, and no audit writes it | `findings`, `audit` (`run`), `audit_ledger`, `done_check` | dated records kept, the epic is measured from them; `runs/` 30 days | Yes |
 | `audits/sessions/*.json` | folder | `audit` | `audit` | 30 days | No |

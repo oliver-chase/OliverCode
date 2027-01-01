@@ -819,17 +819,27 @@ class DrainCase(Patched):
                 if closed:
                     self.assertEqual(((report, "met"), []), (io.close_args, io.comments))
 
-    def test_an_audit_story_runs_the_one_audit_command_and_the_builders_note_comes_from_its_record(self):  # #2004
+    def test_an_audit_story_runs_the_one_audit_command_and_the_builders_note_comes_from_its_record(self):  # #2004, #3786
         audit = issue(1, "Read with the audit skill.", title="Audit the repo")
         self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
-        io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
-        notes = self.notes_seen(io)
-        with mock.patch.object(drain_story.audit, "run", return_value=("/h/ledger.json", {"findings": [1, 2]}, {"b.py": "the reader left it unread"})) as ran:
-            self.run_drain(io)
-        self.assertEqual(("story-1", 1), (ran.call_args.args[1], ran.call_args.kwargs["story"]))
-        self.assertIn("2 findings in the audit record /h/ledger.json", notes[0])
-        self.assertIn("docs/AUDITED.txt", notes[0])
-        self.assertIn("b.py", " ".join(body for _, body in io.comments))
+
+        def drain(steps):
+            led = {"route": "whole", "steps": list(steps), "findings": []}
+            io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
+            with mock.patch.object(drain_story.audit, "run", return_value=("/h/ledger.json", led, {})), mock.patch.object(drain_story.audit, "file_findings"), \
+                    mock.patch.object(drain_story.audit, "close"), mock.patch.object(drain_story.findings, "load", return_value=led), mock.patch.object(drain_story.findings, "save"), \
+                    mock.patch.object(drain_story.findings, "report_full", return_value=("0 findings, 0 dropped or unproven.", [])), \
+                    mock.patch.object(drain_story.owner_queue, "save_found") as found:
+                self.run_drain(io)
+            found.assert_not_called()  # a drain's audit adds nothing to the findings list
+            return io, led
+        steps = [s for s in drain_story.audit.LEDGER_STEPS if s != "report"]
+        io, _ = drain([s for s in steps if s != "system"])  # a step is missing: no builder, and the comment names it
+        self.assertEqual(([], [1]), (io.started, io.kept))
+        self.assertIn("Missing: system", io.comments[0][1])
+        io, led = drain(steps)  # every step ran: the report is posted and its step recorded
+        self.assertEqual(([1], "report"), (io.started, led["steps"][-1]))
+        self.assertIn("0 findings, 0 dropped or unproven", io.comments[0][1])
         io = FakeIo([audit])
         with mock.patch.object(drain_story.audit, "run", side_effect=drain_story.audit.Refused("held by session 'chat'")):
             self.run_drain(io)

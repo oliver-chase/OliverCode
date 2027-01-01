@@ -15,6 +15,7 @@ from lib.story_state import Story, move
 
 sys.path.insert(0, str(local_config.OC_ROOT / "skills" / "audit" / "scripts"))
 import audit  # noqa: E402
+import findings  # noqa: E402
 
 def is_audit(issue: dict) -> bool:
     """An audit story: its title starts with Audit and it names the audit skill."""
@@ -298,16 +299,26 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         worktree = io.worktree(n)
     except RuntimeError as exc:
         return io.keep_open(n, "environment", "none", f"Drain blocked: the worktree was not created: {exc}"), 0
-    if is_audit(issue):  # the one audit command starts the readers a builder cannot, and the builder files and writes the report from its record
+    if is_audit(issue):  # the one audit command runs every step, and the report comes from its record
+        session = f"story-{n}"
         try:
-            path, led, unread = audit.run(str(worktree), f"story-{n}", story=n, stop=lambda: at_cap(state) or ("the end time was reached" if past_end(io, state) else ""))
-        except audit.Refused as exc:
-            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit could not run: {exc}"), 0
-        note = (f"The runner read the files in waves and saved {len(led['findings'])} findings in the audit record {path}, with you as its coordinator, session story-{n}. "
-                "Verify, file and report from that record as the audit skill says.\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report.")
+            path, led, unread = audit.run(str(worktree), session, story=n, stop=lambda: at_cap(state) or ("the end time was reached" if past_end(io, state) else ""))
+            audit.file_findings(str(worktree), str(path), session, n)
+            led = findings.load(path)
+            left = [s for s in audit.route_steps(led["route"]) if s not in led["steps"] and s != "report"]
+            if left:
+                return io.keep_open(n, "end-or-cap", "none", f"Drain stopped: the audit did not run every step. Missing: {', '.join(left)}. Run the story again."), 0
+            report, unfinished = findings.report_full(led, session, str(worktree))
+            if not unfinished:
+                findings._record_step(led, session, "report")
+                findings.save(path, led)
+                audit.close(session)
+        except (audit.Refused, findings.Refused) as exc:
+            return io.keep_open(n, "environment", "none", f"Drain blocked: the audit could not finish: {exc}"), 0
+        io.comment(n, f"{audit.steps_line(led['steps'], led['route'])}\n\n{report}")
+        note = "The runner ran every audit step and posted the report on the story. Commit docs/AUDITED.txt by path and nothing else, and reply with a line starting `Run output:`."
         if unread:
             io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
-            note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
     fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
     asked, turn_stops = False, 0
     tries, fixed, note = 0, bool(fix), "\n\n".join(t for t in (fix, note) if t)  # one restart, and only after a crash or a timeout, and one fix round after a refusal
