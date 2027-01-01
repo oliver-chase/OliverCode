@@ -26,6 +26,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `addAllowRules`: `false` keeps `install` from adding the session tools to `permissions.allow`. Rules an earlier install added stay
 - `fixedLimits`: the limits a run may not adjust, any of `"maxBuilders"` and `"validationTurns"`
 - `neverShip`: terms, such as a company name, that the owner-identifiers gate refuses in a file of any repo. `olivercode never-ship` prints them
+- `organizationNames`: company names the portability check searches for when no org config file names them
 - `rescuedDays`: how many days a rescued patch stays unchanged before `olivercode maintain --fix` prunes it. Unset, no rescued patch is removed by age
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`

@@ -10,7 +10,7 @@
 |-------|--------|
 | `diagnosing-bugs` | Bug diagnosis through a tight feedback loop |
 | `audit` | The one audit: a whole repo to a report and filed issues, a skill or family, the docs, a commit range or a plan. A whole-repo audit includes the cut pass |
-| `olivercode-adoption` | Onboarding a fork into an existing setup |
+| `olivercode-adoption` | Install OliverCode, take each repo to a first landed story, and fix its standards |
 | `plan` | Markdown planning before work starts |
 | `backlog` | A repo's GitHub Project backlog: file, close and sweep the board |
 | `skill-creation` | Intake for a new skill, with the overlap check first |

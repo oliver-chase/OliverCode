@@ -97,11 +97,13 @@ The framework is implemented primarily in Python and integrates with Git, GitHub
 
 ### Install
 
-Open the cloned OliverCode folder in Claude Code and say:
+Clone the repository first, with `git clone <repo-url-or-fork-url> OliverCode`.
+
+Then open the cloned OliverCode folder in Claude Code and say:
 
 > Set this up for me
 
-Clone the repository first, with `git clone <repo-url-or-fork-url> OliverCode`. The `olivercode-adoption` skill runs each step in [docs/SETUP.md](docs/SETUP.md) and checks the result with `python3 scripts/olivercode health`.
+The `olivercode-adoption` skill runs each step in [docs/SETUP.md](docs/SETUP.md) and checks the result with `python3 scripts/olivercode health`.
 
 ### Onboard repositories
 
@@ -130,12 +132,15 @@ python3 scripts/olivercode --help
 | Directory | Contents |
 | --- | --- |
 | `scripts/` | CLI, execution engine, hooks and validation |
-| `core/` | Shared hook implementations and project templates |
+| `core/` | Shared hook implementations, project templates, agents and the status-band plugin |
 | `shared/` | Shared framework registries and bootstrap information |
 | `skills/` | Reusable Claude Code skills |
 | `docs/` | Engineering rules, contracts and technical documentation |
 | `tests/` | Automated framework tests |
 | `.github/` | GitHub workflows |
+| `.githooks/` | This repo's own commit gates |
+| `.olivercode/` | This repo's permission policy |
+| `.claude/` | Link to the adoption skill |
 
 ## Development and validation
 
