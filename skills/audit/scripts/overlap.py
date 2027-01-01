@@ -160,10 +160,16 @@ def run_tests(scratch, root, test_file, names, timeout=BREAK_SECONDS):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         # The child's own alarm ends it a few seconds after the limit, even when the screen is killed and cannot stop it.
         alarm = int(timeout) + 3
-        proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
-        stdout, stderr = proc.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+        with tempfile.TemporaryFile("w+") as err:  # a file, because a child the tests left running would hold a pipe open
+            proc = subprocess.Popen([sys.executable, "-m", "unittest", *names], cwd=Path(scratch, Path(test_file).resolve().parent.relative_to(root)),
+                                   stdout=subprocess.DEVNULL, stderr=err, preexec_fn=lambda: (os.setsid(), signal.alarm(alarm)), env=env)
+            proc.wait(timeout=timeout)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # ends any child the tests left running
+            except OSError:
+                pass  # no child was left
+            err.seek(0)
+            return subprocess.CompletedProcess(proc.args, proc.returncode, "", err.read())
     except subprocess.TimeoutExpired:
         pgid = os.getpgid(proc.pid)
         try:
