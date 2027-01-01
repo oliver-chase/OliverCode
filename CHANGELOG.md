@@ -2,6 +2,30 @@
 
 Each section is one release, written by hand in the release commit (`docs/VERSIONING.md`).
 
+## 3.4.0 - 2027-01-01
+
+A stricter audit, safer guards and a smaller, tidier engine. Upgrade: run `olivercode update`.
+
+### One audit command
+
+An audit takes a target and a focus and runs one command, in a chat and in an unattended run. It reads every file, judges the system as a whole, and every finding passes a fresh checker before it is filed. Findings that need your decision are held for you. An audit closes only when every step ran, and it keeps every finding until it has a story or a reason.
+
+### A steadier screens audit
+
+The screens audit reaches every screen, waits for late controls, stops on time and reports only real faults. It names what its limits skipped, and names Chrome when Chrome is missing.
+
+### Guards protect more of your work
+
+A checkout, restore or clean that would erase uncommitted work is refused, and so is a push that would overwrite a remote commit the clone has not fetched. A commit that adds code needing OliverCode is refused with the fix. The privacy gates now read a repo's own hook files, and validation checks every tracked file for personal ones, so a hook file holding a home path or an owner name is blocked at its next commit.
+
+### Fixes are checked before they land
+
+A builder reproduces a fault before it repairs it. A story closes only on a commit whose subject ends in its number, and every story a run files passes the same check as one filed in chat.
+
+### Less to maintain
+
+Install, health and maintenance do each job once, daily maintenance prints only a step that needs a decision, and each shared rule lives in one place. A repo OliverCode set up pushes on a computer that has no OliverCode.
+
 ## 3.3.1 - 2026-12-31
 
 An audit that opens your app and presses every button, findings that cannot be dropped, and unattended runs that keep moving. Upgrade: run `olivercode update` from any earlier version. On the first public version, from July 2026, the first run stops with an error, and a second run finishes the update. To use the screens audit in a repo with an app, set `screenApp` in its backlog config to the command that starts the app on made-up data.
