@@ -124,9 +124,9 @@ def load(path):
 
 
 def save(path, led):
-    with failure_log.locked(Path(path)):
-        if not saved_state.write(Path(path), led):
-            raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
+    """Writes the ledger. main holds the ledger's lock for each command, so a save is never a second writer's."""
+    if not saved_state.write(Path(path), led):
+        raise Refused(f"{path} came from a newer version. Fix: update OliverCode, then save again")
 
 
 def start(path, target, coordinator, chunks, route="whole"):
@@ -488,14 +488,18 @@ def verdicts(led, session, source, claims):
     rows = _parse_verdict_lines(source, claims)
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
+    unnamed = [r["id"] for r in live if r["id"].split("-")[0] not in led["chunks"]]
+    if unnamed:
+        raise Refused(f"verdict lines for {', '.join(unnamed)} name no chunk of this audit. Fix: use one of {', '.join(led['chunks'])}")
     for r in live:
         chunk = r["id"].split("-")[0]
-        led["chunks"].setdefault(chunk, {})["done"] = False  # open for its own lines, closed again below
+        was_done = led["chunks"][chunk]["done"]
+        led["chunks"][chunk]["done"] = False  # open for its own line while it is added
         item = {"lens": r["lens"], "priority": r["priority"], "where": r["where"],
                 "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"],
                 "red": (CUT.search(r["fix"]) or [None, "", ""])[2]}
         r["new"] = add(led, chunk, item)
-        led["chunks"][chunk]["done"] = True
+        led["chunks"][chunk]["done"] = was_done
     if live:
         for r in live:
             blocker = r["ran"] if r["status"] == "unproven" else ""
@@ -540,11 +544,6 @@ def _ready(led, session):
                           f"Fix: run file --reason TEXT to drop each one, or add it to a plan group")
 
 
-def _size_pri(found):
-    """The priority of a story's findings, the highest, and its size: XS for one, S for up to three, else M."""
-    return min(f["priority"] for f in found), "XS" if len(found) == 1 else "S" if len(found) <= 3 else "M"
-
-
 def _held(f):
     """The story that holds a finding, or why none does."""
     return f"#{f['issue']}" if f["issue"] else f"Dropped: {f['reason']}" if f.get("reason") else ""
@@ -554,8 +553,7 @@ def _stories(by_issue, state):
     """The stories table: each issue with its findings' file, evidence and fix, and its live status."""
     rows = ["| Story | Priority | Size | Status | Where | Defect | Evidence | Fix |", "|---|---|---|---|---|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
-        pri, size = _size_pri(fs)
-        rows.append(_line(f"#{issue}", pri, size, state.get(issue, "Not found"),
+        rows.append(_line(f"#{issue}", min(f["priority"] for f in fs), _size(fs), state.get(issue, "Not found"),
                           ", ".join(dict.fromkeys(w for f in fs for w in f["where"])),
                           *("; ".join(f[k] for f in fs) for k in ("defect", "evidence", "fix"))))
     return rows
@@ -655,7 +653,7 @@ def report_full(led, session, target):
     sections = [
         ("Summary", f"{kept} findings of {len(led['findings'])} checked in {', '.join(led['chunks'])} of {target}: "
                     f"{len(by_issue)} stories, {len(open_rows)} dropped or unproven, {len(unread)} files unread."
-                    + ("" if kept else f" Checked, nothing found across the {len(LENSES)} lenses.")
+                    + ("" if kept else " Checked, nothing found across the twelve lenses and test necessity.")
                     + (" Map: docs/SYSTEM-MAP.md." if (Path(target) / "docs/SYSTEM-MAP.md").exists() else "")),
         ("Stories", "\n".join(_stories(by_issue, state)) if by_issue else "None filed."),
         ("Dropped and unproven", "\n".join([*FINDING_HEAD, *map(_finding_row, open_rows)]) if open_rows else "None."),
@@ -1160,20 +1158,21 @@ def main(argv):
     rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
-        if cmd == "start":
-            start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c],
-                  opts.get("route", "whole"))
-            print(f"ledger started at {path}")
+        with failure_log.locked(Path(path)):  # each command reads, changes and saves the ledger under one lock
+            if cmd == "start":
+                start(path, opts.get("target", ""), opts.get("coordinator", ""), [c for c in opts.get("chunks", "").split(",") if c],
+                      opts.get("route", "whole"))
+                print(f"ledger started at {path}")
+                return 0
+            led = load(path)
+            if cmd == "report":
+                return _report_cli(path, led, opts, flags)
+            if cmd not in ("add", "done", "step", "plan", "verdict", "file", "verdicts", "stories"):
+                print(__doc__.strip())
+                return 2
+            _ledger_cmd(path, led, cmd, opts, flags)
+            save(path, led)
             return 0
-        led = load(path)
-        if cmd == "report":
-            return _report_cli(path, led, opts, flags)
-        if cmd not in ("add", "done", "step", "plan", "verdict", "file", "verdicts", "stories"):
-            print(__doc__.strip())
-            return 2
-        _ledger_cmd(path, led, cmd, opts, flags)
-        save(path, led)
-        return 0
     except Refused as e:
         print(f"REFUSED: {e}")
         return 1

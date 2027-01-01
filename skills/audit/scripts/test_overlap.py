@@ -119,6 +119,15 @@ class ScreenTest(unittest.TestCase):
         self.assertFalse(set(saved) & set(ran))
         self.assertEqual(fresh_rows, resumed_rows)
 
+    def test_a_run_that_raises_leaves_no_scratch_folder(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tmp:
+            files = {"helper_mod.py": HELPER, "test_pair.py": TESTS}
+            git_repo(d, files)
+            with mock.patch("tempfile.gettempdir", return_value=tmp), mock.patch("overlap.advice", return_value=(1, True)), \
+                    mock.patch("overlap.run_break", side_effect=RuntimeError("stopped")), self.assertRaises(RuntimeError):
+                overlap.screen(str(Path(d, "test_pair.py")))
+            self.assertEqual([], [p.name for p in Path(tmp).iterdir() if p.is_dir()])
+
     def test_two_breaks_of_equal_size_in_one_second_each_run_their_own_source(self):
         root = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, root)

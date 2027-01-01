@@ -3,6 +3,8 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -141,6 +143,26 @@ class Base(unittest.TestCase):
 
 
 class OneLedger(Base):
+    def test_two_sessions_that_add_at_once_keep_both_findings_under_different_numbers(self):
+        real_add, codes = findings.add, []
+
+        def slow_add(led, chunk, it):
+            time.sleep(0.05)  # widens the window between one session's load and its save
+            return real_add(led, chunk, it)
+
+        def add_one(n):
+            codes.append(findings.main(["findings.py", self.path, "add", "--chunk", "skills", "--lens", "Accuracy",
+                                        "--priority", "P1", "--where", f"a{n}.py:1", "--defect", f"defect {n}",
+                                        "--evidence", "wc -l a.py", "--fix", "correct it"]))
+        threads = [threading.Thread(target=add_one, args=(n,)) for n in (1, 2)]
+        with mock.patch.object(findings, "add", slow_add), mock.patch.object(findings, "print", create=True):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual([0, 0], codes)
+        self.assertEqual(["F1", "F2"], sorted(f["id"] for f in findings.load(self.path)["findings"]))
+
     def test_every_chunk_writes_one_ledger_with_one_numbering(self):
         self.assertEqual(self.run_cli("add", "--chunk", "skills", "--lens", "Voice", "--priority", "P2",
                                       "--where", "s.md:3", "--defect", "fragment", "--evidence", "line 3",
@@ -371,7 +393,7 @@ class Pipeline(Base):
     def test_verdicts_load_confirmed_lines_and_remember_the_rejected_claim(self):
         for c in self.led["chunks"]:
             findings.done(self.led, c)
-        self.led["chunks"]["B1"] = {"done": False}  # still running until its verdict lines close it
+        self.led["chunks"]["B1"] = {"done": False}  # still reading: its verdict lines leave it open
         self.led["chunks"]["B2"] = {"done": False}  # a later batch, named ahead but not read yet
         findings.save(self.path, self.led)
         src = Path(self.tmp.name) / "verdicts.txt"
@@ -395,6 +417,13 @@ class Pipeline(Base):
         rejects = [c for c in calls if "--reject" in c]
         self.assertEqual(len(rejects), 1)
         self.assertIn("b.py", rejects[0])
+        self.assertFalse(led["chunks"]["B1"]["done"])  # a verdict line does not close the chunk
+        findings.add(led, "B1", item(where="e.py:1", defect="found after the verdicts"))
+        (claims / "Z9-R1.txt").write_text("- **Z9-R1** Accuracy, suspected. `e.py:5` counts wrong.\n")
+        src.write_text("Z9-R1 | confirmed | P1 | ran the count | fix it\n")
+        refused, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
+        self.assertEqual(1, refused)  # a chunk the audit never named is refused
+        self.assertIn("Z9", out)
         (claims / "B2-R1.txt").write_text(
             "- **B2-R1** Accuracy, suspected. `d.py:4` counts wrong.\n")
         src.write_text("B2-R1 | confirmed | P2 | ran the count | fix it\n")
@@ -859,12 +888,20 @@ class Pipeline(Base):
         self.assertIn("report: complete.", out)
         self.assertTrue(Path(self.path).exists(), "the report keeps the ledger")
 
+    def test_a_story_of_four_findings_that_save_few_lines_is_one_size_in_the_report_and_the_filing(self):
+        for n in range(4):
+            findings.add(self.led, "skills", item(where=f"s{n}.md:1", defect=f"gap {n}"))
+            confirm(self.led, f"F{n + 1}")
+        four = self.led["findings"]
+        self.assertEqual("XS", findings._size(four))
+        self.assertIn("| #900 | P1 | XS | Open |", "\n".join(findings._stories({900: four}, {900: "Open"})))
+
     def test_a_report_with_no_finding_says_what_was_checked(self):
         self.cross_all()
         findings.save(self.path, self.led)
         code, out = self.run_cli("report", "--full", "--session", "lead")
         self.assertEqual(code, 0, out)
-        self.assertIn("Checked, nothing found across the 13 lenses", out)
+        self.assertIn("Checked, nothing found across the twelve lenses and test necessity", out)
         self.assertIn("skills, scripts", out)
         # a changes audit ends with no architecture section; a whole one on a code target is refused without it
         (self.target / "app.py").write_text("x = 1\n")

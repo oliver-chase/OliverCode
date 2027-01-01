@@ -279,61 +279,59 @@ def screen(path):
         caught = {i: set() for i in reached}
         scratch = Path(tempfile.gettempdir(), "overlap-" + hashlib.sha1(subprocess.run(
             ["git", "-C", root, "diff", "HEAD"], capture_output=True, text=True).stdout.encode() + f"{path}{subprocess.run(['git', '-C', root, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout}".encode()).hexdigest()[:12])
-        results = scratch / "results.jsonl"
+        results = scratch.with_name(scratch.name + ".jsonl")  # beside the scratch folder, so a stopped run resumes after its folder is removed
         done = {}
         if results.is_file():
             for line in results.read_text().splitlines():
                 cut, hit = json.loads(line)
                 done[tuple(cut)] = hit
 
-        scratch.mkdir(parents=True, exist_ok=True)
-        files_to_copy = [f for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]
-                         if Path(root, f).is_file()]
-        for f in files_to_copy:
-            (scratch / f).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(Path(root, f), scratch / f)
+        try:
+            scratch.mkdir(parents=True, exist_ok=True)
+            files_to_copy = [f for f in subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")[:-1]
+                             if Path(root, f).is_file()]
+            for f in files_to_copy:
+                (scratch / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Path(root, f), scratch / f)
 
-        seen_ids = [i for i in reached if reached[i]]
-        broken, unbroken_time = unbroken(scratch, root, path, seen_ids)
-        break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
-        every = {i: reached[i] for i in seen_ids if i not in broken}
+            seen_ids = [i for i in reached if reached[i]]
+            broken, unbroken_time = unbroken(scratch, root, path, seen_ids)
+            break_timeout = max(BREAK_SECONDS, int(unbroken_time * 1.5))
+            every = {i: reached[i] for i in seen_ids if i not in broken}
 
-        candidate_every = {i: lines for i, lines in every.items() if i not in children and any(lines <= every[o] for o in every if o != i)}
-        breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
-        all_breaks = sorted(breaks(breaks_to_cover))
+            candidate_every = {i: lines for i, lines in every.items() if i not in children and any(lines <= every[o] for o in every if o != i)}
+            breaks_to_cover = set().union(*candidate_every.values()) if candidate_every else set()
+            all_breaks = sorted(breaks(breaks_to_cover))
 
-        def batch(runner, jobs):
-            """Runs each (cut, ids) job not yet in `done`, in parallel, and saves each result."""
-            todo = [j for j in jobs if j[0] not in done]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
-                lock = threading.Lock()
-                futures = [executor.submit(_run_break_worker, w, scratch, root, path, files_to_copy, todo[w * len(todo) // available_cores:(w + 1) * len(todo) // available_cores],
-                                           runner, lock, str(results), break_timeout) for w in range(available_cores)]
-                for future in concurrent.futures.as_completed(futures):
-                    done.update(future.result())
+            def batch(runner, jobs):
+                """Runs each (cut, ids) job not yet in `done`, in parallel, and saves each result."""
+                todo = [j for j in jobs if j[0] not in done]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=available_cores) as executor:
+                    lock = threading.Lock()
+                    futures = [executor.submit(_run_break_worker, w, scratch, root, path, files_to_copy, todo[w * len(todo) // available_cores:(w + 1) * len(todo) // available_cores],
+                                               runner, lock, str(results), break_timeout) for w in range(available_cores)]
+                    for future in concurrent.futures.as_completed(futures):
+                        done.update(future.result())
 
-        reaching = lambda path, lo, hi: [i for i, seen in every.items() if any(f == path and lo <= n <= hi for f, n in seen)]
-        batch(run_break, [(cut, reaching(cut[0], cut[1], cut[2])) for cut in all_breaks])
-        for cut in all_breaks:
-            for i in done[cut]:
-                caught[i].add(cut)
-
-        spare = choose(sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])), caught)
-        fine = {i: set() for i in reached}
-        if spare:
-            lines = {pair for i in spare for pair in every[i]}
-            jobs = [((f, n, "mutant", k), reaching(f, n, n)) for f, n in sorted(lines) for k in range(len(mutants(f, n)))]
-            batch(run_mutant, jobs)
-            for cut, ids in jobs:
+            reaching = lambda path, lo, hi: [i for i, seen in every.items() if any(f == path and lo <= n <= hi for f, n in seen)]
+            batch(run_break, [(cut, reaching(cut[0], cut[1], cut[2])) for cut in all_breaks])
+            for cut in all_breaks:
                 for i in done[cut]:
-                    fine[i].add(cut)
-            spare = choose(sorted((i for i in spare if fine[i]), key=lambda i: len(fine[i])), fine)
+                    caught[i].add(cut)
 
-        for worker_id in range(available_cores):
-            worker_scratch = scratch / f"w{worker_id}"
-            if worker_scratch.exists():
-                shutil.rmtree(worker_scratch)
-        shutil.rmtree(scratch)
+            spare = choose(sorted((i for i in candidate_every if caught[i] and i not in harm), key=lambda i: len(caught[i])), caught)
+            fine = {i: set() for i in reached}
+            if spare:
+                lines = {pair for i in spare for pair in every[i]}
+                jobs = [((f, n, "mutant", k), reaching(f, n, n)) for f, n in sorted(lines) for k in range(len(mutants(f, n)))]
+                batch(run_mutant, jobs)
+                for cut, ids in jobs:
+                    for i in done[cut]:
+                        fine[i].add(cut)
+                spare = choose(sorted((i for i in spare if fine[i]), key=lambda i: len(fine[i])), fine)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)  # the copies go on a raise too; results.jsonl stays so a rerun resumes
+        results.unlink(missing_ok=True)
 
     kept = {i for i in reached if i not in spare}
     cover = {}
