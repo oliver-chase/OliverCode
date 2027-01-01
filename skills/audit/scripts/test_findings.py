@@ -774,6 +774,37 @@ class Pipeline(Base):
         self.assertEqual(len(sent), 1)
         self.assertEqual(findings.load(self.path)["owed"], {})
 
+    def owe_two(self):
+        """Files two stories whose board fields fail, and returns their issue numbers, which stay owed."""
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        self.assertEqual(self.file_all(lambda args, line: (1, "", "board refused") if "batch_project.py" in line else None), 1)
+        return sorted(findings.load(self.path)["owed"])
+
+    def test_an_archived_card_is_cleared_and_the_filing_is_recorded(self):
+        archived = self.owe_two()[0]
+
+        def answer(args, line):
+            if "batch_project.py" in line:
+                return 1, "batch_project: applied 1 field update(s) across 1 queued issue(s)\n", (
+                    f"batch_project: dropped #{archived}: its card is archived, so it cannot be changed; "
+                    "it cannot succeed, so it left the queue\n")
+        self.assertEqual(self.file_all(answer), 0)
+        self.assertEqual(findings.load(self.path)["owed"], {})
+
+    def test_a_card_dropped_for_another_reason_keeps_its_story_owed(self):
+        archived, other = self.owe_two()
+
+        def answer(args, line):
+            if "batch_project.py" in line:
+                return 1, "", (f"batch_project: dropped #{archived}: its card is archived, so it cannot be changed; "
+                               "it cannot succeed, so it left the queue\n"
+                               f"batch_project: dropped #{other}: the config has no field; "
+                               "it cannot succeed, so it left the queue\n")
+        code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", run=fake_run([], answer=answer))
+        self.assertEqual(code, 1)
+        self.assertIn("did not set the fields", out)
+        self.assertEqual(sorted(findings.load(self.path)["owed"]), sorted([archived, other]))
+
     def test_a_story_for_a_repo_with_a_mockup_folder_passes_the_new_story_check(self):
         found = [fnd("F1", "skills/a.md:1", "P1")]
         text = findings.body(1, found, ["skills/a.md"], target=str(self.target))

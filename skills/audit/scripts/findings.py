@@ -1156,6 +1156,9 @@ def _file(ctx, epic, title, text, key, labels=(), owed=None, hold=None):
     return number
 
 
+ARCHIVED_DROP = re.compile(r"batch_project: dropped #\d+: its card is archived")
+
+
 def _batch(path, led, config, target, failed):
     """Sets the board fields each filed story is still owed, and clears an entry only once it is set. An earlier error is the one reported."""
     if not led.get("owed"):
@@ -1163,6 +1166,12 @@ def _batch(path, led, config, target, failed):
     rows = [{"number": int(n), "fields": fields} for n, fields in led["owed"].items()]
     cmd = [sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config)]
     r = run(cmd + ["--input", "-"], cwd=target, input=json.dumps({"issues": rows}))
+    lines = [line for line in r.stderr.splitlines() if line.strip()]
+    if r.returncode == 1 and lines and all(ARCHIVED_DROP.search(line) for line in lines):
+        # An archived card cannot be set and exits 1 alone, so the other stories' fields were sent: clear them all.
+        led["owed"] = {}
+        save(path, led)
+        return
     if r.returncode != 0:
         msg = (f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. "
                "Fix: the stories are filed; run filing again, it sets the fields")
