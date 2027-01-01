@@ -138,7 +138,7 @@ def read_open(io) -> dict[int, dict] | None:
     issues = io.list_open()
     return None if issues is None else {i["number"]: i for i in issues}
 
-def card_check(io, issue: dict) -> str:
+def card_check(issue: dict) -> str:
     """Why the story's card, its author or its owner gate bars it from a reviewer and from a write now, or ''."""
     if issue.get("status") not in ("Backlog", "Ready"):
         return "its card is in neither Backlog nor Ready"
@@ -151,7 +151,7 @@ def card_check(io, issue: dict) -> str:
 
 def left_alone(io, issue: dict, still_open: set[int]) -> str:
     """Why no reviewer reads the story and nothing is written to it now, or ''."""
-    if why := card_check(io, issue):
+    if why := card_check(issue):
         return why
     if held := io.blockers(issue, still_open):
         return f"it is blocked by open {', '.join(f'#{n}' for n in held)}"

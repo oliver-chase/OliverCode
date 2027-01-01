@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import re
 import statistics
-from datetime import datetime
 from pathlib import Path
 
 from lib import intake, local_config, usage_sessions
@@ -39,7 +38,7 @@ CODE_KINDS = {"reader-held": "held by the reader", "idle": "stuck, rounds change
 def epoch(value) -> float:
     """A run-log row's time in epoch seconds, or 0 for a row that has none (older rows carry no time)."""
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        return usage_sessions.iso_epoch(str(value))
     except ValueError:
         return 0.0
 

@@ -183,18 +183,19 @@ def default_builders() -> int:
     return max(1, min(cores // 2, mem_gb - 4))
 
 
+def whole_number(saved) -> int | None:
+    """SAVED when it is a whole number from 1, else None (a bool, 0 or a word is none)."""
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
+
+
 def max_builders() -> int:
     """The builder limit a drain starts from: maxBuilders in the local file, else 4 at most."""
-    saved = setting("maxBuilders")
-    if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
-        return saved
-    return min(default_builders(), 4)
+    return whole_number(setting("maxBuilders")) or min(default_builders(), 4)
 
 
 def max_helpers() -> int:
     """How many helpers one chat runs at once: maxHelpers in the local file, else 1 (#1751)."""
-    saved = setting("maxHelpers")
-    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else 1
+    return whole_number(setting("maxHelpers")) or 1
 
 
 def audit_reader_limit() -> int:

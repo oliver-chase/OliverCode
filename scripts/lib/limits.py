@@ -111,8 +111,7 @@ LIMITS = ("validationTurns", "maxBuilders")  # the two limits that size themselv
 
 def pin_of(name: str) -> int | None:
     """The owner's pinned number for a limit: a whole number from 1. Else None."""
-    saved = setting(name)
-    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
+    return local_config.whole_number(setting(name))
 
 
 def is_fixed(name: str) -> bool:

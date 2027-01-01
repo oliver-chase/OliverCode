@@ -20,7 +20,7 @@ from pathlib import Path
 from lib import gh_budget
 from lib import agent_loop, board_api, failure_log, health_machine, hygiene, intake, launchd, placement
 from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
-from lib import local_config, saved_state, update_state
+from lib import local_config, saved_state, update_state, usage_sessions
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, limits, storage
 from lib.health_report import NO_ADVICE
@@ -562,7 +562,7 @@ def check_pull_requests(cfg: placement.Config, fix: bool) -> list[Problem]:
             found.append(Problem("pull requests", f"the open pull requests of {slug} were not "
                                                   f"checked: {why}", unread=True))
         for pr in pulls or []:
-            if now - datetime.fromisoformat(pr["updated_at"].replace("Z", "+00:00")) <= STALE_PULL:
+            if now - datetime.fromtimestamp(usage_sessions.iso_epoch(pr["updated_at"]), timezone.utc) <= STALE_PULL:
                 continue
             ref, who = f"{slug}#{pr['number']}", (pr.get("user") or {}).get("login") or "unknown"
             head = str((pr.get("head") or {}).get("ref", ""))

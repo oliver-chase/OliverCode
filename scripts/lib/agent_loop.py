@@ -546,13 +546,18 @@ def branch_diff(cwd: str | Path, cut: bool = True, since: str = "") -> str:
     return cut_diff(ran.stdout) if cut else ran.stdout
 
 
+def diff_parts(diff: str) -> list[tuple[str, int, int]]:
+    """(b-side path, start, end) of each file's part of `diff`."""
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/\S+ b/(\S+)", diff, re.M)]
+    ends = [start for start, _ in starts[1:]] + [len(diff)]
+    return [(name, start, end) for (start, name), end in zip(starts, ends)]
+
+
 def cut_diff(full: str) -> str:
     """The diff, or its first DIFF_LIMIT characters followed by the files the cut left unseen in full, so no reader passes a diff it did not see."""
     if len(full) <= DIFF_LIMIT:
         return full
-    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/(\S+) b/", full, re.M)]
-    ends = [start for start, _ in starts[1:]] + [len(full)]
-    unseen = [name for (_, name), end in zip(starts, ends) if end > DIFF_LIMIT]  # the file the cut lands in is partly seen, so it is named too
+    unseen = [name for name, start, end in diff_parts(full) if end > DIFF_LIMIT]  # the file the cut lands in is partly seen, so it is named too
     which = ", ".join(unseen) if unseen else "the rest of the diff"
     return f"{full[:DIFF_LIMIT]}\n[The diff was cut at {DIFF_LIMIT} characters. The reader did not see these files in full: {which}.]\n"
 
@@ -564,10 +569,8 @@ TESTS_LINE = re.compile(r"^\W*Tests:.*$", re.M | re.I)
 
 def added_tests(diff: str) -> list[str]:
     """The FILE::name of each `def test_` line `diff` adds under tests/ or a skill's test_*.py, in the order the diff holds them."""
-    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^diff --git a/(\S+) b/", diff, re.M)]
-    ends = [start for start, _ in starts[1:]] + [len(diff)]
     found = []
-    for (start, path), end in zip(starts, ends):
+    for path, start, end in diff_parts(diff):
         if path.startswith("tests/") or TEST_FILE.search(path):
             found += [f"{path}::{name}" for name in ADDED_TEST.findall(diff[start:end])]
     return found
@@ -908,7 +911,7 @@ DATA_FILE = re.compile(r"\.(?:json|jsonl|csv|tsv)$", re.I)  # left unread, these
 
 def diff_files(diff: str) -> set[str]:
     """The b-side path of every file `diff` touches."""
-    return set(re.findall(r"^diff --git a/\S+ b/(\S+)", diff, re.M))
+    return {name for name, _, _ in diff_parts(diff)}
 
 
 def excused_unread(left: str, full: str) -> bool:
@@ -1198,7 +1201,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
 
 
 def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
-               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, rewrite: bool = False, held_at: str = "",
+               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict, held_at: str = "",
                returns: int = 0) -> dict:
     """What follows a passed validation: no reader for a routine story unless a risky path calls for one, else a fresh reader of the commits.
     Returns the loop's result with 'done', or {'finding'} when a fix session is due."""
@@ -1380,7 +1383,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             so_far = {"rounds": n, "tokens": tokens, "summary": summary}
             try:
                 outcome = after_pass(task, cwd, session, f"{tail}{kept}", run, say, model_name, review_mode, ahead,
-                                     gate, first_finding, so_far, rewrite, held_at, finding_returns)
+                                     gate, first_finding, so_far, held_at, finding_returns)
             except model.ModelStopped:
                 return halted(n, tokens, summary)
             if stop and stop.is_set():  # set during validation or the reader: the board no longer wants this story landed

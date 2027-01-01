@@ -151,9 +151,13 @@ def _stamp(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat()
 
 
+def _board(repo: dict):
+    return cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+
+
 def _to_ready(repo: dict, numbers: list[int]) -> None:
     """Set each story of the repo's board to Ready and send the writes, so the drain that reads the board next sees them."""
-    board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+    board = _board(repo)
     for n in numbers:
         board.set_card(n, {"status": "Ready"})
     board.send_cards()
@@ -193,7 +197,7 @@ class Io:
     def settle(self, record: dict, repo: dict, may_review) -> list[int]:
         """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready. A fault in it never ends the run."""
         try:
-            return settle_stopped.settle(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+            return settle_stopped.settle(record, repo, _board(repo), may_review)
         except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
             print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
             return []
@@ -201,7 +205,7 @@ class Io:
     def groom(self, repo: dict) -> None:
         """File the repo's stages before the run's first drain. A fault in it never ends the run."""
         try:
-            settle_groom.groom(repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"))
+            settle_groom.groom(repo, _board(repo))
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
 
@@ -209,7 +213,7 @@ class Io:
         """Comment on story n that the run holds it, with why. True once it is posted or queued."""
         text = (f"A heads down run holds this story: its question has no recommendation. {why}. "
                 "The run leaves the story as it is.")
-        return cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").comment(n, text)
+        return _board(repo).comment(n, text)
 
     def relaunch(self, repo: dict, numbers: list[int]) -> None:
         """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board."""
@@ -219,7 +223,7 @@ class Io:
 
     def send_cards(self, repo: dict) -> bool:
         """Send the board writes queued so far, so the read a drain or the run makes next shows them. False while any of the repo's project stay queued."""
-        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        board = _board(repo)
         board.send_cards()
         project = drain_io.backlog_config(board.repo).get("projectId")
         return not drain_io.batch_project.with_queue(lambda q: (any(item["cfg"].get("projectId") == project for item in q), q))
@@ -336,7 +340,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             running["stopped"] = sorted(set(running.get("stopped", [])) - set(scope))
             write(running)
             repos_str = ", ".join(r["slug"] for r in running["repos"])
-            ignored = [flag for flag, value in (("--hours", hours), ("--cap", cap), ("--goal", goal), ("--ask", not autonomous), ("--no-cap", no_cap)) if value]
+            ignored = [flag for flag, value in (("--hours", hours), ("--goal", goal), ("--ask", not autonomous), ("--no-cap", no_cap)) if value]
             print(f"The run now holds {repos_str}."
                   + (f" The run keeps its own settings, so {', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} ignored." if ignored else ""))
             return 0

@@ -126,7 +126,7 @@ def day_lines(record: dict | None) -> list[str]:
 def today_line(now: float, rows: list[dict]) -> str:
     """'Today: drain $X, chats $Y, total $Z (API-price dollars).' The drain is the run log's rounds in ROWS since local midnight, the chats the transcripts'
     replies since then. Chats read partial when a transcript cannot be read or the pass runs out of time."""
-    start = datetime.strptime(figures.day(now), "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
+    start = _window(figures.day(now))[0]
     drain = figures.row_cost([r for r in rows if figures.epoch(r.get("at")) >= start])
     state, partial = usage_sessions.day_spend({}, start, 30)  # shortcut: one pass over the day's transcripts within 30 seconds, else chats read partial; upgrade with a saved reading if busy days read partial
     chats = sum(state["sessions"].values())
@@ -161,8 +161,7 @@ def command_report(argv: list[str]) -> int:
     saved = saved_state.read(path())
     lines = ["# Daily report figures", "", today_line(now, failure_log.run_log_rows())]
     for day in wanted:
-        day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=local_config.zone()).timestamp()
-        day_end = day_start + 86400
+        day_start, day_end = _window(day)
         should_recompute = (day not in saved or
                            any(saved[day].get(k) is None for k in ("completed", "added", "not_planned")) or
                            saved[day].get("saved_at", 0) < day_end)

@@ -7,7 +7,9 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-from lib import gh_budget
+import time
+
+from lib import gh_budget, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -40,7 +42,7 @@ def _limit(slug: str) -> list[str]:
     if found is None:
         return [f"the comment limit of {slug} was not checked: GitHub is held or the read failed"]
     ends = found.get("expires_at")
-    if not ends or datetime.fromisoformat(ends.replace("Z", "+00:00")) - datetime.now(timezone.utc) > timedelta(days=30):
+    if not ends or usage_sessions.iso_epoch(ends) - time.time() > 30 * 86400:
         return []
     return [f"the comment limit on {slug} ({found.get('limit')}) ends on {ends[:10]}"]
 

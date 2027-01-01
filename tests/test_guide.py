@@ -43,3 +43,9 @@ class TestTour(unittest.TestCase):
         from lib.launchd import install_jobs
         for name in [*(n for n, _ in cmd_guide.guard_rows(REPO_ROOT)), *(job.command for job in install_jobs())]:
             self.assertTrue(cmd_guide.explain(REPO_ROOT, name), name)
+        skill = temp_dir(self) / "skills" / "demo"  # a description of several lines reads the same in the guide and the size check
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: demo\ndescription: >\n  Does a thing well.\n  Use when the owner asks.\nallowed-tools: x\n---\n", encoding="utf-8")
+        from lib import context_budget
+        self.assertEqual(context_budget.skill_description(skill / "SKILL.md").strip(), "Does a thing well. Use when the owner asks.")
+        self.assertEqual(cmd_guide.skill_triggers(skill.parent.parent), [("demo", "Does a thing well. Use when the owner asks.")])
